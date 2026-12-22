@@ -1,0 +1,88 @@
+// servers.json: 서버와 그룹
+import { join } from 'node:path'
+import type { Server, ServerAuth, ServerGroup } from '../../shared/models/server'
+import type { ServerData } from '../../shared/serverRules'
+import { isRecord, JsonDoc, type Raw, type WriteText } from './jsonDoc'
+import { list, text, whole } from './parse'
+
+export const DEFAULT_GROUP: ServerGroup = { id: 'default', name: '기본', order: 0, isDefault: true, collapsed: false }
+
+function parseGroup(raw: Raw): ServerGroup | null {
+  const id = text(raw['id'])
+  const name = text(raw['name'])
+  const order = whole(raw['order'])
+  const { isDefault, collapsed } = raw
+  if (!id || !name || order === null || typeof isDefault !== 'boolean' || typeof collapsed !== 'boolean') return null
+  return { id, name, order, isDefault, collapsed }
+}
+
+function parseAuth(raw: unknown): ServerAuth | null {
+  if (!isRecord(raw)) return null
+  switch (raw['kind']) {
+    case 'key': {
+      const keyId = text(raw['keyId'])
+      return keyId ? { kind: 'key', keyId } : null
+    }
+    case 'agent': {
+      const identityAgent = text(raw['identityAgent'])
+      return identityAgent ? { kind: 'agent', identityAgent } : { kind: 'agent' }
+    }
+    case 'password':
+      // 저장돼 있는지는 secrets.json을 보고 정한다
+      return { kind: 'password', saved: raw['saved'] === true }
+    case 'tailscale-ssh':
+      return { kind: 'tailscale-ssh' }
+    default:
+      return null
+  }
+}
+
+function parseServer(raw: Raw): Server | null {
+  const id = text(raw['id'])
+  const name = text(raw['name'])
+  const groupId = text(raw['groupId'])
+  const host = text(raw['host'])
+  const user = text(raw['user'])
+  const order = whole(raw['order'])
+  const port = whole(raw['port'])
+  const auth = parseAuth(raw['auth'])
+  const source = raw['source']
+  if (!id || !name || !groupId || !host || !user || order === null || port === null || !auth) return null
+  if (port < 1 || port > 65535) return null
+  if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
+  if (typeof raw['viaTailscale'] !== 'boolean') return null
+  const server: Server = { id, name, groupId, order, host, port, user, auth, source, viaTailscale: raw['viaTailscale'] }
+
+  const hostKey = raw['hostKey']
+  if (hostKey !== undefined) {
+    if (!isRecord(hostKey)) return null
+    const type = text(hostKey['type'])
+    const fingerprint = text(hostKey['fingerprint'])
+    const trustedAt = whole(hostKey['trustedAt'])
+    if (!type || !fingerprint || trustedAt === null) return null
+    server.hostKey = { type, fingerprint, trustedAt }
+  }
+  return server
+}
+
+function parse(raw: Raw): ServerData | null {
+  const groups = list(raw['groups'], parseGroup)
+  const servers = list(raw['servers'], parseServer)
+  if (!groups || !servers) return null
+  const fallback = groups.filter((g) => g.isDefault)
+  if (fallback.length !== 1) return null
+  // 없는 그룹을 가리키면 기본 그룹에 보여준다
+  const ids = new Set(groups.map((g) => g.id))
+  for (const server of servers) if (!ids.has(server.groupId)) server.groupId = fallback[0]!.id
+  return { groups, servers }
+}
+
+export const serverDoc = (dir: string, write?: WriteText): JsonDoc<ServerData> =>
+  new JsonDoc<ServerData>({
+    path: join(dir, 'servers.json'),
+    version: 1,
+    parse,
+    serialize: (data) => data,
+    fallback: () => ({ groups: [{ ...DEFAULT_GROUP }], servers: [] }),
+    write
+  })

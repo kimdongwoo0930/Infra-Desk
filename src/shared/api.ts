@@ -39,6 +39,8 @@ export interface InfraDeskApi {
     create(name: string): Promise<Result<ServerGroup>>
     rename(id: string, name: string): Promise<Result<void>>
     remove(id: string): Promise<Result<void>> // 서버는 기본 그룹으로
+    /** 왼쪽 목록에서 접어 두기 */
+    setCollapsed(id: string, collapsed: boolean): Promise<Result<void>>
   }
   keys: {
     list(): Promise<SshKey[]>

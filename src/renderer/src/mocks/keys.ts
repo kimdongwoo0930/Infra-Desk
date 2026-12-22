@@ -1,7 +1,8 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import { NAME_MAX, type KeyInspection, type SshKey } from '../../../shared/models'
 import { MISSING_KEY, WRONG_PASSPHRASE } from './rules'
-import { delay, fail, listChannel, newId, ok, sameName, state } from './store'
+import { sameName } from '../../../shared/serverRules'
+import { delay, fail, listChannel, newId, ok, state } from './store'
 
 // 다운로드 폴더에 있는 키는 AddKey 화면처럼 문제를 다 갖고 있다
 function inspectPath(path: string): KeyInspection | null {
