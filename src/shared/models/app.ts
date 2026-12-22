@@ -23,3 +23,9 @@ export interface DataUsage {
   passwordCount: number
   passphraseCount: number
 }
+
+/** 저장한 것을 읽거나 쓰지 못했을 때 화면에 알리는 글 */
+export interface Problem {
+  title: string
+  body: string
+}

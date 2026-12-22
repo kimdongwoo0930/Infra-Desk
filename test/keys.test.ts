@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash, createHmac, createCipheriv, generateKeyPairSync } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
 import { ensureSshDir, moveFile, setMode } from '../src/main/keys/fixKey'
 import { inspectKey, KEY_FILE_MAX } from '../src/main/keys/inspectKey'
+import { usePlatform } from '../src/main/platform'
 import { tempDir } from './temp'
 
 // 연습용 키는 임시 폴더에 ssh-keygen으로 만든다
@@ -138,4 +140,92 @@ test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰�
   await moveFile(join(other, 'target'), join(other, '.ssh/moved'))
   assert.equal(existsSync(join(other, 'target')), false)
   assert.equal(readFileSync(join(other, '.ssh/moved'), 'utf8'), 'x')
+})
+
+/** PuTTY의 PPK(버전 2) 파일. puttygen이 없어서 형식대로 만든다 */
+function makePpk(passphrase: string): { text: string; fingerprint: string } {
+  const jwk = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'jwk' })
+  const string = (data: Buffer | string): Buffer => {
+    const body = Buffer.from(data)
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(body.length)
+    return Buffer.concat([length, body])
+  }
+  const number = (value: string): Buffer => {
+    const bytes = Buffer.from(value, 'base64url')
+    return string(bytes[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes)
+  }
+  const pub = Buffer.concat([string('ssh-rsa'), number(jwk.e!), number(jwk.n!)])
+  let priv = Buffer.concat([number(jwk.d!), number(jwk.p!), number(jwk.q!), number(jwk.qi!)])
+  const encryption = passphrase ? 'aes256-cbc' : 'none'
+  if (passphrase) priv = Buffer.concat([priv, Buffer.alloc((16 - (priv.length % 16)) % 16)])
+  const mac = createHmac('sha1', createHash('sha1').update('putty-private-key-file-mac-key').update(passphrase).digest())
+    .update(Buffer.concat([string('ssh-rsa'), string(encryption), string('test'), string(pub), string(priv)]))
+    .digest('hex')
+  if (passphrase) {
+    const part = (n: number) => createHash('sha1').update(Buffer.from([0, 0, 0, n])).update(passphrase).digest()
+    const cipher = createCipheriv('aes-256-cbc', Buffer.concat([part(0), part(1)]).subarray(0, 32), Buffer.alloc(16))
+    cipher.setAutoPadding(false)
+    priv = Buffer.concat([cipher.update(priv), cipher.final()])
+  }
+  const lines = (data: Buffer) => data.toString('base64').match(/.{1,64}/g)!
+  const block = (name: string, data: Buffer) => [`${name}-Lines: ${lines(data).length}`, ...lines(data)]
+  return {
+    text: [
+      'PuTTY-User-Key-File-2: ssh-rsa',
+      `Encryption: ${encryption}`,
+      'Comment: test',
+      ...block('Public', pub),
+      ...block('Private', priv),
+      `Private-MAC: ${mac}`,
+      ''
+    ].join('\r\n'),
+    fingerprint: `SHA256:${createHash('sha256').update(pub).digest('base64').replace(/=+$/, '')}`
+  }
+}
+
+test('PuTTY의 .ppk(버전 2 RSA)를 읽는다', async () => {
+  for (const pass of ['', PASS]) {
+    const { text, fingerprint: expected } = makePpk(pass)
+    writeFileSync(join(home, 'putty.ppk'), text)
+    const locked = await get('putty.ppk')
+    assert.deepEqual([locked.format, locked.type, locked.encrypted, locked.fingerprint], ['ppk', 'RSA 2048', Boolean(pass), expected])
+    if (pass) {
+      assert.equal((await get('putty.ppk', pass)).fingerprint, expected)
+      assert.equal(await code('~/putty.ppk', 'wrong'), 'wrong-passphrase')
+    }
+  }
+})
+
+test('읽지 못하는 PuTTY 키는 무엇을 해야 하는지 알린다', async () => {
+  for (const head of ['PuTTY-User-Key-File-3: ssh-rsa', 'PuTTY-User-Key-File-2: ssh-ed25519']) {
+    writeFileSync(join(home, 'new.ppk'), `${head}\r\nEncryption: none\r\n`)
+    const result = await inspectKey('~/new.ppk', home)
+    assert.ok(!result.ok && result.code === 'unsupported' && /Export OpenSSH/.test(result.message))
+  }
+})
+
+test('CRLF 줄바꿈과 BOM이 있는 키도 읽는다', async () => {
+  for (const name of ['ed', 'ed-enc', 'rsapem', 'rsapem-enc']) {
+    const text = readFileSync(join(home, name), 'utf8').replaceAll('\n', '\r\n')
+    for (const [suffix, content] of [['crlf', text], ['bom', `\uFEFF${text}`]] as const) {
+      writeFileSync(join(home, `${name}-${suffix}`), content)
+      chmodSync(join(home, `${name}-${suffix}`), 0o600)
+      const key = await get(`${name}-${suffix}`, name.endsWith('enc') ? PASS : undefined)
+      assert.equal(key.fingerprint, fingerprint(name), `${name} ${suffix}`)
+    }
+  }
+})
+
+test('권한을 확인하지 않는 OS(Windows)에서는 "괜찮다"고도 "열려 있다"고도 하지 않는다', async () => {
+  writeFileSync(join(home, 'open-key'), readFileSync(join(home, 'ed')))
+  chmodSync(join(home, 'open-key'), 0o644)
+  // 경로는 맥 그대로 두고 권한 규칙만 바꾼다
+  const restore = usePlatform('darwin', { hasFileModes: false })
+  try {
+    const key = await get('open-key')
+    assert.deepEqual([key.mode, key.tooOpen], [null, false])
+  } finally {
+    restore()
+  }
 })

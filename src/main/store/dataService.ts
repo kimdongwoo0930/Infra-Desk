@@ -9,7 +9,7 @@ import * as rules from '../../shared/serverRules'
 import { fail, sameName, type Failure, type ServerData } from '../../shared/serverRules'
 import { ensureSshDir, moveFile, setMode, sshTarget } from '../keys/fixKey'
 import { inspectKey } from '../keys/inspectKey'
-import { expandPath, tildify } from '../paths'
+import { expandPath, samePath, tildify } from '../paths'
 import { ensureDir, errorCode, reasonOf, type Report, type WriteText } from './jsonDoc'
 import { keyDoc } from './keyData'
 import { Queue } from './queue'
@@ -93,7 +93,8 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     const id = randomUUID()
     let auth: Server['auth']
     if (draftAuth.kind === 'key-path') {
-      const key = keys.data.keys.find((k) => k.path === draftAuth.path)
+      const wanted = expandPath(draftAuth.path, home)
+      const key = keys.data.keys.find((k) => wanted && samePath(expandPath(k.path, home) ?? '', wanted))
       if (!key) return fail('invalid-key', '키를 골라주세요')
       auth = { kind: 'key', keyId: key.id }
     } else if (draftAuth.kind === 'password') {
@@ -138,7 +139,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     const move = input.moveToSsh && found.absolute !== sshTarget(found.absolute, home)
     const target = move ? sshTarget(found.absolute, home) : found.absolute
     const taken = [found.absolute, target]
-    if (keys.data.keys.some((k) => taken.includes(expandPath(k.path, home) ?? ''))) {
+    if (keys.data.keys.some((k) => taken.some((path) => samePath(expandPath(k.path, home) ?? '', path)))) {
       return fail('duplicate-path', '이미 추가한 키 파일이에요')
     }
 
@@ -188,7 +189,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
           await revert(undo)
           return fail('mode-failed', `권한을 고치지 못했어요. ${reasonOf(error)}`)
         }
-        undo.push(() => setMode(target, parseInt(mode, 8)))
+        undo.push(() => setMode(target, parseInt(mode!, 8)))
       }
       if (remember) {
         await secrets.set(`key:${key.id}`, passphrase!)

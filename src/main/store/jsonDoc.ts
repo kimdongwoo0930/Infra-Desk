@@ -15,13 +15,11 @@ import {
 } from 'node:fs'
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import type { Problem } from '../../shared/models/app'
+import { platform } from '../platform'
 import { Queue } from './queue'
 
-/** 앱이 켜질 때나 저장할 때 생긴 문제. 화면에 알림으로 보여준다 */
-export interface Problem {
-  title: string
-  body: string
-}
+export type { Problem }
 
 export type Report = (problem: Problem) => void
 
@@ -47,7 +45,37 @@ export function reasonOf(error: unknown): string {
 /** 데이터 폴더는 나만 볼 수 있게 */
 export function ensureDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
+  if (platform().hasFileModes) chmodSync(dir, 0o700)
+}
+
+/** Windows에서 잠깐 잡혀 있을 때 나는 오류 */
+const HELD = ['EPERM', 'EBUSY', 'EACCES']
+const RETRY_MS = 20
+
+const retryable = (error: unknown, attempt: number): boolean =>
+  attempt < platform().renameRetries && HELD.includes(errorCode(error))
+
+export async function replaceFile(from: string, to: string, move: typeof rename = rename): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await move(from, to)
+    } catch (error) {
+      if (!retryable(error, attempt)) throw error
+      await new Promise((done) => setTimeout(done, RETRY_MS * 2 ** attempt))
+    }
+  }
+}
+
+/** 켤 때 읽는 동안에 쓴다 */
+function replaceFileSync(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return renameSync(from, to)
+    } catch (error) {
+      if (!retryable(error, attempt)) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_MS * 2 ** attempt)
+    }
+  }
 }
 
 export type WriteText = (handle: FileHandle, text: string) => Promise<void>
@@ -60,13 +88,13 @@ export async function writeAtomic(path: string, text: string, write: WriteText =
     const handle = await open(temp, 'wx', 0o600)
     try {
       // umask와 상관없이
-      await handle.chmod(0o600)
+      if (platform().hasFileModes) await handle.chmod(0o600)
       await write(handle, text)
       await handle.sync()
     } finally {
       await handle.close()
     }
-    await rename(temp, path)
+    await replaceFile(temp, path)
   } catch (error) {
     await unlink(temp).catch(() => {})
     throw error
@@ -125,7 +153,7 @@ export class JsonDoc<T> {
       return this.block(report, reasonOf(error))
     }
     try {
-      chmodSync(path, 0o600)
+      if (platform().hasFileModes) chmodSync(path, 0o600)
     } catch {
       // 권한을 못 고쳐도 읽은 것은 쓴다
     }
@@ -156,7 +184,7 @@ export class JsonDoc<T> {
         this.backUp(version)
         const temp = `${path}.tmp-migrate`
         writeFileSync(temp, this.text(data), { mode: 0o600 })
-        renameSync(temp, path)
+        replaceFileSync(temp, path)
       } catch (error) {
         this.data = data
         return this.block(report, reasonOf(error))
@@ -195,7 +223,7 @@ export class JsonDoc<T> {
   private moveAside(report: Report, kind: 'broken' | 'newer'): void {
     const target = `${this.spec.path}.${kind}-${stamp()}-${randomBytes(2).toString('hex')}`
     try {
-      renameSync(this.spec.path, target)
+      replaceFileSync(this.spec.path, target)
     } catch (error) {
       return this.block(report, reasonOf(error))
     }

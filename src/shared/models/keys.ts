@@ -13,7 +13,8 @@ export interface KeyInspection {
   type: string
   /** 암호를 풀기 전에는 알 수 없는 형식이면 빈 글 */
   fingerprint: string
-  mode: string
+  /** '600' 같은 권한. 권한을 확인하지 않는 OS(Windows)에서는 null */
+  mode: string | null
   tooOpen: boolean
   encrypted: boolean
   inDownloads: boolean

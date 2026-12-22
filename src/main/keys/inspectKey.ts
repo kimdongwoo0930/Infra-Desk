@@ -2,12 +2,12 @@
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, stat } from 'node:fs/promises'
-import { join } from 'node:path'
 import ssh2 from 'ssh2'
 import type { KeyInspection } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
 import { fail, type Failure } from '../../shared/serverRules'
 import { expandPath, inside, tildify } from '../paths'
+import { platform } from '../platform'
 import { errorCode } from '../store/jsonDoc'
 
 /** 개인 키는 커도 몇십 KB다 */
@@ -94,8 +94,11 @@ function formatOf(text: string): Format | Failure {
   }
   if (start.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----')) return 'openssh'
   if (/^-----BEGIN (RSA|DSA|EC) PRIVATE KEY-----/.test(start)) return 'pem'
-  if (/^PuTTY-User-Key-File-2:/.test(start)) return 'ppk'
-  if (/^-----BEGIN (ENCRYPTED )?PRIVATE KEY-----/.test(start) || /^PuTTY-User-Key-File-/.test(start)) {
+  if (/^PuTTY-User-Key-File-2: ssh-(rsa|dss)/.test(start)) return 'ppk'
+  if (start.startsWith('PuTTY-User-Key-File-')) {
+    return fail('unsupported', '읽지 못하는 PuTTY 키예요. PuTTYgen의 Conversions → Export OpenSSH key로 바꿔주세요')
+  }
+  if (/^-----BEGIN (ENCRYPTED )?PRIVATE KEY-----/.test(start)) {
     return fail('unsupported', `지원하지 않는 키 형식이에요. ${CONVERT}`)
   }
   return fail('not-a-key', NOT_KEY)
@@ -190,10 +193,14 @@ async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: n
 
 export async function inspectKey(path: string, home: string, passphrase?: string): Promise<Result<Inspected>> {
   const absolute = expandPath(path.trim(), home)
-  if (!absolute) return fail('not-found', '~/ 또는 /로 시작하는 경로를 넣어주세요')
+  if (!absolute) {
+    const start = platform().os === 'windows' ? 'C:\\ 같은 드라이브' : '/'
+    return fail('not-found', `~/ 또는 ${start}로 시작하는 경로를 넣어주세요`)
+  }
   const file = await readKeyFile(absolute)
   if (!file.ok) return file
   const { data, mode, link } = file.value
+  const { hasFileModes, path: paths } = platform()
   try {
     const contents = readContents(data, passphrase)
     if (!contents.ok) return contents
@@ -203,9 +210,9 @@ export async function inspectKey(path: string, home: string, passphrase?: string
         ...contents.value,
         absolute,
         path: tildify(absolute, home),
-        mode: mode.toString(8).padStart(3, '0'),
-        tooOpen: (mode & 0o077) !== 0,
-        inDownloads: inside(absolute, join(home, 'Downloads')) !== null,
+        mode: hasFileModes ? mode.toString(8).padStart(3, '0') : null,
+        tooOpen: hasFileModes && (mode & 0o077) !== 0,
+        inDownloads: inside(absolute, paths.join(home, 'Downloads')) !== null,
         link
       }
     }
