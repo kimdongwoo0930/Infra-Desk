@@ -2,6 +2,7 @@ import type { InfraDeskApi } from '../../../shared/api'
 import { NAME_MAX, type Server, type ServerDraft, type ServerStatus } from '../../../shared/models'
 import { isOfflineDevice, tailscaleChannel } from './importFrom'
 import { keyIdForPath } from './keys'
+import { retryLater } from './retry'
 import { CHANGED_KEY_HOST, failureFor } from './rules'
 import { DEFAULT_GROUP_ID, makeDetail, toPoint } from './seed'
 import {
@@ -51,7 +52,7 @@ function statusFor(server: Server): ServerStatus {
   }
   if (failure === 'auth') return { kind: 'auth-failed', since: now, reason: 'auth', message: 'Permission denied (publickey)' }
   if (failure) {
-    const reason = failure === 'dns' ? 'dns' : 'timeout'
+    const reason = failure === 'port' ? 'timeout' : failure
     return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE }
   }
   return { kind: 'connected' }
@@ -115,6 +116,7 @@ export const servers: InfraDeskApi['servers'] = {
     state.servers.push(server)
     state.statuses = { ...state.statuses, [server.id]: first }
     if (checked) connect(server.id)
+    if (offline) state.details[server.id] = { snapshot: null, base: null, history: [], attempts: [], failures: 0 }
     emitAll()
     tailscaleChannel.emit()
 
@@ -124,7 +126,14 @@ export const servers: InfraDeskApi['servers'] = {
         if (target !== state || !state.servers.includes(server)) return
         const status = statusFor(server)
         if (status.kind === 'connected') connect(server.id)
+        // 한 번도 읽지 못한 서버
+        else state.details[server.id] = { snapshot: null, base: null, history: [], attempts: [], failures: 0 }
         setStatus(server.id, status)
+        if (status.kind === 'unreachable') {
+          retryLater(server.id, Date.now())
+          // 첫 실패 기록과 다음 확인 시각까지 담아서 다시 알린다
+          setStatus(server.id, state.statuses[server.id]!)
+        }
       }, FIRST_CHECK_MS)
     }
     return ok(structuredClone(server))
@@ -167,6 +176,13 @@ export const servers: InfraDeskApi['servers'] = {
     await delay(FIRST_CHECK_MS)
     if (target !== state || !state.statuses[id]) return
     setStatus(id, before)
+    const detail = state.details[id]
+    if (before.kind === 'unreachable' && detail) {
+      // 직접 누른 것이라 간격은 처음부터 다시
+      detail.failures = 0
+      retryLater(id, Date.now())
+      setStatus(id, state.statuses[id]!)
+    }
   }
 }
 

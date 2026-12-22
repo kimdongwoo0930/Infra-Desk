@@ -18,6 +18,8 @@ export interface Detail {
   base: ServerSnapshot | null // 값이 흔들리는 기준
   history: MetricPoint[]
   attempts: ConnectionAttempt[]
+  /** 연달아 실패한 수. 다시 확인 간격을 정한다 */
+  failures: number
 }
 
 export const DEFAULT_GROUP_ID = 'home'
@@ -69,19 +71,19 @@ interface Spec {
   memory: [used: number, total: number]
   disks: [mount: string, used: number, total: number][]
   rxMB: number
-  ports: [port: number, process: string, docker: boolean, address: string][]
-  containers?: [name: string, running: boolean, days: number][]
+  ports: [port: number, process: string | null, docker: boolean, address: string][]
+  containers?: [name: string, running: boolean, days: number][] | 'no-permission'
 }
 
 const specs: Record<string, Spec> = {
-  'mac-mini': { os: 'macOS 15.5', arch: 'arm64', cores: 10, uptimeDays: 21, cpu: 8, memory: [9.1, 16], disks: [['/', 212, 460]], rxMB: 0.4, ports: [[22, 'sshd', false, '0.0.0.0']] },
+  'mac-mini': { os: 'macOS 15.5', arch: 'arm64', cores: 10, uptimeDays: 21, cpu: 8, memory: [9.1, 16], disks: [['/', 212, 460]], rxMB: 0.4, containers: [], ports: [[22, 'sshd', false, '0.0.0.0'], [88, 'kdc', false, '0.0.0.0'], [445, 'smbd', false, '0.0.0.0'], [548, 'afpd', false, '0.0.0.0'], [3000, 'node', false, '127.0.0.1'], [5000, 'ControlCenter', false, '0.0.0.0'], [5900, 'screensharingd', false, '0.0.0.0'], [8080, null, false, '0.0.0.0']] },
   'discord-bot': {
     os: 'Ubuntu 24.04', arch: 'aarch64', cores: 4, uptimeDays: 9, cpu: 14, memory: [10.8, 24],
     disks: [['/', 19.6, 46.6], ['/data', 141, 200]], rxMB: 2.6,
     ports: [[22, 'sshd', false, '0.0.0.0'], [80, 'nginx', true, '0.0.0.0'], [443, 'nginx', true, '0.0.0.0'], [6379, 'redis', true, '127.0.0.1']],
     containers: [['bot', true, 14], ['nginx', true, 9], ['redis', true, 14], ['watchtower', false, 3]]
   },
-  'api-gateway': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 44, cpu: 11, memory: [1.9, 8], disks: [['/', 12.2, 46.6]], rxMB: 0.8, ports: [[22, 'sshd', false, '0.0.0.0'], [443, 'nginx', false, '0.0.0.0']] },
+  'api-gateway': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 44, cpu: 11, memory: [1.9, 8], disks: [['/', 12.2, 46.6]], rxMB: 0.8, containers: 'no-permission', ports: [[22, 'sshd', false, '0.0.0.0'], [443, 'nginx', false, '0.0.0.0']] },
   'batch-worker': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 31, cpu: 71, memory: [5.9, 8], disks: [['/', 41, 46.6]], rxMB: 1.1, ports: [[22, 'sshd', false, '0.0.0.0'], [9100, 'node_exporter', false, '0.0.0.0']] },
   'oci-db': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 2, cpu: 12, memory: [1.2, 4], disks: [['/', 8.4, 46.6]], rxMB: 0.1, ports: [[22, 'sshd', false, '0.0.0.0'], [5432, 'postgres', false, '127.0.0.1']] }
 }
@@ -99,9 +101,12 @@ export function makeSnapshot(id: string, readAt: number): ServerSnapshot {
     disks: spec.disks.map(([mount, used, total]) => ({ mount, used: used * GB, total: total * GB })),
     network: { rxPerSec: spec.rxMB * MB, txPerSec: spec.rxMB * 0.3 * MB },
     ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, address })),
-    containers: spec.containers
-      ? { kind: 'ok', items: spec.containers.map(([name, running, days]) => ({ name, running, since: readAt - days * DAY })) }
-      : { kind: 'no-docker' }
+    containers:
+      spec.containers === 'no-permission'
+        ? { kind: 'no-permission' }
+        : spec.containers
+          ? { kind: 'ok', items: spec.containers.map(([name, running, days]) => ({ name, running, since: readAt - days * DAY })) }
+          : { kind: 'no-docker' }
   }
 }
 
@@ -124,10 +129,15 @@ export function makeDetail(id: string, readAt: number, withHistory = true): Deta
     const wave = i === count - 1 ? 1 : 1 + Math.sin(i / 3) * 0.12
     return { ...point, cpu: point.cpu * wave, rx: point.rx * wave, tx: point.tx * wave }
   })
-  return { snapshot, base: snapshot, history, attempts: [] }
+  return { snapshot, base: snapshot, history, attempts: [], failures: 0 }
 }
 
-export function unreachable(now: number): { status: ServerStatus; readAt: number; attempts: ConnectionAttempt[] } {
+export function unreachable(now: number): {
+  status: ServerStatus
+  readAt: number
+  attempts: ConnectionAttempt[]
+  failures: number
+} {
   const readAt = now - 9 * MINUTE
   const fail = (minutes: number, next: number): ConnectionAttempt => ({
     at: readAt + minutes * MINUTE,
@@ -138,6 +148,7 @@ export function unreachable(now: number): { status: ServerStatus; readAt: number
     status: { kind: 'unreachable', since: readAt + MINUTE, reason: 'timeout', nextCheckAt: now + 3 * MINUTE },
     readAt,
     // 최신이 앞
-    attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, ok: true, text: '정상 응답 · 38ms' }]
+    attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, ok: true, text: '정상 응답 · 38ms' }],
+    failures: 4
   }
 }

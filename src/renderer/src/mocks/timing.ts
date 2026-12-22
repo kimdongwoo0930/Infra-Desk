@@ -3,8 +3,6 @@ export const LATENCY_MS = 150
 export const OVERVIEW_FIRST_MS = 800
 export const CHECK_STEP_MS = 600
 export const FIRST_CHECK_MS = 1200
-/** 응답 없는 서버를 다시 확인하는 간격(분). 설정의 최대값을 넘지 않는다 */
-export const RETRY_STEPS_MIN = [1, 2, 5]
 export const HISTORY_POINTS = 60
 export const UPDATE_CHECK_MS = 1200
 

@@ -4,7 +4,8 @@ import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
 import { toPoint } from './seed'
 import { overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
-import { HISTORY_POINTS, MINUTE, OVERVIEW_FIRST_MS, RETRY_STEPS_MIN, SECOND } from './timing'
+import { retryLater } from './retry'
+import { HOUR, MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
 
 const jitter = (value: number, ratio: number): number => value * (1 + (Math.random() * 2 - 1) * ratio)
 
@@ -24,17 +25,16 @@ function read(base: ServerSnapshot, now: number): ServerSnapshot {
 /** 응답 없는 서버는 간격을 늘려 가며 다시 확인한다 */
 function retry(id: string, now: number): void {
   const status = state.statuses[id]
-  const detail = state.details[id]
-  if (status?.kind !== 'unreachable' || !detail || status.nextCheckAt > now) return
-  const failures = detail.attempts.filter((a) => !a.ok).length
-  const step = RETRY_STEPS_MIN[failures] ?? getSettings().servers.retryMaxMin
-  const minutes = Math.min(step, getSettings().servers.retryMaxMin)
-  detail.attempts = [
-    { at: now, ok: false, text: `포트 연결 시간 초과 · 다음은 ${minutes}분 뒤` },
-    ...detail.attempts
-  ].slice(0, 5)
-  state.statuses = { ...state.statuses, [id]: { ...status, nextCheckAt: now + minutes * MINUTE } }
-  statusChannel.emit()
+  if (status?.kind !== 'unreachable') return
+  // 설정의 최댓값을 줄였으면 다음 확인도 당긴다
+  const latest = now + getSettings().servers.retryMaxMin * MINUTE
+  if (status.nextCheckAt > latest) {
+    state.statuses = { ...state.statuses, [id]: { ...status, nextCheckAt: latest } }
+    statusChannel.emit()
+  } else if (status.nextCheckAt <= now) {
+    retryLater(id, now)
+    statusChannel.emit()
+  }
 }
 
 function tick(): void {
@@ -46,7 +46,7 @@ function tick(): void {
     // 화면 값은 자주 바뀌어도 기록은 평소 간격으로 남긴다
     const last = detail.history.at(-1)
     if (!last || now - last.at >= getSettings().monitoring.normalMin * MINUTE) {
-      detail.history = [...detail.history, toPoint(detail.snapshot, now)].slice(-HISTORY_POINTS)
+      detail.history = [...detail.history, toPoint(detail.snapshot, now)].filter((p) => now - p.at <= HOUR)
     }
   }
   summaryChannel.emit()

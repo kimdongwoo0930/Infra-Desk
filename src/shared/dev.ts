@@ -6,6 +6,7 @@ export const DEV_SCENARIOS = [
   { id: 'unreachable', label: '응답 없음' },
   { id: 'auth-failed', label: '인증 실패' },
   { id: 'tailscale-off', label: 'Tailscale 꺼짐' },
+  { id: 'host-key', label: '호스트 키 바뀜' },
   { id: 'no-ssh-config', label: 'ssh config 없음' },
   { id: 'first-run', label: '첫 실행으로 되돌리기' }
 ] as const

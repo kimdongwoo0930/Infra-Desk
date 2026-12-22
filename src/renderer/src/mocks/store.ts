@@ -45,7 +45,7 @@ export function createState(): State {
   }
   const down = unreachable(now)
   statuses['batch-worker'] = down.status
-  details['batch-worker'] = { ...makeDetail('batch-worker', down.readAt), attempts: down.attempts }
+  details['batch-worker'] = { ...makeDetail('batch-worker', down.readAt), attempts: down.attempts, failures: down.failures }
   return {
     groups: seedGroups(),
     servers,

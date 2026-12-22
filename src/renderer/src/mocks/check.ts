@@ -51,10 +51,13 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         ? { state: 'failed', detail: '주소를 찾을 수 없어요', hints: ['주소에 오타가 없는지', 'Tailscale 이름이면 Tailscale이 켜져 있는지'] }
         : { state: 'ok', detail: `${host} · 바로 찾음` }
     case 'port':
-      return failure === 'port'
+      return failure === 'port' || failure === 'refused'
         ? {
             state: 'failed',
-            detail: `${port}번 포트에 연결할 수 없어요 · ${seconds}초 동안 응답이 없었어요`,
+            detail:
+              failure === 'refused'
+                ? `${port}번 포트가 연결을 거부했어요`
+                : `${port}번 포트에 연결할 수 없어요 · ${seconds}초 동안 응답이 없었어요`,
             hints: [
               `OCI 보안 목록(Security List)에서 ${port}번 포트가 열려 있는지`,
               `서버 안의 방화벽(iptables, ufw)이 ${port}번을 막고 있지 않은지`,
