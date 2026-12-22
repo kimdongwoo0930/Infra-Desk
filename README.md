@@ -1,0 +1,45 @@
+<h1 align="center">
+  <img src="design/brand/icon-512.png" width="96" align="center" alt="">
+  InfraDesk
+</h1>
+
+<p align="center">
+  <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2563EB">
+  <img alt="stack" src="https://img.shields.io/badge/Electron-React%20·%20TypeScript-47848F?logo=electron&logoColor=white">
+  <img alt="version" src="https://img.shields.io/badge/version-0.0.0-34D1A6">
+</p>
+
+<h3 align="center">내 서버들을 한 화면에서 — SSH 터미널, 파일, 모니터링, Docker까지</h3>
+
+<p align="center">
+    서버에 따로 설치할 것 없이 <br>
+    SSH 접속만으로(Tailscale도 지원) 터미널·파일·모니터링·컨테이너를 탭으로 열어서 다뤄요.
+</p>
+
+<p align="center"><img src="design/screenshots/Main.png" width="900" alt="InfraDesk 메인 화면"></p>
+
+## 기능
+- **서버 추가**: 직접 입력, `~/.ssh/config`, Tailscale에서 가져오기. 저장 전에 연결을 단계별로 확인해요
+- **터미널**: tmux로 열어서 연결이 끊겨도 하던 작업이 그대로 남아요
+- **파일**: SFTP 트리와 편집기, 끌어다 놓아 업로드, root 소유 파일은 관리자 권한으로 저장
+- **모니터링**: 서버에 아무것도 설치하지 않고 CPU·메모리·디스크·네트워크 그래프, 7일 기록
+- **컨테이너**: compose 스택별 목록과 판 보기, 실시간 로그, compose 재배포
+- 다크·라이트 테마, ⌘K 빠른 찾기, 탭 나눠 보기, 앱 안에서 업데이트
+
+## 스택
+| 부분 | 기술 |
+|---|---|
+| 앱 | ![Electron](https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white) ![electron-vite](https://img.shields.io/badge/electron--vite-646CFF?logo=vite&logoColor=white) |
+| 화면 | ![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white) ![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-06B6D4?logo=tailwindcss&logoColor=white) ![zustand](https://img.shields.io/badge/zustand-443E38) |
+| 터미널 | ![xterm.js](https://img.shields.io/badge/xterm.js-333333) |
+| 편집기 | ![Monaco](https://img.shields.io/badge/Monaco-0078D4?logo=visualstudiocode&logoColor=white) |
+| SSH · SFTP | ![ssh2](https://img.shields.io/badge/ssh2-333333) |
+| 비밀값 보관 | ![safeStorage](https://img.shields.io/badge/safeStorage-47848F?logo=electron&logoColor=white) ![macOS Keychain](https://img.shields.io/badge/macOS%20Keychain-000000?logo=apple&logoColor=white) ![Windows DPAPI](https://img.shields.io/badge/Windows%20DPAPI-0078D4) |
+| 컨테이너 판 보기 | ![React Flow](https://img.shields.io/badge/React%20Flow-FF0072) |
+| 배포 | ![electron-builder](https://img.shields.io/badge/electron--builder-47848F?logo=electron&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?logo=githubactions&logoColor=white) |
+
+## 폴더
+| 경로 | 내용 |
+|---|---|
+| `docs` | 기능별 문서 |
+| `CHANGELOG.md` | 변경 내역 |
