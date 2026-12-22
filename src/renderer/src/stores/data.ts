@@ -1,0 +1,80 @@
+// api에서 받은 것을 한 곳에 둔다. 화면은 여기서 읽기만 한다
+import { create } from 'zustand'
+import type {
+  DeepPartial,
+  Server,
+  ServerGroup,
+  ServerStatus,
+  ServerSummary,
+  Settings,
+  SshKey
+} from '../../../shared/models'
+import { api } from '../api'
+
+interface DataState {
+  loaded: boolean
+  servers: Server[]
+  groups: ServerGroup[]
+  keys: SshKey[]
+  statuses: Record<string, ServerStatus>
+  summaries: Record<string, ServerSummary>
+  settings: Settings | null
+  version: string
+}
+
+export const useData = create<DataState>()(() => ({
+  loaded: false,
+  servers: [],
+  groups: [],
+  keys: [],
+  statuses: {},
+  summaries: {},
+  settings: null,
+  version: ''
+}))
+
+export function startData(): () => void {
+  let latest = 0
+  const load = async (): Promise<void> => {
+    const request = ++latest
+    const [servers, groups, keys] = await Promise.all([api.servers.list(), api.groups.list(), api.keys.list()])
+    // 늦게 온 예전 답은 버린다
+    if (request !== latest) return
+    useData.setState({ loaded: true, servers, groups: groups.sort((a, b) => a.order - b.order), keys })
+  }
+  void load()
+  void api.settings.get().then((settings) => useData.setState({ settings }))
+  void api.app.info().then(({ version }) => useData.setState({ version }))
+  const stops = [
+    api.servers.changed(() => void load()),
+    api.servers.statuses((statuses) => useData.setState({ statuses })),
+    api.overview.summaries((summaries) => useData.setState({ summaries })),
+    api.settings.changed((settings) => saving === 0 && useData.setState({ settings }))
+  ]
+  return () => stops.forEach((stop) => stop())
+}
+
+/** 아직 저장이 끝나지 않은 설정 변경 수 */
+let saving = 0
+
+const merge = <T>(base: T, patch: unknown): T =>
+  typeof base === 'object' && base !== null && typeof patch === 'object' && patch !== null
+    ? (Object.fromEntries(
+        Object.entries({ ...base, ...patch }).map(([key, value]) => [key, merge((base as never)[key], value)])
+      ) as T)
+    : ((patch === undefined ? base : patch) as T)
+
+// 화면에는 바로 반영한다. 연달아 눌러도 방금 바꾼 값에서 계산한다
+export function changeSettings(patch: (current: Settings) => DeepPartial<Settings>): void {
+  const current = useData.getState().settings
+  if (!current) return
+  const change = patch(current)
+  useData.setState({ settings: merge(current, change) })
+  saving++
+  void api.settings.update(change).then((settings) => {
+    if (--saving === 0) useData.setState({ settings })
+  })
+}
+
+export const serversInGroup = (servers: Server[], groupId: string): Server[] =>
+  servers.filter((s) => s.groupId === groupId).sort((a, b) => a.order - b.order)

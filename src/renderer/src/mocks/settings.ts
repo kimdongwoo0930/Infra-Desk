@@ -33,12 +33,26 @@ function matches(value: unknown, template: unknown, path: string): boolean {
 
 const isSettings = (value: unknown): value is Settings => matches(value, DEFAULT_SETTINGS, '')
 
+/** 1 → 2: 패널 폭이 생겼다 */
+function migrate(old: unknown): Settings | null {
+  if (!isObject(old) || old['version'] !== 1) return null
+  const next: unknown = merge(DEFAULT_SETTINGS, { ...old, version: DEFAULT_SETTINGS.version })
+  return isSettings(next) ? next : null
+}
+
 function load(): Settings {
   const raw = localStorage.getItem(STORAGE_KEY)
   if (raw === null) return structuredClone(DEFAULT_SETTINGS)
   try {
     const parsed: unknown = JSON.parse(raw)
     if (isSettings(parsed)) return parsed
+    const migrated = migrate(parsed)
+    if (migrated) {
+      // 형식을 바꾸기 전 값을 남기고 바꾼다
+      localStorage.setItem(BACKUP_KEY, raw)
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
+      return migrated
+    }
   } catch {
     // 아래에서 기본값으로 시작한다
   }

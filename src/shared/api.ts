@@ -58,7 +58,11 @@ export interface InfraDeskApi {
     /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
     summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
   }
-  files: { list(serverId: string, path: string): Promise<Result<FileEntry[]>> }
+  files: {
+    /** 로그인 폴더 */
+    home(serverId: string): Promise<Result<string>>
+    list(serverId: string, path: string): Promise<Result<FileEntry[]>>
+  }
   settings: {
     get(): Promise<Settings>
     update(patch: DeepPartial<Settings>): Promise<Settings>

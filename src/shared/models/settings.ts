@@ -2,11 +2,13 @@ import type { ThemeName } from '../bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {
-  version: 1
+  version: 2
   general: {
     theme: ThemeName | null // null이면 첫 실행 화면
     leftPanel: boolean
     rightPanel: boolean
+    leftWidth: number
+    rightWidth: number
     restoreSession: boolean
     updateCheckHours: number
   }
@@ -30,11 +32,13 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  version: 1,
+  version: 2,
   general: {
     theme: null,
     leftPanel: true,
     rightPanel: true,
+    leftWidth: 240,
+    rightWidth: 300,
     restoreSession: true,
     updateCheckHours: 6
   },

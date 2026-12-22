@@ -1,0 +1,29 @@
+import type { Server, ServerStatus } from '../../../shared/models'
+
+export type StatusKind = ServerStatus['kind']
+
+export const statusText: Record<StatusKind, string> = {
+  connected: '연결됨',
+  checking: '확인 중',
+  unreachable: '응답 없음',
+  'auth-failed': '인증 실패',
+  'tailscale-off': 'Tailscale 꺼짐'
+}
+
+/** 상단 바에 보이는 순서 */
+const ORDER: StatusKind[] = ['connected', 'unreachable', 'auth-failed', 'tailscale-off', 'checking']
+
+/** 아직 상태를 못 받은 서버는 확인 중 */
+export const statusOf = (statuses: Record<string, ServerStatus>, id: string): StatusKind =>
+  statuses[id]?.kind ?? 'checking'
+
+/** 0인 것은 뺀다 */
+export function countStatuses(
+  servers: Server[],
+  statuses: Record<string, ServerStatus>
+): { kind: StatusKind; count: number }[] {
+  return ORDER.map((kind) => ({
+    kind,
+    count: servers.filter((s) => statusOf(statuses, s.id) === kind).length
+  })).filter((item) => item.count > 0)
+}

@@ -1,0 +1,23 @@
+// 왼쪽 목록과 탭 줄이 같은 이름과 아이콘을 쓴다
+import { Box, File, LayoutGrid, Terminal, TrendingUp } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { ServerTab } from '../../../shared/models'
+
+export function tabLook(tab: ServerTab): { title: string; icon: ReactNode; note?: ReactNode } {
+  switch (tab.kind) {
+    case 'overview':
+      return { title: '개요', icon: <LayoutGrid /> }
+    case 'terminal':
+      return { title: tab.title, icon: <Terminal />, note: tab.disconnected ? '끊김' : undefined }
+    case 'monitoring':
+      return { title: '모니터링', icon: <TrendingUp /> }
+    case 'containers':
+      return { title: '컨테이너', icon: <Box /> }
+    case 'file':
+      return {
+        title: tab.path.split('/').at(-1) ?? tab.path,
+        icon: <File />,
+        note: tab.dirty ? <span aria-label="저장 안 됨">●</span> : undefined
+      }
+  }
+}

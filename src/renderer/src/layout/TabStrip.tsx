@@ -1,0 +1,137 @@
+import { Box, File, LayoutGrid, Plus, Sparkles, Terminal, TrendingUp, X } from 'lucide-react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { ServerTab } from '../../../shared/models'
+import { cx } from '../components/ui/cx'
+import { IconButton } from '../components/ui/IconButton'
+import { Menu } from '../components/ui/Menu'
+import type { MenuEntry } from '../components/ui/menuEntries'
+import { useData } from '../stores/data'
+import { closeAddServer, closeTab, openTab, selectServer, tabsOf, useUi } from '../stores/ui'
+import { tabLook } from './tabLook'
+
+/** 고른 서버의 탭 묶음 */
+export function ServerTabStrip({ serverId }: { serverId: string }) {
+  const tabs = useUi((s) => s.tabs)
+  const current = tabsOf(tabs, serverId)
+  const connected = useData((s) => s.statuses[serverId]?.kind === 'connected')
+  const has = (kind: ServerTab['kind']): boolean => current.tabs.some((t) => t.kind === kind)
+
+  const entries: MenuEntry[] = [
+    { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: !connected, onSelect: () => openTab(serverId, 'terminal') },
+    { type: 'item', label: '모니터링', icon: <TrendingUp />, onSelect: () => openTab(serverId, 'monitoring') },
+    { type: 'item', label: '컨테이너', icon: <Box />, shortcut: has('containers') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'containers') },
+    { type: 'item', label: '에이전트', icon: <Sparkles />, shortcut: '나중에', disabled: true, onSelect: () => {} },
+    { type: 'separator' },
+    { type: 'item', label: '파일 열기…', icon: <File />, shortcut: '⌘P', disabled: true, onSelect: () => {} },
+    { type: 'item', label: '탭 나눠 보기', icon: <LayoutGrid />, shortcut: '⌘\\', disabled: true, onSelect: () => {} }
+  ]
+
+  return (
+    <Strip
+      activeId={`${serverId}:${current.activeId}`}
+      tabs={current.tabs.map((tab) => ({
+        key: `${serverId}:${tab.id}`,
+        ...tabLook(tab),
+        onSelect: () => selectServer(serverId, tab.id),
+        onClose: tab.kind === 'overview' ? undefined : () => closeTab(serverId, tab.id)
+      }))}
+      after={<Menu trigger={<IconButton size="sm" label="새 탭" icon={<Plus />} />} entries={entries} />}
+    />
+  )
+}
+
+export function AddServerTabStrip() {
+  return (
+    <Strip
+      activeId="add-server"
+      tabs={[{ key: 'add-server', title: '서버 추가', icon: <Plus />, onSelect: () => {}, onClose: closeAddServer }]}
+    />
+  )
+}
+
+interface StripTab {
+  key: string
+  title: string
+  icon: ReactNode
+  note?: ReactNode
+  onSelect: () => void
+  onClose?: () => void
+}
+
+function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; after?: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null)
+  /** 탭 줄 안에 포커스가 있었는지. 탭을 닫아 버튼이 사라져도 이어 가게 한다 */
+  const hadFocus = useRef(false)
+  const activeTab = (): HTMLElement | null =>
+    list.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? null
+
+  // 고른 탭은 보이는 자리로 온다
+  useEffect(() => {
+    activeTab()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (hadFocus.current && document.activeElement === document.body) activeTab()?.focus()
+  }, [activeId, tabs.length])
+
+  const move = (step: number): void => {
+    const index = tabs.findIndex((t) => t.key === activeId)
+    tabs[(index + step + tabs.length) % tabs.length]?.onSelect()
+    requestAnimationFrame(() => activeTab()?.focus())
+  }
+
+  return (
+    <div
+      className="flex h-tab-height flex-none items-center border-b border-line bg-surface-sunken"
+      onFocus={() => (hadFocus.current = true)}
+      onBlur={(event) => {
+        // 버튼이 사라져서 생긴 blur는 relatedTarget이 없다
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) hadFocus.current = false
+      }}
+    >
+      <div ref={list} role="tablist" className="flex h-full min-w-0 overflow-x-auto [scrollbar-width:none]">
+        {tabs.map((tab) => {
+          const active = tab.key === activeId
+          return (
+            <div
+              key={tab.key}
+              className={cx(
+                'flex h-full flex-none items-center gap-1 border-t-2 border-r border-r-line pr-1.5 pl-1',
+                active ? 'border-t-accent bg-bg text-ink' : 'border-t-transparent text-ink-secondary hover:bg-surface-hover'
+              )}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onClick={tab.onSelect}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowRight') move(1)
+                  if (event.key === 'ArrowLeft') move(-1)
+                  if (event.key === 'Delete' || event.key === 'Backspace') tab.onClose?.()
+                }}
+                className="flex h-control-sm cursor-pointer items-center gap-2 rounded-sm px-2.5 -outline-offset-2"
+              >
+                <span className="flex flex-none [&_svg]:size-3.5">{tab.icon}</span>
+                <span title={tab.title} className="max-w-40 truncate">
+                  {tab.title}
+                </span>
+                {tab.note && <span className="flex-none text-small text-ink-muted">{tab.note}</span>}
+              </button>
+              {tab.onClose && (
+                <button
+                  type="button"
+                  aria-label={`${tab.title} 닫기`}
+                  title="닫기"
+                  onClick={tab.onClose}
+                  className="flex size-6 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted -outline-offset-2 hover:bg-surface-hover hover:text-ink"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {after && <div className="flex-none px-1.5">{after}</div>}
+    </div>
+  )
+}

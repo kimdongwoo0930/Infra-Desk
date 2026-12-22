@@ -1,0 +1,33 @@
+import { countStatuses } from '../lib/status'
+import { useData } from '../stores/data'
+import { useUi } from '../stores/ui'
+
+export function StatusBar() {
+  const servers = useData((s) => s.servers)
+  const statuses = useData((s) => s.statuses)
+  const minutes = useData((s) => s.settings?.monitoring.normalMin)
+  const version = useData((s) => s.version)
+  const tabs = useUi((s) => s.tabs)
+  const inSettings = useUi((s) => s.view.kind === 'settings')
+
+  const connected = countStatuses(servers, statuses).find((c) => c.kind === 'connected')?.count ?? 0
+  const terminals = Object.values(tabs)
+    .flatMap((t) => t.tabs)
+    .filter((t) => t.kind === 'terminal' && !t.disconnected).length
+  const parts = connected > 0 ? [`서버 ${connected}대 연결`] : ['연결된 서버 없음']
+  if (terminals > 0) parts.push(`터미널 ${terminals}`)
+
+  return (
+    <footer className="flex h-status-height flex-none items-center gap-2 border-t border-line bg-surface-sunken px-3.5 text-caption text-ink-muted">
+      <span
+        aria-hidden="true"
+        className={connected > 0 ? 'size-1.5 rounded-full bg-success' : 'size-1.5 rounded-full border border-ink-muted'}
+      />
+      <span className="min-w-0 truncate">{parts.join(' · ')}</span>
+      <span className="ml-auto flex flex-none gap-4">
+        <span>{inSettings ? '설정은 바로 저장돼요' : minutes !== undefined && `상태 ${minutes}분마다`}</span>
+        {version && <span>v{version}</span>}
+      </span>
+    </footer>
+  )
+}

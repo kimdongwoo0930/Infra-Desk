@@ -1,0 +1,148 @@
+// 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
+import { create } from 'zustand'
+import type { ServerTab, ServerTabs, View } from '../../../shared/models'
+import { useData } from './data'
+
+export type NewTabKind = 'terminal' | 'monitoring' | 'containers'
+
+interface UiState {
+  view: View
+  /** 서버 추가·설정을 닫으면 돌아갈 곳 */
+  beforeAdd: View
+  beforeSettings: View
+  addGroupId: string | null
+  tabs: Record<string, ServerTabs>
+  /** 서버마다 지금까지 연 터미널 수 */
+  terminalCount: Record<string, number>
+  collapsed: Record<string, boolean>
+  /** 목록에서 삭제를 확인하는 서버 */
+  removing: string | null
+  /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
+  narrow: boolean
+  narrowRight: boolean
+}
+
+export const useUi = create<UiState>()(() => ({
+  view: { kind: 'home' },
+  beforeAdd: { kind: 'home' },
+  beforeSettings: { kind: 'home' },
+  addGroupId: null,
+  tabs: {},
+  terminalCount: {},
+  collapsed: {},
+  removing: null,
+  narrow: false,
+  narrowRight: false
+}))
+
+const freshTabs = (serverId: string): ServerTabs => ({
+  serverId,
+  tabs: [{ id: 'overview', kind: 'overview' }],
+  activeId: 'overview'
+})
+
+export const tabsOf = (tabs: Record<string, ServerTabs>, serverId: string): ServerTabs =>
+  tabs[serverId] ?? freshTabs(serverId)
+
+function setTabs(serverId: string, change: (current: ServerTabs) => ServerTabs): void {
+  useUi.setState((s) => ({ tabs: { ...s.tabs, [serverId]: change(tabsOf(s.tabs, serverId)) } }))
+}
+
+export const goHome = (): void => useUi.setState({ view: { kind: 'home' } })
+
+/** 마지막에 보던 탭이 열린다. tabId를 주면 그 탭으로 */
+export function selectServer(serverId: string, tabId?: string): void {
+  setTabs(serverId, (t) => (tabId ? { ...t, activeId: tabId } : t))
+  useUi.setState({ view: { kind: 'server', serverId } })
+}
+
+export const canOpenTerminal = (serverId: string): boolean =>
+  useData.getState().statuses[serverId]?.kind === 'connected'
+
+export function openTab(serverId: string, kind: NewTabKind): void {
+  const state = useUi.getState()
+  const current = tabsOf(state.tabs, serverId)
+  let tab: ServerTab
+  if (kind === 'terminal') {
+    if (!canOpenTerminal(serverId)) return
+    const count = (state.terminalCount[serverId] ?? 0) + 1
+    useUi.setState({ terminalCount: { ...state.terminalCount, [serverId]: count } })
+    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, disconnected: false }
+  } else {
+    // 모니터링·컨테이너는 서버마다 하나
+    if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)
+    tab = { id: kind, kind }
+  }
+  setTabs(serverId, (t) => ({ ...t, tabs: [...t.tabs, tab], activeId: tab.id }))
+  useUi.setState({ view: { kind: 'server', serverId } })
+}
+
+/** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
+export function closeTab(serverId: string, tabId: string): void {
+  setTabs(serverId, (t) => {
+    const index = t.tabs.findIndex((tab) => tab.id === tabId)
+    if (index < 0 || t.tabs[index]?.kind === 'overview') return t
+    const tabs = t.tabs.filter((tab) => tab.id !== tabId)
+    const next = tabs[index] ?? tabs[index - 1]
+    return { ...t, tabs, activeId: t.activeId === tabId ? (next?.id ?? 'overview') : t.activeId }
+  })
+}
+
+export function openAddServer(groupId: string | null = null): void {
+  const { view, beforeAdd } = useUi.getState()
+  const back = view.kind === 'add-server' || view.kind === 'settings' ? beforeAdd : view
+  useUi.setState({ view: { kind: 'add-server' }, beforeAdd: back, addGroupId: groupId })
+}
+
+export const closeAddServer = (): void => useUi.setState((s) => ({ view: s.beforeAdd, addGroupId: null }))
+
+export function openSettings(): void {
+  const { view } = useUi.getState()
+  if (view.kind === 'settings') return
+  useUi.setState({ view: { kind: 'settings', section: 'general' }, beforeSettings: view })
+}
+
+export const closeSettings = (): void => useUi.setState((s) => ({ view: s.beforeSettings }))
+
+export function toggleGroup(id: string): void {
+  useUi.setState((s) => ({ collapsed: { ...s.collapsed, [id]: !s.collapsed[id] } }))
+}
+
+/** 없어진 서버의 탭과 화면이 남지 않게 한다 */
+export function pruneServers(ids: Set<string>): void {
+  const keep = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(id)))
+  const alive = (view: View): View =>
+    view.kind === 'server' && !ids.has(view.serverId) ? { kind: 'home' } : view
+  useUi.setState((s) => ({
+    tabs: keep(s.tabs),
+    terminalCount: keep(s.terminalCount),
+    view: alive(s.view),
+    beforeAdd: alive(s.beforeAdd),
+    beforeSettings: alive(s.beforeSettings),
+    removing: s.removing && ids.has(s.removing) ? s.removing : null
+  }))
+}
+
+/** 연결이 끊긴 서버의 터미널은 "끊김". 다시 연결돼도 저절로 이어지지 않는다 */
+export function disconnectTerminals(connected: (serverId: string) => boolean): void {
+  useUi.setState((s) => {
+    let changed = false
+    const tabs = Object.fromEntries(
+      Object.entries(s.tabs).map(([id, t]) => {
+        if (connected(id) || !t.tabs.some((tab) => tab.kind === 'terminal' && !tab.disconnected)) return [id, t]
+        changed = true
+        return [id, { ...t, tabs: t.tabs.map((tab) => (tab.kind === 'terminal' ? { ...tab, disconnected: true } : tab)) }]
+      })
+    )
+    return changed ? { tabs } : {}
+  })
+}
+
+// 서버 목록과 상태가 바뀌면 화면 상태를 맞춘다
+useData.subscribe((data, before) => {
+  if (data.loaded && data.servers !== before.servers) pruneServers(new Set(data.servers.map((s) => s.id)))
+  if (data.statuses !== before.statuses) {
+    disconnectTerminals((id) => data.statuses[id]?.kind === 'connected')
+  }
+})

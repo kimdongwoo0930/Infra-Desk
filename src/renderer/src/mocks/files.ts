@@ -24,14 +24,25 @@ const trees: Record<string, Record<string, string[]>> = {
   }
 }
 
-const newServerTree: Record<string, string[]> = { '/home/ubuntu': ['.bashrc', '.profile'] }
+/** 새로 추가한 서버는 로그인 폴더에 기본 파일만 있다 */
+function homeOf(serverId: string): string {
+  const user = state.servers.find((s) => s.id === serverId)?.user ?? 'ubuntu'
+  if (serverId === 'mac-mini') return `/Users/${user}`
+  return user === 'root' ? '/root' : `/home/${user}`
+}
 
 export const files: InfraDeskApi['files'] = {
+  async home(serverId) {
+    await delay()
+    if (state.statuses[serverId]?.kind !== 'connected') return fail('not-connected', '파일을 볼 수 없어요')
+    return ok(homeOf(serverId))
+  },
+
   async list(serverId, path) {
     await delay()
     if (state.statuses[serverId]?.kind !== 'connected') return fail('not-connected', '파일을 볼 수 없어요')
-    const names = (trees[serverId] ?? newServerTree)[path]
-    if (!names) return fail('not-found', '폴더가 없어요')
+    const names = (trees[serverId] ?? { [homeOf(serverId)]: ['.bashrc', '.profile'] })[path]
+    if (!names) return fail('not-found', '없는 폴더예요')
     const entries = names.map((raw): FileEntry => {
       const dir = raw.endsWith('/')
       const name = dir ? raw.slice(0, -1) : raw
