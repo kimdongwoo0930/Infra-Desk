@@ -35,10 +35,12 @@ export function Metrics({
   // 연결돼 있으면 마지막 기록이 오른쪽 끝, 끊겼으면 지금까지가 빈 구간
   const to = stale ? Date.now() : (history.at(-1)?.at ?? Date.now())
   const from = to - HOUR
-  const collecting = history.length === 0 || history.at(-1)!.at - history[0]!.at <= MIN_SPAN
+  // 얼마나 모였는지는 최근 1시간 안의 점만으로 잰다. 그보다 앞의 점은 선을 잇는 데만 쓴다
+  const recent = history.filter((p) => p.at >= from)
+  const collecting = recent.length === 0 || recent.at(-1)!.at - recent[0]!.at <= MIN_SPAN
   // 읽지 못하는 서버는 모으고 있지 않으니, 있는 만큼 그린다
   const note = stale
-    ? history.some((p) => p.at >= from) ? null : '기록이 없어요'
+    ? recent.length > 0 ? null : '기록이 없어요'
     : collecting ? '기록을 모으는 중' : null
 
   const metrics = build(snapshot, history, status, collecting)

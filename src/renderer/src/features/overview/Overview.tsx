@@ -104,7 +104,7 @@ function Head({
   const line = parts.join(' · ')
 
   return (
-    <header>
+    <header className="flex flex-col gap-2">
       {/* 자리가 모자라면 배지와 버튼이 아랫줄로 간다. 이름은 혼자서도 넘칠 때만 줄인다 */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
         <h1 title={server.name} className="max-w-full min-w-0 truncate text-title">
