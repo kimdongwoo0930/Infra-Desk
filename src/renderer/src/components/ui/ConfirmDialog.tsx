@@ -11,6 +11,8 @@ interface Base {
   description: ReactNode
   /** 바뀌는 것 목록 */
   items?: ReactNode[]
+  /** 항목 앞에 점을 붙인다. 파일 경로 목록에는 쓰지 않는다 */
+  bullets?: boolean
   cancelLabel: string
   confirmLabel: string
 }
@@ -28,7 +30,7 @@ export type ConfirmDialogProps = Base &
   )
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
-  const { open, onCancel, title, description, items, cancelLabel, confirmLabel } = props
+  const { open, onCancel, title, description, items, bullets, cancelLabel, confirmLabel } = props
   const cancel = useRef<HTMLButtonElement>(null)
   const [dontAsk, setDontAsk] = useState(false)
 
@@ -53,7 +55,10 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       {items && items.length > 0 && (
         <ul className="max-h-40 flex-none overflow-y-auto rounded-md border border-line bg-bg px-3 py-2 text-body break-all">
           {items.map((item, index) => (
-            <li key={index}>{item}</li>
+            <li key={index} className="flex gap-2">
+              {bullets && <span aria-hidden="true">•</span>}
+              <span className="min-w-0">{item}</span>
+            </li>
           ))}
         </ul>
       )}

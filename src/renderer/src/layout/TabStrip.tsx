@@ -18,7 +18,7 @@ export function ServerTabStrip({ serverId }: { serverId: string }) {
 
   const entries: MenuEntry[] = [
     { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: !connected, onSelect: () => openTab(serverId, 'terminal') },
-    { type: 'item', label: '모니터링', icon: <TrendingUp />, onSelect: () => openTab(serverId, 'monitoring') },
+    { type: 'item', label: '모니터링', icon: <TrendingUp />, shortcut: has('monitoring') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'monitoring') },
     { type: 'item', label: '컨테이너', icon: <Box />, shortcut: has('containers') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'containers') },
     { type: 'item', label: '에이전트', icon: <Sparkles />, shortcut: '나중에', disabled: true, onSelect: () => {} },
     { type: 'separator' },
@@ -104,6 +104,8 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
                 tabIndex={active ? 0 : -1}
                 onClick={tab.onSelect}
                 onKeyDown={(event) => {
+                  // 화살표의 기본 동작(40px 스크롤)이 맞춰 놓은 자리를 어긋나게 한다
+                  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') event.preventDefault()
                   if (event.key === 'ArrowRight') move(1)
                   if (event.key === 'ArrowLeft') move(-1)
                   if (event.key === 'Delete' || event.key === 'Backspace') tab.onClose?.()

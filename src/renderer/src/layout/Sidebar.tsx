@@ -24,7 +24,7 @@ import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
-import { josa } from '../lib/josa'
+import { useReturnFocus } from '../lib/focus'
 import { statusOf, statusText } from '../lib/status'
 import { serversInGroup, useData } from '../stores/data'
 import {
@@ -62,13 +62,26 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<Editing | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const nav = useReturnFocus<HTMLElement>()
+  /** 옮긴 서버 행이 새 자리에 그려지면 포커스를 준다 */
+  const [focusRow, setFocusRow] = useState<{ serverId: string; groupId: string } | null>(null)
+  const createdGroup = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!focusRow || editing) return
+    if (servers.find((s) => s.id === focusRow.serverId)?.groupId !== focusRow.groupId) return
+    list.current?.querySelector<HTMLElement>(`[data-drop-server="${focusRow.serverId}"]`)?.focus()
+    setFocusRow(null)
+  }, [focusRow, servers, editing])
 
   const needle = query.trim().toLowerCase()
   const matches = (s: Server): boolean =>
     !needle || s.name.toLowerCase().includes(needle) || s.host.toLowerCase().includes(needle)
   const found = servers.some(matches)
   const { drag, start, wasDragged } = useServerDrag(!needle)
-  const empty = loaded && servers.length === 0 && groups.length <= 1 && !editing
+  const noServers = loaded && servers.length === 0
+  // 기본 그룹뿐이면 안내만 보여준다
+  const hideGroups = noServers && groups.length <= 1 && !editing
 
   const focusGroup = (id: string): void => {
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-drop-group="${id}"]`)?.focus())
@@ -101,7 +114,7 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
     const fallback = groups.find((g) => g.isDefault)
     const result = await api.groups.remove(group.id)
     if (!result.ok || !fallback) return
-    const moved = count > 0 ? ` 서버 ${count}대는 ${josa(fallback.name, '으로', '로')} 옮겼어요.` : ''
+    const moved = count > 0 ? ` 서버 ${count}대는 ${fallback.name} 그룹으로 옮겼어요.` : ''
     onGroupRemoved(`${group.name} 그룹을 지웠어요.${moved}`)
     focusGroup(fallback.id)
   }
@@ -113,13 +126,19 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
       onSubmit={submit}
       onClose={(restore) => {
         setEditing(null)
-        if (restore) focusGroup(groupId ?? groups[0]?.id ?? '')
+        const serverId = editing?.kind === 'create' ? editing.serverId : undefined
+        const created = createdGroup.current
+        createdGroup.current = null
+        if (!restore) return
+        const server = servers.find((s) => s.id === serverId)
+        if (server) setFocusRow({ serverId: server.id, groupId: created ?? server.groupId })
+        else focusGroup(groupId ?? groups[0]?.id ?? '')
       }}
     />
   )
 
   return (
-    <nav aria-label="서버 목록" style={{ width }} className="flex flex-none flex-col border-r border-line bg-surface">
+    <nav ref={nav} aria-label="서버 목록" style={{ width }} className="flex flex-none flex-col border-r border-line bg-surface">
       <div className="px-3 pt-3 pb-2">
         <input
           type="text"
@@ -135,7 +154,7 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
         />
       </div>
 
-      <div ref={list} className={cx('min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-1', drag && 'cursor-grabbing')}>
+      <div ref={list} data-drop-list className={cx('min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-1', drag && 'cursor-grabbing')}>
         <button
           type="button"
           data-home
@@ -147,10 +166,10 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
           홈
         </button>
 
-        {empty && <EmptyState icon={<ServerIcon />} title="아직 서버가 없어요" />}
+        {noServers && <EmptyState icon={<ServerIcon />} title="아직 서버가 없어요" />}
         {needle && !found && <p className="px-2.5 py-2 text-small text-ink-muted">찾는 서버가 없어요</p>}
 
-        {!empty &&
+        {!hideGroups &&
           groups.map((group) => {
             const members = serversInGroup(servers, group.id)
             const shown = members.filter(matches)
@@ -159,7 +178,7 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
             const others = members.filter((s) => s.id !== drag?.serverId)
             const target = drag?.target?.groupId === group.id ? drag.target : null
             return (
-              <div key={group.id}>
+              <div key={group.id} data-drop-section={group.id}>
                 {editing?.kind === 'rename' && editing.groupId === group.id ? (
                   nameInput('그룹 이름', group.name, group.id, async (name) => {
                     const result = await api.groups.rename(group.id, name)
@@ -192,7 +211,9 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
                         server={server}
                         drag={drag}
                         onPointerDown={(event) => start(event, server.id)}
-                        onSelect={() => !wasDragged() && selectServer(server.id)}
+                        // 키보드로 누른 click(detail 0)은 끌기와 상관없다
+                        onSelect={(event) => !(event.detail > 0 && wasDragged()) && selectServer(server.id)}
+                        onMoved={(groupId) => setFocusRow({ serverId: server.id, groupId })}
                         onNewGroup={() => setEditing({ kind: 'create', serverId: server.id })}
                         onCopied={onCopied}
                       />
@@ -207,6 +228,7 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
           nameInput('새 그룹 이름', '', editing.from ?? null, async (name) => {
             const result = await api.groups.create(name)
             if (!result.ok) return result.message
+            createdGroup.current = result.value.id
             if (editing.serverId) await api.servers.move(editing.serverId, result.value.id, 0)
             return null
           })}
@@ -225,20 +247,22 @@ export function Sidebar({ width, onCopied, onGroupRemoved }: SidebarProps) {
   )
 }
 
-const DropLine = () => <div data-drop-line aria-hidden="true" className="mx-2 h-0.5 rounded-full bg-accent" />
+const DropLine = () => <div data-drop-line aria-hidden="true" className="pointer-events-none mx-2 h-0.5 rounded-full bg-accent" />
 
 function ServerRow({
   server,
   drag,
   onPointerDown,
   onSelect,
+  onMoved,
   onNewGroup,
   onCopied
 }: {
   server: Server
   drag: Drag | null
   onPointerDown: (event: React.PointerEvent) => void
-  onSelect: () => void
+  onSelect: (event: React.MouseEvent) => void
+  onMoved: (groupId: string) => void
   onNewGroup: () => void
   onCopied: (text: string) => void
 }) {
@@ -250,16 +274,21 @@ function ServerRow({
   const selected = view.kind === 'server' && view.serverId === server.id
   const open = serverTabs?.tabs.filter((t) => t.kind !== 'overview') ?? []
   const row = useRef<HTMLButtonElement>(null)
+  const tabList = useRef<HTMLUListElement>(null)
+  const activeId = selected ? serverTabs?.activeId : undefined
 
-  // 다른 곳(탭, 삭제)에서 고른 서버가 보이는 자리로 오게 한다
+  // 지금 탭 줄(개요면 서버 행)이 보이게 한다. 고른 탭이 바뀔 때만이라 상태를 다시 읽어도 튀지 않는다
   useEffect(() => {
-    if (selected) row.current?.scrollIntoView({ block: 'nearest' })
-  }, [selected])
+    if (!selected) return
+    const current = tabList.current?.querySelector('[data-current]') ?? row.current
+    current?.scrollIntoView({ block: 'nearest' })
+  }, [selected, activeId, open.length])
 
   const moveTo = async (groupId: string): Promise<void> => {
     if (groupId === server.groupId) return
     await api.servers.move(server.id, groupId, serversInGroup(useData.getState().servers, groupId).length)
     useUi.setState((s) => ({ collapsed: { ...s.collapsed, [groupId]: false } }))
+    onMoved(groupId)
   }
 
   const entries: MenuEntry[] = [
@@ -334,13 +363,18 @@ function ServerRow({
       </ContextMenu>
 
       {open.length > 0 && (
-        <ul className="mt-0.5 mb-1 ml-4.5 space-y-0.5 border-l border-line-pop pl-2">
+        <ul
+          ref={tabList}
+          data-drop-after={server.id}
+          data-drop-group-id={server.groupId}
+          className="mt-0.5 mb-1 ml-4.5 space-y-0.5 border-l border-line-pop pl-2">
           {open.map((tab) => {
             const look = tabLook(tab)
             const current = selected && serverTabs?.activeId === tab.id
             return (
               <li
                 key={tab.id}
+                data-current={current || undefined}
                 className={cx(
                   'group flex h-control-sm items-center rounded-sm pr-0.5',
                   current ? 'bg-accent-soft font-semibold text-ink' : 'text-ink-secondary hover:bg-surface-hover'

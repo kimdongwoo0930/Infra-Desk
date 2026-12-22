@@ -1,5 +1,6 @@
 // 패널 경계. 끌어서 폭을 바꾸고, 더블클릭하면 기본값, 화살표 키로도 조절한다
 import { useRef } from 'react'
+import { useReturnFocus } from '../lib/focus'
 
 const KEY_STEP = 16
 
@@ -21,6 +22,7 @@ export function Resizer({ label, side, width, min, max, onPreview, onCommit, onR
   const drag = useRef<{ x: number; width: number; last: number } | null>(null)
   const clamp = (value: number): number => Math.round(Math.min(max, Math.max(min, value)))
   const direction = side === 'left' ? 1 : -1
+  const box = useReturnFocus<HTMLDivElement>()
 
   const end = (): void => {
     const current = drag.current
@@ -29,7 +31,7 @@ export function Resizer({ label, side, width, min, max, onPreview, onCommit, onR
   }
 
   return (
-    <div className="relative z-10 w-0 flex-none">
+    <div ref={box} className="relative z-10 w-0 flex-none">
       <div
         role="separator"
         aria-orientation="vertical"
@@ -56,7 +58,9 @@ export function Resizer({ label, side, width, min, max, onPreview, onCommit, onR
         onKeyDown={(event) => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
-          onCommit(clamp(width + (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP) * direction))
+          const next = clamp(width + (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP) * direction)
+          // 더 넓힐 수 없는 창에서는 저장된 폭을 건드리지 않는다
+          if (next !== width) onCommit(next)
         }}
       />
     </div>

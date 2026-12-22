@@ -29,7 +29,7 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
   return (
     <header className="flex h-header-height flex-none items-center gap-2 border-b border-line bg-surface [-webkit-app-region:drag]">
       {/* 양옆이 같은 폭을 가져야 찾기 칸이 창 가운데에 온다 */}
-      <div className="min-w-0 flex-1 basis-0">
+      <div className="min-w-max flex-1 basis-0">
         {/* 왼쪽 여백은 맥 창 버튼 자리 */}
         <div className="flex items-center gap-2 pl-24">
           <Logo />
@@ -46,22 +46,25 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
         </div>
       </div>
 
-      <label className="flex h-control-sm w-115 min-w-0 items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
+      {/* 자리가 모자라면 줄어들고, 더 모자라면 아이콘만 남는다 */}
+      <label className="@container flex h-control-sm w-115 min-w-9 items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
         <Search className="size-3.5 flex-none" />
         <input
           type="text"
           disabled
           aria-label="빠른 찾기"
           placeholder="서버, 파일, 명령어 찾기"
-          className="min-w-0 flex-1 bg-transparent text-body placeholder:text-ink-muted"
+          className="min-w-0 flex-1 bg-transparent text-body placeholder:text-ink-muted @max-[9rem]:hidden"
         />
-        <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption">⌘K</kbd>
+        <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption @max-[9rem]:hidden">⌘K</kbd>
       </label>
 
-      <div className="min-w-0 flex-1 basis-0">
+      <div className="min-w-11 flex-1 basis-0">
         <div className="flex items-center justify-end gap-3 pr-4">
           {/* 자리가 모자라면 뒤의 개수부터 통째로 숨긴다 */}
           <p title={counts.join(' · ')} className="flex h-5 min-w-0 flex-wrap justify-end overflow-hidden text-body text-ink-secondary">
+            {/* 첫 개수도 잘리지 않고 다음 줄로 넘어가게 하는 빈 칸 */}
+            <span aria-hidden="true" className="h-5 w-0" />
             {counts.map((text, i) => (
               <span key={text} className="whitespace-nowrap">
                 {i > 0 && <span className="px-1.5">·</span>}

@@ -7,6 +7,7 @@ import { inputClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
+import { useReturnFocus } from '../lib/focus'
 import { statusOf } from '../lib/status'
 import { useData } from '../stores/data'
 import { goToPath, openTree, refreshTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
@@ -21,13 +22,14 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
   const status = useData((s) => statusOf(s.statuses, server.id))
   const tree = useFiles((s) => s.trees[server.id])
   const connected = status === 'connected'
+  const panel = useReturnFocus<HTMLElement>()
 
   useEffect(() => {
     if (connected) void openTree(server.id)
   }, [server.id, connected])
 
   return (
-    <aside aria-label="파일" style={{ width }} className="flex flex-none flex-col border-l border-line bg-surface">
+    <aside ref={panel} aria-label="파일" style={{ width }} className="flex flex-none flex-col border-l border-line bg-surface">
       <div className="flex h-tab-height flex-none items-center gap-2 border-b border-line pr-1.5 pl-3.5">
         <h2 className="min-w-0 flex-1 truncate text-body" title={`파일 · ${server.name}`}>
           <span className="text-body-strong">파일</span>

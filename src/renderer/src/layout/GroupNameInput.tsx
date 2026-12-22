@@ -1,4 +1,4 @@
-// 그룹 이름을 그 자리에서 입력한다. Enter 저장, Esc 취소
+// 그룹 이름을 그 자리에서 입력한다. Enter나 다른 곳 누르기로 저장, Esc 취소
 import { useEffect, useId, useRef, useState } from 'react'
 import { isComposing } from '../components/ui/ime'
 import { cx } from '../components/ui/cx'
@@ -21,17 +21,29 @@ export function GroupNameInput({
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const busy = useRef(false)
+  /** 끝난 뒤에 오는 blur는 무시한다 */
+  const done = useRef(false)
   const id = useId()
 
   useEffect(() => input.current?.select(), [])
 
-  const submit = async (): Promise<void> => {
-    if (busy.current) return
+  const close = (restore: boolean): void => {
+    done.current = true
+    onClose(restore)
+  }
+
+  /** byBlur: 다른 곳을 눌러서 저장. 비었거나 겹치면 저장하지 않고 닫는다 */
+  const submit = async (byBlur: boolean): Promise<void> => {
+    if (busy.current || done.current) return
+    if (byBlur && (!name.trim() || name.trim() === initial)) return close(false)
     busy.current = true
     const message = name.trim() ? await onSubmit(name) : '그룹 이름을 넣어주세요'
     busy.current = false
-    if (message) setError(message)
-    else onClose(true)
+    // 저장하는 사이에 다른 곳을 눌렀는지
+    const left = byBlur || document.activeElement !== input.current
+    if (!message) close(!left)
+    else if (left) close(false)
+    else setError(message)
   }
 
   return (
@@ -48,13 +60,16 @@ export function GroupNameInput({
           setName(event.target.value)
           setError(null)
         }}
-        onBlur={() => !busy.current && onClose(false)}
+        onBlur={() => {
+          // 다른 앱으로 넘어갈 때는 입력 중인 채로 둔다
+          if (document.activeElement !== input.current) void submit(true)
+        }}
         onKeyDown={(event) => {
           if (isComposing(event.nativeEvent)) return
-          if (event.key === 'Enter') void submit()
+          if (event.key === 'Enter') void submit(false)
           if (event.key === 'Escape') {
             event.stopPropagation()
-            onClose(true)
+            close(true)
           }
         }}
         className={cx(inputClass, 'w-full text-body')}

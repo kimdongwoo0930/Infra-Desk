@@ -1,6 +1,7 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
 import type { ServerTab, ServerTabs, View } from '../../../shared/models'
+import { rememberFocus } from '../lib/focus'
 import { useData } from './data'
 
 export type NewTabKind = 'terminal' | 'monitoring' | 'containers'
@@ -88,21 +89,33 @@ export function closeTab(serverId: string, tabId: string): void {
   })
 }
 
+/** 열기 전 자리로 포커스를 돌려준다 */
+let leaveAddServer = (): void => {}
+let leaveSettings = (): void => {}
+
 export function openAddServer(groupId: string | null = null): void {
   const { view, beforeAdd } = useUi.getState()
   const back = view.kind === 'add-server' || view.kind === 'settings' ? beforeAdd : view
+  if (view.kind !== 'add-server') leaveAddServer = rememberFocus()
   useUi.setState({ view: { kind: 'add-server' }, beforeAdd: back, addGroupId: groupId })
 }
 
-export const closeAddServer = (): void => useUi.setState((s) => ({ view: s.beforeAdd, addGroupId: null }))
+export function closeAddServer(): void {
+  useUi.setState((s) => ({ view: s.beforeAdd, addGroupId: null }))
+  leaveAddServer()
+}
 
 export function openSettings(): void {
   const { view } = useUi.getState()
   if (view.kind === 'settings') return
+  leaveSettings = rememberFocus()
   useUi.setState({ view: { kind: 'settings', section: 'general' }, beforeSettings: view })
 }
 
-export const closeSettings = (): void => useUi.setState((s) => ({ view: s.beforeSettings }))
+export function closeSettings(): void {
+  useUi.setState((s) => ({ view: s.beforeSettings }))
+  leaveSettings()
+}
 
 export function toggleGroup(id: string): void {
   useUi.setState((s) => ({ collapsed: { ...s.collapsed, [id]: !s.collapsed[id] } }))
@@ -125,12 +138,12 @@ export function pruneServers(ids: Set<string>): void {
 }
 
 /** 연결이 끊긴 서버의 터미널은 "끊김". 다시 연결돼도 저절로 이어지지 않는다 */
-export function disconnectTerminals(connected: (serverId: string) => boolean): void {
+export function disconnectTerminals(broken: (serverId: string) => boolean): void {
   useUi.setState((s) => {
     let changed = false
     const tabs = Object.fromEntries(
       Object.entries(s.tabs).map(([id, t]) => {
-        if (connected(id) || !t.tabs.some((tab) => tab.kind === 'terminal' && !tab.disconnected)) return [id, t]
+        if (!broken(id) || !t.tabs.some((tab) => tab.kind === 'terminal' && !tab.disconnected)) return [id, t]
         changed = true
         return [id, { ...t, tabs: t.tabs.map((tab) => (tab.kind === 'terminal' ? { ...tab, disconnected: true } : tab)) }]
       })
@@ -143,6 +156,10 @@ export function disconnectTerminals(connected: (serverId: string) => boolean): v
 useData.subscribe((data, before) => {
   if (data.loaded && data.servers !== before.servers) pruneServers(new Set(data.servers.map((s) => s.id)))
   if (data.statuses !== before.statuses) {
-    disconnectTerminals((id) => data.statuses[id]?.kind === 'connected')
+    // "확인 중"은 끊긴 것으로 보지 않는다
+    disconnectTerminals((id) => {
+      const kind = data.statuses[id]?.kind
+      return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off'
+    })
   }
 })

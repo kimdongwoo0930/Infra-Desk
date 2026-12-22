@@ -76,5 +76,18 @@ export function changeSettings(patch: (current: Settings) => DeepPartial<Setting
   })
 }
 
+/** 지운 서버가 목록에서 빠질 때까지 기다린다 */
+export function whenServerGone(id: string): Promise<void> {
+  const gone = (): boolean => !useData.getState().servers.some((s) => s.id === id)
+  if (gone()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = useData.subscribe(() => {
+      if (!gone()) return
+      stop()
+      resolve()
+    })
+  })
+}
+
 export const serversInGroup = (servers: Server[], groupId: string): Server[] =>
   servers.filter((s) => s.groupId === groupId).sort((a, b) => a.order - b.order)

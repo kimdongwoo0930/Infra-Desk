@@ -9,9 +9,9 @@ import { AddServer } from '../features/add-server/AddServer'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
 import { SettingsBody, SettingsSidebar } from '../features/settings/Settings'
-import { josa } from '../lib/josa'
-import { changeSettings, useData } from '../stores/data'
-import { closeAddServer, closeSettings, closeTab, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
+import { recoverFocus } from '../lib/focus'
+import { changeSettings, useData, whenServerGone } from '../stores/data'
+import { closeAddServer, closeSettings, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
 import { Sidebar } from './Sidebar'
@@ -56,6 +56,11 @@ function toggleRight(): void {
 
 function runCommand(command: MenuCommand): void {
   if (dialogOpen()) return
+  // 메뉴가 열려 있으면 닫기만 한다
+  if (document.querySelector('[role=menu]')) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    return
+  }
   const { view, tabs } = useUi.getState()
   switch (command) {
     case 'settings':
@@ -94,8 +99,10 @@ export function AppShell() {
   const leftWanted = clamp(preview.left ?? settings.general.leftWidth, LEFT.min, LEFT.max)
   const rightWanted = clamp(preview.right ?? settings.general.rightWidth, RIGHT.min, RIGHT.max)
   // 창이 좁으면 가운데가 남도록 파일 패널, 왼쪽 목록 순서로 줄인다
-  const rightWidth = clamp(rightWanted, RIGHT.min, Math.max(RIGHT.min, windowWidth - (leftOpen ? leftWanted : 0) - CENTER_MIN))
-  const leftWidth = clamp(leftWanted, LEFT.min, Math.max(LEFT.min, windowWidth - (rightOpen ? rightWidth : 0) - CENTER_MIN))
+  const rightMax = clamp(windowWidth - (leftOpen ? leftWanted : 0) - CENTER_MIN, RIGHT.min, RIGHT.max)
+  const rightWidth = clamp(rightWanted, RIGHT.min, rightMax)
+  const leftMax = clamp(windowWidth - (rightOpen ? rightWidth : 0) - CENTER_MIN, LEFT.min, LEFT.max)
+  const leftWidth = clamp(leftWanted, LEFT.min, leftMax)
 
   useEffect(() => {
     useUi.setState({ narrow: windowWidth < NARROW_WIDTH, ...(windowWidth >= NARROW_WIDTH && { narrowRight: false }) })
@@ -124,6 +131,12 @@ export function AppShell() {
     setPreview((p) => ({ ...p, [side]: width }))
     changeSettings(() => ({ general: side === 'left' ? { leftWidth: width } : { rightWidth: width } }))
   }
+  // 화면이 바뀌지 않는 조절은 저장하지 않는다
+  const resetWidth = (side: 'left' | 'right'): void => {
+    const [shown, limit, max] = side === 'left' ? [leftWidth, LEFT, leftMax] : [rightWidth, RIGHT, rightMax]
+    const value = DEFAULT_SETTINGS.general[side === 'left' ? 'leftWidth' : 'rightWidth']
+    if (clamp(value, limit.min, max) !== shown) saveWidth(side, value)
+  }
   // 저장한 값이 돌아오면 끌던 값은 버린다
   useEffect(() => setPreview({}), [settings.general.leftWidth, settings.general.rightWidth])
 
@@ -146,10 +159,11 @@ export function AppShell() {
               label="서버 목록 폭"
               side="left"
               width={leftWidth}
-              {...LEFT}
+              min={LEFT.min}
+              max={leftMax}
               onPreview={(left) => setPreview((p) => ({ ...p, left }))}
               onCommit={(width) => saveWidth('left', width)}
-              onReset={() => saveWidth('left', DEFAULT_SETTINGS.general.leftWidth)}
+              onReset={() => resetWidth('left')}
             />
           </>
         )}
@@ -175,10 +189,11 @@ export function AppShell() {
               label="파일 패널 폭"
               side="right"
               width={rightWidth}
-              {...RIGHT}
+              min={RIGHT.min}
+              max={rightMax}
               onPreview={(right) => setPreview((p) => ({ ...p, right }))}
               onCommit={(width) => saveWidth('right', width)}
-              onReset={() => saveWidth('right', DEFAULT_SETTINGS.general.rightWidth)}
+              onReset={() => resetWidth('right')}
             />
             <FilePanel server={server} width={rightWidth} />
           </>
@@ -187,7 +202,7 @@ export function AppShell() {
       <StatusBar />
       <RemoveServerDialog
         serverId={removing}
-        onRemoved={(name) => push({ tone: 'success', title: `${josa(name, '을', '를')} 목록에서 삭제했어요` })}
+        onRemoved={(name) => push({ tone: 'success', title: `${name} 서버를 목록에서 삭제했어요` })}
       />
     </div>
   )
@@ -205,26 +220,33 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
 
   const remove = async (): Promise<void> => {
     if (!server) return
+    // 지우는 서버를 보고 있었을 때만 홈으로 간다
+    const { view } = useUi.getState()
+    const viewing = view.kind === 'server' && view.serverId === server.id
     close()
     const result = await api.servers.remove(server.id)
     if (!result.ok) return
-    useUi.setState({ view: { kind: 'home' } })
+    if (viewing) goHome()
     onRemoved(server.name)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home]')?.focus())
+    await whenServerGone(server.id)
+    if (viewing) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home]')?.focus())
+    else recoverFocus()
   }
 
   return (
     <ConfirmDialog
       open={Boolean(server)}
       tone="danger"
-      title={`${josa(server?.name ?? '', '을', '를')} 목록에서 삭제할까요?`}
+      title={`${server?.name ?? ''} 서버를 목록에서 삭제할까요?`}
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
         `이 서버의 모니터링 기록(${keepDays}일)을 지워요`,
-        ...(key ? [`키 ${josa(key.name, '은', '는')} 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
+        ...(key ? [`${key.name} 키는 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
+        ...(auth?.kind === 'password' && auth.saved ? ['저장된 비밀번호도 지워요'] : []),
         '서버와 서버의 파일은 그대로예요'
       ]}
+      bullets
       cancelLabel="취소"
       confirmLabel="목록에서 삭제"
       onCancel={close}
