@@ -1,0 +1,36 @@
+// 화면에 적는 시각, 크기, 기간
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const GB = 1024 ** 3
+const MB = 1024 ** 2
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+export const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString()
+
+export const monthDay = (at: number): string => `${new Date(at).getMonth() + 1}/${new Date(at).getDate()}`
+
+/** '14:20', 다른 날이면 '12/21 14:20' */
+export function clock(at: number, now = Date.now()): string {
+  const date = new Date(at)
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return sameDay(at, now) ? time : `${monthDay(at)} ${time}`
+}
+
+/** '9일', 하루가 안 되면 '5시간', '12분' */
+export function duration(ms: number): string {
+  if (ms >= DAY) return `${Math.floor(ms / DAY)}일`
+  if (ms >= HOUR) return `${Math.floor(ms / HOUR)}시간`
+  return `${Math.max(1, Math.floor(ms / MINUTE))}분`
+}
+
+/** 100 이상은 정수, 그 아래는 소수 한 자리 (0이면 뺀다) */
+const short = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
+
+export const gigabytes = (bytes: number): string => short(bytes / GB)
+
+export const rate = (bytes: number): string =>
+  bytes >= 0.1 * MB ? `${(bytes / MB).toFixed(1)} MB/s` : `${Math.round(bytes / 1024)} KB/s`
+
+export const percentOf = (used: number, total: number): number => (total > 0 ? Math.round((used / total) * 100) : 0)

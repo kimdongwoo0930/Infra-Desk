@@ -19,6 +19,7 @@ import { Sidebar } from './Sidebar'
 import { StatusBar } from './StatusBar'
 import { tabLook } from './tabLook'
 import { AddServerTabStrip, ServerTabStrip } from './TabStrip'
+import { TailscaleBand } from './TailscaleBand'
 import { TopBar } from './TopBar'
 
 /** 이보다 좁으면 파일 패널을 접는다 */
@@ -157,6 +158,7 @@ export function AppShell() {
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
       />
+      <TailscaleBand />
       <div className="flex min-h-0 flex-1">
         {inSettings && <SettingsSidebar width={leftWidth} />}
         {leftOpen && (
@@ -186,7 +188,7 @@ export function AppShell() {
             {view.kind === 'home' && <Home />}
             {view.kind === 'add-server' && <AddServer />}
             {inSettings && <SettingsBody onDone={succeeded} />}
-            {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview server={server} />}
+            {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}
           <div className="absolute right-4 bottom-4 left-4 z-30 flex justify-end pointer-events-none [&_[aria-live]>*]:pointer-events-auto">

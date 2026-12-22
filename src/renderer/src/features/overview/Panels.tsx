@@ -1,0 +1,217 @@
+// 지표 아래 2x2: 디스크, 열린 포트, 컨테이너(응답 없으면 연결 기록), 연결 정보
+import { useState, type ReactNode } from 'react'
+import type { ConnectionAttempt, Server, ServerSnapshot } from '../../../../shared/models'
+import { Button } from '../../components/ui/Button'
+import { Card } from '../../components/ui/Card'
+import { cx } from '../../components/ui/cx'
+import { Skeleton } from '../../components/ui/Skeleton'
+import { StatusDot } from '../../components/ui/StatusDot'
+import { UsageBar } from '../../components/ui/UsageBar'
+import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
+import { useData } from '../../stores/data'
+
+/** 이보다 길면 접어 둔다 */
+const FOLD = 6
+
+function Folded<T>({ items, label, children }: { items: T[]; label: string; children: (item: T) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <ul aria-label={label} className="flex flex-col gap-2">
+        {(open ? items : items.slice(0, FOLD)).map(children)}
+      </ul>
+      {items.length > FOLD && (
+        <Button variant="ghost" size="sm" className="mt-2 -ml-2.5" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '접기' : `${items.length - FOLD}개 더 보기`}
+        </Button>
+      )}
+    </>
+  )
+}
+
+const Empty = ({ children }: { children: ReactNode }) => <p className="text-body text-ink-secondary">{children}</p>
+
+export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
+  return (
+    <Card title="디스크" sub={stale ? '마지막 값' : `마운트 ${snapshot.disks.length}개`}>
+      <Folded items={snapshot.disks} label="마운트">
+        {(disk) => {
+          const percent = percentOf(disk.used, disk.total)
+          return (
+            <li key={disk.mount}>
+              <p className="mb-1 flex items-baseline justify-between gap-2">
+                <code title={disk.mount} className="min-w-0 truncate text-code">
+                  {disk.mount}
+                </code>
+                <span className="flex-none text-body text-ink-secondary tabular-nums">
+                  {gigabytes(disk.used)} GB / {gigabytes(disk.total)} GB · <b className="text-ink">{percent}%</b>
+                </span>
+              </p>
+              <UsageBar label={`${disk.mount} 사용률`} percent={percent} stale={stale} />
+            </li>
+          )
+        }}
+      </Folded>
+      {stale && <p className="mt-2 text-small text-ink-muted">{clock(snapshot.readAt)}에 읽은 값이에요</p>}
+    </Card>
+  )
+}
+
+export function PortsCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
+  return (
+    <Card title="열린 포트" sub={stale ? '마지막 값' : `${snapshot.ports.length}개`}>
+      {snapshot.ports.length === 0 ? (
+        <Empty>열린 포트가 없어요</Empty>
+      ) : (
+        <Folded items={snapshot.ports} label="열린 포트">
+          {(port) => {
+            const process = port.process ? `${port.process}${port.docker ? ' (docker)' : ''}` : '알 수 없음'
+            return (
+              <li key={`${port.address}:${port.port}`} className="flex items-baseline gap-3">
+                <code className="w-14 flex-none text-code">{port.port}</code>
+                <span title={process} className={cx('min-w-0 flex-1 truncate text-body', !port.process && 'text-ink-muted')}>
+                  {process}
+                </span>
+                <code className="flex-none text-code text-ink-muted">{port.address}</code>
+              </li>
+            )
+          }}
+        </Folded>
+      )}
+    </Card>
+  )
+}
+
+export function ContainersCard({ server, snapshot, stale }: { server: Server; snapshot: ServerSnapshot; stale: boolean }) {
+  const { containers, readAt } = snapshot
+  const items = containers.kind === 'ok' ? containers.items : []
+  const sub = stale ? '마지막 값' : items.length > 0 ? `실행 ${items.filter((c) => c.running).length} / ${items.length}` : undefined
+  return (
+    <Card title="컨테이너" sub={sub}>
+      {containers.kind === 'no-docker' ? (
+        <>
+          <Empty>Docker를 찾지 못했어요</Empty>
+          <p className="mt-2 text-small text-ink-muted">설치하면 여기에 컨테이너가 보여요</p>
+        </>
+      ) : containers.kind === 'no-permission' ? (
+        <Empty>docker 그룹에 {server.user} 사용자가 없어서 볼 수 없어요</Empty>
+      ) : items.length === 0 ? (
+        <Empty>컨테이너가 없어요</Empty>
+      ) : (
+        <Folded items={items} label="컨테이너">
+          {(container) => {
+            const up = container.running && !stale
+            const note = !container.running
+              ? `멈춤 · ${duration(readAt - container.since)} 전`
+              : stale
+                ? `${clock(readAt)} 실행 중`
+                : `${duration(readAt - container.since)}째`
+            return (
+              <li key={container.name} className="flex items-center gap-2.5">
+                <StatusDot status={up ? 'connected' : 'unreachable'} label={container.running ? '실행' : '멈춤'} decorative />
+                <span title={container.name} className={cx('min-w-0 flex-1 truncate text-body', stale && 'text-ink-secondary')}>
+                  {container.name}
+                </span>
+                <span className="flex-none text-small text-ink-muted tabular-nums">{note}</span>
+              </li>
+            )
+          }}
+        </Folded>
+      )}
+    </Card>
+  )
+}
+
+export function AttemptsCard({ attempts }: { attempts: ConnectionAttempt[] }) {
+  return (
+    <Card title="연결 기록" sub={attempts.length > 0 ? `최근 ${attempts.length}번` : undefined}>
+      {attempts.length === 0 ? (
+        <Empty>아직 기록이 없어요</Empty>
+      ) : (
+        <Folded items={attempts} label="연결 기록">
+          {(attempt) => {
+            const [head, ...rest] = attempt.text.split(' · ')
+            return (
+              <li key={attempt.at} className="flex gap-3 text-body">
+                <span className="w-18 flex-none text-ink-muted tabular-nums">{clock(attempt.at)}</span>
+                <span className="min-w-0 flex-1">
+                  {head}
+                  {rest.length > 0 && <span className="text-ink-muted"> · {rest.join(' · ')}</span>}
+                </span>
+              </li>
+            )
+          }}
+        </Folded>
+      )}
+    </Card>
+  )
+}
+
+export function ConnectionCard({ server }: { server: Server }) {
+  const keyName = useData((s) => {
+    const { auth } = server
+    return auth.kind === 'key' ? s.keys.find((k) => k.id === auth.keyId)?.name : undefined
+  })
+  const auth =
+    server.auth.kind === 'key'
+      ? `키 파일 · ${keyName ?? ''}`
+      : server.auth.kind === 'agent'
+        ? 'ssh-agent'
+        : server.auth.kind === 'password'
+          ? `비밀번호 · ${server.auth.saved ? '저장됨' : '연결할 때 물어요'}`
+          : 'Tailscale SSH'
+  const trusted = server.hostKey
+  const tailscaleName = server.viaTailscale && !/^[\d.]+$|:/.test(server.host)
+  const address = `${server.host}:${server.port}`
+  const rows: [string, ReactNode][] = [
+    [
+      '주소',
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <code title={address} className="min-w-0 truncate text-code">
+          {address}
+        </code>
+        {tailscaleName && <span className="flex-none text-small text-ink-muted">Tailscale 이름</span>}
+      </span>
+    ],
+    [
+      '사용자',
+      <code title={server.user} className="block truncate text-code">
+        {server.user}
+      </code>
+    ],
+    ['인증', auth],
+    [
+      '호스트 키',
+      trusted
+        ? `${trusted.type} · ${sameDay(trusted.trustedAt, Date.now()) ? '오늘' : monthDay(trusted.trustedAt)} 신뢰함`
+        : '아직 확인하지 않음'
+    ]
+  ]
+  return (
+    <Card title="연결 정보">
+      <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-body">
+        {rows.map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-ink-muted">{name}</dt>
+            <dd className="min-w-0 truncate">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  )
+}
+
+export function GhostCard({ title, rows }: { title: string; rows: number }) {
+  return (
+    <Card title={title}>
+      <div className="flex flex-col gap-2">
+        {Array.from({ length: rows }, (_, i) => (
+          <span key={i} className="flex h-5 items-center justify-between">
+            <Skeleton className={cx('h-2.5', i % 2 ? 'w-24' : 'w-18')} />
+            <Skeleton className="h-2.5 w-10" />
+          </span>
+        ))}
+      </div>
+    </Card>
+  )
+}

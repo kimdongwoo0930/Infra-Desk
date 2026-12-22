@@ -241,9 +241,9 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
           ))}
         </div>
         <div className="grid grid-cols-3 gap-3">
-          <Card><p className="text-small text-ink-muted">CPU · 최근 1시간</p><p className="text-title">14%</p><Sparkline label="CPU 최근 1시간" values={cpu} /></Card>
-          <Card><p className="text-small text-ink-muted">빈 구간</p><p className="text-title">34%</p><Sparkline label="빈 구간이 있는 그래프" values={gaps} /></Card>
-          <Card><p className="text-small text-ink-muted">마지막 14:19 · 71%</p><p className="text-title">—</p><Sparkline label="마지막 값" values={cpu} stale /></Card>
+          <Card><p className="text-small text-ink-muted">CPU · 최근 1시간</p><p className="text-title">14%</p><Sparkline label="CPU 최근 1시간" {...spark(cpu)} /></Card>
+          <Card><p className="text-small text-ink-muted">빈 구간</p><p className="text-title">34%</p><Sparkline label="빈 구간이 있는 그래프" {...spark(gaps)} /></Card>
+          <Card><p className="text-small text-ink-muted">마지막 14:19 · 71%</p><p className="text-title">—</p><Sparkline label="마지막 값" {...spark(cpu)} stale /></Card>
         </div>
       </Section>
 
@@ -339,6 +339,16 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   )
+}
+
+/** 1분 간격 값. null은 기록이 없는 시간 */
+function spark(values: (number | null)[]) {
+  return {
+    points: values.flatMap((value, i) => (value === null ? [] : [{ at: i, value }])),
+    from: 0,
+    to: values.length - 1,
+    gap: 1.5
+  }
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
