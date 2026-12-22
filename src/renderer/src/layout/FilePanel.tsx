@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Lock, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
+import { features } from '../api'
 import { cx } from '../components/ui/cx'
 import { EmptyState } from '../components/ui/EmptyState'
 import { inputClass } from '../components/ui/Field'
@@ -15,8 +16,11 @@ import { goToPath, openTree, refreshTree, selectPath, toggleFolder, useFiles, ty
 const blocked = {
   unreachable: { icon: <FolderOpen />, text: '서버가 응답하지 않아서 파일을 볼 수 없어요' },
   'auth-failed': { icon: <Lock />, text: '로그인하지 못해서 파일을 볼 수 없어요' },
-  'tailscale-off': { icon: <FolderOpen />, text: 'Tailscale이 꺼져서 파일을 볼 수 없어요' }
+  'tailscale-off': { icon: <FolderOpen />, text: 'Tailscale이 꺼져서 파일을 볼 수 없어요' },
+  unknown: { icon: <FolderOpen />, text: '파일 보기는 아직 할 수 없어요' }
 }
+
+const reason = ({ icon, text }: (typeof blocked)['unknown']) => ({ icon, title: text })
 
 export function FilePanel({ server, width }: { server: Server; width: number }) {
   const status = useData((s) => statusOf(s.statuses, server.id))
@@ -37,9 +41,9 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
         </h2>
         {connected && <IconButton size="sm" label="새로고침" icon={<RefreshCw />} onClick={() => refreshTree(server.id)} />}
       </div>
-      {status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' ? (
+      {!features.files || status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' || status === 'unknown' ? (
         <div className="flex flex-1 items-center justify-center">
-          <EmptyState icon={blocked[status].icon} title={blocked[status].text} />
+          <EmptyState {...reason(blocked[status === 'connected' || status === 'checking' ? 'unknown' : status])} />
         </div>
       ) : (
         <>

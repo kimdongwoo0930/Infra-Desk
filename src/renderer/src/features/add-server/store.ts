@@ -14,7 +14,7 @@ import type {
   Unsubscribe
 } from '../../../../shared/models'
 import { NAME_MAX } from '../../../../shared/models'
-import { api } from '../../api'
+import { api, features } from '../../api'
 import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
@@ -238,7 +238,7 @@ export function editInput(focus: Field | null = null): void {
 
 export async function startCheck(): Promise<void> {
   const { manual } = useAdd.getState()
-  if (manual.saving) return
+  if (manual.saving || !features.connectionCheck) return
   if (!manual.checking) {
     const errors = validate()
     if (firstError(errors)) return patchManual({ errors, focus: firstError(errors) })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_SETTINGS } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/menu'
-import { api } from '../api'
+import { api, features } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
@@ -269,7 +269,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
-        `이 서버의 모니터링 기록(${keepDays}일)을 지워요`,
+        ...(features.serverStatus ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),
         ...(key ? [`${key.name} 키는 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
         ...(auth?.kind === 'password' && auth.saved ? ['저장된 비밀번호도 지워요'] : []),
         '서버와 서버의 파일은 그대로예요'

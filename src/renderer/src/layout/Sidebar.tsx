@@ -359,10 +359,12 @@ function ServerRow({
             <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
               {server.name}
             </span>
-            {fresh && (status === 'connected' || status === 'checking') && <Badge tone="accent">새로 추가</Badge>}
+            {fresh && (status === 'connected' || status === 'checking' || status === 'unknown') && (
+              <Badge tone="accent">새로 추가</Badge>
+            )}
           </span>
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
-            {status === 'connected' ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}
+            {status === 'unknown' ? '' : status === 'connected' ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}
           </span>
         </button>
       </ContextMenu>

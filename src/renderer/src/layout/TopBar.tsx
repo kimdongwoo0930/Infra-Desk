@@ -24,7 +24,12 @@ export interface TopBarProps {
 export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onToggleLeft, onToggleRight }: TopBarProps) {
   const servers = useData((s) => s.servers)
   const statuses = useData((s) => s.statuses)
-  const counts = countStatuses(servers, statuses).map((c) => `${statusText[c.kind]} ${c.count}`)
+  const found = countStatuses(servers, statuses)
+  // 상태를 아직 읽지 않으면 대수만
+  const counts =
+    found.length === 1 && found[0]!.kind === 'unknown'
+      ? [`서버 ${found[0]!.count}대`]
+      : found.map((c) => `${statusText[c.kind]} ${c.count}`)
 
   return (
     <header className="flex h-header-height flex-none items-center gap-2 border-b border-line bg-surface [-webkit-app-region:drag]">

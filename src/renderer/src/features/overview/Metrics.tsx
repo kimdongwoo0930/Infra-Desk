@@ -39,6 +39,8 @@ export function Metrics({
     : collecting ? '기록을 모으는 중' : null
 
   const metrics = build(snapshot, history, status, collecting)
+  // 상태를 읽지 않는 동안에는 그래프 자리도 비운다
+  if (status === 'unknown') for (const metric of metrics) delete metric.points
 
   return (
     <div className="grid grid-cols-2 gap-3 @[45rem]:grid-cols-4">

@@ -1,3 +1,4 @@
+import { features } from '../api'
 import { countStatuses } from '../lib/status'
 import { useData } from '../stores/data'
 import { useUi } from '../stores/ui'
@@ -17,7 +18,9 @@ export function StatusBar() {
     .filter((t) => t.kind === 'terminal' && !t.disconnected).length
   // 처음 불러오는 동안은 없다고 하지 않는다
   const checking = !loaded || servers.some((s) => (statuses[s.id]?.kind ?? 'checking') === 'checking')
-  const parts = [connected > 0 ? `서버 ${connected}대 연결` : checking ? '서버 확인 중' : '연결된 서버 없음']
+  const parts = !features.serverStatus
+    ? [`서버 ${servers.length}대`, ...(servers.length > 0 ? ['연결 확인 전'] : [])]
+    : [connected > 0 ? `서버 ${connected}대 연결` : checking ? '서버 확인 중' : '연결된 서버 없음']
   if (terminals > 0) parts.push(`터미널 ${terminals}`)
 
   return (
@@ -28,7 +31,9 @@ export function StatusBar() {
       />
       <span className="min-w-0 truncate">{parts.join(' · ')}</span>
       <span className="ml-auto flex flex-none gap-4">
-        <span>{inSettings ? '설정은 바로 저장돼요' : minutes !== undefined && `상태 ${minutes}분마다`}</span>
+        <span>
+          {inSettings ? '설정은 바로 저장돼요' : features.serverStatus && minutes !== undefined && `상태 ${minutes}분마다`}
+        </span>
         {version && <span>v{version}</span>}
       </span>
     </footer>

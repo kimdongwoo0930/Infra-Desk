@@ -1,6 +1,7 @@
 // 직접 입력
 import { Check, KeyRound, Lock, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { features } from '../../api'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { TailscaleIcon } from '../../components/ui/icons'
@@ -168,14 +169,24 @@ export function ManualForm() {
       </Panel>
 
       <div className="flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-small text-ink-muted">저장하기 전에 연결을 한 번 확인해요 (단계마다 {seconds}초)</p>
+        <p id="check-note" className="mr-auto text-small text-ink-muted">
+          {features.connectionCheck
+            ? `저장하기 전에 연결을 한 번 확인해요 (단계마다 ${seconds}초)`
+            : '연결 확인은 아직 할 수 없어요'}
+        </p>
         <Button variant="ghost" onClick={closeAddServer}>
           취소
         </Button>
         <Button aria-disabled={blocked} aria-describedby={blocked ? 'blocked-note' : undefined} onClick={() => void saveManual()}>
           확인 없이 저장
         </Button>
-        <Button type="submit" variant="primary" icon={<Check />}>
+        <Button
+          type="submit"
+          variant="primary"
+          icon={<Check />}
+          disabled={!features.connectionCheck}
+          aria-describedby="check-note"
+        >
           연결 확인 후 저장
         </Button>
       </div>

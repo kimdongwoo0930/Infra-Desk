@@ -1,5 +1,6 @@
 import { File, PenLine } from 'lucide-react'
 import { useEffect } from 'react'
+import { features } from '../../api'
 import { cx } from '../../components/ui/cx'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
@@ -47,10 +48,13 @@ export function AddServer() {
             onValueChange={(next) => setMethod(next as AddMethod)}
             options={[
               { value: 'manual', label: '직접 입력', icon: <PenLine /> },
-              { value: 'ssh', label: 'ssh config에서 가져오기', icon: <File /> },
-              { value: 'tailscale', label: 'Tailscale', icon: <TailscaleIcon /> }
+              { value: 'ssh', label: 'ssh config에서 가져오기', icon: <File />, disabled: !features.sshConfig },
+              { value: 'tailscale', label: 'Tailscale', icon: <TailscaleIcon />, disabled: !features.tailscale }
             ]}
           />
+          {(!features.sshConfig || !features.tailscale) && (
+            <p className="mt-1.5 text-small text-ink-muted">ssh config와 Tailscale에서 가져오기는 아직 할 수 없어요</p>
+          )}
         </div>
       )}
       {method === 'manual' && (checking ? <CheckPanel /> : <ManualForm />)}

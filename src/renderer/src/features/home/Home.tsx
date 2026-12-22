@@ -2,7 +2,7 @@
 import { File, Info, PenLine } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SshConfigHost, TailscaleState } from '../../../../shared/models'
-import { api } from '../../api'
+import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -23,10 +23,12 @@ function AddStart() {
 
   useEffect(() => {
     let alive = true
-    void api.importFrom.sshConfig().then((result) => {
-      if (alive) setFound(result.ok ? result.value : null)
-    })
-    const stop = api.importFrom.tailscale(setTailscale)
+    if (features.sshConfig) {
+      void api.importFrom.sshConfig().then((result) => {
+        if (alive) setFound(result.ok ? result.value : null)
+      })
+    }
+    const stop = features.tailscale ? api.importFrom.tailscale(setTailscale) : () => {}
     return () => {
       alive = false
       stop()
@@ -35,8 +37,9 @@ function AddStart() {
 
   const devices = tailscale?.running ? tailscale.devices.filter((d) => !d.mobile).length : 0
   // 강조는 한 장에만. 다 읽기 전에는 어느 것도 강조하지 않는다
-  const best: AddMethod | null =
-    found === undefined || !tailscale ? null : found?.some((h) => h.selectable === 'yes') ? 'ssh' : devices ? 'tailscale' : 'manual'
+  const best: AddMethod | null = !features.sshConfig && !features.tailscale
+    ? 'manual'
+    : found === undefined || !tailscale ? null : found?.some((h) => h.selectable === 'yes') ? 'ssh' : devices ? 'tailscale' : 'manual'
 
   return (
     <div aria-label="홈" className="flex min-h-full items-center justify-center px-8 py-10">
@@ -44,12 +47,17 @@ function AddStart() {
         <div className="flex flex-col items-start gap-2">
           <LogoTile />
           <h1 className="mt-2 text-title">첫 서버를 추가해 볼까요?</h1>
-          <p className="text-heading font-normal text-ink-secondary">이 컴퓨터에서 찾은 정보로 바로 가져올 수도 있어요.</p>
+          <p className="text-heading font-normal text-ink-secondary">
+            {features.sshConfig || features.tailscale
+              ? '이 컴퓨터에서 찾은 정보로 바로 가져올 수도 있어요.'
+              : '주소와 로그인 방법을 직접 넣어서 시작해요.'}
+          </p>
         </div>
         <div className="flex flex-wrap items-stretch gap-3">
           <Card
             method="ssh"
             best={best}
+            disabled={!features.sshConfig}
             icon={<File />}
             title="ssh config에서 가져오기"
             description={
@@ -58,7 +66,9 @@ function AddStart() {
               </>
             }
           >
-            {found === undefined ? (
+            {!features.sshConfig ? (
+              <span className="text-ink-muted">아직 가져올 수 없어요</span>
+            ) : found === undefined ? (
               <Skeleton className="h-4 w-24" />
             ) : found === null ? (
               <span className="text-ink-muted">ssh config를 찾지 못했어요</span>
@@ -69,11 +79,14 @@ function AddStart() {
           <Card
             method="tailscale"
             best={best}
+            disabled={!features.tailscale}
             icon={<TailscaleIcon />}
             title="Tailscale"
             description="tailnet에 있는 기기 목록에서 골라요. Tailscale SSH를 켠 기기는 키 없이 연결돼요."
           >
-            {!tailscale ? (
+            {!features.tailscale ? (
+              <span className="text-ink-muted">아직 가져올 수 없어요</span>
+            ) : !tailscale ? (
               <Skeleton className="h-4 w-24" />
             ) : tailscale.running ? (
               `Tailscale 연결됨 · 기기 ${devices}대`
@@ -104,8 +117,10 @@ function Card({
   icon,
   title,
   description,
+  disabled,
   children
 }: {
+  disabled?: boolean
   method: AddMethod
   best: AddMethod | null
   icon: ReactNode
@@ -117,9 +132,10 @@ function Card({
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={() => openAddServer(null, method)}
       className={cx(
-        'flex min-w-0 flex-1 basis-55 cursor-pointer flex-col items-start gap-2.5 rounded-lg border bg-surface p-5 text-left hover:bg-surface-hover',
+        'flex min-w-0 flex-1 basis-55 cursor-pointer flex-col items-start gap-2.5 rounded-lg border bg-surface p-5 text-left enabled:hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45',
         highlight ? 'border-accent' : 'border-line'
       )}
     >
