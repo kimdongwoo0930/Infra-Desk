@@ -354,7 +354,7 @@ function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail:
   if (step.changedKey) return { title: '전에 신뢰한 키와 다름', detail }
   if (step.id !== 'auth') return { title: `${STEP_NAMES[step.id]} 실패`, detail }
   const [head, ...rest] = detail.split(' · ')
-  if (head === '키 파일이 없어요') return { title: head, detail: rest.join(' · ') }
+  if (step.reason === 'key-missing') return { title: head, detail: rest.join(' · ') }
   return { title: AUTH_PLAIN[auth.kind], detail: detail === AUTH_PLAIN[auth.kind] ? '' : detail }
 }
 

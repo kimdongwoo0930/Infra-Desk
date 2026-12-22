@@ -148,7 +148,7 @@ export function CheckPanel() {
             <p className="mr-auto text-small text-ink-muted">
               확인 없이 저장하면 목록에 {failed?.id === 'auth'
                 ? '"인증 실패"로'
-                : failed?.detail === 'Tailscale이 꺼져 있어요'
+                : failed?.reason === 'tailscale-off'
                   ? '"Tailscale 꺼짐"으로'
                   : '"응답 없음"으로'}{' '}
               들어가요

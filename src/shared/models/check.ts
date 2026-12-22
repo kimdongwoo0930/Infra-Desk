@@ -8,6 +8,8 @@ export interface CheckStep {
   state: CheckStepState
   detail?: string
   hints?: string[]
+  /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
+  reason?: 'tailscale-off' | 'key-missing'
   /** 전에 신뢰한 키와 다름. 이때는 신뢰할 수도 저장할 수도 없다 */
   changedKey?: { trusted: HostKey & { trustedAt: number }; received: HostKey }
 }
