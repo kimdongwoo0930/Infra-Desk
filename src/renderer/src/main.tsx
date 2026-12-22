@@ -8,10 +8,10 @@ import './styles/index.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { TokenPreview } from './TokenPreview'
+import { App } from './App'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <TokenPreview />
+    <App />
   </StrictMode>
 )

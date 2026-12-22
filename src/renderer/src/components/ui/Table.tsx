@@ -1,0 +1,42 @@
+import type { ReactNode } from 'react'
+import { cx } from './cx'
+
+export interface TableProps {
+  /** 표의 이름 (화면 읽기 프로그램용) */
+  label: string
+  columns: { header: ReactNode; className?: string }[]
+  rows: { id: string; cells: ReactNode[]; disabled?: boolean }[]
+}
+
+export function Table({ label, columns, rows }: TableProps) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+      <table aria-label={label} className="w-full border-collapse text-left text-body">
+        <thead>
+          <tr className="bg-surface-sunken">
+            {columns.map((column, i) => (
+              <th key={i} scope="col" className={cx('px-3 py-2 text-label whitespace-nowrap text-ink-muted', column.className)}>
+                {column.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.id}
+              aria-disabled={row.disabled || undefined}
+              className={cx('border-t border-line', row.disabled && 'text-ink-muted')}
+            >
+              {row.cells.map((cell, i) => (
+                <td key={i} className={cx('h-11 px-3 align-middle', columns[i]?.className)}>
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

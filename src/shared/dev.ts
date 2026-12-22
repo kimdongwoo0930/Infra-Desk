@@ -12,7 +12,10 @@ export const DEV_SCENARIOS = [
 export type DevScenario = (typeof DEV_SCENARIOS)[number]['id']
 
 export const DEV_SCENARIO_CHANNEL = 'dev:scenario'
+export const DEV_GALLERY_CHANNEL = 'dev:gallery'
+export const DEV_GALLERY_LABEL = '부품 모아 보기'
 
 export interface DevBridge {
   onScenario(cb: (scenario: DevScenario) => void): () => void
+  onGallery(cb: () => void): () => void
 }

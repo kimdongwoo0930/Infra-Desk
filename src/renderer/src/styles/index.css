@@ -1,6 +1,18 @@
 @import 'tailwindcss';
 @import './tokens.css';
 
+/* 떠 있는 것이 나타날 때. 맥의 "동작 줄이기"가 켜져 있으면 motion-safe로 빠진다 */
+@theme {
+  --animate-pop: pop 120ms ease-out;
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+}
+
 @layer base {
   body {
     @apply overflow-hidden bg-bg text-body text-ink;
