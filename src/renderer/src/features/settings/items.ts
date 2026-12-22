@@ -1,5 +1,6 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
+import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/settings'
 
 export const SECTIONS = [
   { id: 'general', label: '일반', description: '화면, 시작, 업데이트' },
@@ -61,8 +62,6 @@ export interface Item {
   control: Control
 }
 
-const hours = [1, 3, 6, 12, 24]
-
 const secrets = (usage: DataUsage | null): number => (usage ? usage.passwordCount + usage.passphraseCount : 0)
 
 const THEME_LABELS = ['다크', '라이트']
@@ -78,14 +77,11 @@ export const secretCounts = (usage: DataUsage | null, join: string): string =>
 
 const toggle = (key: SettingKey): Control => ({ kind: 'switch', key })
 
-const count = (key: SettingKey, min: number, max: number, unit: string, baseUnit?: string): Control => ({
-  kind: 'number',
-  key,
-  min,
-  max,
-  unit,
-  baseUnit
-})
+/** 범위는 저장할 때 검사하는 것과 같은 것 */
+const count = (key: keyof typeof SETTING_RANGES & SettingKey, unit: string, baseUnit?: string): Control => {
+  const [min, max] = SETTING_RANGES[key]
+  return { kind: 'number', key, min, max, unit, baseUnit }
+}
 
 const item = (
   section: SectionId,
@@ -109,22 +105,22 @@ export const ITEMS: Item[] = [
     key: 'general.updateCheckHours',
     // 업데이트 기능을 만들 때까지 꺼 둔다
     disabled: true,
-    options: hours.map((h) => ({ value: String(h), label: `켤 때 + ${h}시간마다` }))
+    options: UPDATE_CHECK_HOURS.map((h) => ({ value: String(h), label: `켤 때 + ${h}시간마다` }))
   }),
 
   item('servers', '키 목록', 'keys', '키 목록', '키 내용은 복사하지 않고 경로만 기억해요. 키 암호는 키체인에 저장할지 고를 수 있어요', { kind: 'block', block: 'keys' }),
   item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '~/.ssh/known_hosts와 함께 써요. 지우면 다음 접속 때 지문을 다시 물어요', { kind: 'button', label: '목록 보기' }),
-  item('servers', '연결', 'checkTimeout', '연결 확인 시간 제한', '연결 확인 단계마다 기다리는 시간이에요', count('servers.checkTimeoutSec', 3, 60, '초')),
-  item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', 1, 60, '분')),
-  item('servers', '연결', 'retryMax', '응답 없는 서버 다시 확인', '1분부터 시작해서 점점 늘려요. 이 시간보다 길어지지 않아요', count('servers.retryMaxMin', 1, 60, '분까지', '분')),
+  item('servers', '연결', 'checkTimeout', '연결 확인 시간 제한', '연결 확인 단계마다 기다리는 시간이에요', count('servers.checkTimeoutSec', '초')),
+  item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', '분')),
+  item('servers', '연결', 'retryMax', '응답 없는 서버 다시 확인', '1분부터 시작해서 점점 늘려요. 이 시간보다 길어지지 않아요', count('servers.retryMaxMin', '분까지', '분')),
 
-  item('terminal', '화면', 'fontSize', '글자 크기', '터미널에서 ⌘+ / ⌘−로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ⌘0을 누르면 기본값으로 돌아가요', count('terminal.fontSizePx', 10, 24, 'px')),
+  item('terminal', '화면', 'fontSize', '글자 크기', '터미널에서 ⌘+ / ⌘−로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ⌘0을 누르면 기본값으로 돌아가요', count('terminal.fontSizePx', 'px')),
   item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')),
-  item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', 1, 168, '시간')),
+  item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')),
   item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')),
 
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
-  item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 1, 100, 'MB')),
+  item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')),
   item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'button', label: '바꾸기' }),
   item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·붙여넣기에서 같은 이름의 파일을 만나면', {
     kind: 'select',
@@ -137,9 +133,9 @@ export const ITEMS: Item[] = [
     ]
   }),
 
-  item('monitoring', '읽는 간격', 'normalInterval', '일반', '앱이 켜져 있는 동안 모든 서버를 이 간격으로 읽고 기록해요', count('monitoring.normalMin', 1, 60, '분')),
-  item('monitoring', '읽는 간격', 'watchingInterval', '개요·모니터링 탭', '화면에만 보여주고, 기록은 평소 간격으로 남겨요', count('monitoring.watchingSec', 2, 60, '초')),
-  item('monitoring', '기록', 'keepDays', '보관 기간', '이 PC에 저장해요. 지나면 오래된 것부터 지워요', count('monitoring.keepDays', 1, 90, '일')),
+  item('monitoring', '읽는 간격', 'normalInterval', '일반', '앱이 켜져 있는 동안 모든 서버를 이 간격으로 읽고 기록해요', count('monitoring.normalMin', '분')),
+  item('monitoring', '읽는 간격', 'watchingInterval', '개요·모니터링 탭', '화면에만 보여주고, 기록은 평소 간격으로 남겨요', count('monitoring.watchingSec', '초')),
+  item('monitoring', '기록', 'keepDays', '보관 기간', '이 PC에 저장해요. 지나면 오래된 것부터 지워요', count('monitoring.keepDays', '일')),
   item('monitoring', '기록', 'clearMonitoring', '기록 지우기', (c) => (c.usage ? `지금까지 쌓인 모니터링 기록 ${Math.ceil(c.usage.monitoringBytes / 1024 ** 2)} MB` : '지금까지 쌓인 모니터링 기록'), {
     kind: 'button',
     label: '지우기',
@@ -147,8 +143,8 @@ export const ITEMS: Item[] = [
     empty: (c) => !c.usage?.monitoringBytes
   }),
 
-  item('containers', '목록', 'refresh', '탭을 보고 있을 때 갱신', (c) => `개요의 요약은 평소 간격(${c.settings.monitoring.normalMin}분)으로 갱신해요`, count('containers.refreshSec', 2, 60, '초')),
-  item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', 100, 5000, '줄')),
+  item('containers', '목록', 'refresh', '탭을 보고 있을 때 갱신', (c) => `개요의 요약은 평소 간격(${c.settings.monitoring.normalMin}분)으로 갱신해요`, count('containers.refreshSec', '초')),
+  item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
   item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')),
 
   item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', 'tmux 세션도 함께 끝나요', toggle('confirm.closeTerminal')),
@@ -160,7 +156,7 @@ export const ITEMS: Item[] = [
   item('confirm', '항상 묻는 확인', 'alwaysSudo', '관리자 권한(sudo)으로 저장', undefined, always),
   item('confirm', '항상 묻는 확인', 'alwaysOverwrite', '서버에서 바뀐 파일 덮어쓰기', undefined, always, '되돌릴 수 없거나 보안에 관련된 확인은 끌 수 없어요'),
 
-  item('data', '기록', 'keepLog', '명령 기록·앱 로그 보관', '앱이 서버에서 실행한 명령과 앱 로그예요. 지나면 지워요', count('data.keepLogDays', 1, 365, '일')),
+  item('data', '기록', 'keepLog', '명령 기록·앱 로그 보관', '앱이 서버에서 실행한 명령과 앱 로그예요. 지나면 지워요', count('data.keepLogDays', '일')),
   item('data', '기록', 'commandLog', '명령 기록 보기', (c) => `최근 ${c.settings.data.keepLogDays}일 · ${(c.usage?.commandCount ?? 0).toLocaleString('ko-KR')}건`, { kind: 'button', label: '열기' }),
   item('data', '저장한 비밀값', 'secrets', '키체인에 저장한 항목', (c) =>
     secrets(c.usage) > 0
