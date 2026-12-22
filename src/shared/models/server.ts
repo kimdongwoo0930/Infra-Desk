@@ -35,13 +35,16 @@ export interface ServerGroup {
   collapsed: boolean
 }
 
+/** 가져온 서버의 키는 아직 keyId가 없어서 경로로 보낸다. 저장할 때 같은 경로의 키를 찾거나 키 목록에 넣는다 */
+export type DraftAuth = ServerAuth | { kind: 'key-path'; path: string }
+
 export interface ServerDraft {
   name: string
   groupId: string
   host: string
   port: number
   user: string
-  auth: ServerAuth
+  auth: DraftAuth
   source: ServerSource
   password?: string // 보낼 때만 있음
 }

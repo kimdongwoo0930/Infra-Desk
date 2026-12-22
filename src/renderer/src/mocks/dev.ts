@@ -43,6 +43,10 @@ const apply: Record<DevScenario, (next: State) => void> = {
       if (server.viaTailscale) next.statuses[server.id] = { kind: 'tailscale-off', since: Date.now() }
     }
   },
+  'no-ssh-config': (next) => {
+    emptied(next)
+    next.sshConfigMissing = true
+  },
   'first-run': (next) => {
     emptied(next)
     resetSettings()

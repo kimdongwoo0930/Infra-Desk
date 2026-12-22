@@ -44,6 +44,8 @@ export interface InfraDeskApi {
     list(): Promise<SshKey[]>
     inspect(path: string): Promise<Result<KeyInspection>> // 형식, 권한, 암호, 위치 검사
     add(input: KeyInput): Promise<Result<SshKey>>
+    /** 파일 고르는 창. 취소하면 null */
+    pickFile(): Promise<string | null>
   }
   check: {
     start(draft: ServerDraft): Promise<string> // checkId

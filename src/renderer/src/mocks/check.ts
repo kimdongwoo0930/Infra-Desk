@@ -1,11 +1,13 @@
 // 연결 확인 5단계 흉내. 문구는 AddHostKey, AddFail 화면
 import type { InfraDeskApi } from '../../../shared/api'
 import type { CheckStep, CheckStepId, ConnectionCheck, Unsubscribe } from '../../../shared/models'
-import { failureFor, needsTrust } from './rules'
+import { CHANGED_KEY_HOST, failureFor, MISSING_KEY, needsTrust } from './rules'
 import { getSettings } from './settings'
 import { makeSnapshot } from './seed'
 import { delay, newId, state } from './store'
 import { CHECK_STEP_MS, DAY } from './timing'
+
+type CheckDraft = ConnectionCheck['draft']
 
 const ORDER: CheckStepId[] = ['dns', 'port', 'host-key', 'auth', 'facts']
 const watchers = new Map<string, Set<(c: ConnectionCheck) => void>>()
@@ -14,8 +16,33 @@ function emit(check: ConnectionCheck): void {
   watchers.get(check.id)?.forEach((cb) => cb(structuredClone(check)))
 }
 
+const AUTH_FAILURE: Record<CheckDraft['auth']['kind'], { detail: string; hints: string[] }> = {
+  key: {
+    detail: 'Permission denied (publickey)',
+    hints: ['이 키가 서버의 authorized_keys에 있는지', '사용자 이름이 맞는지 (OCI Ubuntu는 ubuntu)']
+  },
+  'key-path': {
+    detail: 'Permission denied (publickey)',
+    hints: ['이 키가 서버의 authorized_keys에 있는지', '사용자 이름이 맞는지 (OCI Ubuntu는 ubuntu)']
+  },
+  agent: {
+    detail: 'Permission denied (publickey)',
+    hints: ['ssh-agent나 1Password에 키가 등록돼 있는지 (ssh-add -l)', '그 공개 키가 서버의 authorized_keys에 있는지']
+  },
+  password: {
+    detail: 'Permission denied (password)',
+    hints: ['비밀번호가 맞는지', '서버가 비밀번호 로그인을 허용하는지 (PasswordAuthentication)']
+  },
+  'tailscale-ssh': {
+    detail: 'Tailscale SSH가 접속을 거절했어요',
+    hints: ['서버에서 Tailscale SSH가 켜져 있는지 (tailscale up --ssh)', 'tailnet ACL이 이 사용자의 접속을 허용하는지']
+  }
+}
+
+const RECEIVED_KEY = { type: 'ED25519', fingerprint: 'SHA256:Qm7xV2c9LrT0bH8kYp4N3sJw6EaZ1uFdG5oKiR2tXyA' }
+
 function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'> {
-  const { host, port, name } = check.draft
+  const { host, port, name, auth } = check.draft
   const failure = failureFor(host, port)
   const seconds = getSettings().servers.checkTimeoutSec
   switch (id) {
@@ -36,14 +63,29 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
           }
         : { state: 'ok', detail: `${port}번 포트 열림 · 38ms` }
     case 'host-key':
-      check.hostKey = { type: 'ED25519', fingerprint: 'SHA256:Qm7xV2c9LrT0bH8kYp4N3sJw6EaZ1uFdG5oKiR2tXyA' }
+      check.hostKey = RECEIVED_KEY
+      if (host === CHANGED_KEY_HOST) {
+        return {
+          state: 'failed',
+          detail: '전에 신뢰한 키와 달라서 연결을 막았어요',
+          changedKey: {
+            trusted: {
+              type: 'ED25519',
+              fingerprint: 'SHA256:Hn5cT2wQz8RmK4vBy1LpX7dNa0GfJ3sEu6WiC9oPkMt',
+              trustedAt: Date.now() - 40 * DAY
+            },
+            received: RECEIVED_KEY
+          }
+        }
+      }
       return needsTrust(host)
         ? { state: 'needs-trust', detail: '처음 연결하는 서버예요. 아래 지문이 서버의 것이 맞는지 확인해 주세요.' }
         : { state: 'ok', detail: '신뢰한 키와 같아요' }
     case 'auth':
-      return failure === 'auth'
-        ? { state: 'failed', detail: 'Permission denied (publickey)', hints: ['이 키가 서버의 authorized_keys에 있는지'] }
-        : { state: 'ok', detail: '로그인했어요' }
+      if (auth.kind === 'key-path' && auth.path === MISSING_KEY) {
+        return { state: 'failed', detail: `키 파일이 없어요 · ${auth.path}`, hints: ['파일을 옮겼다면 config의 IdentityFile을 고쳐 주세요'] }
+      }
+      return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind] } : { state: 'ok', detail: '로그인했어요' }
     case 'facts': {
       const { facts } = makeSnapshot(name, Date.now())
       const days = Math.round((Date.now() - facts.bootedAt) / DAY)

@@ -3,7 +3,14 @@
 //   129.154.60.211 (oci-a2) → 인증 실패
 //   *.invalid → 주소를 못 찾음
 //   처음 보는 주소(100.x 제외) → 호스트 키에서 멈춤
+//   192.0.2.66 → 전에 신뢰한 키와 다름
+//   키 파일 ~/.ssh/vps_rsa → 없음
+//   키 암호 wrong → 틀림
 import { state } from './store'
+
+export const CHANGED_KEY_HOST = '192.0.2.66'
+export const MISSING_KEY = '~/.ssh/vps_rsa'
+export const WRONG_PASSPHRASE = 'wrong'
 
 export type Failure = 'dns' | 'port' | 'auth' | null
 

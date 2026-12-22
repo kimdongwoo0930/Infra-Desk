@@ -1,10 +1,11 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import type { KeyInspection, SshKey } from '../../../shared/models'
-import { delay, fail, listChannel, newId, ok, state } from './store'
+import { MISSING_KEY, WRONG_PASSPHRASE } from './rules'
+import { delay, fail, listChannel, newId, ok, sameName, state } from './store'
 
 // 다운로드 폴더에 있는 키는 AddKey 화면처럼 문제를 다 갖고 있다
 function inspectPath(path: string): KeyInspection | null {
-  if (!path.trim() || path === '~/.ssh/vps_rsa') return null
+  if (!/^(~\/|\/)[^\s]*[^/\s]$/.test(path) || path === MISSING_KEY) return null
   const risky = path.startsWith('~/Downloads/')
   return {
     path,
@@ -15,6 +16,32 @@ function inspectPath(path: string): KeyInspection | null {
     encrypted: risky,
     inDownloads: risky
   }
+}
+
+const fileName = (path: string): string => path.split('/').at(-1) ?? path
+
+/** 같은 이름이 있으면 뒤에 번호를 붙인다 */
+function freeName(base: string): string {
+  let name = base
+  for (let n = 2; state.keys.some((k) => sameName(k.name, name)); n++) name = `${base}-${n}`
+  return name
+}
+
+/** 가져온 서버의 키 경로를 키 목록의 키로 바꾼다. 없으면 넣는다 */
+export function keyIdForPath(path: string): string {
+  const found = state.keys.find((k) => k.path === path)
+  if (found) return found.id
+  const inspected = inspectPath(path)
+  const key: SshKey = {
+    id: newId('key'),
+    name: freeName(fileName(path)),
+    path,
+    type: inspected?.type ?? 'ED25519',
+    fingerprint: inspected?.fingerprint ?? '',
+    passphrase: 'none'
+  }
+  state.keys.push(key)
+  return key.id
 }
 
 export const keys: InfraDeskApi['keys'] = {
@@ -34,14 +61,21 @@ export const keys: InfraDeskApi['keys'] = {
     const found = inspectPath(input.path)
     const name = input.name.trim()
     if (!found) return fail('not-found', '키 파일이 없어요')
+    const path = input.moveToSsh ? `~/.ssh/${fileName(input.path)}` : input.path
+    if (state.keys.some((k) => k.path === path || k.path === input.path)) {
+      return fail('duplicate-path', '이미 추가한 키 파일이에요')
+    }
     if (!name) return fail('invalid-name', '이름을 넣어주세요')
-    if (state.keys.some((k) => k.name === name)) return fail('duplicate-name', '같은 이름의 키가 있어요')
+    if (state.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
     if (found.encrypted && !input.passphrase) return fail('passphrase-required', '키 암호를 넣어주세요')
+    if (found.encrypted && input.passphrase === WRONG_PASSPHRASE) {
+      return fail('wrong-passphrase', '키 암호가 맞지 않아요')
+    }
     // 키 암호는 저장하지도 기록하지도 않는다. 저장 여부만 남긴다
     const key: SshKey = {
       id: newId('key'),
       name,
-      path: input.moveToSsh ? `~/.ssh/${input.path.split('/').at(-1)}` : input.path,
+      path,
       type: found.type,
       fingerprint: found.fingerprint,
       passphrase: !found.encrypted ? 'none' : input.savePassphrase ? 'keychain' : 'session'
@@ -49,5 +83,10 @@ export const keys: InfraDeskApi['keys'] = {
     state.keys.push(key)
     listChannel.emit()
     return ok(structuredClone(key))
+  },
+
+  async pickFile() {
+    await delay()
+    return '~/Downloads/oci-db-new.key'
   }
 }

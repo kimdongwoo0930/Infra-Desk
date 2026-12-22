@@ -1,5 +1,7 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import type { Server, ServerDraft, ServerStatus } from '../../../shared/models'
+import { isOfflineDevice } from './importFrom'
+import { keyIdForPath } from './keys'
 import { failureFor } from './rules'
 import { DEFAULT_GROUP_ID, makeDetail, toPoint } from './seed'
 import {
@@ -21,7 +23,9 @@ function validate(draft: ServerDraft) {
   if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
   if (state.servers.some((s) => sameName(s.name, name))) return fail('duplicate-name', '같은 이름의 서버가 있어요')
   if (!draft.host.trim()) return fail('invalid-host', '주소를 넣어주세요')
+  if (/\s/.test(draft.host)) return fail('invalid-host', '빈칸 없이 넣어주세요')
   if (!draft.user.trim()) return fail('invalid-user', '사용자를 넣어주세요')
+  if (/\s/.test(draft.user)) return fail('invalid-user', '빈칸 없이 넣어주세요')
   if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
     return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
   }
@@ -31,7 +35,7 @@ function validate(draft: ServerDraft) {
   if (auth.kind === 'password' && draft.password === '') {
     return fail('invalid-password', '비밀번호를 넣어주세요')
   }
-  if (auth.kind === 'key' && !state.keys.some((k) => k.id === auth.keyId)) {
+  if ((auth.kind === 'key' && !state.keys.some((k) => k.id === auth.keyId)) || (auth.kind === 'key-path' && !auth.path)) {
     return fail('invalid-key', '키를 골라주세요')
   }
   return null
@@ -73,7 +77,12 @@ export const servers: InfraDeskApi['servers'] = {
 
     // 비밀번호는 여기서 버린다. 저장하지도 기록하지도 않는다
     const { password, ...rest } = draft
-    const auth = rest.auth.kind === 'password' ? { ...rest.auth, saved: password !== undefined } : rest.auth
+    const auth: Server['auth'] =
+      rest.auth.kind === 'password'
+        ? { kind: 'password', saved: password !== undefined }
+        : rest.auth.kind === 'key-path'
+          ? { kind: 'key', keyId: keyIdForPath(rest.auth.path) }
+          : rest.auth
     const server: Server = {
       ...rest,
       auth,
@@ -89,12 +98,19 @@ export const servers: InfraDeskApi['servers'] = {
       check.draft.user === server.user
     if (checked && check.hostKey) server.hostKey = { ...check.hostKey, trustedAt: Date.now() }
 
+    // 꺼진 Tailscale 기기는 확인할 것도 없이 응답 없음
+    const offline = !checked && server.source === 'tailscale' && isOfflineDevice(server.host)
+    const first: ServerStatus = checked
+      ? { kind: 'connected' }
+      : offline
+        ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE }
+        : { kind: 'checking' }
     state.servers.push(server)
-    state.statuses = { ...state.statuses, [server.id]: { kind: checked ? 'connected' : 'checking' } }
+    state.statuses = { ...state.statuses, [server.id]: first }
     if (checked) connect(server.id)
     emitAll()
 
-    if (!checked) {
+    if (!checked && !offline) {
       const target = state
       window.setTimeout(() => {
         if (target !== state || !state.servers.includes(server)) return
