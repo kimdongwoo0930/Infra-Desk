@@ -94,7 +94,6 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
   const servers = useData((s) => s.servers)
   const usage = useData((s) => s.usage)
   const app = useData((s) => s.app)
-  const checkingUpdate = useData((s) => s.checkingUpdate)
   const sectionId = useUi((s) => s.settingsSection)
   const query = useUi((s) => s.settingsQuery)
   const [asking, setAsking] = useState<ButtonAction | null>(null)
@@ -109,7 +108,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
     root.current?.closest('main')?.scrollTo(0, 0)
   }, [sectionId, query])
 
-  const context: Context = { settings, servers, keys, usage, app, checkingUpdate }
+  const context: Context = { settings, servers, keys, usage, app }
   const searching = query.trim() !== ''
   const section = SECTIONS.find((s) => s.id === sectionId) ?? SECTIONS[0]
   const found = searching ? search(query, context) : []

@@ -10,7 +10,7 @@ export const SECTIONS = [
   { id: 'containers', label: '컨테이너', description: '갱신, 로그, 환경변수' },
   { id: 'confirm', label: '확인 창', description: '실행 전에 한 번 더 묻는 창' },
   { id: 'data', label: '데이터 & 보안', description: '보관 기간과 저장한 비밀값' },
-  { id: 'about', label: '정보', description: '버전과 바뀐 점' }
+  { id: 'about', label: '정보', description: '버전과 라이선스' }
 ] as const
 
 export type SectionId = (typeof SECTIONS)[number]['id']
@@ -27,7 +27,6 @@ export interface Context {
   keys: SshKey[]
   usage: DataUsage | null
   app: AppInfo | null
-  checkingUpdate: boolean
 }
 
 type Text = string | ((context: Context) => string)
@@ -37,7 +36,7 @@ export type Control =
   | { kind: 'switch'; key: SettingKey }
   /** unit은 칸 옆 글, baseUnit은 범위와 기본값에 쓰는 단위 */
   | { kind: 'number'; key: SettingKey; min: number; max: number; unit: string; baseUnit?: string }
-  | { kind: 'select'; key: SettingKey; options: { value: string; label: string }[] }
+  | { kind: 'select'; key: SettingKey; options: { value: string; label: string }[]; disabled?: boolean }
   | {
       kind: 'button'
       label: string
@@ -49,7 +48,7 @@ export type Control =
     }
   | { kind: 'always' }
   /** 줄 모양이 아닌 것 */
-  | { kind: 'block'; block: 'keys' | 'version' | 'notes' }
+  | { kind: 'block'; block: 'keys' | 'version' }
 
 export interface Item {
   id: string
@@ -76,9 +75,6 @@ export const secretCounts = (usage: DataUsage | null, join: string): string =>
   ]
     .filter(Boolean)
     .join(join)
-
-const time = (at: number): string =>
-  new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 const toggle = (key: SettingKey): Control => ({ kind: 'switch', key })
 
@@ -111,6 +107,8 @@ export const ITEMS: Item[] = [
   item('general', '업데이트', 'updateCheck', '새 버전 확인', '켤 때와 정해진 간격마다 확인해요. 자동으로 설치하지는 않아요', {
     kind: 'select',
     key: 'general.updateCheckHours',
+    // 업데이트 기능을 만들 때까지 꺼 둔다
+    disabled: true,
     options: hours.map((h) => ({ value: String(h), label: `켤 때 + ${h}시간마다` }))
   }),
 
@@ -176,13 +174,7 @@ export const ITEMS: Item[] = [
   }),
   item('data', '데이터 폴더', 'dataDir', '서버 목록, 그룹, 키 목록, 설정', '기록처럼 자동으로 지우지 않아요', { kind: 'button', label: '폴더 열기' }),
 
-  item('about', '', 'version', (c) => `InfraDesk ${c.app?.version ?? ''}`, (c) =>
-    c.checkingUpdate
-      ? '확인하는 중'
-      : c.app
-        ? `최신 버전이에요 · 마지막 확인 ${time(c.app.lastCheckedAt)}`
-        : '', { kind: 'block', block: 'version' }),
-  item('about', '패치 노트', 'notes', '패치 노트', undefined, { kind: 'block', block: 'notes' }),
+  item('about', '', 'version', (c) => `InfraDesk ${c.app?.version ?? ''}`, '새 버전 확인은 아직 할 수 없어요', { kind: 'block', block: 'version' }),
   item('about', '더 보기', 'github', 'GitHub', '소스 코드와 지난 버전', { kind: 'button', label: '열기', variant: 'ghost' }),
   item('about', '더 보기', 'licenses', '오픈소스 라이선스', undefined, { kind: 'button', label: '보기', variant: 'ghost' })
 ]

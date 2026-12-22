@@ -7,8 +7,8 @@ export interface ReleaseNote {
 export interface AppInfo {
   version: string
   releaseNotes: ReleaseNote[]
-  /** 마지막으로 새 버전을 확인한 시각 */
-  lastCheckedAt: number
+  /** 마지막으로 새 버전을 확인한 시각. 확인한 적이 없으면 null */
+  lastCheckedAt: number | null
 }
 
 export interface UpdateCheck {

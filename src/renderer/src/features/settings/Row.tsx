@@ -154,6 +154,7 @@ function RowControl({
           hideLabel
           className="w-50"
           value={String(read(settings, control.key))}
+          disabled={control.disabled}
           onValueChange={(value) => write(control.key, numeric ? Number(value) : value)}
           options={control.options}
         />

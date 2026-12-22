@@ -1,13 +1,11 @@
-// 한 줄 모양이 아닌 항목: 키 목록 표, 버전, 패치 노트
+// 한 줄 모양이 아닌 항목: 키 목록 표, 버전
 import { Ellipsis, RefreshCw } from 'lucide-react'
 import type { SshKey } from '../../../../shared/models'
-import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
-import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
 import { Table } from '../../components/ui/Table'
 import { LogoTile } from '../../layout/Logo'
-import { checkUpdate, useData } from '../../stores/data'
+import { useData } from '../../stores/data'
 import { text, type Context, type Item } from './items'
 
 const PASSPHRASE: Record<SshKey['passphrase'], string> = {
@@ -61,49 +59,16 @@ function KeyList({ item, context }: { item: Item; context: Context }) {
 }
 
 function Version({ item, context }: { item: Item; context: Context }) {
-  const checking = context.checkingUpdate
   return (
     <div className="flex flex-wrap items-center gap-4 p-4.5">
       <LogoTile />
       <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
         <span className="text-heading">{text(item.name, context)}</span>
-        <span aria-live="polite" className="text-body text-ink-muted">
-          {text(item.description, context)}
-        </span>
+        <span className="text-body text-ink-muted">{text(item.description, context)}</span>
       </div>
-      {/* 끄면 포커스가 사라져서 모양만 흐리게 한다 */}
-      <Button
-        icon={<RefreshCw />}
-        aria-disabled={checking}
-        className={cx(checking && 'cursor-progress opacity-45')}
-        onClick={() => void checkUpdate()}
-      >
+      <Button icon={<RefreshCw />} disabled>
         지금 확인
       </Button>
-    </div>
-  )
-}
-
-function Notes({ context }: { context: Context }) {
-  return (
-    <div className="divide-y divide-line">
-      {context.app?.releaseNotes.map((note) => (
-        <article key={note.version} className="flex flex-col gap-1.5 px-4.5 py-3.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-body font-bold">{note.version}</h3>
-            <span className="text-small text-ink-muted">{note.date}</span>
-            {note.version === context.app?.version && <Badge tone="accent">지금 버전</Badge>}
-          </div>
-          <ul className="text-body break-words text-ink-secondary">
-            {note.items.map((line) => (
-              <li key={line} className="flex gap-2">
-                <span aria-hidden="true">•</span>
-                <span className="min-w-0">{line}</span>
-              </li>
-            ))}
-          </ul>
-        </article>
-      ))}
     </div>
   )
 }
@@ -111,6 +76,5 @@ function Notes({ context }: { context: Context }) {
 export function Block({ item, context }: { item: Item; context: Context }) {
   if (item.control.kind !== 'block') return null
   if (item.control.block === 'keys') return <KeyList item={item} context={context} />
-  if (item.control.block === 'version') return <Version item={item} context={context} />
-  return <Notes context={context} />
+  return <Version item={item} context={context} />
 }

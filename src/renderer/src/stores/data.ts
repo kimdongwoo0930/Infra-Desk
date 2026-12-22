@@ -23,7 +23,6 @@ interface DataState {
   settings: Settings | null
   app: AppInfo | null
   usage: DataUsage | null
-  checkingUpdate: boolean
 }
 
 export const useData = create<DataState>()(() => ({
@@ -35,8 +34,7 @@ export const useData = create<DataState>()(() => ({
   summaries: {},
   settings: null,
   app: null,
-  usage: null,
-  checkingUpdate: false
+  usage: null
 }))
 
 export function startData(): () => void {
@@ -85,17 +83,6 @@ export function changeSettings(patch: (current: Settings) => DeepPartial<Setting
   void api.settings.update(change).then((settings) => {
     if (--saving === 0) useData.setState({ settings })
   })
-}
-
-/** 확인하는 중에 다시 눌러도 한 번만 실행한다 */
-export async function checkUpdate(): Promise<void> {
-  if (useData.getState().checkingUpdate) return
-  useData.setState({ checkingUpdate: true })
-  const result = await api.app.checkUpdate()
-  useData.setState((s) => ({
-    checkingUpdate: false,
-    app: result.ok && s.app ? { ...s.app, lastCheckedAt: result.value.checkedAt } : s.app
-  }))
 }
 
 /** 화면의 데이터가 조건에 맞을 때까지 기다린다 */
