@@ -1,7 +1,7 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
-import { IPC } from '../shared/bridge'
-import { installDevMenu } from './devMenu'
+import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, type IpcMainEvent } from 'electron'
+import { COPY_MAX_LENGTH, IPC } from '../shared/bridge'
+import { installAppMenu } from './appMenu'
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
@@ -12,12 +12,22 @@ const WINDOW_BACKGROUND = '#141415'
 // 상단 바(44px) 안에서 창 버튼이 세로 가운데에 오는 위치
 const TRAFFIC_LIGHT_POSITION = { x: 16, y: 15 }
 
+// 우리 창의 최상위 화면이 보낸 것만 받는다
+const fromOurWindow = (event: IpcMainEvent): boolean =>
+  BrowserWindow.fromWebContents(event.sender) !== null && event.senderFrame === event.sender.mainFrame
+
+// 화면은 클립보드 권한이 없어서 main이 대신 넣는다
+function handleCopyText(): void {
+  ipcMain.on(IPC.copyText, (event, text: unknown) => {
+    if (!fromOurWindow(event) || typeof text !== 'string' || text.length > COPY_MAX_LENGTH) return
+    clipboard.writeText(text)
+  })
+}
+
 // 맥이 라이트 모드여도 뒤에 있는 창의 창 버튼이 앱 테마에 맞게 보이도록 한다
 function handleNativeTheme(): void {
   ipcMain.on(IPC.setNativeTheme, (event, theme: unknown) => {
-    // 우리 창의 최상위 화면이 보낸 dark / light만 받는다
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window || event.senderFrame !== event.sender.mainFrame) return
+    if (!fromOurWindow(event)) return
     if (theme !== 'dark' && theme !== 'light') return
     nativeTheme.themeSource = theme
   })
@@ -70,7 +80,8 @@ void app.whenReady().then(() => {
   // 화면이 테마를 알려주기 전에는 다크
   nativeTheme.themeSource = 'dark'
   handleNativeTheme()
-  if (import.meta.env.DEV) installDevMenu()
+  handleCopyText()
+  installAppMenu()
   createWindow()
 
   app.on('activate', () => {
