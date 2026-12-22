@@ -6,7 +6,7 @@
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2563EB">
   <img alt="stack" src="https://img.shields.io/badge/Electron-React%20·%20TypeScript-47848F?logo=electron&logoColor=white">
-  <img alt="version" src="https://img.shields.io/badge/version-0.0.0-34D1A6">
+  <img alt="version" src="https://img.shields.io/badge/version-0.0.1-34D1A6">
 </p>
 
 <h3 align="center">내 서버들을 한 화면에서 — SSH 터미널, 파일, 모니터링, Docker까지</h3>
@@ -40,6 +40,11 @@
 
 ## 개발
 평소 쓰는 데이터를 건드리지 않고 켜려면 데이터 폴더를 절대 경로로 정해요: `INFRADESK_DATA_DIR=/tmp/infradesk-data npm run dev` (패키징한 앱은 이 값을 무시해요)
+
+- `npm run dev`: 실제 저장 기능으로 켜요. `npm run dev:mock`: 예시 데이터로 화면만 봐요 (데이터 폴더도 따로예요)
+- `npm test`: main 코드 테스트. 임시 폴더만 써요
+- `INFRADESK_HOME_DIR=/tmp/infradesk-home`: `~`가 가리키는 곳을 바꿔요. 연습용 키로 시험할 때 써요
+- `INFRADESK_DATA_DIR`을 정해 켜면 비밀값은 키체인 대신 시험용 암호화를 써요
 
 ## 폴더
 | 경로 | 내용 |

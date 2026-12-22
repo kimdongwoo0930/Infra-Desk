@@ -43,7 +43,7 @@ export type Control =
       kind: 'button'
       label: string
       /** 없으면 아직 만들지 않은 기능이라 꺼져 있다 */
-      action?: 'clear-monitoring' | 'clear-secrets'
+      action?: 'clear-monitoring' | 'clear-secrets' | 'open-folder'
       variant?: 'secondary' | 'ghost' | 'danger-outline'
       /** 지울 것이 없을 때 */
       empty?: (context: Context) => boolean
@@ -169,7 +169,7 @@ export const ITEMS: Item[] = [
     variant: 'danger-outline',
     empty: (c) => secrets(c.usage) === 0
   }),
-  item('data', '데이터 폴더', 'dataDir', '서버 목록, 그룹, 키 목록, 설정', '기록처럼 자동으로 지우지 않아요', { kind: 'button', label: '폴더 열기' }),
+  item('data', '데이터 폴더', 'dataDir', '서버 목록, 그룹, 키 목록, 설정', '기록처럼 자동으로 지우지 않아요', { kind: 'button', label: '폴더 열기', action: 'open-folder' }),
 
   item('about', '', 'version', (c) => `InfraDesk ${c.app?.version ?? ''}`, '새 버전 확인은 아직 할 수 없어요', { kind: 'block', block: 'version' }),
   item('about', '더 보기', 'github', 'GitHub', '소스 코드와 지난 버전', { kind: 'button', label: '열기', variant: 'ghost' }),

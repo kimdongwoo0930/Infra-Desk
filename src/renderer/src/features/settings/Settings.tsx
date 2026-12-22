@@ -129,6 +129,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
   }, [foundIds])
 
   const ask = (action: ButtonAction): void => {
+    if (action === 'open-folder') return void api.data.openFolder()
     if (!clearing.current) setAsking(action)
   }
 
