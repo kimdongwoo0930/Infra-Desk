@@ -10,6 +10,10 @@ export interface SparkPoint {
   interval: number
 }
 
+/** 두 점 사이가 읽는 간격의 1.5배보다 벌어진 빈 구간인지. 간격을 바꾼 앞뒤는 더 긴 쪽으로 본다 */
+export const broken = (a: Omit<SparkPoint, 'value'>, b: Omit<SparkPoint, 'value'>): boolean =>
+  b.at - a.at > Math.max(a.interval, b.interval) * 1.5
+
 /** x는 시각이다. 점 사이가 읽는 간격의 1.5배보다 벌어지면 선을 끊는다. 왼쪽으로 넘친 선은 잘린다 */
 export function Sparkline({
   points,
@@ -33,8 +37,7 @@ export function Sparkline({
   for (const point of first < 0 ? [] : points.slice(Math.max(0, first - 1))) {
     const { at, value } = point
     if (at > to) continue
-    // 간격을 바꾼 앞뒤는 더 긴 쪽으로 본다
-    if (!last || at - last.at > Math.max(last.interval, point.interval) * 1.5) runs.push([])
+    if (!last || broken(last, point)) runs.push([])
     last = point
     const y = HEIGHT - (Math.min(max, Math.max(0, value)) / (max || 1)) * (HEIGHT - 2) - 1
     runs.at(-1)!.push([((at - from) / (to - from)) * WIDTH, y])
