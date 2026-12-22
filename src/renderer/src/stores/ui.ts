@@ -12,6 +12,9 @@ interface UiState {
   beforeAdd: View
   beforeSettings: View
   addGroupId: string | null
+  /** 앱이 켜진 동안 마지막에 보던 설정 분류 */
+  settingsSection: string
+  settingsQuery: string
   tabs: Record<string, ServerTabs>
   /** 서버마다 지금까지 연 터미널 수 */
   terminalCount: Record<string, number>
@@ -28,6 +31,8 @@ export const useUi = create<UiState>()(() => ({
   beforeAdd: { kind: 'home' },
   beforeSettings: { kind: 'home' },
   addGroupId: null,
+  settingsSection: 'general',
+  settingsQuery: '',
   tabs: {},
   terminalCount: {},
   collapsed: {},
@@ -109,12 +114,18 @@ export function openSettings(): void {
   const { view } = useUi.getState()
   if (view.kind === 'settings') return
   leaveSettings = rememberFocus()
-  useUi.setState({ view: { kind: 'settings', section: 'general' }, beforeSettings: view })
+  const section = useUi.getState().settingsSection
+  useUi.setState({ view: { kind: 'settings', section }, settingsQuery: '', beforeSettings: view })
 }
 
 export function closeSettings(): void {
   useUi.setState((s) => ({ view: s.beforeSettings }))
   leaveSettings()
+}
+
+/** 분류를 고르면 찾기는 지운다 */
+export function showSettings(section: string): void {
+  useUi.setState({ view: { kind: 'settings', section }, settingsSection: section, settingsQuery: '' })
 }
 
 export function toggleGroup(id: string): void {

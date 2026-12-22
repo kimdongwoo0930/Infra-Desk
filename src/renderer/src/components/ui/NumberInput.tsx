@@ -18,6 +18,7 @@ export type NumberInputProps = FieldProps & {
 export function NumberInput({
   label,
   hint,
+  hideLabel,
   error,
   className,
   value,
@@ -53,7 +54,7 @@ export function NumberInput({
   }
 
   return (
-    <Field label={label} hint={hint} error={invalid ? rangeError : error} className={className}>
+    <Field label={label} hideLabel={hideLabel} hint={hint} error={invalid ? rangeError : error} className={className}>
       {(control) => (
         <div className="flex items-center gap-2">
           <input
@@ -67,7 +68,14 @@ export function NumberInput({
             }}
             onBlur={commit}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !isComposing(event.nativeEvent)) commit()
+              if (isComposing(event.nativeEvent)) return
+              if (event.key === 'Enter') commit()
+              // 고치던 값만 되돌린다. 바뀐 게 없으면 Esc는 화면이 받는다
+              if (event.key === 'Escape' && draft !== String(value)) {
+                event.preventDefault()
+                setDraft(String(value))
+                setInvalid(false)
+              }
             }}
             className={cx(inputClass, 'w-18 flex-none text-code')}
             {...control}

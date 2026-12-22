@@ -1,24 +1,180 @@
-// 5단계에서 채운다. 설정은 탭이 아니라 왼쪽 목록 자리까지 바꾸는 화면이다
-import { ChevronLeft } from 'lucide-react'
-import { closeSettings } from '../../stores/ui'
+// 설정 화면의 오른쪽. 설정은 탭이 아니라 왼쪽 목록 자리까지 바꾸는 화면이다
+import { Plus } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DEFAULT_SETTINGS } from '../../../../shared/models'
+import { api } from '../../api'
+import { Button } from '../../components/ui/Button'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { isComposing } from '../../components/ui/ime'
+import { dialogOpen } from '../../lib/focus'
+import { useData } from '../../stores/data'
+import { closeSettings, useUi } from '../../stores/ui'
+import { Block } from './blocks'
+import { ITEMS, SECTIONS, search, type Context, type Item } from './items'
+import { Row, type ButtonAction } from './Row'
+import { SEARCH_ID } from './SettingsSidebar'
 
-export function SettingsSidebar({ width }: { width: number }) {
+/** Esc: 메뉴·확인 창 → 숫자 되돌리기(각자 처리) → 찾기 글자 지우기 → 나가기. ⌘F: 찾기 */
+function useSettingsKeys(): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || isComposing(event) || dialogOpen()) return
+      if (event.metaKey && !event.altKey && !event.shiftKey && !event.ctrlKey && event.code === 'KeyF') {
+        event.preventDefault()
+        const input = document.getElementById(SEARCH_ID) as HTMLInputElement | null
+        input?.focus()
+        input?.select()
+      } else if (event.key === 'Escape') {
+        if (useUi.getState().settingsQuery) useUi.setState({ settingsQuery: '' })
+        else closeSettings()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}
+
+/** 같은 묶음 이름끼리 모은다 */
+function grouped(items: Item[], by: (item: Item) => string): [string, Item[]][] {
+  const map = new Map<string, Item[]>()
+  for (const item of items) map.set(by(item), [...(map.get(by(item)) ?? []), item])
+  return [...map]
+}
+
+function GroupCard({
+  title,
+  items,
+  context,
+  addKey,
+  onAction
+}: {
+  title: string
+  items: Item[]
+  context: Context
+  /** 키 목록 묶음의 [키 추가] */
+  addKey: boolean
+  onAction: (action: ButtonAction) => void
+}) {
+  const footer = items.find((item) => item.footer)?.footer
   return (
-    <nav aria-label="설정" style={{ width }} className="flex-none border-r border-line bg-surface p-3">
-      <button
-        type="button"
-        autoFocus
-        onClick={closeSettings}
-        className="flex h-control-md w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-ink-secondary -outline-offset-2 hover:bg-surface-hover"
-      >
-        <ChevronLeft className="size-3.5 flex-none" />
-        <span className="min-w-0 flex-1 truncate">서버로 돌아가기</span>
-        <kbd className="flex-none text-code text-ink-muted">esc</kbd>
-      </button>
-    </nav>
+    <section aria-label={title || undefined} className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
+      {title && (
+        <header className="flex items-center gap-2 px-4.5 pt-3.5 pb-1">
+          <h2 className="min-w-0 flex-1 truncate text-body font-bold text-ink-secondary">{title}</h2>
+          {addKey && (
+            <Button size="sm" icon={<Plus />} disabled>
+              키 추가
+            </Button>
+          )}
+        </header>
+      )}
+      <div className="divide-y divide-line">
+        {items.map((item) =>
+          item.control.kind === 'block' ? (
+            <div key={item.id}>
+              <Block item={item} context={context} />
+            </div>
+          ) : (
+            <Row key={item.id} item={item} context={context} onAction={onAction} />
+          )
+        )}
+      </div>
+      {footer && <p className="border-t border-line px-4.5 py-3 text-small text-ink-muted">{footer}</p>}
+    </section>
   )
 }
 
-export function SettingsBody() {
-  return <div aria-label="설정 내용" />
+export function SettingsBody({ onDone }: { onDone: (message: string) => void }) {
+  const settings = useData((s) => s.settings) ?? DEFAULT_SETTINGS
+  const servers = useData((s) => s.servers)
+  const usage = useData((s) => s.usage)
+  const app = useData((s) => s.app)
+  const checkingUpdate = useData((s) => s.checkingUpdate)
+  const sectionId = useUi((s) => s.settingsSection)
+  const query = useUi((s) => s.settingsQuery)
+  const [asking, setAsking] = useState<ButtonAction | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  useSettingsKeys()
+
+  // 분류를 바꾸거나 찾으면 맨 위부터
+  useLayoutEffect(() => {
+    root.current?.closest('main')?.scrollTo(0, 0)
+  }, [sectionId, query])
+
+  const context: Context = { settings, servers, usage, app, checkingUpdate }
+  const searching = query.trim() !== ''
+  const section = SECTIONS.find((s) => s.id === sectionId) ?? SECTIONS[0]
+  const found = searching ? search(query, context) : []
+  const cards = searching
+    ? grouped(found, (item) => SECTIONS.find((s) => s.id === item.section)!.label)
+    : grouped(
+        ITEMS.filter((item) => item.section === section.id),
+        (item) => item.group
+      )
+
+  const clear = async (action: ButtonAction): Promise<void> => {
+    setAsking(null)
+    const result = await (action === 'clear-secrets' ? api.data.clearSecrets() : api.data.clearMonitoring())
+    if (!result.ok) return
+    onDone(action === 'clear-secrets' ? '저장한 비밀값을 모두 지웠어요' : '모니터링 기록을 지웠어요')
+  }
+
+  return (
+    <div ref={root} className="px-10 pt-7 pb-12">
+      <div className="mx-auto flex max-w-190 flex-col gap-4">
+        {searching ? (
+          <h1 className="sr-only">설정 찾기 결과</h1>
+        ) : (
+          <div className="mb-1 flex flex-col gap-1">
+            <h1 className="text-title">{section.label}</h1>
+            <p className="text-body text-ink-muted">{section.description}</p>
+          </div>
+        )}
+        {searching && found.length === 0 && (
+          <p role="status" className="py-12 text-center text-body break-all text-ink-muted">
+            '{query.trim()}'에 맞는 설정이 없어요
+          </p>
+        )}
+        {cards.map(([title, items]) => (
+          <GroupCard
+            key={`${searching}-${title}`}
+            title={title}
+            items={items}
+            context={context}
+            addKey={!searching && items.some((item) => item.id === 'keys')}
+            onAction={setAsking}
+          />
+        ))}
+      </div>
+
+      <ConfirmDialog
+        open={asking === 'clear-monitoring'}
+        tone="danger"
+        title="모니터링 기록을 지울까요?"
+        description="이 PC에 쌓인 모니터링 기록을 모두 지워요. 되돌릴 수 없어요."
+        items={['서버 목록과 설정은 그대로예요', '지운 뒤에도 기록은 다시 쌓여요']}
+        bullets
+        cancelLabel="취소"
+        confirmLabel="지우기"
+        onCancel={() => setAsking(null)}
+        onConfirm={() => void clear('clear-monitoring')}
+      />
+      <ConfirmDialog
+        open={asking === 'clear-secrets'}
+        tone="danger"
+        title="저장한 비밀값을 모두 지울까요?"
+        description="키체인에 저장한 비밀번호와 키 암호를 지워요. 되돌릴 수 없어요."
+        items={[
+          `비밀번호 ${usage?.passwordCount ?? 0}개와 키 암호 ${usage?.passphraseCount ?? 0}개를 지워요`,
+          '다음 접속 때 다시 물어요',
+          '서버 목록과 키 파일은 그대로예요'
+        ]}
+        bullets
+        cancelLabel="취소"
+        confirmLabel="모두 지우기"
+        onCancel={() => setAsking(null)}
+        onConfirm={() => void clear('clear-secrets')}
+      />
+    </div>
+  )
 }

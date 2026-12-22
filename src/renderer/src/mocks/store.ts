@@ -29,6 +29,8 @@ export interface State {
   checks: Map<string, { check: ConnectionCheck; timer?: number }>
   trustedHosts: Set<string>
   tailscaleRunning: boolean
+  monitoringBytes: number
+  commandCount: number
 }
 
 export function createState(): State {
@@ -51,7 +53,10 @@ export function createState(): State {
     details,
     checks: new Map(),
     trustedHosts: new Set([...KNOWN_HOSTS, ...servers.map((s) => s.host)]),
-    tailscaleRunning: true
+    tailscaleRunning: true,
+    // SetMonitoring, SetData 화면의 값
+    monitoringBytes: 38 * 1024 * 1024,
+    commandCount: 1284
   }
 }
 

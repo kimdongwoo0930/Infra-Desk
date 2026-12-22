@@ -2,13 +2,15 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import { appInfo } from './appInfo'
 import { check } from './check'
+import { data } from './data'
 import { files } from './files'
 import { importFrom } from './importFrom'
 import { keys } from './keys'
 import { overview, startTicking } from './overview'
 import { groups, servers } from './servers'
 import { getSettings, settingsChannel, updateSettings } from './settings'
-import { delay } from './store'
+import { delay, ok } from './store'
+import { UPDATE_CHECK_MS } from './timing'
 
 export function createMockApi(): InfraDeskApi {
   startTicking()
@@ -20,6 +22,7 @@ export function createMockApi(): InfraDeskApi {
     importFrom,
     overview,
     files,
+    data,
     settings: {
       async get() {
         await delay()
@@ -35,6 +38,11 @@ export function createMockApi(): InfraDeskApi {
       async info() {
         await delay()
         return structuredClone(appInfo)
+      },
+      async checkUpdate() {
+        await delay(UPDATE_CHECK_MS)
+        appInfo.lastCheckedAt = Date.now()
+        return ok({ isLatest: true, checkedAt: appInfo.lastCheckedAt })
       }
     }
   }

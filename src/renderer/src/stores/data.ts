@@ -1,6 +1,8 @@
 // api에서 받은 것을 한 곳에 둔다. 화면은 여기서 읽기만 한다
 import { create } from 'zustand'
 import type {
+  AppInfo,
+  DataUsage,
   DeepPartial,
   Server,
   ServerGroup,
@@ -19,7 +21,9 @@ interface DataState {
   statuses: Record<string, ServerStatus>
   summaries: Record<string, ServerSummary>
   settings: Settings | null
-  version: string
+  app: AppInfo | null
+  usage: DataUsage | null
+  checkingUpdate: boolean
 }
 
 export const useData = create<DataState>()(() => ({
@@ -30,21 +34,28 @@ export const useData = create<DataState>()(() => ({
   statuses: {},
   summaries: {},
   settings: null,
-  version: ''
+  app: null,
+  usage: null,
+  checkingUpdate: false
 }))
 
 export function startData(): () => void {
   let latest = 0
   const load = async (): Promise<void> => {
     const request = ++latest
-    const [servers, groups, keys] = await Promise.all([api.servers.list(), api.groups.list(), api.keys.list()])
+    const [servers, groups, keys, usage] = await Promise.all([
+      api.servers.list(),
+      api.groups.list(),
+      api.keys.list(),
+      api.data.usage()
+    ])
     // 늦게 온 예전 답은 버린다
     if (request !== latest) return
-    useData.setState({ loaded: true, servers, groups: groups.sort((a, b) => a.order - b.order), keys })
+    useData.setState({ loaded: true, servers, groups: groups.sort((a, b) => a.order - b.order), keys, usage })
   }
   void load()
   void api.settings.get().then((settings) => useData.setState({ settings }))
-  void api.app.info().then(({ version }) => useData.setState({ version }))
+  void api.app.info().then((app) => useData.setState({ app }))
   const stops = [
     api.servers.changed(() => void load()),
     api.servers.statuses((statuses) => useData.setState({ statuses })),
@@ -74,6 +85,17 @@ export function changeSettings(patch: (current: Settings) => DeepPartial<Setting
   void api.settings.update(change).then((settings) => {
     if (--saving === 0) useData.setState({ settings })
   })
+}
+
+/** 확인하는 중에 다시 눌러도 한 번만 실행한다 */
+export async function checkUpdate(): Promise<void> {
+  if (useData.getState().checkingUpdate) return
+  useData.setState({ checkingUpdate: true })
+  const result = await api.app.checkUpdate()
+  useData.setState((s) => ({
+    checkingUpdate: false,
+    app: result.ok && s.app ? { ...s.app, lastCheckedAt: result.value.checkedAt } : s.app
+  }))
 }
 
 /** 지운 서버가 목록에서 빠질 때까지 기다린다 */

@@ -1,8 +1,17 @@
-export function Logo() {
+/** 연한 바탕 위의 큰 로고. 첫 실행과 정보 화면 */
+export function LogoTile() {
+  return (
+    <span className="flex size-12 flex-none items-center justify-center rounded-lg bg-accent-soft">
+      <Logo size={24} />
+    </span>
+  )
+}
+
+export function Logo({ size = 18 }: { size?: number }) {
   return (
     <svg
-      width="18"
-      height="18"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       strokeWidth="2"

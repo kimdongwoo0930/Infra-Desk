@@ -6,6 +6,7 @@ export const FIRST_CHECK_MS = 1200
 /** 응답 없는 서버를 다시 확인하는 간격(분). 설정의 최대값을 넘지 않는다 */
 export const RETRY_STEPS_MIN = [1, 2, 5]
 export const HISTORY_POINTS = 60
+export const UPDATE_CHECK_MS = 1200
 
 export const SECOND = 1000
 export const MINUTE = 60 * SECOND

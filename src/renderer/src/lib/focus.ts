@@ -3,10 +3,14 @@ import { useLayoutEffect, useRef } from 'react'
 
 const lost = (): boolean => !document.activeElement || document.activeElement === document.body
 
-/** 지금 탭, 탭이 없으면 홈 */
+/** 지금 탭, 탭이 없으면 홈, 설정 화면이면 돌아가기 */
 const fallback = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ??
-  document.querySelector<HTMLElement>('[data-home]')
+  document.querySelector<HTMLElement>('[data-home]') ??
+  document.querySelector<HTMLElement>('[data-settings-back]')
+
+/** 확인 창이나 입력 창이 떠 있는지 */
+export const dialogOpen = (): boolean => document.querySelector('[role=dialog], [role=alertdialog]') !== null
 
 /** 다시 그려진 화면에서 같은 자리를 찾는 선택자 */
 function selectorOf(element: Element): string | null {

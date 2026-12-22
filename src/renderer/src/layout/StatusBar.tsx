@@ -6,7 +6,7 @@ export function StatusBar() {
   const servers = useData((s) => s.servers)
   const statuses = useData((s) => s.statuses)
   const minutes = useData((s) => s.settings?.monitoring.normalMin)
-  const version = useData((s) => s.version)
+  const version = useData((s) => s.app?.version)
   const tabs = useUi((s) => s.tabs)
   const inSettings = useUi((s) => s.view.kind === 'settings')
 

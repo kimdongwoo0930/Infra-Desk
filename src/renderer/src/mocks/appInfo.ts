@@ -1,8 +1,10 @@
 // SetAbout 화면
 import type { AppInfo } from '../../../shared/models'
+import { HOUR } from './timing'
 
 export const appInfo: AppInfo = {
   version: '1.0.3',
+  lastCheckedAt: Date.now() - 2 * HOUR,
   releaseNotes: [
     {
       version: '1.0.3',

@@ -16,6 +16,7 @@ export type SelectProps = FieldProps & {
 export function Select({
   label,
   hint,
+  hideLabel,
   error,
   className,
   value,
@@ -25,7 +26,7 @@ export function Select({
   disabled
 }: SelectProps) {
   return (
-    <Field label={label} hint={hint} error={error} className={className}>
+    <Field label={label} hideLabel={hideLabel} hint={hint} error={error} className={className}>
       {(control) => (
         <Primitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
           <Primitive.Trigger

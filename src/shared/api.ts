@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   ConnectionCheck,
+  DataUsage,
   DeepPartial,
   FileEntry,
   KeyInput,
@@ -16,7 +17,8 @@ import type {
   SshConfigHost,
   SshKey,
   TailscaleState,
-  Unsubscribe
+  Unsubscribe,
+  UpdateCheck
 } from './models'
 
 // 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
@@ -68,5 +70,14 @@ export interface InfraDeskApi {
     update(patch: DeepPartial<Settings>): Promise<Settings>
     changed(cb: (s: Settings) => void): Unsubscribe
   }
-  app: { info(): Promise<AppInfo> }
+  data: {
+    usage(): Promise<DataUsage>
+    clearMonitoring(): Promise<Result<void>>
+    /** 키체인에 저장한 비밀번호와 키 암호를 지운다. 값을 돌려주는 함수는 없다 */
+    clearSecrets(): Promise<Result<void>>
+  }
+  app: {
+    info(): Promise<AppInfo>
+    checkUpdate(): Promise<Result<UpdateCheck>>
+  }
 }

@@ -13,6 +13,8 @@ function emptied(next: State): void {
   next.statuses = {}
   next.details = {}
   next.trustedHosts = new Set(KNOWN_HOSTS)
+  next.monitoringBytes = 0
+  next.commandCount = 0
 }
 
 const apply: Record<DevScenario, (next: State) => void> = {

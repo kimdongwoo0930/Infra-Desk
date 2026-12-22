@@ -3,15 +3,15 @@ import { DEFAULT_SETTINGS } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/menu'
 import { api } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
-import { isComposing } from '../components/ui/ime'
 import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
-import { SettingsBody, SettingsSidebar } from '../features/settings/Settings'
-import { recoverFocus } from '../lib/focus'
+import { SettingsBody } from '../features/settings/Settings'
+import { SettingsSidebar } from '../features/settings/SettingsSidebar'
+import { dialogOpen, recoverFocus } from '../lib/focus'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
-import { closeAddServer, closeSettings, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
+import { closeAddServer, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
 import { Sidebar } from './Sidebar'
@@ -28,9 +28,6 @@ const LEFT = { min: 200, max: 360 }
 const RIGHT = { min: 240, max: 480 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
-
-/** 확인 창이나 입력 창이 떠 있는지 */
-const dialogOpen = (): boolean => document.querySelector('[role=dialog], [role=alertdialog]') !== null
 
 function useWindowWidth(): number {
   const [width, setWidth] = useState(window.innerWidth)
@@ -110,22 +107,11 @@ export function AppShell() {
 
   useEffect(() => window.api.onMenuCommand(runCommand), [])
 
-  // 설정은 Esc로 닫는다
-  useEffect(() => {
-    if (!inSettings) return
-    const close = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || isComposing(event) || dialogOpen()) return
-      closeSettings()
-    }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [inSettings])
-
   const copied = useCallback(
     (text: string) => push({ tone: 'success', title: '주소를 복사했어요', body: text }),
     [push]
   )
-  const groupRemoved = useCallback((title: string) => push({ tone: 'success', title }), [push])
+  const succeeded = useCallback((title: string) => push({ tone: 'success', title }), [push])
 
   const saveWidth = (side: 'left' | 'right', width: number): void => {
     setPreview((p) => ({ ...p, [side]: width }))
@@ -154,7 +140,7 @@ export function AppShell() {
         {inSettings && <SettingsSidebar width={leftWidth} />}
         {leftOpen && (
           <>
-            <Sidebar width={leftWidth} onCopied={copied} onGroupRemoved={groupRemoved} />
+            <Sidebar width={leftWidth} onCopied={copied} onGroupRemoved={succeeded} />
             <Resizer
               label="서버 목록 폭"
               side="left"
@@ -174,7 +160,7 @@ export function AppShell() {
           <main className="relative min-h-0 flex-1 overflow-auto">
             {view.kind === 'home' && <Home />}
             {view.kind === 'add-server' && <AddServer />}
-            {inSettings && <SettingsBody />}
+            {inSettings && <SettingsBody onDone={succeeded} />}
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview server={server} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}

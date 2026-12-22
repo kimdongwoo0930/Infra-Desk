@@ -4,6 +4,8 @@ import { cx } from './cx'
 export interface FieldProps {
   label: string
   hint?: ReactNode
+  /** 이름표를 눈에 보이지 않게 둔다 (옆에 이미 이름이 있는 줄) */
+  hideLabel?: boolean
   error?: string
   className?: string
 }
@@ -20,6 +22,7 @@ export function Field({
   hint,
   error,
   className,
+  hideLabel,
   children
 }: FieldProps & { children: (control: ControlProps) => ReactNode }) {
   const id = useId()
@@ -27,7 +30,7 @@ export function Field({
   const message = error || hint
   return (
     <div className={cx('relative flex min-w-0 flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-label text-ink-secondary">
+      <label htmlFor={id} className={hideLabel ? 'sr-only' : 'text-label text-ink-secondary'}>
         {label}
       </label>
       {children({
