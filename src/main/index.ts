@@ -18,6 +18,19 @@ function userDataDir(): string {
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', userDataDir())
 
+// 같은 데이터 폴더를 둘이 쓰면 서로 덮어쓴다. 또 켜면 켜 둔 창을 앞으로 가져오고 끝낸다
+if (!app.requestSingleInstanceLock()) app.exit(0)
+app.on('second-instance', () => {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window) {
+    if (app.isReady()) createWindow()
+    return
+  }
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+})
+
 const INDEX_HTML = join(__dirname, '../renderer/index.html')
 
 // 화면이 그려지기 전에 보이는 색. tokens.json의 bg와 같은 값
