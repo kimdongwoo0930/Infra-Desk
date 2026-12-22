@@ -1,0 +1,168 @@
+/* 생성된 파일이에요. 직접 고치지 말고 design/system/tokens.json을 고친 뒤 `npm run tokens`를 실행해요. */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --id-bg: #141415;
+  --id-surface: #1C1C1E;
+  --id-surface-input: #131314;
+  --id-surface-sunken: #18181A;
+  --id-surface-hover: #28282C;
+  --id-surface-selected: #2A2A2E;
+  --id-line: #2A2A2D;
+  --id-line-control: #6C6C74;
+  --id-ink: #EDEDEF;
+  --id-ink-secondary: #B4B4BA;
+  --id-ink-muted: #94949C;
+  --id-accent: #34D1A6;
+  --id-accent-ink: #5EDDB9;
+  --id-accent-soft: #14302A;
+  --id-primary: #EDEDEF;
+  --id-on-primary: #141415;
+  --id-success: #4ADE80;
+  --id-success-soft: #10291F;
+  --id-warning: #F2C46D;
+  --id-warning-soft: #3D3320;
+  --id-danger: #F87171;
+  --id-danger-soft: #3A1D1D;
+  --id-on-danger: #141415;
+  --id-overlay: rgba(0,0,0,0.55);
+  --id-chart-1: #26A884;
+  --id-chart-2: #8F6FE8;
+  --id-control-off: #3A3A3F;
+  --id-on-accent: #0F1F1A;
+  --id-line-pop: #333337;
+  --id-shadow-pop: 0 12px 32px rgba(0,0,0,0.45);
+  --id-shadow-dialog: 0 24px 64px rgba(0,0,0,0.6);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --id-bg: #F4F4F2;
+  --id-surface: #FFFFFF;
+  --id-surface-input: #FFFFFF;
+  --id-surface-sunken: #EEEEEB;
+  --id-surface-hover: #EFEFEB;
+  --id-surface-selected: #EAEAE6;
+  --id-line: #E3E3DF;
+  --id-line-control: #8A8A86;
+  --id-ink: #1B1B1D;
+  --id-ink-secondary: #45454B;
+  --id-ink-muted: #66666D;
+  --id-accent: #2563EB;
+  --id-accent-ink: #1D4ED8;
+  --id-accent-soft: #E6EEFD;
+  --id-primary: #1B1B1D;
+  --id-on-primary: #FFFFFF;
+  --id-success: #15803D;
+  --id-success-soft: #DCFCE7;
+  --id-warning: #B45309;
+  --id-warning-soft: #FEF3C7;
+  --id-danger: #DC2626;
+  --id-danger-soft: #FEE2E2;
+  --id-on-danger: #FFFFFF;
+  --id-overlay: rgba(20,20,22,0.32);
+  --id-chart-1: #0E7C61;
+  --id-chart-2: #8B5CF6;
+  --id-control-off: #D6D6D1;
+  --id-on-accent: #FFFFFF;
+  --id-line-pop: #D6D6D1;
+  --id-shadow-pop: 0 12px 32px rgba(0,0,0,0.12);
+  --id-shadow-dialog: 0 24px 64px rgba(0,0,0,0.18);
+}
+
+@theme inline {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  
+  --color-bg: var(--id-bg);
+  --color-surface: var(--id-surface);
+  --color-surface-input: var(--id-surface-input);
+  --color-surface-sunken: var(--id-surface-sunken);
+  --color-surface-hover: var(--id-surface-hover);
+  --color-surface-selected: var(--id-surface-selected);
+  --color-line: var(--id-line);
+  --color-line-control: var(--id-line-control);
+  --color-ink: var(--id-ink);
+  --color-ink-secondary: var(--id-ink-secondary);
+  --color-ink-muted: var(--id-ink-muted);
+  --color-accent: var(--id-accent);
+  --color-accent-ink: var(--id-accent-ink);
+  --color-accent-soft: var(--id-accent-soft);
+  --color-primary: var(--id-primary);
+  --color-on-primary: var(--id-on-primary);
+  --color-success: var(--id-success);
+  --color-success-soft: var(--id-success-soft);
+  --color-warning: var(--id-warning);
+  --color-warning-soft: var(--id-warning-soft);
+  --color-danger: var(--id-danger);
+  --color-danger-soft: var(--id-danger-soft);
+  --color-on-danger: var(--id-on-danger);
+  --color-overlay: var(--id-overlay);
+  --color-chart-1: var(--id-chart-1);
+  --color-chart-2: var(--id-chart-2);
+  --color-control-off: var(--id-control-off);
+  --color-on-accent: var(--id-on-accent);
+  --color-line-pop: var(--id-line-pop);
+  
+  --font-sans: "IBM Plex Sans KR", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --default-font-family: var(--font-sans);
+  --default-mono-font-family: var(--font-mono);
+  
+  --text-title: 22px;
+  --text-title--line-height: 30px;
+  --text-title--font-weight: 700;
+  --text-heading: 15px;
+  --text-heading--line-height: 22px;
+  --text-heading--font-weight: 700;
+  --text-body: 13px;
+  --text-body--line-height: 20px;
+  --text-body--font-weight: 400;
+  --text-body-strong: 13px;
+  --text-body-strong--line-height: 20px;
+  --text-body-strong--font-weight: 600;
+  --text-small: 12px;
+  --text-small--line-height: 18px;
+  --text-small--font-weight: 400;
+  --text-label: 12px;
+  --text-label--line-height: 16px;
+  --text-label--font-weight: 600;
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 600;
+  --text-code: 12px;
+  --text-code--line-height: 18px;
+  --text-code--font-weight: 400;
+  --text-terminal: 13px;
+  --text-terminal--line-height: 20px;
+  --text-terminal--font-weight: 400;
+  
+  --spacing: 4px;
+  --spacing-control-sm: 28px;
+  --spacing-control-md: 32px;
+  --spacing-header-height: 44px;
+  --spacing-tab-height: 38px;
+  --spacing-status-height: 26px;
+  
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+  
+  --shadow-pop: var(--id-shadow-pop);
+  --shadow-dialog: var(--id-shadow-dialog);
+}
+
+@utility text-code {
+  font-family: var(--font-mono);
+}
+
+@utility text-terminal {
+  font-family: var(--font-mono);
+}

@@ -7,3 +7,7 @@
 
 CLAUDE.md
 /docs
+node_modules
+out
+dist
+.DS_Store
