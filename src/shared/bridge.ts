@@ -99,6 +99,8 @@ export interface PreloadBridge {
   store: DataBridge
   /** 화면 글을 고를 때 */
   os: Os
+  /** 시험용 암호화로 켰다. 화면에 계속 표시한다 */
+  testData: boolean
   /** 창을 열 때의 테마. 화면이 설정을 읽기 전에 쓴다 */
   initialTheme: ThemeName
   /** 창 버튼과 창 바탕을 앱 테마에 맞춘다. remember면 다음에 켤 때의 첫 테마로 기억한다 */

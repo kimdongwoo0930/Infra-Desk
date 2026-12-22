@@ -3,6 +3,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   nativeTheme,
   session,
@@ -11,13 +12,32 @@ import {
 } from 'electron'
 import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge'
 import { installAppMenu } from './appMenu'
+import { APP_INDEX, isAppUrl } from './appPath'
+import { registerAppScheme, serveApp } from './appProtocol'
 import { createStore } from './dataIpc'
-import { MOCK, userDataDir } from './env'
+import { MOCK, normalDataDir, userDataDir, useTestCipher } from './env'
 import { platform } from './platform'
-import { serveIndexWithNonce } from './rendererFile'
+import { probeDir, sameFolder } from './startCheck'
+
+/** 켤 수 없는 이유를 창으로 알리고 끝낸다 */
+function refuseToStart(why: string): never {
+  dialog.showErrorBox('InfraDesk를 켤 수 없어요', why)
+  app.exit(1)
+  process.exit(1)
+}
+
+const dataDir = userDataDir()
+// 시험용 암호화로 평소 데이터를 건드리지 않게
+if (useTestCipher() && sameFolder(dataDir, normalDataDir())) {
+  refuseToStart(`시험용으로 켤 때는 평소 쓰는 데이터 폴더를 쓸 수 없어요.\n다른 폴더를 정해주세요: ${dataDir}`)
+}
+// 잠금보다 먼저. 폴더에 못 쓰는 것과 이미 켜져 있는 것은 다르다
+const unwritable = probeDir(dataDir)
+if (unwritable) refuseToStart(`${unwritable}\n\n데이터 폴더: ${dataDir}`)
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
-app.setPath('userData', userDataDir())
+app.setPath('userData', dataDir)
+registerAppScheme()
 
 // 같은 데이터 폴더를 둘이 쓰면 서로 덮어쓴다. 또 켜면 켜 둔 창을 앞으로 가져오고 끝낸다
 if (!app.requestSingleInstanceLock()) app.exit(0)
@@ -36,7 +56,10 @@ app.on('second-instance', () => {
 const store = createStore(() => applyTheme(savedTheme()))
 const savedTheme = (): ThemeName => store.data.settings.get().general.theme ?? 'dark'
 
-const INDEX_HTML = join(__dirname, '../renderer/index.html')
+const RENDERER_DIR = join(__dirname, '../renderer')
+
+/** 개발 서버로 열 때만 있다. 패키징한 앱은 보지 않는다 */
+const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
 
 // 화면이 그려지기 전에 보이는 색. tokens.json의 bg와 같은 값
 const WINDOW_BACKGROUND: Record<ThemeName, string> = { dark: '#141415', light: '#F4F4F2' }
@@ -46,7 +69,10 @@ const TRAFFIC_LIGHT_POSITION = { x: 16, y: 15 }
 
 // 우리 창의 최상위 화면이 보낸 것만 받는다
 const fromOurWindow = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
-  BrowserWindow.fromWebContents(event.sender) !== null && event.senderFrame === event.sender.mainFrame
+  BrowserWindow.fromWebContents(event.sender) !== null &&
+  event.senderFrame !== null &&
+  event.senderFrame === event.sender.mainFrame &&
+  isAppUrl(event.senderFrame.url, DEV_URL)
 
 // 화면은 클립보드 권한이 없어서 main이 대신 넣는다
 function handleCopyText(): void {
@@ -68,7 +94,7 @@ function applyTheme(next: ThemeName): void {
 
 function handleTheme(): void {
   ipcMain.on(IPC.initialTheme, (event) => {
-    event.returnValue = fromOurWindow(event) ? { theme, os: platform().os } : null
+    event.returnValue = fromOurWindow(event) ? { theme, os: platform().os, testData: useTestCipher() } : null
   })
   ipcMain.on(IPC.setTheme, (event, next: unknown, remember: unknown) => {
     if (!fromOurWindow(event)) return
@@ -101,12 +127,7 @@ function createWindow(): void {
 
   window.once('ready-to-show', () => window.show())
 
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (!app.isPackaged && devUrl) {
-    void window.loadURL(devUrl)
-  } else {
-    void window.loadFile(INDEX_HTML)
-  }
+  void window.loadURL(DEV_URL ?? APP_INDEX)
 }
 
 // 바깥 주소로 이동하기, 새 창 열기, webview 붙이기를 막는다
@@ -131,7 +152,7 @@ void app.whenReady().then(() => {
   handleCopyText()
   store.listen(fromOurWindow)
   installAppMenu()
-  serveIndexWithNonce(INDEX_HTML)
+  serveApp(RENDERER_DIR)
   createWindow()
 
   app.on('activate', () => {

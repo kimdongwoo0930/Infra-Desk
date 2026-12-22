@@ -54,12 +54,13 @@ const store: DataBridge = {
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다
-const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os } | null
+const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os; testData: boolean } | null
 
 // renderer에 허용할 것만 여기에 더한다
 const bridge: PreloadBridge = {
   store,
   os: initial?.os ?? 'mac',
+  testData: initial?.testData === true,
   initialTheme: initial?.theme === 'light' ? 'light' : 'dark',
   setTheme: (theme, remember) => ipcRenderer.send(IPC.setTheme, theme, remember),
   copyText: (text) => ipcRenderer.send(IPC.copyText, text),

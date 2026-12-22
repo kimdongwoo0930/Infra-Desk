@@ -30,6 +30,8 @@ export function StatusBar() {
         className={connected > 0 ? 'size-1.5 rounded-full bg-success' : 'size-1.5 rounded-full border border-ink-muted'}
       />
       <span className="min-w-0 truncate">{parts.join(' · ')}</span>
+      {/* 비밀값이 보호되지 않는 상태라 계속 보인다 */}
+      {window.api.testData && <span className="flex-none text-warning">시험용 데이터</span>}
       <span className="ml-auto flex flex-none gap-4">
         <span>
           {inSettings ? '설정은 바로 저장돼요' : features.serverStatus && minutes !== undefined && `상태 ${minutes}분마다`}

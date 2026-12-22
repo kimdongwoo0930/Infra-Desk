@@ -10,6 +10,7 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
 import { focusField } from '../../lib/focus'
+import { osText } from '../../lib/osText'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { NAME_MAX } from '../../../../shared/models'
@@ -156,7 +157,7 @@ export function ManualForm() {
             <PasswordInput
               label="비밀번호"
               revealLabel="비밀번호 보기"
-              hint="암호화해서 이 PC에만 저장해요"
+              hint={osText.passwordHint}
               value={manual.password}
               error={errors.password}
               onChange={(event) => edit('password', { password: event.target.value })}

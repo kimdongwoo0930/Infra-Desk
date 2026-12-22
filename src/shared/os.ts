@@ -1,14 +1,27 @@
 // OS 이름과, OS마다 다른 화면 글. 맥의 글이 기준이고 다른 OS에서는 사실대로 바꾼다
 export type Os = 'mac' | 'windows' | 'linux'
 
-export function osTextFor(os: Os) {
+export function osTextFor(os: Os, testData = false) {
   const mac = os === 'mac'
+  // 시험용 암호화는 비밀을 지키지 못한다. 키체인이라고 말하지 않는다
+  if (testData) {
+    return {
+      secretsNote: '시험용 데이터로 켰어요. 진짜 비밀번호와 키 암호는 넣지 마세요.',
+      savePassphrase: '시험용 암호화로 저장',
+      savedPassphrase: '시험용 암호화',
+      passwordHint: '시험용 암호화라 보호되지 않아요. 진짜 비밀번호를 넣지 마세요',
+      keyListNote: '키 내용은 복사하지 않고 경로만 기억해요. 키 암호는 시험용 암호화로 저장할지 고를 수 있어요',
+      savedSecrets: '시험용 암호화로 저장한 항목',
+      clearSecrets: '시험용 암호화로 저장한 비밀번호와 키 암호를 지워요. 되돌릴 수 없어요.'
+    }
+  }
   return {
     /** 시작 화면의 안내 */
     secretsNote: mac
       ? '비밀번호와 키 암호는 macOS 키체인에만 저장해요.'
       : '비밀번호와 키 암호는 이 PC에 암호화해서만 저장해요.',
     savePassphrase: mac ? '키체인에 저장' : '이 PC에 암호화해서 저장',
+    passwordHint: '암호화해서 이 PC에만 저장해요',
     /** 키 목록의 "키 암호" 칸 */
     savedPassphrase: mac ? '키체인' : '암호화해서 저장',
     keyListNote: mac

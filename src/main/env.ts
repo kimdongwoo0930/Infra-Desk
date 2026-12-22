@@ -17,8 +17,10 @@ function override(name: string): string | undefined {
 const dataDirOverride = override('INFRADESK_DATA_DIR')
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않는 이름. 예시 데이터는 폴더도 따로 쓴다
+export const normalDataDir = (): string => join(app.getPath('appData'), 'InfraDesk-App')
+
 export const userDataDir = (): string =>
-  dataDirOverride ?? join(app.getPath('appData'), MOCK ? 'InfraDesk-App-mock' : 'InfraDesk-App')
+  dataDirOverride ?? (MOCK ? join(app.getPath('appData'), 'InfraDesk-App-mock') : normalDataDir())
 
 /** 시험용으로 켰으면 사용자의 키체인에 항목을 만들지 않는다. 배포한 앱에서는 켜지지 않는다 */
 export const useTestCipher = (): boolean => !app.isPackaged && dataDirOverride !== undefined

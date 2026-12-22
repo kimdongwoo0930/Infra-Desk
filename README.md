@@ -44,7 +44,7 @@
 - `npm run dev`: 실제 저장 기능으로 켜요. `npm run dev:mock`: 예시 데이터로 화면만 봐요 (데이터 폴더도 따로예요)
 - `npm test`: main 코드 테스트. 임시 폴더만 써요
 - `INFRADESK_HOME_DIR=/tmp/infradesk-home`: `~`가 가리키는 곳을 바꿔요. 연습용 키로 시험할 때 써요
-- `INFRADESK_DATA_DIR`을 정해 켜면 비밀값은 키체인 대신 시험용 암호화를 써요
+- `INFRADESK_DATA_DIR`을 정해 켜면 비밀값은 키체인 대신 시험용 암호화를 써요. **보호되지 않으니 진짜 비밀번호와 키 암호는 넣지 마세요.** 평소 데이터 폴더는 이 방식으로 켤 수 없어요
 
 ## 폴더
 | 경로 | 내용 |
