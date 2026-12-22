@@ -38,6 +38,9 @@
 | 컨테이너 판 보기 | ![React Flow](https://img.shields.io/badge/React%20Flow-FF0072) |
 | 배포 | ![electron-builder](https://img.shields.io/badge/electron--builder-47848F?logo=electron&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?logo=githubactions&logoColor=white) |
 
+## 개발
+평소 쓰는 데이터를 건드리지 않고 켜려면 데이터 폴더를 절대 경로로 정해요: `INFRADESK_DATA_DIR=/tmp/infradesk-data npm run dev` (패키징한 앱은 이 값을 무시해요)
+
 ## 폴더
 | 경로 | 내용 |
 |---|---|

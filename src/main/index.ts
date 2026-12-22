@@ -1,12 +1,22 @@
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, type IpcMainEvent } from 'electron'
 import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge'
 import { installAppMenu } from './appMenu'
 import { serveIndexWithNonce } from './rendererFile'
 import { readTheme, writeTheme } from './themeFile'
 
+// 개발 중(패키징하지 않은 앱)에는 INFRADESK_DATA_DIR로 데이터 폴더를 바꿀 수 있다.
+// 값이 잘못됐는데 모르고 평소 폴더를 쓰지 않게, 절대 경로가 아니면 켜지 않는다
+function userDataDir(): string {
+  const override = app.isPackaged ? undefined : process.env['INFRADESK_DATA_DIR']
+  if (override === undefined) return join(app.getPath('appData'), 'InfraDesk-App')
+  if (isAbsolute(override)) return override
+  console.error(`INFRADESK_DATA_DIR은 절대 경로여야 해요: "${override}"`)
+  process.exit(1)
+}
+
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
-app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
+app.setPath('userData', userDataDir())
 
 const INDEX_HTML = join(__dirname, '../renderer/index.html')
 

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
@@ -43,6 +44,8 @@ export default defineConfig({
   main: {},
   preload: {},
   renderer: {
+    // 데이터 폴더를 따로 써서 켤 때는 Vite 캐시도 따로 둔다. 평소 켜 둔 개발 서버의 캐시를 다시 만들지 않게
+    ...(process.env['INFRADESK_DATA_DIR'] ? { cacheDir: resolve('node_modules/.vite-session') } : {}),
     plugins: [react(), tailwindcss(), csp()],
     build: {
       // 작은 글꼴 파일이 data: 주소로 바뀌면 CSP(font-src 'self')에 막힌다
