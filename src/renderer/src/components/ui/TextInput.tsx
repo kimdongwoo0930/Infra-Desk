@@ -12,9 +12,9 @@ export function blockComposingEnter(event: KeyboardEvent<HTMLInputElement>): boo
   return true
 }
 
-export function TextInput({ label, hint, error, className, mono, onKeyDown, ...props }: TextInputProps) {
+export function TextInput({ label, hideLabel, hint, error, className, mono, onKeyDown, ...props }: TextInputProps) {
   return (
-    <Field label={label} hint={hint} error={error} className={className}>
+    <Field label={label} hideLabel={hideLabel} hint={hint} error={error} className={className}>
       {(control) => (
         <input
           type="text"

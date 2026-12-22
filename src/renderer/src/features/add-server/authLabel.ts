@@ -1,0 +1,17 @@
+import type { DraftAuth, SshKey } from '../../../../shared/models'
+
+/** '키 파일 · oci-db' */
+export function authLabel(auth: DraftAuth, keys: SshKey[]): string {
+  switch (auth.kind) {
+    case 'key':
+      return `키 파일 · ${keys.find((k) => k.id === auth.keyId)?.name ?? ''}`
+    case 'key-path':
+      return `키 파일 · ${auth.path}`
+    case 'agent':
+      return 'ssh-agent'
+    case 'password':
+      return '비밀번호'
+    case 'tailscale-ssh':
+      return 'Tailscale SSH'
+  }
+}

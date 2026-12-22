@@ -4,6 +4,14 @@ import type { ServerTab, ServerTabs, View } from '../../../shared/models'
 import { rememberFocus } from '../lib/focus'
 import { useData } from './data'
 
+export type AddMethod = 'manual' | 'ssh' | 'tailscale'
+
+/** 서버 추가 탭의 입력은 그 화면이 갖고 있어서, 열고 닫을 때 알려준다 */
+export const addServerHooks = {
+  open: (_groupId: string | null, _method?: AddMethod): void => {},
+  close: (): void => {}
+}
+
 export type NewTabKind = 'terminal' | 'monitoring' | 'containers'
 
 interface UiState {
@@ -11,7 +19,8 @@ interface UiState {
   /** 서버 추가·설정을 닫으면 돌아갈 곳 */
   beforeAdd: View
   beforeSettings: View
-  addGroupId: string | null
+  /** 방금 추가한 서버. 열어 본 뒤 다른 곳으로 가면 표시가 없어진다 */
+  fresh: Record<string, 'new' | 'seen'>
   /** 앱이 켜진 동안 마지막에 보던 설정 분류 */
   settingsSection: string
   settingsQuery: string
@@ -30,7 +39,7 @@ export const useUi = create<UiState>()(() => ({
   view: { kind: 'home' },
   beforeAdd: { kind: 'home' },
   beforeSettings: { kind: 'home' },
-  addGroupId: null,
+  fresh: {},
   settingsSection: 'general',
   settingsQuery: '',
   tabs: {},
@@ -98,16 +107,23 @@ export function closeTab(serverId: string, tabId: string): void {
 let leaveAddServer = (): void => {}
 let leaveSettings = (): void => {}
 
-export function openAddServer(groupId: string | null = null): void {
+export function openAddServer(groupId: string | null = null, method?: AddMethod): void {
   const { view, beforeAdd } = useUi.getState()
   const back = view.kind === 'add-server' || view.kind === 'settings' ? beforeAdd : view
   if (view.kind !== 'add-server') leaveAddServer = rememberFocus()
-  useUi.setState({ view: { kind: 'add-server' }, beforeAdd: back, addGroupId: groupId })
+  addServerHooks.open(groupId, method)
+  useUi.setState({ view: { kind: 'add-server' }, beforeAdd: back })
 }
 
+/** 탭을 닫는다. 적던 값과 끝나지 않은 확인은 버린다 */
 export function closeAddServer(): void {
-  useUi.setState((s) => ({ view: s.beforeAdd, addGroupId: null }))
+  addServerHooks.close()
+  useUi.setState((s) => ({ view: s.beforeAdd }))
   leaveAddServer()
+}
+
+export function markFresh(serverId: string): void {
+  useUi.setState((s) => ({ fresh: { ...s.fresh, [serverId]: 'new' } }))
 }
 
 export function openSettings(): void {
@@ -172,5 +188,16 @@ useData.subscribe((data, before) => {
       const kind = data.statuses[id]?.kind
       return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off'
     })
+  }
+})
+
+useUi.subscribe(({ view, fresh }, before) => {
+  if (view === before.view) return
+  const open = view.kind === 'server' ? view.serverId : null
+  if (open && fresh[open] === 'new') useUi.setState({ fresh: { ...fresh, [open]: 'seen' } })
+  const left = before.view.kind === 'server' ? before.view.serverId : null
+  if (left && left !== open && fresh[left] === 'seen') {
+    const { [left]: _seen, ...rest } = useUi.getState().fresh
+    useUi.setState({ fresh: rest })
   }
 })

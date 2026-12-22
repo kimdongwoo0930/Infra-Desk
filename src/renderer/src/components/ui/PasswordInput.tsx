@@ -12,6 +12,7 @@ export type PasswordInputProps = FieldProps &
 
 export function PasswordInput({
   label,
+  hideLabel,
   hint,
   error,
   className,
@@ -24,7 +25,7 @@ export function PasswordInput({
   const [shown, setShown] = useState(false)
   const hide = (): void => setShown(false)
   return (
-    <Field label={label} hint={hint} error={error} className={className}>
+    <Field label={label} hideLabel={hideLabel} hint={hint} error={error} className={className}>
       {(control) => (
         <div className="relative">
           <input

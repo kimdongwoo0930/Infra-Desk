@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Server, ServerGroup } from '../../../shared/models'
 import { api } from '../api'
 import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
 import { ContextMenu } from '../components/ui/ContextMenu'
 import { cx } from '../components/ui/cx'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -272,6 +273,7 @@ function ServerRow({
   const view = useUi((s) => s.view)
   const serverTabs = useUi((s) => s.tabs[server.id])
   const selected = view.kind === 'server' && view.serverId === server.id
+  const fresh = useUi((s) => server.id in s.fresh)
   const open = serverTabs?.tabs.filter((t) => t.kind !== 'overview') ?? []
   const row = useRef<HTMLButtonElement>(null)
   const tabList = useRef<HTMLUListElement>(null)
@@ -353,8 +355,11 @@ function ServerRow({
           )}
         >
           <StatusDot status={status} label={statusText[status]} decorative />
-          <span title={server.name} className={cx('min-w-0 flex-1 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
-            {server.name}
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
+              {server.name}
+            </span>
+            {fresh && <Badge tone="accent">새로 추가</Badge>}
           </span>
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
             {status === 'connected' ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}

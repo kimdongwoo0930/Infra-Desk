@@ -11,6 +11,7 @@ import { useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
 import { ITEMS, SECTIONS, search, secretCounts, type Context, type Item } from './items'
+import { KeyDialog } from '../keys/KeyDialog'
 import { Row, type ButtonAction } from './Row'
 import { SEARCH_ID } from './SettingsSidebar'
 
@@ -58,13 +59,14 @@ function GroupCard({
   onAction: (action: ButtonAction) => void
 }) {
   const footer = items.find((item) => item.footer)?.footer
+  const [adding, setAdding] = useState(false)
   return (
     <section aria-label={title || undefined} className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
       {title && (
         <header className="flex items-center gap-2 px-4.5 pt-3.5 pb-1">
           <h2 className="min-w-0 flex-1 truncate text-body font-bold text-ink-secondary">{title}</h2>
           {addKey && (
-            <Button size="sm" icon={<Plus />} disabled>
+            <Button size="sm" icon={<Plus />} onClick={() => setAdding(true)}>
               키 추가
             </Button>
           )}
@@ -82,6 +84,7 @@ function GroupCard({
         )}
       </div>
       {footer && <p className="border-t border-line px-4.5 py-3 text-small text-ink-muted">{footer}</p>}
+      {adding && <KeyDialog onClose={() => setAdding(false)} onAdded={() => setAdding(false)} />}
     </section>
   )
 }

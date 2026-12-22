@@ -11,6 +11,7 @@ import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
+import { setNotifier } from '../stores/notices'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
@@ -87,6 +88,7 @@ export function AppShell() {
   /** 경계를 끄는 동안의 폭 */
   const [preview, setPreview] = useState<{ left?: number; right?: number }>({})
   const { toasts, push, dismiss } = useToasts()
+  useEffect(() => setNotifier(push), [push])
 
   const server = view.kind === 'server' ? servers.find((s) => s.id === view.serverId) : undefined
   const inSettings = view.kind === 'settings'
