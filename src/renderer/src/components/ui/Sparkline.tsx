@@ -1,3 +1,4 @@
+import { broken } from '../../lib/history'
 import { cx } from './cx'
 
 const WIDTH = 200
@@ -9,10 +10,6 @@ export interface SparkPoint {
   /** 이 점을 남길 때의 읽는 간격(ms) */
   interval: number
 }
-
-/** 두 점 사이가 읽는 간격의 1.5배보다 벌어진 빈 구간인지. 간격을 바꾼 앞뒤는 더 긴 쪽으로 본다 */
-export const broken = (a: Omit<SparkPoint, 'value'>, b: Omit<SparkPoint, 'value'>): boolean =>
-  b.at - a.at > Math.max(a.interval, b.interval) * 1.5
 
 /** x는 시각이다. 점 사이가 읽는 간격의 1.5배보다 벌어지면 선을 끊는다. 왼쪽으로 넘친 선은 잘린다 */
 export function Sparkline({

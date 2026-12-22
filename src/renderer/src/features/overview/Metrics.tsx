@@ -1,15 +1,14 @@
 // 지표 4칸. 누르면 모니터링 탭
-import type { MetricPoint, ServerSnapshot, ServerStatus } from '../../../../shared/models'
+import { DEFAULT_SETTINGS, type MetricPoint, type ServerSnapshot, type ServerStatus } from '../../../../shared/models'
 import { Skeleton } from '../../components/ui/Skeleton'
-import { broken, Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
+import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
+import { measureHistory } from '../../lib/history'
+import { useData } from '../../stores/data'
 import { openTab } from '../../stores/ui'
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-/** 기록이 이보다 길게 모이면 그래프를 그린다 */
-const MIN_SPAN = 10 * MINUTE
 
 interface Metric {
   title: string
@@ -32,17 +31,11 @@ export function Metrics({
   status: ServerStatus['kind']
 }) {
   const stale = status !== 'connected'
-  // 연결돼 있으면 마지막 기록이 오른쪽 끝, 끊겼으면 지금까지가 빈 구간
-  const to = stale ? Date.now() : (history.at(-1)?.at ?? Date.now())
-  const from = to - HOUR
-  // 얼마나 모였는지는 마지막 기록부터 거꾸로, 빈 구간 없이 이어진 길이로 잰다
-  const times = history.map((p) => ({ at: p.at, interval: p.intervalMin * MINUTE }))
-  let start = times.length - 1
-  while (start > 0 && !broken(times[start - 1]!, times[start]!)) start--
-  const collecting = times.length === 0 || times.at(-1)!.at - times[start]!.at <= MIN_SPAN
+  const readMin = useData((s) => s.settings?.monitoring.normalMin ?? DEFAULT_SETTINGS.monitoring.normalMin)
+  const { from, to, collecting, hasRecent } = measureHistory(history, { readMin, connected: !stale, now: Date.now() })
   // 읽지 못하는 서버는 모으고 있지 않으니, 있는 만큼 그린다
   const note = stale
-    ? history.some((p) => p.at >= from) ? null : '기록이 없어요'
+    ? hasRecent ? null : '기록이 없어요'
     : collecting ? '기록을 모으는 중' : null
 
   const metrics = build(snapshot, history, status, collecting)

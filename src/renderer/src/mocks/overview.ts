@@ -1,11 +1,12 @@
 // 5초(설정값)마다 연결된 서버의 값을 바꾼다. 왼쪽 목록과 개요가 같은 값을 읽는다
 import type { InfraDeskApi } from '../../../shared/api'
+import { keepLastHour, recordDue } from '../../../shared/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
 import { toPoint } from './seed'
 import { overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
 import { retryLater } from './retry'
-import { HOUR, MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
+import { MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
 
 const jitter = (value: number, ratio: number): number => value * (1 + (Math.random() * 2 - 1) * ratio)
 
@@ -44,11 +45,9 @@ function tick(): void {
     if (state.statuses[id]?.kind !== 'connected' || !detail.base) continue
     detail.snapshot = read(detail.base, now)
     // 화면 값은 자주 바뀌어도 기록은 평소 간격으로 남긴다
-    const last = detail.history.at(-1)
-    if (!last || now - last.at >= getSettings().monitoring.normalMin * MINUTE) {
-      const all = [...detail.history, toPoint(detail.snapshot, now, getSettings().monitoring.normalMin)]
-      // 한 시간보다 앞의 점도 하나는 남겨 선을 잇는다
-      detail.history = all.slice(Math.max(0, all.findIndex((p) => now - p.at <= HOUR) - 1))
+    const { normalMin, watchingSec } = getSettings().monitoring
+    if (recordDue(detail.history.at(-1)?.at, now, normalMin, watchingSec)) {
+      detail.history = keepLastHour([...detail.history, toPoint(detail.snapshot, now, normalMin)], now)
     }
   }
   summaryChannel.emit()
