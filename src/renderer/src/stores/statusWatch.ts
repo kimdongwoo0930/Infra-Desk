@@ -112,7 +112,7 @@ useData.subscribe((data, before) => {
     }
   }
   for (const [id, status] of Object.entries(data.statuses)) {
-    if (status.kind === 'checking') continue
+    if (status.kind === 'checking' || status.kind === 'unknown') continue
     const previous = settled.get(id)
     settled.set(id, status)
     if (previous && markOf(previous) !== markOf(status)) {

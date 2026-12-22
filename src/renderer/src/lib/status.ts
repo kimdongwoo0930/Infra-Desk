@@ -7,11 +7,12 @@ export const statusText: Record<StatusKind, string> = {
   checking: '확인 중',
   unreachable: '응답 없음',
   'auth-failed': '인증 실패',
-  'tailscale-off': 'Tailscale 꺼짐'
+  'tailscale-off': 'Tailscale 꺼짐',
+  unknown: '확인 안 함'
 }
 
 /** 상단 바에 보이는 순서 */
-const ORDER: StatusKind[] = ['connected', 'unreachable', 'auth-failed', 'tailscale-off', 'checking']
+const ORDER: StatusKind[] = ['connected', 'unreachable', 'auth-failed', 'tailscale-off', 'checking', 'unknown']
 
 /** 아직 상태를 못 받은 서버는 확인 중 */
 export const statusOf = (statuses: Record<string, ServerStatus>, id: string): StatusKind =>

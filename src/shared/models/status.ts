@@ -1,4 +1,6 @@
 export type ServerStatus =
+  /** 아직 상태를 읽는 기능이 없다 */
+  | { kind: 'unknown' }
   | { kind: 'checking' }
   | { kind: 'connected' }
   | { kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused'; nextCheckAt: number }

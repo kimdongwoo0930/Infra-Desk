@@ -5,13 +5,14 @@ import { Button } from '../../components/ui/Button'
 import { IconButton } from '../../components/ui/IconButton'
 import { Table } from '../../components/ui/Table'
 import { LogoTile } from '../../layout/Logo'
+import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { text, type Context, type Item } from './items'
 
 const PASSPHRASE: Record<SshKey['passphrase'], string> = {
   none: '없음',
   session: '앱 켜는 동안',
-  keychain: '키체인'
+  keychain: osText.savedPassphrase
 }
 
 function KeyList({ item, context }: { item: Item; context: Context }) {

@@ -1,6 +1,7 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
 import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/settings'
+import { osText } from '../../lib/osText'
 
 export const SECTIONS = [
   { id: 'general', label: '일반', description: '화면, 시작, 업데이트' },
@@ -108,7 +109,7 @@ export const ITEMS: Item[] = [
     options: UPDATE_CHECK_HOURS.map((h) => ({ value: String(h), label: `켤 때 + ${h}시간마다` }))
   }),
 
-  item('servers', '키 목록', 'keys', '키 목록', '키 내용은 복사하지 않고 경로만 기억해요. 키 암호는 키체인에 저장할지 고를 수 있어요', { kind: 'block', block: 'keys' }),
+  item('servers', '키 목록', 'keys', '키 목록', osText.keyListNote, { kind: 'block', block: 'keys' }),
   item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '~/.ssh/known_hosts와 함께 써요. 지우면 다음 접속 때 지문을 다시 물어요', { kind: 'button', label: '목록 보기' }),
   item('servers', '연결', 'checkTimeout', '연결 확인 시간 제한', '연결 확인 단계마다 기다리는 시간이에요', count('servers.checkTimeoutSec', '초')),
   item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', '분')),
@@ -158,7 +159,7 @@ export const ITEMS: Item[] = [
 
   item('data', '기록', 'keepLog', '명령 기록·앱 로그 보관', '앱이 서버에서 실행한 명령과 앱 로그예요. 지나면 지워요', count('data.keepLogDays', '일')),
   item('data', '기록', 'commandLog', '명령 기록 보기', (c) => `최근 ${c.settings.data.keepLogDays}일 · ${(c.usage?.commandCount ?? 0).toLocaleString('ko-KR')}건`, { kind: 'button', label: '열기' }),
-  item('data', '저장한 비밀값', 'secrets', '키체인에 저장한 항목', (c) =>
+  item('data', '저장한 비밀값', 'secrets', osText.savedSecrets, (c) =>
     secrets(c.usage) > 0
       ? `${secretCounts(c.usage, ', ')}. 지우면 다음 접속 때 다시 물어요`
       : '저장한 항목이 없어요', {

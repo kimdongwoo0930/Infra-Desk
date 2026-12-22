@@ -2,6 +2,8 @@ import type { ServerStatus } from '../../../../shared/models'
 import { cx } from './cx'
 
 const looks: Record<ServerStatus['kind'], string> = {
+  // 아직 읽는 기능이 없는 상태는 채운 회색
+  unknown: 'bg-line-control',
   connected: 'bg-success',
   checking: 'border border-dashed border-ink-muted',
   unreachable: 'border border-ink-muted',

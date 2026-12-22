@@ -1,5 +1,5 @@
 // 키 추가 창. 서버 추가와 설정 → 서버 & 연결이 같이 쓴다. 열 때마다 새로 만든다
-import { Check, Lock, TriangleAlert } from 'lucide-react'
+import { Check, Lock, Minus, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { NAME_MAX, type KeyInspection, type SshKey } from '../../../../shared/models'
 import { api } from '../../api'
@@ -9,6 +9,7 @@ import { Modal } from '../../components/ui/Modal'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { TextInput } from '../../components/ui/TextInput'
 import { focusField } from '../../lib/focus'
+import { osText } from '../../lib/osText'
 import { afterPointer } from '../../lib/pointer'
 import { useData } from '../../stores/data'
 
@@ -19,13 +20,16 @@ const ERROR_FIELDS: Record<string, keyof Errors> = {
   'duplicate-path': 'path',
   'passphrase-required': 'passphrase',
   'wrong-passphrase': 'passphrase',
+  'no-encryption': 'passphrase',
   'invalid-name': 'name',
   'duplicate-name': 'name'
 }
 
+const FORMATS: Record<KeyInspection['format'], string> = { openssh: 'OpenSSH', pem: 'PEM', ppk: 'PuTTY' }
+
 /** 파일 이름에서 확장자를 뺀 것 */
 const nameFrom = (path: string): string =>
-  (path.split('/').at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '').slice(0, NAME_MAX)
+  (path.split(/[\\/]/).at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '').slice(0, NAME_MAX)
 
 export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (key: SshKey) => void }) {
   const [path, setPath] = useState('')
@@ -45,7 +49,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const inspected = useRef<{ path: string; result: Promise<KeyInspection | null> }>({ path: '', result: Promise.resolve(null) })
   /** 화면에 결과를 보여준 경로. 못 본 경고를 두고 추가하지 않는다 */
   const shown = useRef('')
-  const twin = useData((s) => s.keys.find((k) => found && k.fingerprint === found.fingerprint))
+  const twin = useData((s) => s.keys.find((k) => found?.fingerprint && k.fingerprint === found.fingerprint))
   const adding = useRef(false)
 
   const focusError = (field: keyof Errors): void => {
@@ -183,9 +187,18 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
           <>
             <ul tabIndex={-1} data-results aria-live="polite" className="divide-y divide-line rounded-md border border-line bg-bg">
               <Line icon={<Check className="text-success" />}>
-                OpenSSH 개인 키 · {found.type} · <code className="text-code break-all text-ink-secondary">{found.fingerprint}</code>
+                {FORMATS[found.format]} 개인 키 · {found.type} ·{' '}
+                {found.fingerprint ? (
+                  <code className="text-code break-all text-ink-secondary">{found.fingerprint}</code>
+                ) : (
+                  '지문은 암호를 넣고 추가하면 읽어요'
+                )}
               </Line>
-              {found.tooOpen ? (
+              {found.tooOpen && found.link ? (
+                <Line icon={<TriangleAlert className="text-warning" />}>
+                  권한이 {found.mode}예요. 링크 파일이라 여기서 고치지 않아요
+                </Line>
+              ) : found.tooOpen ? (
                 <Fix
                   on={fixMode}
                   warning={`권한이 ${found.mode}라 다른 사용자도 읽을 수 있어요`}
@@ -193,10 +206,12 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
                   action="600으로 고치기"
                   onToggle={() => setFixMode(!fixMode)}
                 />
+              ) : found.mode === null ? (
+                <Line icon={<Minus className="text-ink-muted" />}>권한은 확인 안 함</Line>
               ) : (
                 <Line icon={<Check className="text-success" />}>권한이 {found.mode}이에요</Line>
               )}
-              {found.inDownloads && (
+              {found.inDownloads && !found.link && (
                 <Fix
                   on={moveToSsh}
                   warning="다운로드 폴더에 있어요"
@@ -220,7 +235,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
                   }}
                 />
                 <Checkbox
-                  label="키체인에 저장"
+                  label={osText.savePassphrase}
                   hint="끄면 앱을 켜 둔 동안만 기억해요"
                   checked={savePassphrase}
                   onCheckedChange={setSavePassphrase}

@@ -278,6 +278,7 @@ const ERROR_FIELDS: Record<string, Field> = {
   'invalid-user': 'user',
   'invalid-group': 'group',
   'invalid-password': 'password',
+  'no-encryption': 'password',
   'invalid-key': 'key'
 }
 

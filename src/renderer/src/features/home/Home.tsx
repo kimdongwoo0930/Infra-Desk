@@ -7,6 +7,7 @@ import { cx } from '../../components/ui/cx'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { LogoTile } from '../../layout/Logo'
+import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 
@@ -90,7 +91,7 @@ function AddStart() {
         </div>
         <p className="flex items-center gap-2 text-small text-ink-muted">
           <Info aria-hidden="true" className="size-3.5 flex-none" />
-          서버에는 아무것도 설치하지 않아요. 비밀번호와 키 암호는 macOS 키체인에만 저장해요.
+          서버에는 아무것도 설치하지 않아요. {osText.secretsNote}
         </p>
       </div>
     </div>

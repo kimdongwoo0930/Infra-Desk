@@ -40,16 +40,25 @@ function csp(): Plugin {
   }
 }
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   main: {},
   preload: {},
   renderer: {
+    resolve: {
+      // `npm run dev:mock`만 예시 데이터를 쓴다. 빌드에는 언제나 진짜가 들어간다
+      alias: {
+        '@api-impl': resolve(`src/renderer/src/api/${command === 'serve' && mode === 'mock' ? 'mock' : 'real'}.ts`)
+      }
+    },
     // 데이터 폴더를 따로 써서 켤 때는 Vite 캐시도 따로 둔다. 평소 켜 둔 개발 서버의 캐시를 다시 만들지 않게
-    ...(process.env['INFRADESK_DATA_DIR'] ? { cacheDir: resolve('node_modules/.vite-session') } : {}),
+    // 포트도 따로 둔다. 평소의 주소(5173)를 차지하면 그 주소에 저장된 옛 설정을 못 옮긴다
+    ...(process.env['INFRADESK_DATA_DIR']
+      ? { cacheDir: resolve('node_modules/.vite-session'), server: { port: 5273 } }
+      : {}),
     plugins: [react(), tailwindcss(), csp()],
     build: {
       // 작은 글꼴 파일이 data: 주소로 바뀌면 CSP(font-src 'self')에 막힌다
       assetsInlineLimit: 0
     }
   }
-})
+}))

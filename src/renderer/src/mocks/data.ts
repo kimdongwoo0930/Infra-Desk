@@ -20,6 +20,9 @@ export const data: InfraDeskApi['data'] = {
     return ok(undefined)
   },
 
+  // 예시 데이터를 쓸 때도 그 데이터 폴더는 진짜로 있다
+  openFolder: () => window.api.store.data.openFolder(),
+
   async clearSecrets() {
     await delay()
     state.servers = state.servers.map((s) =>

@@ -1,12 +1,66 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { IPC, type PreloadBridge } from '../shared/bridge'
+import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadBridge } from '../shared/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/menu'
+import type { Os } from '../shared/os'
 import { exposeDevBridge } from './dev'
+
+// 채널 이름은 여기서 정한다. 화면이 채널을 골라 부르는 함수는 내놓지 않는다
+const call =
+  <T extends (...args: never[]) => Promise<unknown>>(channel: InvokeChannel): T =>
+  ((...args: unknown[]) => ipcRenderer.invoke(channel, ...args)) as unknown as T
+
+function listen<T>(channel: string, cb: (value: T) => void): () => void {
+  const listener = (_event: IpcRendererEvent, value: T): void => cb(value)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+
+const store: DataBridge = {
+  settings: {
+    get: call(INVOKE.settingsGet),
+    update: call(INVOKE.settingsUpdate),
+    importLegacy: call(INVOKE.settingsImportLegacy),
+    onChanged: (cb) => listen(EVENTS.settingsChanged, cb)
+  },
+  servers: {
+    list: call(INVOKE.serversList),
+    save: call(INVOKE.serversSave),
+    move: call(INVOKE.serversMove),
+    remove: call(INVOKE.serversRemove)
+  },
+  groups: {
+    list: call(INVOKE.groupsList),
+    create: call(INVOKE.groupsCreate),
+    rename: call(INVOKE.groupsRename),
+    remove: call(INVOKE.groupsRemove),
+    setCollapsed: call(INVOKE.groupsSetCollapsed)
+  },
+  keys: {
+    list: call(INVOKE.keysList),
+    inspect: call(INVOKE.keysInspect),
+    add: call(INVOKE.keysAdd),
+    pickFile: call(INVOKE.keysPickFile)
+  },
+  data: {
+    usage: call(INVOKE.dataUsage),
+    clearSecrets: call(INVOKE.dataClearSecrets),
+    openFolder: call(INVOKE.dataOpenFolder)
+  },
+  problems: {
+    take: call(INVOKE.problemsTake),
+    onChanged: (cb) => listen(EVENTS.problemsChanged, () => cb())
+  },
+  onDataChanged: (cb) => listen(EVENTS.dataChanged, () => cb())
+}
+
+// 첫 그림 전에 필요해서 동기로 묻는다
+const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os } | null
 
 // renderer에 허용할 것만 여기에 더한다
 const bridge: PreloadBridge = {
-  // 첫 그림 전에 필요해서 동기로 묻는다
-  initialTheme: ipcRenderer.sendSync(IPC.initialTheme) === 'light' ? 'light' : 'dark',
+  store,
+  os: initial?.os ?? 'mac',
+  initialTheme: initial?.theme === 'light' ? 'light' : 'dark',
   setTheme: (theme, remember) => ipcRenderer.send(IPC.setTheme, theme, remember),
   copyText: (text) => ipcRenderer.send(IPC.copyText, text),
   onMenuCommand: (cb) => {

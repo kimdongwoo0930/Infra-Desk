@@ -4,6 +4,7 @@ import type {
   AppInfo,
   DataUsage,
   DeepPartial,
+  Problem,
   Server,
   ServerGroup,
   ServerStatus,
@@ -23,6 +24,8 @@ interface DataState {
   settings: Settings | null
   app: AppInfo | null
   usage: DataUsage | null
+  /** 저장한 것을 읽거나 쓰지 못한 것. 알림창으로 띄우면 비운다 */
+  problems: Problem[]
 }
 
 export const useData = create<DataState>()(() => ({
@@ -34,7 +37,8 @@ export const useData = create<DataState>()(() => ({
   summaries: {},
   settings: null,
   app: null,
-  usage: null
+  usage: null,
+  problems: []
 }))
 
 export function startData(): () => void {
@@ -58,7 +62,8 @@ export function startData(): () => void {
     api.servers.changed(() => void load()),
     api.servers.statuses((statuses) => useData.setState({ statuses })),
     api.overview.summaries((summaries) => useData.setState({ summaries })),
-    api.settings.changed((settings) => saving === 0 && useData.setState({ settings }))
+    api.settings.changed((settings) => saving === 0 && useData.setState({ settings })),
+    api.app.problems((problem) => useData.setState((s) => ({ problems: [...s.problems, problem] })))
   ]
   return () => stops.forEach((stop) => stop())
 }

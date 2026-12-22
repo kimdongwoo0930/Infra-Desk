@@ -43,7 +43,9 @@ export function createMockApi(): InfraDeskApi {
         await delay(UPDATE_CHECK_MS)
         appInfo.lastCheckedAt = Date.now()
         return ok({ isLatest: true, checkedAt: appInfo.lastCheckedAt })
-      }
+      },
+      // 예시는 파일이 없어서 알릴 문제도 없다
+      problems: () => () => {}
     }
   }
 }

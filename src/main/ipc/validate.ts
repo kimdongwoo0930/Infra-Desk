@@ -1,0 +1,77 @@
+// 화면에서 온 값은 믿지 않는다. 모양이 맞는 것만 새 객체로 만든다. 모르는 필드는 버린다
+import type { KeyInput } from '../../shared/models/keys'
+import type { DraftAuth, ServerDraft } from '../../shared/models/server'
+import { isRecord } from '../store/jsonDoc'
+
+/** 글 하나의 길이. 이름처럼 더 짧아야 하는 것은 규칙에서 다시 본다 */
+const TEXT_MAX = 4096
+const SECRET_MAX = 1024
+
+const own = (object: Record<string, unknown>, key: string): unknown =>
+  Object.hasOwn(object, key) ? object[key] : undefined
+
+export const isText = (value: unknown, max = TEXT_MAX): value is string =>
+  typeof value === 'string' && value.length <= max
+
+export const isId = (value: unknown): value is string => isText(value, 128) && value.length > 0
+
+function parseAuth(value: unknown): DraftAuth | null {
+  if (!isRecord(value)) return null
+  switch (own(value, 'kind')) {
+    case 'key': {
+      const keyId = own(value, 'keyId')
+      return isText(keyId) ? { kind: 'key', keyId } : null
+    }
+    case 'key-path': {
+      const path = own(value, 'path')
+      return isText(path) ? { kind: 'key-path', path } : null
+    }
+    case 'agent': {
+      const identityAgent = own(value, 'identityAgent')
+      if (identityAgent === undefined) return { kind: 'agent' }
+      return isText(identityAgent) && identityAgent ? { kind: 'agent', identityAgent } : null
+    }
+    case 'password':
+      return { kind: 'password', saved: false }
+    case 'tailscale-ssh':
+      return { kind: 'tailscale-ssh' }
+    default:
+      return null
+  }
+}
+
+export function parseDraft(value: unknown): ServerDraft | null {
+  if (!isRecord(value)) return null
+  const name = own(value, 'name')
+  const groupId = own(value, 'groupId')
+  const host = own(value, 'host')
+  const port = own(value, 'port')
+  const user = own(value, 'user')
+  const source = own(value, 'source')
+  const password = own(value, 'password')
+  const auth = parseAuth(own(value, 'auth'))
+  if (!isText(name) || !isText(groupId) || !isText(host) || !isText(user) || typeof port !== 'number' || !auth) {
+    return null
+  }
+  if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
+  if (password !== undefined && !isText(password, SECRET_MAX)) return null
+  const draft: ServerDraft = { name, groupId, host, port, user, auth, source }
+  if (password !== undefined) draft.password = password
+  return draft
+}
+
+export function parseKeyInput(value: unknown): KeyInput | null {
+  if (!isRecord(value)) return null
+  const path = own(value, 'path')
+  const name = own(value, 'name')
+  const passphrase = own(value, 'passphrase')
+  const savePassphrase = own(value, 'savePassphrase')
+  const fixMode = own(value, 'fixMode')
+  const moveToSsh = own(value, 'moveToSsh')
+  if (!isText(path) || !isText(name)) return null
+  if (passphrase !== undefined && !isText(passphrase, SECRET_MAX)) return null
+  if (typeof savePassphrase !== 'boolean' || typeof fixMode !== 'boolean' || typeof moveToSsh !== 'boolean') return null
+  const input: KeyInput = { path, name, savePassphrase, fixMode, moveToSsh }
+  if (passphrase !== undefined) input.passphrase = passphrase
+  return input
+}

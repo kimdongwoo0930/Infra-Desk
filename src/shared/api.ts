@@ -6,6 +6,7 @@ import type {
   FileEntry,
   KeyInput,
   KeyInspection,
+  Problem,
   Result,
   Server,
   ServerDraft,
@@ -79,9 +80,13 @@ export interface InfraDeskApi {
     clearMonitoring(): Promise<Result<void>>
     /** 키체인에 저장한 비밀번호와 키 암호를 지운다. 값을 돌려주는 함수는 없다 */
     clearSecrets(): Promise<Result<void>>
+    /** 데이터 폴더를 Finder(탐색기)로 연다 */
+    openFolder(): Promise<Result<void>>
   }
   app: {
     info(): Promise<AppInfo>
     checkUpdate(): Promise<Result<UpdateCheck>>
+    /** 저장한 것을 읽거나 쓰지 못한 것. 쌓인 것부터 하나씩 부른다 */
+    problems(cb: (problem: Problem) => void): Unsubscribe
   }
 }

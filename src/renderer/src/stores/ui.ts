@@ -1,6 +1,7 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
 import type { ServerTab, ServerTabs, View } from '../../../shared/models'
+import { api } from '../api'
 import { rememberFocus } from '../lib/focus'
 import { useData } from './data'
 
@@ -188,6 +189,31 @@ useData.subscribe((data, before) => {
       const kind = data.statuses[id]?.kind
       return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off'
     })
+  }
+})
+
+/** 그룹마다 저장돼 있는 접힘 */
+const savedCollapsed = new Map<string, boolean>()
+
+// 처음 본 그룹은 저장돼 있던 대로 연다
+useData.subscribe((data, before) => {
+  if (data.groups === before.groups) return
+  const added = data.groups.filter((g) => !savedCollapsed.has(g.id))
+  if (added.length === 0) return
+  for (const group of added) savedCollapsed.set(group.id, group.collapsed)
+  useUi.setState((s) => ({
+    collapsed: { ...Object.fromEntries(added.map((g) => [g.id, g.collapsed])), ...s.collapsed }
+  }))
+})
+
+// 접거나 펴면 저장한다
+useUi.subscribe(({ collapsed }, before) => {
+  if (collapsed === before.collapsed) return
+  for (const [id, saved] of savedCollapsed) {
+    const next = Boolean(collapsed[id])
+    if (next === saved || !useData.getState().groups.some((g) => g.id === id)) continue
+    savedCollapsed.set(id, next)
+    void api.groups.setCollapsed(id, next)
   }
 })
 

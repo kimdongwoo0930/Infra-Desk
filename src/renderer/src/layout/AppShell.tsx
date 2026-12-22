@@ -110,6 +110,19 @@ export function AppShell() {
   useEffect(() => useUi.subscribe((now, before) => screenOf(now) !== screenOf(before) && clearSuccess()), [clearSuccess])
   const [toastSpace, toastRef] = useHeight()
 
+  // 켤 때 못 읽은 파일이나 저장 실패
+  const problems = useData((s) => s.problems)
+  useEffect(() => {
+    const waiting = useData.getState().problems
+    if (waiting.length === 0) return
+    useData.setState({ problems: [] })
+    for (const problem of waiting) {
+      const tag = `problem:${problem.title}:${problem.body}`
+      dismissTag(tag)
+      push({ tag, tone: 'error', ...problem })
+    }
+  }, [problems, push, dismissTag])
+
   const server = view.kind === 'server' ? servers.find((s) => s.id === view.serverId) : undefined
   const inSettings = view.kind === 'settings'
   const leftOpen = settings.general.leftPanel && !inSettings

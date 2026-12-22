@@ -6,6 +6,7 @@ import {
   DEV_SCENARIO_CHANNEL,
   DEV_SCENARIOS
 } from '../shared/dev'
+import { MOCK } from './env'
 import { sendToWindows } from './send'
 
 export function devMenu(): MenuItemConstructorOptions {
@@ -13,13 +14,18 @@ export function devMenu(): MenuItemConstructorOptions {
     label: '개발',
     submenu: [
       { label: DEV_GALLERY_LABEL, click: () => sendToWindows(DEV_GALLERY_CHANNEL) },
-      { type: 'separator' },
-      ...DEV_SCENARIOS.map(({ id, label }) => ({
-        label,
-        type: 'radio' as const,
-        checked: id === 'normal',
-        click: () => sendToWindows(DEV_SCENARIO_CHANNEL, id)
-      }))
+      // 상태 바꾸기는 예시 데이터에서만
+      ...(MOCK ? scenarios() : [])
     ]
   }
 }
+
+const scenarios = (): MenuItemConstructorOptions[] => [
+  { type: 'separator' },
+  ...DEV_SCENARIOS.map(({ id, label }) => ({
+    label,
+    type: 'radio' as const,
+    checked: id === 'normal',
+    click: () => sendToWindows(DEV_SCENARIO_CHANNEL, id)
+  }))
+]

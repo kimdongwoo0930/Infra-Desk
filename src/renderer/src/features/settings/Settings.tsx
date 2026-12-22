@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { isComposing } from '../../components/ui/ime'
 import { dialogOpen } from '../../lib/focus'
+import { osText } from '../../lib/osText'
 import { useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
@@ -192,7 +193,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
         open={asking === 'clear-secrets'}
         tone="danger"
         title="저장한 비밀값을 모두 지울까요?"
-        description="키체인에 저장한 비밀번호와 키 암호를 지워요. 되돌릴 수 없어요."
+        description={osText.clearSecrets}
         items={[
           `${secretCounts(usage, '와 ')}를 지워요`,
           '다음 접속 때 다시 물어요',
