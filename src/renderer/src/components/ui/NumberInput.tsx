@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { afterPointer } from '../../lib/pointer'
 import { cx } from './cx'
 import { Field, inputClass, type FieldProps } from './Field'
@@ -53,6 +53,15 @@ export function NumberInput({
     setDraft(String(next)) // 10.0처럼 같은 값을 넣어도 정리한다
     if (next !== value) onCommit(next)
   }
+
+  // 칸을 벗어나지 않고 앱이나 창을 닫아도 친 값은 저장한다
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => {
+    const save = (): void => latest.current()
+    window.addEventListener('beforeunload', save)
+    return () => window.removeEventListener('beforeunload', save)
+  }, [])
 
   return (
     <Field label={label} hideLabel={hideLabel} hint={hint} error={invalid ? rangeError : error} className={className}>

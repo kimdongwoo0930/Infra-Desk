@@ -26,7 +26,7 @@ import { isComposing } from '../components/ui/ime'
 import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
 import { useReturnFocus } from '../lib/focus'
-import { statusOf, statusText } from '../lib/status'
+import { statusOf, statusText, terminalOffReason } from '../lib/status'
 import { serversInGroup, useData } from '../stores/data'
 import {
   closeTab,
@@ -300,10 +300,11 @@ function ServerRow({
       icon: <Terminal />,
       shortcut: '⌘T',
       disabled: status !== 'connected',
+      note: terminalOffReason(status),
       onSelect: () => openTab(server.id, 'terminal')
     },
     { type: 'separator' },
-    { type: 'item', label: '편집', icon: <PenLine />, shortcut: '⌘E', disabled: true, onSelect: () => {} },
+    { type: 'item', label: '편집', icon: <PenLine />, note: '아직 할 수 없어요', disabled: true, onSelect: () => {} },
     {
       type: 'sub',
       label: '그룹 옮기기',

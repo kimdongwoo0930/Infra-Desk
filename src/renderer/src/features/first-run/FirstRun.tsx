@@ -4,9 +4,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { ThemeName } from '../../../../shared/bridge'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
+import { ToastStack } from '../../components/ui/Toast'
 import { Logo, LogoTile } from '../../layout/Logo'
 import { recoverFocus } from '../../lib/focus'
-import { changeSettings } from '../../stores/data'
+import { changeSettings, useData } from '../../stores/data'
 import { goHome } from '../../stores/ui'
 import { ThemePreview } from './ThemePreview'
 
@@ -17,6 +18,9 @@ const THEMES: { value: ThemeName; name: string; hint: string }[] = [
 
 export function FirstRun() {
   const [picked, setPicked] = useState<ThemeName>('dark')
+  // 못 읽은 파일 알림은 여기서도 보인다. 닫지 않은 것은 앱 화면에서 이어서 보여준다
+  const problems = useData((s) => s.problems)
+  const toasts = problems.map((problem, index) => ({ id: String(index), tone: 'error' as const, ...problem }))
 
   // 고르면 바로 그 테마로 보인다. 저장은 [계속]에서
   useEffect(() => {
@@ -97,9 +101,16 @@ export function FirstRun() {
               계속
             </Button>
             <p className="text-small text-ink-muted">나중에 설정 → 일반에서 언제든 바꿀 수 있어요</p>
+            {window.api.testData && <p className="text-small text-warning">시험용 데이터</p>}
           </div>
         </form>
       </main>
+      <div className="fixed right-4 bottom-4 z-30">
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => useData.setState({ problems: problems.filter((_, index) => String(index) !== id) })}
+        />
+      </div>
     </div>
   )
 }

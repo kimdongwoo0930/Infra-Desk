@@ -49,7 +49,14 @@ function KeyList({ item, context }: { item: Item; context: Context }) {
               <span key="used" className="whitespace-nowrap text-ink-muted">
                 {used(key.id) ? `서버 ${used(key.id)}` : '없음'}
               </span>,
-              <IconButton key="menu" size="sm" label={`${key.name} 키 메뉴`} icon={<Ellipsis />} disabled />
+              <IconButton
+                key="menu"
+                size="sm"
+                label={`${key.name} 키 메뉴`}
+                title="이름 바꾸기와 목록에서 빼기는 아직 할 수 없어요"
+                icon={<Ellipsis />}
+                disabled
+              />
             ]
           }))}
         />

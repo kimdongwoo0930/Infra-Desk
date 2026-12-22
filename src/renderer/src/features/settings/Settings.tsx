@@ -142,7 +142,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
     // 화면의 개수가 바뀌어 버튼이 꺼질 때까지 기다린다
     if (result.ok) {
       await whenData((d) =>
-        secrets ? !d.usage?.passwordCount && !d.usage?.passphraseCount : !d.usage?.monitoringBytes
+        secrets ? !d.usage?.passwordCount && !d.usage?.passphraseCount && !d.usage?.secretCopies : !d.usage?.monitoringBytes
       )
     }
     clearing.current = false

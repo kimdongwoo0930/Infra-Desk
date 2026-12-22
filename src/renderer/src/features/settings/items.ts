@@ -63,7 +63,8 @@ export interface Item {
   control: Control
 }
 
-const secrets = (usage: DataUsage | null): number => (usage ? usage.passwordCount + usage.passphraseCount : 0)
+const secrets = (usage: DataUsage | null): number =>
+  usage ? usage.passwordCount + usage.passphraseCount + (usage.secretCopies ?? 0) : 0
 
 const THEME_LABELS = ['다크', '라이트']
 
@@ -71,7 +72,8 @@ const THEME_LABELS = ['다크', '라이트']
 export const secretCounts = (usage: DataUsage | null, join: string): string =>
   [
     usage?.passwordCount ? `비밀번호 ${usage.passwordCount}개` : '',
-    usage?.passphraseCount ? `키 암호 ${usage.passphraseCount}개` : ''
+    usage?.passphraseCount ? `키 암호 ${usage.passphraseCount}개` : '',
+    usage?.secretCopies ? `옮겨 둔 파일 ${usage.secretCopies}개` : ''
   ]
     .filter(Boolean)
     .join(join)
@@ -160,9 +162,11 @@ export const ITEMS: Item[] = [
   item('data', '기록', 'keepLog', '명령 기록·앱 로그 보관', '앱이 서버에서 실행한 명령과 앱 로그예요. 지나면 지워요', count('data.keepLogDays', '일')),
   item('data', '기록', 'commandLog', '명령 기록 보기', (c) => `최근 ${c.settings.data.keepLogDays}일 · ${(c.usage?.commandCount ?? 0).toLocaleString('ko-KR')}건`, { kind: 'button', label: '열기' }),
   item('data', '저장한 비밀값', 'secrets', osText.savedSecrets, (c) =>
-    secrets(c.usage) > 0
-      ? `${secretCounts(c.usage, ', ')}. 지우면 다음 접속 때 다시 물어요`
-      : '저장한 항목이 없어요', {
+    c.usage?.secretsUnknown
+      ? 'secrets.json을 읽을 수 없어서 지금은 알 수 없어요'
+      : secrets(c.usage) > 0
+        ? `${secretCounts(c.usage, ', ')}. 지우면 다음 접속 때 다시 물어요`
+        : '저장한 항목이 없어요', {
     kind: 'button',
     label: '모두 지우기',
     action: 'clear-secrets',

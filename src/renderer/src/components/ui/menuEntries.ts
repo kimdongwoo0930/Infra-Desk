@@ -6,6 +6,8 @@ export type MenuEntry =
       label: string
       icon?: ReactNode
       shortcut?: string
+      /** 꺼진 이유. 단축키 자리에 보인다 */
+      note?: string
       /** 지금 고른 항목 (아이콘 자리에 체크) */
       checked?: boolean
       danger?: boolean

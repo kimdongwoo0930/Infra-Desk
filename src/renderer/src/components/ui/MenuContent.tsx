@@ -46,13 +46,18 @@ export function MenuEntries({
         disabled={entry.disabled}
         onSelect={() => select(entry.onSelect)}
         aria-current={entry.checked || undefined}
+        title={entry.note}
         className={cx(popupItemClass, 'h-control-sm', entry.danger && 'text-danger')}
       >
         <span className={cx('flex w-3.5 flex-none [&_svg]:size-3.5', !entry.danger && 'text-ink-secondary')}>
           {entry.checked ? <Check /> : entry.icon}
         </span>
         <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-        {entry.shortcut && <span className="flex-none text-code text-ink-muted">{entry.shortcut}</span>}
+        {entry.note ? (
+          <span className="flex-none text-caption text-ink-muted">{entry.note}</span>
+        ) : (
+          entry.shortcut && <span className="flex-none text-code text-ink-muted">{entry.shortcut}</span>
+        )}
       </Menu.Item>
     )
   })

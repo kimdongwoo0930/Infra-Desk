@@ -28,3 +28,8 @@ export function countStatuses(
     count: servers.filter((s) => statusOf(statuses, s.id) === kind).length
   })).filter((item) => item.count > 0)
 }
+
+/** [터미널 열기]가 꺼진 이유. 켤 수 있으면 undefined */
+export const terminalOffReason = (status: ServerStatus['kind']): string | undefined =>
+  status === 'connected' ? undefined : status === 'unknown' ? '아직 할 수 없어요' : '연결 후에 열려요'
+

@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/menu'
 import { api, features } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { EmptyState } from '../components/ui/EmptyState'
 import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
 import { Home } from '../features/home/Home'
@@ -202,6 +203,7 @@ export function AppShell() {
             {view.kind === 'add-server' && <AddServer />}
             {inSettings && <SettingsBody onDone={succeeded} />}
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
+            {server && <NotYet serverId={server.id} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}
           <div className="absolute right-4 bottom-4 left-4 z-30 flex justify-end pointer-events-none [&_[aria-live]>*]:pointer-events-auto">
@@ -234,6 +236,16 @@ export function AppShell() {
       />
     </div>
   )
+}
+
+/** 아직 만들지 않은 탭 */
+function NotYet({ serverId }: { serverId: string }) {
+  const kind = useUi((s) => {
+    const { tabs, activeId } = tabsOf(s.tabs, serverId)
+    return tabs.find((t) => t.id === activeId)?.kind
+  })
+  if (kind !== 'monitoring' && kind !== 'containers') return null
+  return <EmptyState title="아직 할 수 없어요" />
 }
 
 function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; onRemoved: (name: string) => void }) {

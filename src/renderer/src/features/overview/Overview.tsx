@@ -8,7 +8,7 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration } from '../../lib/format'
-import { statusText } from '../../lib/status'
+import { statusText, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { settledStatus } from '../../stores/statusWatch'
 import { openTab } from '../../stores/ui'
@@ -127,6 +127,7 @@ function Head({
             variant="primary"
             icon={<Terminal />}
             disabled={status !== 'connected'}
+            title={terminalOffReason(status)}
             onClick={() => {
               openTab(server.id, 'terminal')
               recoverFocus()
