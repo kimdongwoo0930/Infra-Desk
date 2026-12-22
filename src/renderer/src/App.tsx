@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import type { ThemeName } from '../../shared/bridge'
-import { api } from './api'
+import { FirstRun } from './features/first-run/FirstRun'
 import { AppShell } from './layout/AppShell'
 import { startData, useData } from './stores/data'
 
@@ -15,18 +14,15 @@ export function App() {
   useEffect(() => startData(), [])
   useEffect(() => {
     if (!import.meta.env.DEV) return undefined
-    const stops = [
-      window.dev?.onGallery(() => setGallery(true)),
-      window.dev?.onTheme((next) => void api.settings.update({ general: { theme: next } }))
-    ]
-    return () => stops.forEach((stop) => stop?.())
+    return window.dev?.onGallery(() => setGallery(true))
   }, [])
 
   useEffect(() => {
-    if (!ready) return // 설정을 읽기 전에는 처음 상태(다크)를 그대로 둔다
-    const next: ThemeName = theme ?? 'dark'
-    document.documentElement.dataset.theme = next
-    window.api.setNativeTheme(next)
+    if (!ready) return // 설정을 읽기 전에는 창을 열 때의 테마를 그대로 둔다
+    // 아직 고르지 않았으면 첫 실행 화면이 미리 보기 테마를 입힌다
+    if (!theme) return window.api.setTheme('dark', true)
+    document.documentElement.dataset.theme = theme
+    window.api.setTheme(theme, true)
   }, [ready, theme])
 
   if (Gallery && gallery) {
@@ -42,5 +38,7 @@ export function App() {
       </div>
     )
   }
-  return <AppShell />
+  // 첫 실행인지 알기 전에는 바탕만 보인다
+  if (!ready) return null
+  return theme ? <AppShell /> : <FirstRun />
 }

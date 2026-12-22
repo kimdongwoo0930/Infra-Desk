@@ -1,16 +1,17 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, type IpcMainEvent } from 'electron'
-import { COPY_MAX_LENGTH, IPC } from '../shared/bridge'
+import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge'
 import { installAppMenu } from './appMenu'
 import { serveIndexWithNonce } from './rendererFile'
+import { readTheme, writeTheme } from './themeFile'
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
 
 const INDEX_HTML = join(__dirname, '../renderer/index.html')
 
-// 화면이 그려지기 전에 보이는 색. tokens.json의 다크 bg와 같은 값
-const WINDOW_BACKGROUND = '#141415'
+// 화면이 그려지기 전에 보이는 색. tokens.json의 bg와 같은 값
+const WINDOW_BACKGROUND: Record<ThemeName, string> = { dark: '#141415', light: '#F4F4F2' }
 
 // 상단 바(44px) 안에서 창 버튼이 세로 가운데에 오는 위치
 const TRAFFIC_LIGHT_POSITION = { x: 16, y: 15 }
@@ -27,12 +28,25 @@ function handleCopyText(): void {
   })
 }
 
-// 맥이 라이트 모드여도 뒤에 있는 창의 창 버튼이 앱 테마에 맞게 보이도록 한다
-function handleNativeTheme(): void {
-  ipcMain.on(IPC.setNativeTheme, (event, theme: unknown) => {
+/** 지금 창에 입힌 테마 */
+let theme: ThemeName = 'dark'
+
+// 맥의 화면 모드와 상관없이 창 버튼과 창 바탕이 앱 테마를 따른다
+function applyTheme(next: ThemeName): void {
+  theme = next
+  nativeTheme.themeSource = next
+  for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(WINDOW_BACKGROUND[next])
+}
+
+function handleTheme(): void {
+  ipcMain.on(IPC.initialTheme, (event) => {
+    event.returnValue = fromOurWindow(event) ? theme : null
+  })
+  ipcMain.on(IPC.setTheme, (event, next: unknown, remember: unknown) => {
     if (!fromOurWindow(event)) return
-    if (theme !== 'dark' && theme !== 'light') return
-    nativeTheme.themeSource = theme
+    if (next !== 'dark' && next !== 'light') return
+    applyTheme(next)
+    if (remember === true && readTheme() !== next) writeTheme(next)
   })
 }
 
@@ -43,7 +57,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    backgroundColor: WINDOW_BACKGROUND,
+    backgroundColor: WINDOW_BACKGROUND[theme],
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: TRAFFIC_LIGHT_POSITION,
     webPreferences: {
@@ -80,9 +94,9 @@ void app.whenReady().then(() => {
     callback(false)
   })
 
-  // 화면이 테마를 알려주기 전에는 다크
-  nativeTheme.themeSource = 'dark'
-  handleNativeTheme()
+  // 창을 만들기 전에 지난번 테마를 입힌다
+  applyTheme(readTheme())
+  handleTheme()
   handleCopyText()
   installAppMenu()
   serveIndexWithNonce(INDEX_HTML)

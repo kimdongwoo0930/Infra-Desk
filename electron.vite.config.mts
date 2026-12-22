@@ -29,6 +29,8 @@ function csp(): Plugin {
           attrs: { 'http-equiv': 'Content-Security-Policy', content },
           injectTo: 'head-prepend'
         },
+        // 첫 그림 전에 테마를 입히는 스크립트. index.html에 바로 적으면 빌드가 묶지 못한다고 알린다
+        { tag: 'script', attrs: { src: './theme.js' }, injectTo: 'head' as const },
         ...(dev
           ? []
           : [{ tag: 'meta', attrs: { name: 'csp-nonce', content: CSP_NONCE_PLACEHOLDER }, injectTo: 'head' as const }])
