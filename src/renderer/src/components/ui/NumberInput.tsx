@@ -43,10 +43,13 @@ export function NumberInput({
       setInvalid(false)
       return
     }
-    const next = Number(draft)
-    const ok = Number.isInteger(next) && next >= min && next <= max
+    // 1e2, 0x10 같은 표기는 받지 않는다
+    const next = /^-?\d+(\.0+)?$/.test(draft.trim()) ? Number(draft) : NaN
+    const ok = next >= min && next <= max
     setInvalid(!ok)
-    if (ok && next !== value) onCommit(next)
+    if (!ok) return
+    setDraft(String(next)) // 10.0처럼 같은 값을 넣어도 정리한다
+    if (next !== value) onCommit(next)
   }
 
   return (
@@ -66,7 +69,7 @@ export function NumberInput({
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !isComposing(event.nativeEvent)) commit()
             }}
-            className={cx(inputClass, 'w-20 text-right text-code')}
+            className={cx(inputClass, 'w-18 flex-none text-code')}
             {...control}
           />
           <span className="text-body text-ink-muted">{unit}</span>

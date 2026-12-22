@@ -26,7 +26,7 @@ export function Field({
   const messageId = `${id}-message`
   const message = error || hint
   return (
-    <div className={cx('flex min-w-0 flex-col gap-1.5', className)}>
+    <div className={cx('relative flex min-w-0 flex-col gap-1.5', className)}>
       <label htmlFor={id} className="text-label text-ink-secondary">
         {label}
       </label>
@@ -47,5 +47,6 @@ export function Field({
   )
 }
 
+/** 폭은 쓰는 쪽에서 정한다. 포커스는 테두리+번짐만 쓰고, 오류 칸은 포커스가 있어도 빨간 테두리 */
 export const inputClass =
-  'h-control-md w-full min-w-0 rounded-md border border-line-control bg-surface-input px-2.5 text-ink placeholder:text-ink-muted focus:border-accent focus:ring-3 focus:ring-accent-soft aria-invalid:border-danger disabled:cursor-not-allowed disabled:opacity-45'
+  'h-control-md min-w-0 rounded-md border border-line-control bg-surface-input px-2.5 text-ink placeholder:text-ink-muted focus:border-accent focus:ring-3 focus:ring-accent-soft focus:outline-hidden aria-invalid:border-danger aria-invalid:focus:border-danger disabled:cursor-not-allowed disabled:opacity-45'

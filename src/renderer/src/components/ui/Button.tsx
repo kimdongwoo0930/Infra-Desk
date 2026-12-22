@@ -20,12 +20,15 @@ export interface ButtonProps extends ComponentProps<'button'> {
   variant?: ButtonVariant
   size?: ButtonSize
   icon?: ReactNode
+  /** 아이콘만 있는 정사각형. 좌우 여백이 없다 */
+  square?: boolean
 }
 
 export function Button({
   variant = 'secondary',
   size = 'md',
   icon,
+  square,
   className,
   children,
   ...props
@@ -35,9 +38,8 @@ export function Button({
       type="button"
       className={cx(
         base,
-        size === 'md'
-          ? 'h-control-md rounded-md px-3 text-body-strong'
-          : 'h-control-sm rounded-sm px-2.5 text-label',
+        size === 'md' ? 'h-control-md rounded-md text-body-strong' : 'h-control-sm rounded-sm text-label',
+        square ? (size === 'md' ? 'w-control-md' : 'w-control-sm') : size === 'md' ? 'px-3' : 'px-2.5',
         variants[variant],
         className
       )}

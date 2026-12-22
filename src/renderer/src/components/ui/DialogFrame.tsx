@@ -28,7 +28,7 @@ export function DialogFrame({
         <Dialog.Content
           aria-describedby={undefined}
           className={cx(
-            'fixed top-1/2 left-1/2 z-40 flex max-h-full max-w-full -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-surface p-5 text-ink shadow-dialog',
+            'fixed top-1/2 left-1/2 z-40 flex max-h-full max-w-full -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-lg border border-line-pop bg-surface p-5 text-ink shadow-dialog',
             className
           )}
           onOpenAutoFocus={(event) => {

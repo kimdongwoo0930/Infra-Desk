@@ -28,7 +28,8 @@ export function Select({
       {(control) => (
         <Primitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
           <Primitive.Trigger
-            className={cx(inputClass, 'flex cursor-pointer items-center justify-between gap-2 text-left text-body')}
+            className={cx(inputClass, 'flex w-full cursor-pointer items-center justify-between gap-2 text-left text-body')}
+            title={options.find((option) => option.value === value)?.label}
             {...control}
           >
             <span className="min-w-0 truncate">
@@ -49,14 +50,14 @@ export function Select({
                     key={option.value}
                     value={option.value}
                     disabled={option.disabled}
-                    className={popupItemClass}
+                    className={cx(popupItemClass, 'min-h-control-sm py-1')}
                   >
                     <span className="flex w-3.5 flex-none">
                       <Primitive.ItemIndicator>
                         <Check className="size-3.5" />
                       </Primitive.ItemIndicator>
                     </span>
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 wrap-anywhere">
                       <Primitive.ItemText>{option.label}</Primitive.ItemText>
                     </span>
                   </Primitive.Item>

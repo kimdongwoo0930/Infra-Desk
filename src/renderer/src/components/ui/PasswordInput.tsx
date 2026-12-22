@@ -32,7 +32,7 @@ export function PasswordInput({
             spellCheck={false}
             autoComplete="off"
             disabled={disabled}
-            className={cx(inputClass, 'pr-9 text-body')}
+            className={cx(inputClass, 'w-full pr-9 text-body')}
             onKeyDown={(event) => {
               if (!blockComposingEnter(event)) onKeyDown?.(event)
             }}

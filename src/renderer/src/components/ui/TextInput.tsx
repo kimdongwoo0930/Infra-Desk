@@ -19,7 +19,7 @@ export function TextInput({ label, hint, error, className, mono, onKeyDown, ...p
         <input
           type="text"
           spellCheck={false}
-          className={cx(inputClass, mono ? 'text-code' : 'text-body')}
+          className={cx(inputClass, 'w-full', mono ? 'text-code' : 'text-body')}
           onKeyDown={(event) => {
             if (!blockComposingEnter(event)) onKeyDown?.(event)
           }}

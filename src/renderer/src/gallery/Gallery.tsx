@@ -1,7 +1,7 @@
 // 부품 모아 보기 (개발 실행에서만). 문구와 값은 design/screens의 것
 import {
-  Check, Copy, Download, File, FolderOpen, KeyRound, Lock, PenLine, Plus, RefreshCw, Settings, SquareTerminal,
-  Network, Trash2, TrendingUp, X, Box
+  Check, Copy, Download, File, FolderOpen, KeyRound, Lock, PenLine, Plus, RefreshCw, Settings, Terminal,
+  Trash2, TrendingUp, X, Box
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Badge } from '../components/ui/Badge'
@@ -10,6 +10,7 @@ import { Card } from '../components/ui/Card'
 import { Checkbox } from '../components/ui/Checkbox'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { ContextMenu } from '../components/ui/ContextMenu'
+import { TailscaleIcon } from '../components/ui/icons'
 import { EmptyState } from '../components/ui/EmptyState'
 import { IconButton } from '../components/ui/IconButton'
 import { Menu } from '../components/ui/Menu'
@@ -66,7 +67,7 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
 
   const say = (text: string) => () => setLog(text)
   const menu: MenuEntry[] = [
-    { type: 'item', label: '터미널 열기', icon: <SquareTerminal />, shortcut: '⌘T', onSelect: say('터미널 열기') },
+    { type: 'item', label: '터미널 열기', icon: <Terminal />, shortcut: '⌘T', onSelect: say('터미널 열기') },
     { type: 'separator' },
     { type: 'item', label: '편집', icon: <PenLine />, shortcut: '⌘E', onSelect: say('편집') },
     {
@@ -165,7 +166,7 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
             options={[
               { value: 'manual', label: '직접 입력', icon: <PenLine /> },
               { value: 'config', label: 'ssh config에서 가져오기', icon: <File /> },
-              { value: 'tailscale', label: 'Tailscale', icon: <Network /> }
+              { value: 'tailscale', label: 'Tailscale', icon: <TailscaleIcon /> }
             ]}
           />
           <SegmentedControl label="테마" value={theme} onValueChange={setTheme} options={[{ value: 'dark', label: '다크' }, { value: 'light', label: '라이트' }]} />
@@ -330,7 +331,7 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
         <TextInput label="이름" defaultValue="oci-db" />
       </Modal>
 
-      <div className="fixed right-6 bottom-6 z-50">
+      <div className="fixed right-6 bottom-6 z-30">
         <ToastStack toasts={toasts} onDismiss={dismiss} />
       </div>
       <div className="fixed bottom-2 left-2">

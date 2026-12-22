@@ -51,7 +51,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="flex-1 overflow-auto p-6">
+      <main className="relative flex-1 overflow-auto p-6">
         {Gallery && gallery ? (
           <Suspense>
             <Gallery onClose={() => setGallery(false)} />

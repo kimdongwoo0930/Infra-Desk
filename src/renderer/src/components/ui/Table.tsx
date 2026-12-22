@@ -29,7 +29,7 @@ export function Table({ label, columns, rows }: TableProps) {
               className={cx('border-t border-line', row.disabled && 'text-ink-muted')}
             >
               {row.cells.map((cell, i) => (
-                <td key={i} className={cx('h-11 px-3 align-middle', columns[i]?.className)}>
+                <td key={i} className={cx('h-11 px-3 py-2 align-middle', columns[i]?.className)}>
                   {cell}
                 </td>
               ))}

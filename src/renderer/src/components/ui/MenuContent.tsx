@@ -27,7 +27,7 @@ export function MenuEntries({
     if (entry.type === 'sub') {
       return (
         <Menu.Sub key={index}>
-          <Menu.SubTrigger disabled={entry.disabled} className={cx(popupItemClass, 'data-[state=open]:bg-surface-hover')}>
+          <Menu.SubTrigger disabled={entry.disabled} className={cx(popupItemClass, 'h-control-sm data-[state=open]:bg-surface-hover')}>
             <span className="flex w-3.5 flex-none text-ink-secondary [&_svg]:size-3.5">{entry.icon}</span>
             <span className="min-w-0 flex-1 truncate">{entry.label}</span>
             <ChevronRight className="size-3.5 flex-none text-ink-muted" />
@@ -46,7 +46,7 @@ export function MenuEntries({
         disabled={entry.disabled}
         onSelect={() => select(entry.onSelect)}
         aria-current={entry.checked || undefined}
-        className={cx(popupItemClass, entry.danger && 'text-danger')}
+        className={cx(popupItemClass, 'h-control-sm', entry.danger && 'text-danger')}
       >
         <span className={cx('flex w-3.5 flex-none [&_svg]:size-3.5', !entry.danger && 'text-ink-secondary')}>
           {entry.checked ? <Check /> : entry.icon}

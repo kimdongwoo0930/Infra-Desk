@@ -1,5 +1,6 @@
 import { Check, CircleAlert, Info, TriangleAlert, Unplug, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Button } from './Button'
 import { cx } from './cx'
 import { IconButton } from './IconButton'
@@ -41,7 +42,7 @@ export function useToasts() {
   return { toasts, push, dismiss }
 }
 
-/** 자리는 부모가 정한다. 최신이 아래. 넘친 오래된 것은 접어 두고 자리가 나면 다시 보여준다 */
+/** 자리는 부모가 정한다. 확인 창의 막(z-40)보다 아래에 둔다. 최신이 아래. 넘친 오래된 것은 접어 두고 자리가 나면 다시 보여준다 */
 export function ToastStack({
   toasts,
   onDismiss,
@@ -51,10 +52,44 @@ export function ToastStack({
   onDismiss: (id: string) => void
   closeLabel?: string
 }) {
+  const stack = useRef<HTMLDivElement>(null)
+  // 키보드로 알림에 들어오기 전에 있던 자리
+  const before = useRef<HTMLElement | null>(null)
+  const outside = (target: EventTarget | null): target is HTMLElement =>
+    target instanceof HTMLElement && !stack.current?.contains(target)
+  const closeButtons = (): HTMLElement[] => [
+    ...(stack.current?.querySelectorAll<HTMLElement>('[data-toast-close]') ?? [])
+  ]
+
+  // 키보드로 닫으면 누르던 버튼이 사라지므로 포커스를 옮겨 준다
+  const closeByKeyboard = (id: string, button: HTMLElement): void => {
+    const index = closeButtons().indexOf(button)
+    flushSync(() => onDismiss(id))
+    const rest = closeButtons()
+    const next = rest[Math.min(index, rest.length - 1)] ?? before.current
+    if (next?.isConnected) next.focus()
+  }
+
   return (
-    <div aria-live="polite" className="flex flex-col items-end gap-2">
+    <div
+      ref={stack}
+      aria-live="polite"
+      className="flex flex-col items-end gap-2"
+      onFocus={(event) => {
+        if (outside(event.relatedTarget)) before.current = event.relatedTarget
+      }}
+      onBlur={(event) => {
+        if (outside(event.relatedTarget)) before.current = null
+      }}
+    >
       {toasts.slice(-MAX_VISIBLE).map((toast) => (
-        <Toast key={toast.id} toast={toast} onDismiss={onDismiss} closeLabel={closeLabel} />
+        <Toast
+          key={toast.id}
+          toast={toast}
+          onDismiss={onDismiss}
+          onCloseByKeyboard={closeByKeyboard}
+          closeLabel={closeLabel}
+        />
       ))}
     </div>
   )
@@ -63,10 +98,12 @@ export function ToastStack({
 function Toast({
   toast,
   onDismiss,
+  onCloseByKeyboard,
   closeLabel
 }: {
   toast: ToastData
   onDismiss: (id: string) => void
+  onCloseByKeyboard: (id: string, button: HTMLElement) => void
   closeLabel: string
 }) {
   const [hovered, setHovered] = useState(false)
@@ -94,7 +131,7 @@ function Toast({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      className="flex w-85 max-w-full items-start gap-3 rounded-lg border border-line bg-surface p-3 pl-3.5 text-ink shadow-pop motion-safe:animate-pop"
+      className="flex w-85 max-w-full items-start gap-3 rounded-lg border border-line-pop bg-surface p-3 pl-3.5 text-ink shadow-pop motion-safe:animate-pop"
     >
       <span
         aria-hidden="true"
@@ -115,7 +152,15 @@ function Toast({
           </div>
         )}
       </div>
-      <IconButton size="sm" label={closeLabel} icon={<X />} onClick={() => onDismiss(id)} />
+      <IconButton
+        size="sm"
+        label={closeLabel}
+        icon={<X />}
+        data-toast-close
+        // 마우스로 닫을 때는 사용자가 있던 자리에서 포커스를 가져오지 않는다
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => (event.detail === 0 ? onCloseByKeyboard(id, event.currentTarget) : onDismiss(id))}
+      />
     </div>
   )
 }
