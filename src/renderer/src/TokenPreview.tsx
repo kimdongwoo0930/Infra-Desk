@@ -67,6 +67,7 @@ export function TokenPreview() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    window.api.setNativeTheme(theme)
   }, [theme])
 
   return (

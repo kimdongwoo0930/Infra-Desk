@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
+import { IPC } from '../shared/bridge'
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
@@ -9,6 +10,17 @@ const WINDOW_BACKGROUND = '#141415'
 
 // 상단 바(44px) 안에서 창 버튼이 세로 가운데에 오는 위치
 const TRAFFIC_LIGHT_POSITION = { x: 16, y: 15 }
+
+// 맥이 라이트 모드여도 뒤에 있는 창의 창 버튼이 앱 테마에 맞게 보이도록 한다
+function handleNativeTheme(): void {
+  ipcMain.on(IPC.setNativeTheme, (event, theme: unknown) => {
+    // 우리 창의 최상위 화면이 보낸 dark / light만 받는다
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || event.senderFrame !== event.sender.mainFrame) return
+    if (theme !== 'dark' && theme !== 'light') return
+    nativeTheme.themeSource = theme
+  })
+}
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -54,6 +66,9 @@ void app.whenReady().then(() => {
     callback(false)
   })
 
+  // 화면이 테마를 알려주기 전에는 다크
+  nativeTheme.themeSource = 'dark'
+  handleNativeTheme()
   createWindow()
 
   app.on('activate', () => {
