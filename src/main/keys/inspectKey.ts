@@ -1,7 +1,7 @@
 // 키 파일을 검사한다. 내용은 검사하는 동안 메모리에만 두고 저장하거나 기록하지 않는다
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, stat } from 'node:fs/promises'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import ssh2 from 'ssh2'
 import type { KeyInspection } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
@@ -16,6 +16,9 @@ export const KEY_FILE_MAX = 128 * 1024
 export interface Inspected extends KeyInspection {
   /** 지금 파일이 있는 절대 경로 */
   absolute: string
+  /** 검사한 파일. 바꾸기 전에 같은지 본다 */
+  dev: number
+  ino: number
 }
 
 type Format = KeyInspection['format']
@@ -168,7 +171,7 @@ function readContents(data: Buffer, passphrase?: string): Result<Contents> {
 }
 
 /** 보통 파일만, 크기를 정해 두고 읽는다. 링크는 따라가서 읽는다 */
-async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: number; link: boolean }>> {
+async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: number; link: boolean; dev: number; ino: number }>> {
   try {
     const link = (await lstat(path)).isSymbolicLink()
     // 파이프 같은 것은 열기 전에 거른다
@@ -180,7 +183,7 @@ async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: n
       if (info.size > KEY_FILE_MAX) return fail('too-big', '키 파일이라기에는 너무 커요')
       const data = Buffer.alloc(info.size)
       await handle.read(data, 0, info.size, 0)
-      return { ok: true, value: { data, mode: info.mode & 0o777, link } }
+      return { ok: true, value: { data, mode: info.mode & 0o777, link, dev: info.dev, ino: info.ino } }
     } finally {
       await handle.close()
     }
@@ -188,6 +191,17 @@ async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: n
     const code = errorCode(error)
     if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return fail('not-found', '키 파일이 없어요')
     return fail('unreadable', '키 파일을 읽을 권한이 없어요')
+  }
+}
+
+/** 폴더 링크를 따라간 자리로 본다. 다운로드 폴더 안의 링크 폴더로 밖의 파일을 옮기지 않게 */
+async function inDownloads(absolute: string, downloads: string): Promise<boolean> {
+  const { path: paths } = platform()
+  try {
+    const parent = await realpath(paths.dirname(absolute))
+    return inside(paths.join(parent, paths.basename(absolute)), await realpath(downloads)) !== null
+  } catch {
+    return inside(absolute, downloads) !== null
   }
 }
 
@@ -199,7 +213,7 @@ export async function inspectKey(path: string, home: string, passphrase?: string
   }
   const file = await readKeyFile(absolute)
   if (!file.ok) return file
-  const { data, mode, link } = file.value
+  const { data, mode, link, dev, ino } = file.value
   const { hasFileModes, path: paths } = platform()
   try {
     const contents = readContents(data, passphrase)
@@ -209,10 +223,12 @@ export async function inspectKey(path: string, home: string, passphrase?: string
       value: {
         ...contents.value,
         absolute,
+        dev,
+        ino,
         path: tildify(absolute, home),
         mode: hasFileModes ? mode.toString(8).padStart(3, '0') : null,
         tooOpen: hasFileModes && (mode & 0o077) !== 0,
-        inDownloads: inside(absolute, paths.join(home, 'Downloads')) !== null,
+        inDownloads: await inDownloads(absolute, paths.join(home, 'Downloads')),
         link
       }
     }

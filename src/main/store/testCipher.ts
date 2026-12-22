@@ -6,6 +6,7 @@ import type { Cipher } from './secrets'
 const KEY = createHash('sha256').update('infradesk test cipher').digest()
 
 export const testCipher: Cipher = {
+  kind: 'test',
   available: async () => true,
   async encrypt(text) {
     const iv = randomBytes(12)

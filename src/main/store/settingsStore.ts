@@ -17,6 +17,8 @@ export class SettingsStore {
   private report: Report = () => {}
   /** settings.json이 아직 없어서 화면의 옛 설정을 한 번 받을 수 있다 */
   private legacyPending = false
+  /** 옮겨 둔 파일 자리에 기본값을 적어야 한다 */
+  needsWrite = false
 
   constructor(dir: string, write?: WriteText) {
     this.themePath = join(dir, 'theme.json')
@@ -28,6 +30,7 @@ export class SettingsStore {
       fallback: () => structuredClone(DEFAULT_SETTINGS),
       // 1 → 2: 패널 폭이 생겼다
       migrations: { 1: (old: Raw) => ({ ...salvageSettings(old) }) },
+      startNote: '기본값으로 시작해요',
       write
     })
   }
@@ -35,11 +38,21 @@ export class SettingsStore {
   load(report: Report): void {
     this.report = report
     this.doc.load(report)
-    if (this.doc.state !== 'missing') return
-    this.legacyPending = true
+    const { state } = this.doc
+    if (state === 'loaded') return
+    // 읽지 못한 파일이 있으면 처음 쓰는 사람이 아니다. 첫 실행 화면도, 옛 설정 옮기기도 하지 않는다
+    const used = state !== 'missing' || this.doc.movedCopies().length > 0
+    this.legacyPending = !used
+    this.needsWrite = state === 'moved'
     // 예전에는 테마만 theme.json에 뒀다
-    const theme = this.readThemeFile()
+    const theme = this.readThemeFile() ?? (used ? 'dark' : null)
     if (theme) this.doc.data = { ...this.doc.data, general: { ...this.doc.data.general, theme } }
+  }
+
+  /** 지금 값을 적는다 */
+  persist(): Promise<void> {
+    this.needsWrite = false
+    return this.save(this.doc.data)
   }
 
   get(): Settings {
@@ -54,11 +67,12 @@ export class SettingsStore {
   }
 
   /**
-   * 화면(localStorage)에 있던 설정을 옮긴다. settings.json이 없을 때 처음 한 번.
-   * 옮길 것이 없으면 아무것도 쓰지 않아서, 다음에 켤 때 다시 물을 수 있다
+   * 화면(localStorage)에 있던 설정을 옮긴다. 처음 한 번.
+   * 화면이 그 값을 다시 보내지 않아도 되면 true (옮겼거나, 옮길 때가 지났다)
    */
-  async importLegacy(text: unknown): Promise<void> {
-    if (!this.legacyPending || typeof text !== 'string') return
+  async importLegacy(text: unknown): Promise<boolean> {
+    if (typeof text !== 'string' || this.doc.state === 'blocked') return false
+    if (!this.legacyPending) return true
     let old: unknown
     try {
       old = text.length <= LEGACY_MAX ? JSON.parse(text) : null
@@ -67,10 +81,12 @@ export class SettingsStore {
     }
     const settings = salvageSettings(old)
     if (!settings) {
+      this.legacyPending = false
       this.report({ title: '예전 설정을 읽지 못했어요', body: '기본값으로 시작해요. 설정에서 다시 골라주세요' })
-      return
+      return true
     }
     await this.save(settings)
+    return true
   }
 
   private async save(next: Settings): Promise<void> {

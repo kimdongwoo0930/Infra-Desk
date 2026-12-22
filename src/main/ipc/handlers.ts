@@ -40,10 +40,11 @@ export function createHandlers({ data, pickKeyFile, takeProblems, openDataFolder
       return next
     },
     [INVOKE.settingsImportLegacy]: async (text) => {
-      if (typeof text !== 'string') return
+      if (typeof text !== 'string') return false
       const before = JSON.stringify(data.settings.get())
-      await data.settings.importLegacy(text)
+      const consumed = await data.settings.importLegacy(text)
       if (JSON.stringify(data.settings.get()) !== before) settingsChanged()
+      return consumed
     },
 
     [INVOKE.serversList]: () => data.servers.list(),
@@ -74,7 +75,12 @@ export function createHandlers({ data, pickKeyFile, takeProblems, openDataFolder
     [INVOKE.keysPickFile]: () => pickKeyFile(),
 
     [INVOKE.dataUsage]: () => data.usage(),
-    [INVOKE.dataClearSecrets]: () => changed(data.clearSecrets()),
+    // 일부만 지워도 화면이 다시 세어야 한다
+    [INVOKE.dataClearSecrets]: async () => {
+      const result = await data.clearSecrets()
+      dataChanged()
+      return result
+    },
     // 화면이 보낸 값은 보지 않는다
     [INVOKE.dataOpenFolder]: async () => {
       const error = await openDataFolder()

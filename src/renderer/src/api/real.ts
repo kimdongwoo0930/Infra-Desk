@@ -69,7 +69,11 @@ export const api: InfraDeskApi = {
   settings: {
     async get() {
       const old = localStorage.getItem(LEGACY_SETTINGS)
-      if (old !== null) await store.settings.importLegacy(old)
+      // 한 번만 옮긴다. 옮긴 글은 지우지 않고 다른 이름으로 둔다
+      if (old !== null && (await store.settings.importLegacy(old))) {
+        localStorage.setItem(`${LEGACY_SETTINGS}.imported`, old)
+        localStorage.removeItem(LEGACY_SETTINGS)
+      }
       return store.settings.get()
     },
     update: (patch) => store.settings.update(patch),

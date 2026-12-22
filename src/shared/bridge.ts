@@ -54,8 +54,8 @@ export interface DataBridge {
   settings: {
     get(): Promise<Settings>
     update(patch: DeepPartial<Settings>): Promise<Settings>
-    /** 화면(localStorage)에 있던 설정 글. settings.json이 없을 때만 쓴다 */
-    importLegacy(text: string): Promise<void>
+    /** 화면(localStorage)에 있던 설정 글을 처음 한 번 옮긴다. 화면이 치워도 되면 true */
+    importLegacy(text: string): Promise<boolean>
     onChanged(cb: (settings: Settings) => void): Unsubscribe
   }
   servers: {

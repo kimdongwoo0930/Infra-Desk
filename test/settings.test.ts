@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Problem } from '../src/main/store/jsonDoc'
@@ -105,14 +105,14 @@ test('옛 형식(1)과 범위 밖의 값은 살릴 수 있는 만큼 살린다',
   assert.equal(after.terminal.fontSizePx, 24)
 })
 
-test('옮길 것이 없으면 쓰지 않고, 읽지 못하면 알린다', async () => {
+test('옮길 것이 없으면 쓰지 않고, 읽지 못하면 한 번만 알린다', async () => {
   const dir = tempDir()
   const { store, problems } = open(dir)
-  await store.importLegacy(null)
+  assert.equal(await store.importLegacy(null), false)
   assert.equal(existsSync(join(dir, 'settings.json')), false)
-  await store.importLegacy('{broken')
+  assert.equal(await store.importLegacy('{broken'), true)
   await store.importLegacy('{"version":9}')
-  assert.equal(problems.length, 2)
+  assert.equal(problems.length, 1)
   assert.equal(existsSync(join(dir, 'settings.json')), false)
 })
 
@@ -126,5 +126,29 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   writeFileSync(join(dir, 'settings.json'), '{')
   const { store, problems } = open(dir)
   assert.equal(problems.length, 1)
-  assert.deepEqual(store.get(), DEFAULT_SETTINGS)
+  assert.match(problems[0]!.body, /기본값으로 시작해요.*settings\.json으로 바꿔/)
+  // 첫 실행 화면이 나오지 않게 테마가 정해지고, 기본값을 적어야 한다
+  assert.equal(store.get().general.theme, 'dark')
+  assert.equal(store.needsWrite, true)
+})
+
+test('settings.json을 읽지 못해도 옛 설정을 다시 옮기지 않고, 첫 실행 화면도 없다', async () => {
+  const dir = tempDir()
+  writeFileSync(join(dir, 'settings.json'), '{')
+  const first = open(dir).store
+  assert.equal(await first.importLegacy(JSON.stringify(DEFAULT_SETTINGS)), true)
+  assert.equal(existsSync(join(dir, 'settings.json')), false)
+  // 기본값을 적기 전에 꺼졌어도, 옮겨 둔 파일이 있으면 처음 쓰는 사람이 아니다
+  const second = open(dir)
+  assert.equal(second.store.get().general.theme, 'dark')
+  await second.store.importLegacy(JSON.stringify({ ...DEFAULT_SETTINGS, terminal: { ...DEFAULT_SETTINGS.terminal, fontSizePx: 18 } }))
+  assert.equal(second.store.get().terminal.fontSizePx, DEFAULT_SETTINGS.terminal.fontSizePx)
+  assert.equal(second.problems.length, 0)
+
+  // 읽을 수 없으면 옛 설정은 그대로 두라고 한다
+  const locked = tempDir()
+  mkdirSync(join(locked, 'settings.json'))
+  const blocked = open(locked).store
+  assert.equal(blocked.get().general.theme, 'dark')
+  assert.equal(await blocked.importLegacy(JSON.stringify(DEFAULT_SETTINGS)), false)
 })

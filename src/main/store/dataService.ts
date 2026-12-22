@@ -1,5 +1,7 @@
 // main이 가진 원본: 설정, 서버·그룹, 키 목록, 비밀값. 바꾸는 일은 한 줄로 선다. Electron을 가져오지 않는다
 import { randomUUID } from 'node:crypto'
+import { rmdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { DataUsage } from '../../shared/models/app'
 import type { KeyInput, KeyInspection, SshKey } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
@@ -62,6 +64,44 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     })
 
   const done: Result<void> = { ok: true, value: undefined }
+
+  /** 알리고 실패로 돌려준다. 화면이 실패를 따로 보여주지 않는 일에 쓴다 */
+  const refuse = (code: string, title: string, body: string): Failure => {
+    report({ title, body })
+    return fail(code, `${title}. ${body}`)
+  }
+
+  const LOCKED = 'secrets.json을 읽을 수 없어서 저장한 비밀값을 지울 수 없어요. 파일 문제를 고친 뒤 앱을 다시 켜 주세요'
+
+  /** 저장한 비밀값의 개수. 주인 없는 것도 센다 */
+  const secretCounts = (): { passwords: number; passphrases: number } => {
+    const ids = secrets.ids()
+    return {
+      passwords: ids.filter((id) => id.startsWith('server:')).length,
+      passphrases: ids.filter((id) => id.startsWith('key:')).length
+    }
+  }
+
+  /** 주인 없는 비밀값을 지운다. 목록을 둘 다 정상으로 읽었을 때만. 옮겨 둔 목록이 있으면 되돌릴 수 있게 둔다 */
+  function removeOrphans(): void {
+    const sound = [servers, keys].every(
+      (doc) => (doc.state === 'loaded' || doc.state === 'missing') && doc.movedCopies().length === 0
+    )
+    if (!sound) return
+    const owners = new Set<string>([
+      ...servers.data.servers.map((s) => `server:${s.id}`),
+      ...keys.data.keys.map((k) => `key:${k.id}`)
+    ])
+    const orphans = secrets
+      .ids()
+      .filter((id) => !owners.has(id) && (id.startsWith('server:') ? servers : keys).state === 'loaded')
+    // 못 지우면 다음에 켤 때 다시 한다. 개수에는 남아 있어서 [모두 지우기]로도 지울 수 있다
+    if (orphans.length > 0) void queue.run(() => secrets.remove(orphans).catch(() => {}))
+  }
+  removeOrphans()
+
+  // 읽지 못한 설정 파일을 옮겼으면 기본값을 바로 적는다. 다음에 켤 때 처음 켜는 것처럼 보이지 않게
+  if (settings.needsWrite) void change(async () => (await settings.persist(), done))
 
   /** 복사본을 고치고 저장한다 */
   const changeServers = (edit: (data: ServerData) => Failure | null): Promise<Result<void>> =>
@@ -136,7 +176,10 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
     if (keys.data.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
 
-    const move = input.moveToSsh && found.absolute !== sshTarget(found.absolute, home)
+    if (input.moveToSsh && !found.inDownloads) {
+      return fail('not-downloads', '다운로드 폴더에 있는 키만 옮겨요')
+    }
+    const move = input.moveToSsh
     const target = move ? sshTarget(found.absolute, home) : found.absolute
     const taken = [found.absolute, target]
     if (keys.data.keys.some((k) => taken.some((path) => samePath(expandPath(k.path, home) ?? '', path)))) {
@@ -170,26 +213,32 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     // 파일을 바꾼 뒤에 저장하지 못하면 되돌린다
     const undo: (() => Promise<unknown>)[] = []
     try {
+      let file = { dev: found.dev, ino: found.ino }
       if (move) {
+        let made = false
         try {
-          await ensureSshDir(home)
-          await moveFile(found.absolute, target)
+          made = await ensureSshDir(home)
+          if (made) undo.push(() => rmdir(join(home, '.ssh')))
+          file = await moveFile(found.absolute, target, file)
         } catch (error) {
+          await revert(undo)
           if (errorCode(error) === 'EEXIST') {
             return fail('move-exists', '~/.ssh에 같은 이름의 파일이 있어요. 덮어쓰지 않았어요')
           }
           return fail('move-failed', `옮기지 못했어요. ${reasonOf(error)}`)
         }
-        undo.push(() => moveFile(target, found.absolute))
+        const moved = file
+        undo.push(() => moveFile(target, found.absolute, moved))
       }
       if (fixMode) {
+        const fixed = file
         try {
-          await setMode(target, 0o600)
+          await setMode(target, 0o600, fixed)
         } catch (error) {
           await revert(undo)
           return fail('mode-failed', `권한을 고치지 못했어요. ${reasonOf(error)}`)
         }
-        undo.push(() => setMode(target, parseInt(mode!, 8)))
+        undo.push(() => setMode(target, parseInt(mode!, 8), fixed))
       }
       if (remember) {
         await secrets.set(`key:${key.id}`, passphrase!)
@@ -219,11 +268,10 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         })
         return settings.get()
       },
-      async importLegacy(text: unknown): Promise<void> {
-        await change(async () => {
-          await settings.importLegacy(text)
-          return done
-        })
+      /** 화면이 옛 설정을 치워도 되면 true */
+      async importLegacy(text: unknown): Promise<boolean> {
+        const result = await change(async () => ({ ok: true, value: await settings.importLegacy(text) }))
+        return result.ok && result.value
       }
     },
 
@@ -238,9 +286,21 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
           const server = next.servers.find((s) => s.id === id)
           const error = rules.removeServer(next, id)
           if (error) return error
-          // 비밀번호를 먼저 지운다. 서버가 없어졌는데 비밀번호가 남지 않게
-          if (server?.auth.kind === 'password') await secrets.remove([`server:${id}`])
+          if (server?.auth.kind === 'password' && secrets.locked) {
+            return refuse('secrets-locked', '서버를 삭제하지 않았어요', LOCKED)
+          }
+          // 목록이 먼저다. 저장하지 못했는데 비밀번호만 사라지지 않게
           await servers.save(next)
+          if (!secrets.locked) {
+            try {
+              await secrets.remove([`server:${id}`])
+            } catch (failure) {
+              report({
+                title: '서버는 삭제했지만 비밀번호를 지우지 못했어요',
+                body: `${reasonOf(failure)}. 설정 → 데이터 & 보안의 [모두 지우기]로 지울 수 있어요`
+              })
+            }
+          }
           return done
         })
     },
@@ -266,30 +326,57 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       async inspect(path: string): Promise<Result<KeyInspection>> {
         const result = await inspectKey(path, home)
         if (!result.ok) return result
-        const { absolute: _absolute, ...inspection } = result.value
+        const { absolute: _absolute, dev: _dev, ino: _ino, ...inspection } = result.value
         return { ok: true, value: inspection }
       },
       add: (input: KeyInput) => change(() => addKey(input))
     },
 
     usage(): DataUsage {
+      const { passwords, passphrases } = secretCounts()
       return {
         monitoringBytes: 0,
         commandCount: 0,
-        passwordCount: servers.data.servers.filter((s) => secrets.has(`server:${s.id}`)).length,
-        passphraseCount: keys.data.keys.filter((k) => secrets.has(`key:${k.id}`)).length
+        passwordCount: passwords,
+        passphraseCount: passphrases,
+        secretCopies: secrets.copies().length,
+        secretsUnknown: secrets.locked
       }
     },
 
     clearSecrets: (): Promise<Result<void>> =>
       change(async () => {
-        await secrets.clear()
-        sessionPassphrases.clear()
-        if (keys.data.keys.some((k) => k.passphrase === 'keychain')) {
-          await keys.save({
-            keys: keys.data.keys.map((k) => (k.passphrase === 'keychain' ? { ...k, passphrase: 'session' } : k))
-          })
+        if (secrets.locked) return refuse('secrets-locked', '지우지 않았어요', LOCKED)
+        const before = keys.data.keys
+        const marked = before.some((k) => k.passphrase === 'keychain')
+        if (marked) {
+          try {
+            await keys.save({
+              keys: before.map((k) => (k.passphrase === 'keychain' ? { ...k, passphrase: 'session' } : k))
+            })
+          } catch (error) {
+            return refuse('write-failed', '아무것도 지우지 않았어요', reasonOf(error))
+          }
         }
+        try {
+          await secrets.clear()
+        } catch (error) {
+          const { passwords, passphrases } = secretCounts()
+          const copies = secrets.copies().length
+          const left = [
+            passwords ? `비밀번호 ${passwords}개` : '',
+            passphrases ? `키 암호 ${passphrases}개` : '',
+            copies ? `옮겨 둔 파일 ${copies}개` : ''
+          ].filter(Boolean)
+          // 암호가 그대로 남았으면 키의 표시도 되돌린다
+          if (marked && passphrases) await keys.save({ keys: before }).catch(() => {})
+          return refuse(
+            'write-failed',
+            left.length ? '다 지우지 못했어요' : '지운 뒤 임시 파일을 정리하지 못했어요',
+            `${left.length ? `${left.join(', ')}가 남아 있어요. ` : ''}${reasonOf(error)}`
+          )
+        }
+        sessionPassphrases.clear()
         return done
       }),
 

@@ -4,6 +4,7 @@ import { platform } from './platform'
 import type { Cipher } from './store/secrets'
 
 export const safeStorageCipher: Cipher = {
+  kind: 'safeStorage',
   async available() {
     // 리눅스에서 열쇠 보관함이 없으면 사실상 평문이라 쓰지 않는다
     if (platform().os === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') return false

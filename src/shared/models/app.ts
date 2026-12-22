@@ -22,6 +22,10 @@ export interface DataUsage {
   commandCount: number
   passwordCount: number
   passphraseCount: number
+  /** 읽지 못해 옮겨 둔 비밀값 파일 */
+  secretCopies?: number
+  /** 비밀값 파일을 읽지 못해서 개수를 모른다 */
+  secretsUnknown?: boolean
 }
 
 /** 저장한 것을 읽거나 쓰지 못했을 때 화면에 알리는 글 */

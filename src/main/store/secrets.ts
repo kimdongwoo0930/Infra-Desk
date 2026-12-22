@@ -5,6 +5,8 @@ import { isRecord, JsonDoc, type Report, type WriteText } from './jsonDoc'
 
 /** 실제로는 safeStorage(OS 키체인). 테스트에서는 바꿔 끼운다 */
 export interface Cipher {
+  /** 파일에 적어 둔다. 다른 방식으로 암호화한 것과 섞지 않는다 */
+  kind: 'safeStorage' | 'test'
   available(): Promise<boolean>
   encrypt(text: string): Promise<Buffer>
   decrypt(data: Buffer): Promise<string>
@@ -20,6 +22,7 @@ export class NoEncryption extends Error {
 export type SecretId = `server:${string}` | `key:${string}`
 
 interface SecretData {
+  cipher: string
   /** id → 암호문(base64) */
   entries: Record<string, string>
 }
@@ -42,24 +45,57 @@ export class SecretStore {
       version: 1,
       parse: (raw) => {
         const entries = raw['entries']
-        if (!isRecord(entries)) return null
+        // 종류를 적기 전의 파일은 키체인으로 본다
+        const kind = raw['cipher'] ?? 'safeStorage'
+        if (!isRecord(entries) || typeof kind !== 'string') return null
         const valid = Object.entries(entries).every(
           ([id, value]) => ID.test(id) && typeof value === 'string' && BASE64.test(value)
         )
-        return valid ? { entries: entries as Record<string, string> } : null
+        return valid ? { cipher: kind, entries: entries as Record<string, string> } : null
       },
       serialize: (data) => data,
-      fallback: () => ({ entries: {} }),
+      fallback: () => ({ cipher: cipher.kind, entries: {} }),
+      startNote: '저장한 비밀번호 없이 시작해요',
       write
     })
   }
 
   load(report: Report): void {
     this.doc.load(report)
+    if (this.foreign) {
+      report({
+        title: 'secrets.json은 다른 방식으로 암호화한 파일이에요',
+        body: `시험용으로 켠 앱과 평소 앱의 비밀값은 섞어 쓰지 않아요. 풀지도 덮어쓰지도 않아요 · ${join(this.dir, this.doc.name)}`
+      })
+    }
+  }
+
+  private get foreign(): boolean {
+    const { cipher, entries } = this.doc.data
+    return cipher !== this.cipher.kind && Object.keys(entries).length > 0
+  }
+
+  /** 읽지 못했거나 다른 방식이라, 무엇이 있는지 모르고 바꾸지도 못한다 */
+  get locked(): boolean {
+    return this.doc.state === 'blocked' || this.foreign
+  }
+
+  private assertOpen(): void {
+    if (this.locked) throw Object.assign(new Error('secrets.json을 바꿀 수 없어요'), { code: 'EBLOCKED' })
   }
 
   has(id: SecretId): boolean {
-    return Object.hasOwn(this.doc.data.entries, id) && !this.unreadable.has(id)
+    return !this.foreign && Object.hasOwn(this.doc.data.entries, id) && !this.unreadable.has(id)
+  }
+
+  /** 파일에 있는 것 전부. 주인 없는 것과 풀지 못한 것도 */
+  ids(): SecretId[] {
+    return this.locked ? [] : (Object.keys(this.doc.data.entries) as SecretId[])
+  }
+
+  /** 옮겨 둔 파일. [모두 지우기]에서만 지운다 */
+  copies(): string[] {
+    return this.doc.movedCopies()
   }
 
   async available(): Promise<boolean> {
@@ -71,6 +107,7 @@ export class SecretStore {
   }
 
   async set(id: SecretId, value: string): Promise<void> {
+    this.assertOpen()
     if (!(await this.available())) throw new NoEncryption()
     let sealed: string
     try {
@@ -79,7 +116,7 @@ export class SecretStore {
       // 오류 글에 값이 섞이지 않게 새로 던진다
       throw new NoEncryption()
     }
-    await this.doc.save({ entries: { ...this.doc.data.entries, [id]: sealed } })
+    await this.doc.save({ cipher: this.cipher.kind, entries: { ...this.doc.data.entries, [id]: sealed } })
     this.unreadable.delete(id)
   }
 
@@ -94,27 +131,39 @@ export class SecretStore {
     }
   }
 
+  /** 옮겨 둔 파일은 남긴다. 알려 준 파일이 말없이 사라지면 안 된다 */
   async remove(ids: SecretId[]): Promise<void> {
+    this.assertOpen()
     if (ids.some((id) => Object.hasOwn(this.doc.data.entries, id))) {
       const entries = Object.fromEntries(
         Object.entries(this.doc.data.entries).filter(([id]) => !(ids as string[]).includes(id))
       )
-      await this.doc.save({ entries })
+      await this.doc.save({ cipher: this.cipher.kind, entries })
     }
-    this.purgeCopies()
+    this.purge((name) => name.endsWith('.backup') || name.includes('.tmp'))
   }
 
   async clear(): Promise<void> {
-    // 옮겨 둔 파일만 있어도 지운다
-    if (Object.keys(this.doc.data.entries).length > 0) await this.doc.save({ entries: {} })
+    this.assertOpen()
+    if (Object.keys(this.doc.data.entries).length > 0) {
+      await this.doc.save({ cipher: this.cipher.kind, entries: {} })
+    }
     this.unreadable.clear()
-    this.purgeCopies()
+    // 옮겨 둔 파일, 백업, 임시 파일까지
+    this.purge(() => true)
   }
 
-  /** 지운 값이 백업, 옮겨 둔 파일, 임시 파일에 남지 않게 */
-  private purgeCopies(): void {
+  /** 지운 값이 사본에 남지 않게. 하나가 안 지워져도 나머지는 지우고 마지막에 던진다 */
+  private purge(match: (name: string) => boolean): void {
+    let failed: unknown
     for (const name of readdirSync(this.dir)) {
-      if (name.startsWith(`${this.doc.name}.`)) unlinkSync(join(this.dir, name))
+      if (!name.startsWith(`${this.doc.name}.`) || !match(name)) continue
+      try {
+        unlinkSync(join(this.dir, name))
+      } catch (error) {
+        failed = error
+      }
     }
+    if (failed) throw failed
   }
 }

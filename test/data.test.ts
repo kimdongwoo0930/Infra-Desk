@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createData } from '../src/main/store/dataService'
@@ -157,18 +157,161 @@ test('풀지 못하면 "저장 안 됨"', async () => {
   assert.equal(data.usage().passwordCount, 1)
 })
 
-test('서버를 지우면 비밀번호도, 백업과 옮겨 둔 파일의 것까지 지운다', async () => {
+test('서버를 지우면 비밀번호와 백업의 것을 지우고, 옮겨 둔 파일은 남긴다', async () => {
   const { dir, open } = setup()
   const data = open()
   const a = value(await data.servers.save(draft()))
   value(await data.servers.save(draft({ name: 'two' })))
   const sealed = JSON.parse(readFileSync(join(dir, 'secrets.json'), 'utf8')).entries[`server:${a.id}`]
-  for (const name of ['secrets.json.v1.backup', 'secrets.json.broken-x', 'secrets.json.tmp-x']) {
+  for (const name of ['secrets.json.v1.backup', 'secrets.json.broken-x', 'secrets.json.newer-x', 'secrets.json.tmp-x']) {
     writeFileSync(join(dir, name), readFileSync(join(dir, 'secrets.json')))
   }
   value(await data.servers.remove(a.id))
-  for (const name of readdirSync(dir)) assert.ok(!readFileSync(join(dir, name), 'utf8').includes(sealed), name)
+  const holds = readdirSync(dir).filter((name) => readFileSync(join(dir, name), 'utf8').includes(sealed))
+  assert.deepEqual(holds.sort(), ['secrets.json.broken-x', 'secrets.json.newer-x'])
+  assert.deepEqual([data.usage().passwordCount, data.usage().secretCopies], [1, 2])
+  // [모두 지우기]는 옮겨 둔 것까지
+  value(await data.clearSecrets())
+  assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith('secrets.json')), ['secrets.json'])
+})
+
+test('목록을 저장하지 못하면 비밀번호는 남는다', async () => {
+  let deny = false
+  const write: WriteText = async (handle, text) => {
+    if (deny && text.includes('"servers"')) throw Object.assign(new Error('x'), { code: 'EPERM' })
+    await handle.writeFile(text)
+  }
+  const { open, problems } = setup({ write })
+  const data = open()
+  const a = value(await data.servers.save(draft()))
+  deny = true
+  assert.equal((await data.servers.remove(a.id)).ok, false)
   assert.equal(data.usage().passwordCount, 1)
+  assert.deepEqual(data.servers.list()[0]!.auth, { kind: 'password', saved: true })
+  assert.match(problems[0]!.body, /권한/)
+  assert.ok(!problems[0]!.body.includes('EPERM'))
+})
+
+test('서버는 지웠는데 비밀번호를 못 지우면 사실대로 알리고, 개수에 남는다', async () => {
+  let deny = false
+  const write: WriteText = async (handle, text) => {
+    if (deny && text.includes('"entries"')) throw Object.assign(new Error('x'), { code: 'ENOSPC' })
+    await handle.writeFile(text)
+  }
+  const { open, problems } = setup({ write })
+  const data = open()
+  const a = value(await data.servers.save(draft()))
+  deny = true
+  value(await data.servers.remove(a.id))
+  assert.match(problems[0]!.title, /비밀번호를 지우지 못했어요/)
+  assert.equal(data.usage().passwordCount, 1)
+})
+
+test('주인 없는 비밀값은 세고, 두 목록을 정상으로 읽었을 때만 켤 때 지운다', async () => {
+  const { dir, open, keygen } = setup()
+  keygen('id', PASSPHRASE)
+  const data = open()
+  value(await data.keys.add({ path: '~/id', name: 'k', passphrase: PASSPHRASE, savePassphrase: true, fixMode: false, moveToSsh: false }))
+  value(await data.servers.save(draft()))
+  const good = readFileSync(join(dir, 'servers.json'))
+
+  // 목록이 깨졌으면 남기고 센다. 다시 켜서 파일이 없어도, 옮겨 둔 것이 있으면 남긴다
+  writeFileSync(join(dir, 'servers.json'), '{')
+  for (const _ of [1, 2]) {
+    const broken = open()
+    await broken.idle()
+    assert.deepEqual([broken.usage().passwordCount, broken.usage().passphraseCount], [1, 1])
+  }
+
+  // 정상으로 읽으면 주인 없는 것만 지운다
+  for (const name of readdirSync(dir)) if (name.startsWith('servers.json.')) rmSync(join(dir, name))
+  writeFileSync(join(dir, 'servers.json'), JSON.stringify({ ...JSON.parse(good.toString()), servers: [] }))
+  const after = open()
+  await after.idle()
+  assert.deepEqual([after.usage().passwordCount, after.usage().passphraseCount], [0, 1])
+})
+
+test('secrets.json을 읽지 못하면 삭제와 모두 지우기를 성공이라고 하지 않는다', async () => {
+  const { dir, open, problems } = setup()
+  const a = value(await open().servers.save(draft()))
+  rmSync(join(dir, 'secrets.json'))
+  mkdirSync(join(dir, 'secrets.json'))
+  const data = open()
+  assert.equal(data.usage().secretsUnknown, true)
+  assert.equal((await data.servers.remove(a.id)).ok, false)
+  assert.equal(data.servers.list().length, 1)
+  assert.equal((await data.clearSecrets()).ok, false)
+  assert.ok(problems.some((p) => p.title === '지우지 않았어요'))
+})
+
+test('[모두 지우기]가 중간에 실패하면 남은 것을 말한다', async () => {
+  let deny = ''
+  const write: WriteText = async (handle, text) => {
+    if (deny && text.includes(deny)) throw Object.assign(new Error('x'), { code: 'ENOSPC' })
+    await handle.writeFile(text)
+  }
+  const { open, keygen, problems } = setup({ write })
+  keygen('id', PASSPHRASE)
+  const data = open()
+  value(await data.keys.add({ path: '~/id', name: 'k', passphrase: PASSPHRASE, savePassphrase: true, fixMode: false, moveToSsh: false }))
+  value(await data.servers.save(draft()))
+
+  deny = '"keys"'
+  assert.equal((await data.clearSecrets()).ok, false)
+  assert.equal(problems.at(-1)!.title, '아무것도 지우지 않았어요')
+  assert.deepEqual([data.usage().passwordCount, data.usage().passphraseCount], [1, 1])
+
+  deny = '"entries"'
+  assert.equal((await data.clearSecrets()).ok, false)
+  assert.match(problems.at(-1)!.body, /비밀번호 1개, 키 암호 1개가 남아/)
+  assert.equal(data.keys.list()[0]!.passphrase, 'keychain')
+})
+
+test('다른 방식으로 암호화한 secrets.json은 풀지도 덮지도 않는다', async () => {
+  const { dir, open, problems } = setup()
+  const a = value(await open().servers.save(draft()))
+  const before = readFileSync(join(dir, 'secrets.json'), 'utf8')
+  assert.equal(JSON.parse(before).cipher, 'test')
+  let opened = 0
+  const other: Cipher = { ...testCipher, kind: 'safeStorage', decrypt: async () => (opened++, '') }
+  const data = open({ cipher: other })
+  await data.idle()
+  assert.match(problems[0]!.title, /다른 방식/)
+  assert.deepEqual(data.servers.list()[0]!.auth, { kind: 'password', saved: false })
+  assert.equal((await data.servers.save(draft({ name: 'two' }))).ok, false)
+  assert.equal((await data.servers.remove(a.id)).ok, false)
+  assert.equal((await data.clearSecrets()).ok, false)
+  assert.equal(readFileSync(join(dir, 'secrets.json'), 'utf8'), before)
+  assert.equal(opened, 0)
+})
+
+test('옮기기가 중간에 실패하면 새로 만든 것을 지우고 원래대로', async () => {
+  const { home, open, keygen } = setup()
+  keygen('Downloads/k')
+  chmodSync(join(home, 'Downloads/k'), 0o644)
+  const data = open()
+  const input = { path: '~/Downloads/k', name: 'k', savePassphrase: false, fixMode: true, moveToSsh: true }
+  chmodSync(join(home, 'Downloads'), 0o500)
+  const result = await data.keys.add(input)
+  chmodSync(join(home, 'Downloads'), 0o700)
+  assert.equal((result as { code: string }).code, 'move-failed')
+  assert.equal(existsSync(join(home, '.ssh')), false)
+  assert.equal(statSync(join(home, 'Downloads/k')).mode & 0o777, 0o644)
+  // 고친 뒤 다시 하면 된다
+  assert.equal(value(await data.keys.add(input)).path, '~/.ssh/k')
+})
+
+test('다운로드 폴더의 키만 옮긴다. 안의 링크 폴더로 밖의 파일을 옮기지 않는다', async () => {
+  const { home, open, keygen } = setup()
+  mkdirSync(join(home, 'else'))
+  keygen('else/k')
+  symlinkSync(join(home, 'else'), join(home, 'Downloads/dir'))
+  const data = open()
+  for (const path of ['~/else/k', '~/Downloads/dir/k']) {
+    const result = await data.keys.add({ path, name: 'k', savePassphrase: false, fixMode: false, moveToSsh: true })
+    assert.equal((result as { code: string }).code, 'not-downloads', path)
+  }
+  assert.equal(existsSync(join(home, 'else/k')), true)
 })
 
 test('[모두 지우기]는 비밀값을 전부 지우고 키는 "앱 켜는 동안"이 된다', async () => {
