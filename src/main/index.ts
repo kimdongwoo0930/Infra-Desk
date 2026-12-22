@@ -2,9 +2,12 @@ import { join } from 'node:path'
 import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, type IpcMainEvent } from 'electron'
 import { COPY_MAX_LENGTH, IPC } from '../shared/bridge'
 import { installAppMenu } from './appMenu'
+import { serveIndexWithNonce } from './rendererFile'
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
+
+const INDEX_HTML = join(__dirname, '../renderer/index.html')
 
 // 화면이 그려지기 전에 보이는 색. tokens.json의 다크 bg와 같은 값
 const WINDOW_BACKGROUND = '#141415'
@@ -57,7 +60,7 @@ function createWindow(): void {
   if (!app.isPackaged && devUrl) {
     void window.loadURL(devUrl)
   } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
+    void window.loadFile(INDEX_HTML)
   }
 }
 
@@ -82,6 +85,7 @@ void app.whenReady().then(() => {
   handleNativeTheme()
   handleCopyText()
   installAppMenu()
+  serveIndexWithNonce(INDEX_HTML)
   createWindow()
 
   app.on('activate', () => {

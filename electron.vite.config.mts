@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { CSP_NONCE_PLACEHOLDER } from './src/shared/csp'
 
 // 개발 서버는 React 새로 고침용 인라인 스크립트, 스타일 주입, HMR 웹소켓이 필요해서 그때만 푼다
 function csp(): Plugin {
@@ -10,10 +11,12 @@ function csp(): Plugin {
     transformIndexHtml(_html, ctx) {
       const dev = ctx.server !== undefined
       const inline = dev ? " 'unsafe-inline'" : ''
+      // 배포 빌드에서는 main이 화면을 열 때마다 nonce를 새로 채운다 (Radix가 넣는 <style>용)
+      const nonce = dev ? '' : ` 'nonce-${CSP_NONCE_PLACEHOLDER}'`
       const content = [
         "default-src 'none'",
         `script-src 'self'${inline}`,
-        `style-src 'self'${inline}`,
+        `style-src 'self'${inline}${nonce}`,
         "font-src 'self'",
         "img-src 'self' data:",
         `connect-src 'self'${dev ? ' ws://localhost:*' : ''}`,
@@ -25,7 +28,10 @@ function csp(): Plugin {
           tag: 'meta',
           attrs: { 'http-equiv': 'Content-Security-Policy', content },
           injectTo: 'head-prepend'
-        }
+        },
+        ...(dev
+          ? []
+          : [{ tag: 'meta', attrs: { name: 'csp-nonce', content: CSP_NONCE_PLACEHOLDER }, injectTo: 'head' as const }])
       ]
     }
   }

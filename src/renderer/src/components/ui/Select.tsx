@@ -1,3 +1,4 @@
+import { getNonce } from 'get-nonce'
 import { Check, ChevronDown } from 'lucide-react'
 import { Select as Primitive } from 'radix-ui'
 import { cx } from './cx'
@@ -44,7 +45,7 @@ export function Select({
               collisionPadding={8}
               className={cx(popupClass, 'max-h-(--radix-select-content-available-height) w-(--radix-select-trigger-width)')}
             >
-              <Primitive.Viewport>
+              <Primitive.Viewport nonce={getNonce()}>
                 {options.map((option) => (
                   <Primitive.Item
                     key={option.value}
