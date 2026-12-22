@@ -1,7 +1,7 @@
 // 키 추가 창. 서버 추가와 설정 → 서버 & 연결이 같이 쓴다. 열 때마다 새로 만든다
 import { Check, Lock, TriangleAlert } from 'lucide-react'
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { KeyInspection, SshKey } from '../../../../shared/models'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { NAME_MAX, type KeyInspection, type SshKey } from '../../../../shared/models'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
@@ -23,7 +23,8 @@ const ERROR_FIELDS: Record<string, keyof Errors> = {
 }
 
 /** 파일 이름에서 확장자를 뺀 것 */
-const nameFrom = (path: string): string => (path.split('/').at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '')
+const nameFrom = (path: string): string =>
+  (path.split('/').at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '').slice(0, NAME_MAX)
 
 export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (key: SshKey) => void }) {
   const [path, setPath] = useState('')
@@ -39,7 +40,11 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const nameEdited = useRef(false)
   /** 늦게 온 앞 경로의 결과를 버린다 */
   const latest = useRef(0)
-  const inspected = useRef('')
+  /** 지금 검사한 경로와 그 결과. 검사 중에 [키 추가]를 눌러도 같은 결과를 기다린다 */
+  const inspected = useRef<{ path: string; result: Promise<KeyInspection | null> }>({ path: '', result: Promise.resolve(null) })
+  /** 화면에 결과를 보여준 경로. 못 본 경고를 두고 추가하지 않는다 */
+  const shown = useRef('')
+  const twin = useData((s) => s.keys.find((k) => found && k.fingerprint === found.fingerprint))
   const adding = useRef(false)
 
   const focusError = (field: keyof Errors): void => {
@@ -52,10 +57,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
     if (field) focusError(field)
   }
 
-  const inspect = async (value: string): Promise<KeyInspection | null> => {
-    const target = value.trim()
-    if (target === inspected.current) return found
-    inspected.current = target
+  const run = async (target: string): Promise<KeyInspection | null> => {
     const request = ++latest.current
     setFound(null)
     setFixMode(false)
@@ -75,6 +77,16 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
     return result.value
   }
 
+  const inspect = (value: string): Promise<KeyInspection | null> => {
+    const target = value.trim()
+    if (target !== inspected.current.path) inspected.current = { path: target, result: run(target) }
+    return inspected.current.result
+  }
+
+  useEffect(() => {
+    shown.current = found ? inspected.current.path : ''
+  }, [found])
+
   const pick = async (): Promise<void> => {
     const picked = await api.keys.pickFile()
     if (!picked) return
@@ -90,18 +102,27 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
     if (!path.trim()) return fail({ path: '키 파일을 골라주세요' })
     adding.current = true
     try {
-      const checked = path.trim() === inspected.current ? found : await inspect(path)
+      const seen = shown.current === path.trim()
+      const checked = await inspect(path)
       if (!checked) return focusError('path')
+      // 처음 나온 결과에 봐야 할 것이 있으면 보여주고 멈춘다
+      if (!seen && (checked.encrypted || checked.tooOpen || checked.inDownloads)) {
+        const target = checked.encrypted ? '[data-field=passphrase] input' : '[data-results]'
+        window.setTimeout(() => form.current?.querySelector<HTMLElement>(target)?.focus(), 50)
+        return
+      }
       const next: Errors = {}
       if (checked.encrypted && !passphrase) next.passphrase = '키 암호를 넣어주세요'
-      if (!name.trim()) next.name = '이름을 넣어주세요'
-      else if (useData.getState().keys.some((k) => k.name.toLowerCase() === name.trim().toLowerCase())) {
+      // 방금 검사했으면 이름 칸이 아직 다시 그려지기 전이다
+      const finalName = (nameEdited.current ? name : nameFrom(path.trim())).trim()
+      if (!finalName) next.name = '이름을 넣어주세요'
+      else if (useData.getState().keys.some((k) => k.name.toLowerCase() === finalName.toLowerCase())) {
         next.name = '같은 이름의 키가 있어요'
       }
       if (next.passphrase || next.name) return fail(next)
       const result = await api.keys.add({
         path: path.trim(),
-        name: name.trim(),
+        name: finalName,
         passphrase: checked.encrypted ? passphrase : undefined,
         savePassphrase,
         fixMode,
@@ -136,12 +157,16 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
             className="flex-1"
             value={path}
             error={errors.path}
+            hint={twin ? `지문이 같은 키가 이미 있어요 (${twin.name})` : undefined}
             placeholder="~/.ssh/id_ed25519"
-            onChange={(event) => setPath(event.target.value)}
+            onChange={(event) => {
+              setPath(event.target.value)
+              setErrors((e) => ({ ...e, path: undefined }))
+            }}
             // 결과가 나타나면 아래 버튼이 밀리니, 누르는 중이면 누른 뒤에
             onBlur={() => afterPointer(() => void inspect(path))}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || path.trim() === inspected.current) return
+              if (event.key !== 'Enter' || path.trim() === inspected.current.path) return
               event.preventDefault()
               void inspect(path)
             }}
@@ -153,7 +178,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
         {found && (
           <>
-            <ul aria-live="polite" className="divide-y divide-line rounded-md border border-line bg-bg">
+            <ul tabIndex={-1} data-results aria-live="polite" className="divide-y divide-line rounded-md border border-line bg-bg">
               <Line icon={<Check className="text-success" />}>
                 OpenSSH 개인 키 · {found.type} · <code className="text-code break-all text-ink-secondary">{found.fingerprint}</code>
               </Line>
@@ -205,6 +230,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         <div data-field="name">
           <TextInput
             label="이름"
+            maxLength={NAME_MAX}
             value={name}
             error={errors.name}
             onChange={(event) => {

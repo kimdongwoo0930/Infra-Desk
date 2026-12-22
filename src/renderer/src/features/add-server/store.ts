@@ -2,6 +2,7 @@
 // 연결 확인은 여기서 돌려서 다른 화면으로 가도 계속된다. 비밀번호는 메모리에만 둔다
 import { create } from 'zustand'
 import type {
+  CheckStep,
   CheckStepId,
   ConnectionCheck,
   DraftAuth,
@@ -12,10 +13,11 @@ import type {
   TailscaleState,
   Unsubscribe
 } from '../../../../shared/models'
+import { NAME_MAX } from '../../../../shared/models'
 import { api } from '../../api'
 import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
-import { notify } from '../../stores/notices'
+import { notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 
 /** 여러 대를 확인할 때 동시에 하는 수 */
@@ -61,6 +63,8 @@ export interface Batch {
   id: number
   items: BatchItem[]
   notified: boolean
+  /** 안 보는 동안 지문이 필요하다고 알렸는지 */
+  asked: boolean
 }
 
 export type ImportMethod = Exclude<AddMethod, 'manual'>
@@ -93,6 +97,8 @@ interface AddState {
   manual: Manual
   ssh: SshForm
   tailscale: TailscaleForm
+  /** 탭을 열었으니 첫 칸에 포커스를 둔다 */
+  grab: boolean
 }
 
 const emptyManual = (): Manual => ({
@@ -112,6 +118,7 @@ const emptyManual = (): Manual => ({
 
 const initial = (): AddState => ({
   method: 'manual',
+  grab: false,
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
   ssh: { hosts: null, error: null, loading: false, selected: null, batch: null },
@@ -143,6 +150,14 @@ const groupName = (id: string): string => useData.getState().groups.find((g) => 
 
 const viewing = (method: AddMethod): boolean =>
   useUi.getState().view.kind === 'add-server' && useAdd.getState().method === method
+
+/** 전에 신뢰한 키와 다른 것을 본 주소. 탭을 닫아도 앱이 켜진 동안 기억한다 */
+const blocked = new Set<string>()
+const addressKey = (host: string, port: number): string => `${host.trim().toLowerCase()}:${port}`
+export const isBlocked = (host: string, port: string): boolean => blocked.has(addressKey(host, Number(port.trim())))
+
+/** 넣을 그룹이 그사이 없어졌으면 기본 그룹으로 */
+const withGroup = (draft: ServerDraft): ServerDraft => ({ ...draft, groupId: groupOf(draft.groupId) })
 
 export const nameTaken = (name: string): boolean =>
   useData.getState().servers.some((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase())
@@ -182,6 +197,7 @@ function validate(): Manual['errors'] {
   const errors: Manual['errors'] = {}
   const name = manual.name.trim()
   if (!name) errors.name = '서버 이름을 넣어주세요'
+  else if (name.length > NAME_MAX) errors.name = `이름은 ${NAME_MAX}자까지예요`
   else if (nameTaken(name)) errors.name = '같은 이름의 서버가 있어요'
   for (const [field, label] of [['host', '주소를'], ['user', '사용자를']] as const) {
     const value = manual[field].trim()
@@ -200,10 +216,13 @@ const firstError = (errors: Manual['errors']): Field | null => FIELD_ORDER.find(
 let stopManual: Unsubscribe | null = null
 /** 확인을 취소하거나 탭을 닫으면 올라가서, 늦게 온 답을 버린다 */
 let manualRun = 0
+/** 확인을 시작할 때의 입력. 그사이 그룹을 바꿔도 화면에 적힌 대로 저장한다 */
+let checkedDraft: ServerDraft | null = null
 
 /** 진행 중인 확인을 끝낸다 */
 function dropCheck(): void {
   manualRun++
+  checkedDraft = null
   stopManual?.()
   stopManual = null
   const id = useAdd.getState().manual.check?.id
@@ -226,11 +245,19 @@ export async function startCheck(): Promise<void> {
   dropCheck()
   const run = manualRun
   patchManual({ errors: {}, checking: true, check: null, focus: null })
-  const id = await api.check.start(manualDraft())
+  const draft = manualDraft()
+  checkedDraft = draft
+  const id = await api.check.start(draft)
   if (run !== manualRun) return void api.check.cancel(id)
+  let asked = false
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
     patchManual({ check })
+    if (check.steps.some((s) => s.changedKey)) blocked.add(addressKey(draft.host, draft.port))
+    if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
+      asked = true
+      askTrust(draft.name)
+    }
     if (check.result === 'ok') void saveManual(check.id)
     // 개발 메뉴로 상태를 통째로 바꾼 경우
     if (check.result === 'cancelled') editInput()
@@ -253,12 +280,16 @@ const ERROR_FIELDS: Record<string, Field> = {
 /** checkId가 없으면 "확인 없이 저장" */
 export async function saveManual(checkId?: string): Promise<void> {
   if (useAdd.getState().manual.saving) return
+  const { manual } = useAdd.getState()
+  if (!checkId && isBlocked(manual.host, manual.port)) return
   if (!checkId && !useAdd.getState().manual.checking) {
     const errors = validate()
     if (firstError(errors)) return patchManual({ errors, focus: firstError(errors) })
   }
+  const passed = Boolean(checkId) && manual.check?.result === 'ok'
+  const draft = (checkId && checkedDraft) || manualDraft()
   patchManual({ saving: true })
-  const result = await api.servers.save(manualDraft(), checkId)
+  const result = await api.servers.save(withGroup(draft), checkId)
   if (!result.ok) {
     const field = ERROR_FIELDS[result.code] ?? 'name'
     dropCheck()
@@ -268,19 +299,29 @@ export async function saveManual(checkId?: string): Promise<void> {
   const onScreen = viewing('manual')
   dropCheck()
   useAdd.setState((s) => ({ manual: emptyManual(), groupIds: { ...s.groupIds, manual: null } }))
-  await added(result.value, onScreen, checkId ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : '연결은 확인하지 않았어요')
+  await added(result.value, onScreen, passed ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : '연결은 확인하지 않았어요')
 }
 
-/** 저장한 뒤. 서버 추가를 보고 있었을 때만 새 서버의 개요로 간다 */
-async function added(server: Server, open: boolean, body: string): Promise<void> {
+/** 저장한 뒤. 서버 추가를 보고 있었을 때만 새 서버의 개요로 간다. 설정을 열어 뒀으면 나갈 때 간다 */
+async function added(server: Server, onScreen: boolean, body: string): Promise<void> {
   markFresh(server.id)
-  notify({ tone: 'success', title: `${server.name} 서버를 추가했어요`, body })
   await whenData((d) => d.servers.some((s) => s.id === server.id))
-  if (!open || useUi.getState().view.kind !== 'add-server') return
-  useUi.setState((s) => ({ collapsed: { ...s.collapsed, [server.groupId]: false } }))
-  selectServer(server.id, 'overview')
-  recoverFocus()
+  const { view, beforeSettings } = useUi.getState()
+  const expand = (): void => useUi.setState((s) => ({ collapsed: { ...s.collapsed, [server.groupId]: false } }))
+  if (onScreen && view.kind === 'add-server') {
+    expand()
+    selectServer(server.id, 'overview')
+    recoverFocus()
+  } else if (view.kind === 'settings' && beforeSettings.kind === 'add-server' && useAdd.getState().method === 'manual') {
+    expand()
+    useUi.setState({ beforeSettings: { kind: 'server', serverId: server.id } })
+  }
+  // 화면을 옮기면 성공 알림이 닫히니 옮긴 다음에 띄운다
+  notify({ tone: 'success', title: `${shortName(server.name)} 서버를 추가했어요`, body })
 }
+
+const askTrust = (name: string): void =>
+  notify({ tone: 'warning', title: '지문 확인이 필요해요', body: `${shortName(name)} 서버의 지문을 확인하면 이어서 진행해요` })
 
 // ── 여러 대 ────────────────────────────────────────────────
 
@@ -292,6 +333,24 @@ const STEP_NAMES: Record<CheckStepId, string> = {
   facts: '서버 정보'
 }
 export const STEP_MARKS = ['①', '②', '③', '④', '⑤']
+
+const AUTH_PLAIN: Record<DraftAuth['kind'], string> = {
+  key: '서버가 이 키를 받아주지 않아요',
+  'key-path': '서버가 이 키를 받아주지 않아요',
+  agent: '서버가 ssh-agent의 키를 받아주지 않아요',
+  password: '비밀번호가 맞지 않아요',
+  'tailscale-ssh': 'Tailscale SSH가 접속을 거절했어요'
+}
+
+/** 실패한 단계를 쉬운 말로. 서버가 준 말은 아래에 작게 */
+function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail: string } {
+  const detail = step.detail ?? ''
+  if (step.changedKey) return { title: '전에 신뢰한 키와 다름', detail }
+  if (step.id !== 'auth') return { title: `${STEP_NAMES[step.id]} 실패`, detail }
+  const [head, ...rest] = detail.split(' · ')
+  if (head === '키 파일이 없어요') return { title: head, detail: rest.join(' · ') }
+  return { title: AUTH_PLAIN[auth.kind], detail: detail === AUTH_PLAIN[auth.kind] ? '' : detail }
+}
 
 const watchers = new Map<string, Unsubscribe>()
 let batchId = 0
@@ -377,6 +436,11 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
       if (check.result === 'running') {
         if (at >= 0) patchItem(method, id, item.name, { step: at + 1 })
       } else if (check.result === 'needs-trust') {
+        const batch = batchOf(method)
+        if (batch?.id === id && !batch.asked && !viewing(method)) {
+          patchBatch(method, { asked: true })
+          askTrust(item.name)
+        }
         patchItem(method, id, item.name, { state: 'needs-trust', step: at + 1, hostKey: check.hostKey })
       } else if (check.result === 'ok') {
         if (saving) return
@@ -384,10 +448,12 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
         void saveItem(method, id, item.name, checkId, '통과 · 저장했어요')
       } else if (check.result === 'failed' && step) {
         const changed = Boolean(step.changedKey)
+        if (changed) blocked.add(addressKey(item.draft.host, item.draft.port))
+        const text = failureText(step, item.draft.auth)
         patchItem(method, id, item.name, {
           state: 'failed',
-          title: `${STEP_MARKS[at]} ${changed ? '전에 신뢰한 키와 다름' : `${STEP_NAMES[step.id]} 실패`}`,
-          detail: step.detail ?? '',
+          title: `${STEP_MARKS[at]} ${text.title}`,
+          detail: text.detail,
           savable: !changed
         })
         unwatch(checkId)
@@ -401,14 +467,15 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
 async function saveItem(method: ImportMethod, id: number, name: string, checkId: string | undefined, note: string): Promise<void> {
   const item = batchOf(method)?.items.find((i) => i.name === name)
   if (!item) return
-  const result = await api.servers.save(item.draft, checkId)
+  const result = await api.servers.save(withGroup(item.draft), checkId)
   if (result.ok) markFresh(result.value.id)
   patchItem(
     method,
     id,
     name,
     result.ok
-      ? { state: 'saved', title: note, detail: '' }
+      ? // 저장한 서버의 비밀번호는 바로 지운다
+        { state: 'saved', title: note, detail: '', draft: { ...item.draft, password: undefined } }
       : { state: 'failed', title: '저장하지 못했어요', detail: result.message, savable: false }
   )
   unwatch(checkId)
@@ -427,7 +494,7 @@ export function startBatch(method: ImportMethod, targets: { name: string; draft:
     detail: '',
     savable: false
   }))
-  const batch: Batch = { id, items, notified: false }
+  const batch: Batch = { id, items, notified: false, asked: false }
   if (method === 'ssh') patchSsh({ batch })
   else patchTailscale({ batch })
   for (const item of items) if (item.offline) void saveItem(method, id, item.name, undefined, '"응답 없음"으로 저장했어요')
@@ -464,7 +531,8 @@ addServerHooks.open = (groupId, method) => {
   useAdd.setState((s) => ({
     method: method ?? s.method,
     // "이 그룹에 서버 추가"는 세 방법 모두 그 그룹으로
-    groupIds: groupId ? { manual: groupId, ssh: groupId, tailscale: groupId } : s.groupIds
+    groupIds: groupId ? { manual: groupId, ssh: groupId, tailscale: groupId } : s.groupIds,
+    grab: true
   }))
 }
 

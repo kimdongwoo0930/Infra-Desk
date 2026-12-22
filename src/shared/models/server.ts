@@ -48,3 +48,6 @@ export interface ServerDraft {
   source: ServerSource
   password?: string // 보낼 때만 있음
 }
+
+/** 서버, 그룹, 키 이름의 길이 */
+export const NAME_MAX = 64

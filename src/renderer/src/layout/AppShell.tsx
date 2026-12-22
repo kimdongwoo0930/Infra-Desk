@@ -11,7 +11,7 @@ import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
-import { setNotifier } from '../stores/notices'
+import { setNotifier, shortName } from '../stores/notices'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
@@ -38,6 +38,23 @@ function useWindowWidth(): number {
     return () => window.removeEventListener('resize', update)
   }, [])
   return width
+}
+
+/** 지금 보는 화면. 달라지면 옮긴 것 */
+function screenOf({ view, tabs }: ReturnType<typeof useUi.getState>): string {
+  return view.kind === 'server' ? `${view.serverId}:${tabsOf(tabs, view.serverId).activeId}` : view.kind
+}
+
+function useHeight(): [number, (element: HTMLElement | null) => void] {
+  const [height, setHeight] = useState(0)
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!element) return
+    const observer = new ResizeObserver(() => setHeight(element.offsetHeight))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [element])
+  return [height, setElement]
 }
 
 function toggleLeft(): void {
@@ -87,8 +104,10 @@ export function AppShell() {
   const windowWidth = useWindowWidth()
   /** 경계를 끄는 동안의 폭 */
   const [preview, setPreview] = useState<{ left?: number; right?: number }>({})
-  const { toasts, push, dismiss } = useToasts()
+  const { toasts, push, dismiss, clearSuccess } = useToasts()
   useEffect(() => setNotifier(push), [push])
+  useEffect(() => useUi.subscribe((now, before) => screenOf(now) !== screenOf(before) && clearSuccess()), [clearSuccess])
+  const [toastSpace, toastRef] = useHeight()
 
   const server = view.kind === 'server' ? servers.find((s) => s.id === view.serverId) : undefined
   const inSettings = view.kind === 'settings'
@@ -159,7 +178,11 @@ export function AppShell() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {view.kind === 'add-server' && <AddServerTabStrip />}
           {server && <ServerTabStrip serverId={server.id} />}
-          <main className="relative min-h-0 flex-1 overflow-auto">
+          <main
+            className="relative min-h-0 flex-1 overflow-auto"
+            // 알림이 떠 있는 동안은 그만큼 더 내려 볼 수 있어서 버튼이 가려지지 않는다
+            style={{ paddingBottom: toastSpace > 0 ? toastSpace + 16 : undefined }}
+          >
             {view.kind === 'home' && <Home />}
             {view.kind === 'add-server' && <AddServer />}
             {inSettings && <SettingsBody onDone={succeeded} />}
@@ -167,7 +190,9 @@ export function AppShell() {
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}
           <div className="absolute right-4 bottom-4 left-4 z-30 flex justify-end pointer-events-none [&_[aria-live]>*]:pointer-events-auto">
-            <ToastStack toasts={toasts} onDismiss={dismiss} />
+            <div ref={toastRef}>
+              <ToastStack toasts={toasts} onDismiss={dismiss} />
+            </div>
           </div>
         </div>
 
@@ -190,7 +215,7 @@ export function AppShell() {
       <StatusBar />
       <RemoveServerDialog
         serverId={removing}
-        onRemoved={(name) => push({ tone: 'success', title: `${name} 서버를 목록에서 삭제했어요` })}
+        onRemoved={(name) => push({ tone: 'success', title: `${shortName(name)} 서버를 목록에서 삭제했어요` })}
       />
     </div>
   )

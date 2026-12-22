@@ -10,3 +10,6 @@ export const notify = (notice: Notice): void => show(notice)
 export function setNotifier(next: (notice: Notice) => void): void {
   show = next
 }
+
+/** 알림 한 줄에 들어갈 만큼만 */
+export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 23)}…` : name)

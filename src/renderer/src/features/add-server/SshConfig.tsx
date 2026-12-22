@@ -12,6 +12,7 @@ import { Table } from '../../components/ui/Table'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
 import { GroupSelect } from './GroupSelect'
+import { useGrab } from './useGrab'
 import { groupOf, patchSsh, startBatch, useAdd } from './store'
 
 /** 늦게 온 앞의 답을 버린다 */
@@ -61,6 +62,8 @@ export function SshConfig() {
     if (!inBatch) void load()
   }, [inBatch])
 
+  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(hosts || error))
+
   if (batch) return <BatchResult method="ssh" />
 
   const chosen = (hosts ?? []).filter((h) => h.selectable === 'yes' && selected?.includes(h.alias))
@@ -88,7 +91,7 @@ export function SshConfig() {
 
   if (error) {
     return (
-      <div className="rounded-lg border border-line bg-surface">
+      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface">
         <EmptyState
           title={error}
           description="~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요"

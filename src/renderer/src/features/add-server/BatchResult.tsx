@@ -39,7 +39,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
   const progress =
     done === items.length
       ? `${items.length}대 모두 끝났어요`
-      : `${items.length}대 중 ${done}대 끝${asking.length ? ` · ${asking.map((i) => i.name).join(', ')}는 지문을 확인하면 이어서 진행해요` : ''}`
+      : `${items.length}대 중 ${done}대 끝${asking.length ? ` · ${asking.map((i) => i.name).join(', ')} 서버는 지문을 확인하면 이어서 진행해요` : ''}`
   const target = items.find((i) => i.name === trusting && i.state === 'needs-trust')
 
   /** 누른 버튼이 사라지므로 포커스는 제목으로 */
@@ -98,7 +98,8 @@ export function BatchResult({ method }: { method: ImportMethod }) {
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <p className="mr-auto text-small text-ink-muted">
-          {failed ? '실패한 서버는 저장하지 않았어요. ' : ''}탭을 닫아도 저장한 서버는 그대로 있어요
+          {failed ? '실패한 서버는 저장하지 않았어요. ' : ''}
+          {asking.length ? '지문을 확인하지 않은 서버는 저장하지 않아요. ' : ''}탭을 닫아도 저장한 서버는 그대로 있어요
         </p>
         <Button
           onClick={() => {

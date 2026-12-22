@@ -34,7 +34,7 @@ const apply: Record<DevScenario, (next: State) => void> = {
   'auth-failed': (next) => {
     const server = seedAuthFailServer()
     next.servers.push(server)
-    next.statuses[server.id] = { kind: 'auth-failed', since: Date.now(), message: 'Permission denied (publickey)' }
+    next.statuses[server.id] = { kind: 'auth-failed', since: Date.now(), reason: 'auth', message: 'Permission denied (publickey)' }
     next.details[server.id] = makeDetail(server.id, Date.now())
   },
   'tailscale-off': (next) => {

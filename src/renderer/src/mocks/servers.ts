@@ -1,8 +1,8 @@
 import type { InfraDeskApi } from '../../../shared/api'
-import type { Server, ServerDraft, ServerStatus } from '../../../shared/models'
-import { isOfflineDevice } from './importFrom'
+import { NAME_MAX, type Server, type ServerDraft, type ServerStatus } from '../../../shared/models'
+import { isOfflineDevice, tailscaleChannel } from './importFrom'
 import { keyIdForPath } from './keys'
-import { failureFor } from './rules'
+import { CHANGED_KEY_HOST, failureFor } from './rules'
 import { DEFAULT_GROUP_ID, makeDetail, toPoint } from './seed'
 import {
   delay,
@@ -21,6 +21,7 @@ import { FIRST_CHECK_MS, MINUTE } from './timing'
 function validate(draft: ServerDraft) {
   const name = draft.name.trim()
   if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
+  if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
   if (state.servers.some((s) => sameName(s.name, name))) return fail('duplicate-name', '같은 이름의 서버가 있어요')
   if (!draft.host.trim()) return fail('invalid-host', '주소를 넣어주세요')
   if (/\s/.test(draft.host)) return fail('invalid-host', '빈칸 없이 넣어주세요')
@@ -45,7 +46,10 @@ function validate(draft: ServerDraft) {
 function statusFor(server: Server): ServerStatus {
   const failure = failureFor(server.host, server.port)
   const now = Date.now()
-  if (failure === 'auth') return { kind: 'auth-failed', since: now, message: 'Permission denied (publickey)' }
+  if (server.host === CHANGED_KEY_HOST) {
+    return { kind: 'auth-failed', since: now, reason: 'host-key', message: '호스트 키가 전과 달라서 연결을 막았어요' }
+  }
+  if (failure === 'auth') return { kind: 'auth-failed', since: now, reason: 'auth', message: 'Permission denied (publickey)' }
   if (failure) {
     const reason = failure === 'dns' ? 'dns' : 'timeout'
     return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE }
@@ -74,6 +78,9 @@ export const servers: InfraDeskApi['servers'] = {
     await delay()
     const error = validate(draft)
     if (error) return error
+    if (checkId && state.checks.get(checkId)?.check.steps.some((s) => s.changedKey)) {
+      return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+    }
 
     // 비밀번호는 여기서 버린다. 저장하지도 기록하지도 않는다
     const { password, ...rest } = draft
@@ -109,6 +116,7 @@ export const servers: InfraDeskApi['servers'] = {
     state.statuses = { ...state.statuses, [server.id]: first }
     if (checked) connect(server.id)
     emitAll()
+    tailscaleChannel.emit()
 
     if (!checked && !offline) {
       const target = state
@@ -146,6 +154,7 @@ export const servers: InfraDeskApi['servers'] = {
     state.statuses = rest
     groupServers(server.groupId).forEach((s, i) => (s.order = i))
     emitAll()
+    tailscaleChannel.emit()
     return ok(undefined)
   },
 
@@ -171,6 +180,7 @@ export const groups: InfraDeskApi['groups'] = {
     await delay()
     const trimmed = name.trim()
     if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
+    if (trimmed.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
     if (state.groups.some((g) => sameName(g.name, trimmed))) return fail('duplicate-name', '같은 이름의 그룹이 있어요')
     const group = { id: newId('group'), name: trimmed, order: state.groups.length, isDefault: false, collapsed: false }
     state.groups.push(group)
@@ -184,6 +194,7 @@ export const groups: InfraDeskApi['groups'] = {
     const trimmed = name.trim()
     if (!group) return fail('not-found', '그룹이 없어요')
     if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
+    if (trimmed.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
     if (state.groups.some((g) => g !== group && sameName(g.name, trimmed))) {
       return fail('duplicate-name', '같은 이름의 그룹이 있어요')
     }

@@ -1,7 +1,7 @@
 // 연결 확인 5단계. 입력 자리를 대신한다
 import { Check, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import type { CheckStep, CheckStepId, ConnectionCheck } from '../../../../shared/models'
+import type { CheckStep, CheckStepId, ConnectionCheck, DraftAuth } from '../../../../shared/models'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
@@ -28,7 +28,10 @@ const STATE_NAMES: Record<CheckStep['state'], string> = {
 }
 
 /** 실패한 단계에서 고칠 만한 칸 */
-const FIX_FIELD: Record<CheckStepId, Field> = { dns: 'host', port: 'port', 'host-key': 'host', auth: 'user', facts: 'name' }
+function fixField(step: CheckStepId, auth: DraftAuth['kind']): Field {
+  if (step === 'auth') return auth === 'password' ? 'password' : auth === 'key' ? 'key' : 'user'
+  return ({ dns: 'host', port: 'port', 'host-key': 'host', facts: 'name' } as const)[step]
+}
 
 export function CheckPanel() {
   const check = useAdd((s) => s.manual.check)
@@ -51,7 +54,7 @@ export function CheckPanel() {
     root.current?.querySelector<HTMLElement>(target)?.focus()
   }, [result])
 
-  const back = (): void => editInput(failed ? FIX_FIELD[failed.id] : null)
+  const back = (): void => editInput(failed ? fixField(failed.id, draft.auth.kind) : null)
   const groupName = groups.find((g) => g.id === groupOf(draft.groupId))?.name
   const badge =
     result === 'failed' ? (
@@ -97,14 +100,19 @@ export function CheckPanel() {
         </p>
         <ol className="divide-y divide-line">
           {steps.map((step, index) => (
-            <li key={step.id} className="flex gap-3 py-3">
+            <li
+              key={step.id}
+              tabIndex={step.state === 'failed' ? -1 : undefined}
+              data-focus={step.state === 'failed' ? 'failed' : undefined}
+              className="flex gap-3 rounded-sm py-3"
+            >
               <StepMark state={step.state} number={index + 1} />
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-baseline gap-x-2.5 text-body">
                   <span className={cx(step.state === 'waiting' || step.state === 'skipped' ? 'text-ink-muted' : 'font-semibold')}>
                     {STEPS[step.id]}
                   </span>
-                  <span className="sr-only">{STATE_NAMES[step.state]}</span>
+                  {step.state !== 'skipped' && <span className="sr-only">{STATE_NAMES[step.state]}</span>}
                   <span className={cx('min-w-0 break-words', step.state === 'failed' ? 'text-danger' : 'text-ink-muted')}>
                     {step.state === 'needs-trust'
                       ? '내 확인을 기다리는 중'
@@ -141,7 +149,7 @@ export function CheckPanel() {
               확인 없이 저장하면 목록에 {failed?.id === 'auth' ? '"인증 실패"로' : '"응답 없음"으로'} 들어가요
             </p>
           )}
-          <Button data-focus={changed ? 'failed' : undefined} onClick={back}>
+          <Button onClick={back}>
             입력 고치기
           </Button>
           {!changed && check && (
@@ -149,7 +157,7 @@ export function CheckPanel() {
               <Button aria-disabled={saving} onClick={() => void saveManual(check.id)}>
                 확인 없이 저장
               </Button>
-              <Button data-focus="failed" variant="primary" onClick={() => void startCheck()}>
+              <Button variant="primary" onClick={() => void startCheck()}>
                 다시 확인
               </Button>
             </>

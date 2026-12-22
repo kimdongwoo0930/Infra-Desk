@@ -1,5 +1,5 @@
 import type { InfraDeskApi } from '../../../shared/api'
-import type { KeyInspection, SshKey } from '../../../shared/models'
+import { NAME_MAX, type KeyInspection, type SshKey } from '../../../shared/models'
 import { MISSING_KEY, WRONG_PASSPHRASE } from './rules'
 import { delay, fail, listChannel, newId, ok, sameName, state } from './store'
 
@@ -22,8 +22,9 @@ const fileName = (path: string): string => path.split('/').at(-1) ?? path
 
 /** 같은 이름이 있으면 뒤에 번호를 붙인다 */
 function freeName(base: string): string {
-  let name = base
-  for (let n = 2; state.keys.some((k) => sameName(k.name, name)); n++) name = `${base}-${n}`
+  const short = base.slice(0, NAME_MAX - 4)
+  let name = short
+  for (let n = 2; state.keys.some((k) => sameName(k.name, name)); n++) name = `${short}-${n}`
   return name
 }
 
@@ -66,6 +67,7 @@ export const keys: InfraDeskApi['keys'] = {
       return fail('duplicate-path', '이미 추가한 키 파일이에요')
     }
     if (!name) return fail('invalid-name', '이름을 넣어주세요')
+    if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
     if (state.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
     if (found.encrypted && !input.passphrase) return fail('passphrase-required', '키 암호를 넣어주세요')
     if (found.encrypted && input.passphrase === WRONG_PASSPHRASE) {

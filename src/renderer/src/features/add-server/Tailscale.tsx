@@ -18,6 +18,7 @@ import { useData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
 import { GroupSelect } from './GroupSelect'
+import { useGrab } from './useGrab'
 import { groupOf, patchTailscale, startBatch, useAdd } from './store'
 
 const DAY = 86_400_000
@@ -107,6 +108,8 @@ export function Tailscale() {
     []
   )
 
+  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(state))
+
   if (batch) return <BatchResult method="tailscale" />
 
   if (!state) {
@@ -121,7 +124,7 @@ export function Tailscale() {
 
   if (!state.running) {
     return (
-      <div className="rounded-lg border border-line bg-surface">
+      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface">
         <EmptyState
           icon={<TailscaleIcon />}
           title="Tailscale이 꺼져 있어요"

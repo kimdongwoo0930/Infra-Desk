@@ -10,9 +10,11 @@ import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
+import { NAME_MAX } from '../../../../shared/models'
 import { KeyDialog } from '../keys/KeyDialog'
 import { GroupSelect } from './GroupSelect'
-import { patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
+import { useGrab } from './useGrab'
+import { isBlocked, patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
 
 const AUTH_HINTS = {
   agent: '이 PC의 ssh-agent나 1Password에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
@@ -44,6 +46,12 @@ export function ManualForm() {
   }
 
   const keyId = selectedKey(manual.keyId)
+  const servers = useData((s) => s.servers)
+  const blocked = isBlocked(manual.host, manual.port)
+  const twin = servers.find(
+    (s) => s.host.toLowerCase() === manual.host.trim().toLowerCase() && s.user === manual.user.trim()
+  )
+  useGrab('main [data-field=name] input')
 
   return (
     <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-4">
@@ -52,6 +60,7 @@ export function ManualForm() {
           <div className="min-w-0 flex-1 basis-60" data-field="name">
             <TextInput
               label="서버 이름"
+              maxLength={NAME_MAX}
               hint="왼쪽 목록에 보이는 이름이에요"
               value={manual.name}
               error={errors.name}
@@ -67,7 +76,7 @@ export function ManualForm() {
             <TextInput
               label="주소"
               mono
-              hint="IP, 도메인, Tailscale 이름"
+              hint={twin ? `같은 주소와 사용자로 추가한 서버가 있어요 (${twin.name})` : 'IP, 도메인, Tailscale 이름'}
               value={manual.host}
               error={errors.host}
               onChange={(event) => edit('host', { host: event.target.value })}
@@ -162,11 +171,19 @@ export function ManualForm() {
         <Button variant="ghost" onClick={closeAddServer}>
           취소
         </Button>
-        <Button onClick={() => void saveManual()}>확인 없이 저장</Button>
+        <Button aria-disabled={blocked} aria-describedby={blocked ? 'blocked-note' : undefined} onClick={() => void saveManual()}>
+          확인 없이 저장
+        </Button>
         <Button type="submit" variant="primary" icon={<Check />}>
           연결 확인 후 저장
         </Button>
       </div>
+
+      {blocked && (
+        <p id="blocked-note" className="text-right text-small text-danger">
+          전에 신뢰한 키와 달라서 막은 주소예요. 주소나 포트를 고쳐야 확인 없이 저장할 수 있어요
+        </p>
+      )}
 
       {adding && (
         <KeyDialog
