@@ -58,6 +58,12 @@ function readTailscale(): TailscaleState {
   }
 }
 
+const TAILSCALE_NAMES = ['oci-a1', 'home-nas', 'raspberrypi', 'discord-bot', 'dongwoo-mbp']
+
+/** Tailscale 주소(100.x)나 Tailscale 이름인지 */
+export const isTailscaleHost = (host: string): boolean =>
+  host.startsWith('100.') || host.endsWith('.ts.net') || TAILSCALE_NAMES.includes(host.toLowerCase())
+
 /** 꺼진 Tailscale 기기의 주소인지 */
 export const isOfflineDevice = (ip: string): boolean =>
   readTailscale().devices.some((d) => d.ip === ip && !d.online)

@@ -1,7 +1,8 @@
 // 개발 메뉴의 상태 전환. api/index.ts가 개발 실행에서만 부른다
 import type { DevScenario } from '../../../shared/dev'
-import { abortChecks } from './check'
+import { abortChecks, AUTH_FAILURE } from './check'
 import { tailscaleChannel } from './importFrom'
+import { firstRead } from './servers'
 import { KNOWN_HOSTS, makeDetail, seedAuthFailServer, seedGroups, unreachable } from './seed'
 import { resetSettings } from './settings'
 import { createState, emitAll, replaceState, setStatus, state, type State } from './store'
@@ -64,7 +65,7 @@ const later: Partial<Record<DevScenario, () => void>> = {
     setStatus('discord-bot', down.status)
   },
   'auth-failed': () =>
-    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', message: 'Permission denied (publickey)' }),
+    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', message: AUTH_FAILURE.key.detail }),
   'host-key': () =>
     setStatus('api-gateway', {
       kind: 'auth-failed',
@@ -84,7 +85,14 @@ function tailscaleOn(): void {
   for (const id of ids) setStatus(id, { kind: 'checking' })
   tailscaleChannel.emit()
   window.setTimeout(() => {
-    if (target === state) for (const id of ids) if (state.statuses[id]) setStatus(id, { kind: 'connected' })
+    if (target !== state) return
+    for (const id of ids) {
+      const server = state.servers.find((s) => s.id === id)
+      if (!server) continue
+      // 꺼져 있는 동안 추가한 서버는 이번이 첫 확인이다
+      if (state.details[id]?.snapshot) setStatus(id, { kind: 'connected' })
+      else firstRead(server)
+    }
   }, FIRST_CHECK_MS)
 }
 

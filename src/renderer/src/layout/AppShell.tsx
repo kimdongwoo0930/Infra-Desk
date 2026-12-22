@@ -105,8 +105,8 @@ export function AppShell() {
   const windowWidth = useWindowWidth()
   /** 경계를 끄는 동안의 폭 */
   const [preview, setPreview] = useState<{ left?: number; right?: number }>({})
-  const { toasts, push, dismiss, clearSuccess } = useToasts()
-  useEffect(() => setNotifier(push), [push])
+  const { toasts, push, dismiss, dismissTag, clearSuccess } = useToasts()
+  useEffect(() => setNotifier(push, dismissTag), [push, dismissTag])
   useEffect(() => useUi.subscribe((now, before) => screenOf(now) !== screenOf(before) && clearSuccess()), [clearSuccess])
   const [toastSpace, toastRef] = useHeight()
 

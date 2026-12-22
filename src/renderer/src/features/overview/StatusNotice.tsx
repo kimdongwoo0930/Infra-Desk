@@ -1,5 +1,5 @@
 // 응답 없음과 인증 실패의 안내 상자
-import { Check, KeyRound, Lock, RefreshCw, Unplug, X } from 'lucide-react'
+import { Check, KeyRound, Lock, Minus, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { RETRY_STEPS_MIN, type Server, type ServerStatus } from '../../../../shared/models'
 import { api } from '../../api'
@@ -68,6 +68,9 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
   const seconds = settings?.servers.checkTimeoutSec ?? 0
   const max = settings?.servers.retryMaxMin ?? 1
   const steps = [...new Set([...RETRY_STEPS_MIN, max].map((m) => Math.min(m, max)))]
+  const label = (m: number): string => `${m}분`
+  // 길어지면 가운데를 줄인다
+  const chain = steps.length > 4 ? [label(steps[0]!), label(steps[1]!), '…', label(max)] : steps.map(label)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     setNow(Date.now())
@@ -92,7 +95,7 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
         <>
           <p className="text-right text-small text-ink-muted tabular-nums">
             <span className="block">
-              {steps.length > 1 ? `확인 간격을 늘리는 중 (${steps.map((m) => `${m}분`).join(' → ')})` : `${max}분마다 다시 확인해요`}
+              {steps.length > 1 ? `확인 간격을 늘리는 중 (${chain.join(' → ')})` : `${max}분마다 다시 확인해요`}
             </span>
             <span className="block">{wait > 0 ? `다음 확인 ${wait}분 뒤` : '곧 다시 확인해요'}</span>
           </p>
@@ -149,11 +152,18 @@ export function AuthFailedNotice({ server, status, checking }: { server: Server;
         <ol className="flex flex-wrap gap-x-4 gap-y-1">
           {steps.map((step, i) => {
             const failed = i === steps.length - 1
+            // 신뢰한 키가 없으면 호스트 키는 확인한 적이 없다
+            const unchecked = !failed && step === '호스트 키' && !server.hostKey
+            const [icon, word, color] = failed
+              ? [<X aria-hidden="true" className="size-3" />, '실패', 'text-warning']
+              : unchecked
+                ? [<Minus aria-hidden="true" className="size-3" />, '확인 안 함', 'text-ink-muted']
+                : [<Check aria-hidden="true" className="size-3 text-success" />, '통과', 'text-ink-secondary']
             return (
-              <li key={step} className={cx('flex items-center gap-1', failed ? 'text-warning' : 'text-ink-secondary')}>
-                {failed ? <X aria-hidden="true" className="size-3" /> : <Check aria-hidden="true" className="size-3 text-success" />}
+              <li key={step} className={cx('flex items-center gap-1', color)}>
+                {icon}
                 {step}
-                <span className="sr-only">{failed ? '실패' : '통과'}</span>
+                <span className={unchecked ? undefined : 'sr-only'}>{word}</span>
               </li>
             )
           })}

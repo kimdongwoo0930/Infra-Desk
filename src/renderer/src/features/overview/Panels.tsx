@@ -39,12 +39,15 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
           const percent = percentOf(disk.used, disk.total)
           return (
             <li key={disk.mount}>
-              <p className="mb-1 flex items-baseline justify-between gap-2">
-                <code title={disk.mount} className="min-w-0 truncate text-code">
+              <p className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2">
+                <code title={disk.mount} className="max-w-full min-w-0 truncate text-code">
                   {disk.mount}
                 </code>
-                <span className="flex-none text-body text-ink-secondary tabular-nums">
-                  {gigabytes(disk.used)} GB / {gigabytes(disk.total)} GB · <b className="text-ink">{percent}%</b>
+                <span className="ml-auto text-right text-body text-ink-secondary tabular-nums">
+                  <span className="whitespace-nowrap">{gigabytes(disk.used)} GB /</span>{' '}
+                  <span className="whitespace-nowrap">
+                    {gigabytes(disk.total)} GB · <b className="text-ink">{percent}%</b>
+                  </span>
                 </span>
               </p>
               <UsageBar label={`${disk.mount} 사용률`} percent={percent} stale={stale} />
@@ -147,7 +150,7 @@ export function AttemptsCard({ attempts }: { attempts: ConnectionAttempt[] }) {
   )
 }
 
-export function ConnectionCard({ server }: { server: Server }) {
+export function ConnectionCard({ server, keyChanged }: { server: Server; keyChanged?: boolean }) {
   const keyName = useData((s) => {
     const { auth } = server
     return auth.kind === 'key' ? s.keys.find((k) => k.id === auth.keyId)?.name : undefined
@@ -182,8 +185,10 @@ export function ConnectionCard({ server }: { server: Server }) {
     ['인증', auth],
     [
       '호스트 키',
-      trusted
-        ? `${trusted.type} · ${sameDay(trusted.trustedAt, Date.now()) ? '오늘' : monthDay(trusted.trustedAt)} 신뢰함`
+      keyChanged
+        ? '전과 달라서 막았어요'
+        : trusted
+          ? `${trusted.type} · ${sameDay(trusted.trustedAt, Date.now()) ? '오늘' : monthDay(trusted.trustedAt)} 신뢰함`
         : '아직 확인하지 않음'
     ]
   ]

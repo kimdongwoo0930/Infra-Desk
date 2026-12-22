@@ -1,10 +1,12 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import { NAME_MAX, type Server, type ServerDraft, type ServerStatus } from '../../../shared/models'
-import { isOfflineDevice, tailscaleChannel } from './importFrom'
+import { AUTH_FAILURE } from './check'
+import { isOfflineDevice, isTailscaleHost, tailscaleChannel } from './importFrom'
 import { keyIdForPath } from './keys'
 import { retryLater } from './retry'
 import { CHANGED_KEY_HOST, failureFor } from './rules'
 import { DEFAULT_GROUP_ID, makeDetail, toPoint } from './seed'
+import { getSettings } from './settings'
 import {
   delay,
   fail,
@@ -50,7 +52,9 @@ function statusFor(server: Server): ServerStatus {
   if (server.host === CHANGED_KEY_HOST) {
     return { kind: 'auth-failed', since: now, reason: 'host-key', message: '호스트 키가 전과 달라서 연결을 막았어요' }
   }
-  if (failure === 'auth') return { kind: 'auth-failed', since: now, reason: 'auth', message: 'Permission denied (publickey)' }
+  if (failure === 'auth') {
+    return { kind: 'auth-failed', since: now, reason: 'auth', message: AUTH_FAILURE[server.auth.kind].detail }
+  }
   if (failure) {
     const reason = failure === 'port' ? 'timeout' : failure
     return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE }
@@ -60,8 +64,23 @@ function statusFor(server: Server): ServerStatus {
 
 function connect(id: string): void {
   const detail = makeDetail(id, Date.now(), false)
-  detail.history = detail.snapshot ? [toPoint(detail.snapshot, detail.snapshot.readAt)] : []
+  detail.history = detail.snapshot ? [toPoint(detail.snapshot, detail.snapshot.readAt, getSettings().monitoring.normalMin)] : []
   state.details[id] = detail
+}
+
+const unread = () => ({ snapshot: null, base: null, history: [], attempts: [], failures: 0 })
+
+/** 아직 한 번도 읽지 않은 서버를 처음 확인한 결과를 반영한다 */
+export function firstRead(server: Server): void {
+  const status = statusFor(server)
+  if (status.kind === 'connected') connect(server.id)
+  else state.details[server.id] = unread()
+  setStatus(server.id, status)
+  if (status.kind === 'unreachable') {
+    retryLater(server.id, Date.now())
+    // 첫 실패 기록과 다음 확인 시각까지 담아서 다시 알린다
+    setStatus(server.id, state.statuses[server.id]!)
+  }
 }
 
 const groupServers = (groupId: string): Server[] =>
@@ -97,7 +116,7 @@ export const servers: InfraDeskApi['servers'] = {
       id: newId('server'),
       name: rest.name.trim(),
       order: groupServers(rest.groupId).length,
-      viaTailscale: rest.source === 'tailscale' || rest.host.startsWith('100.')
+      viaTailscale: rest.source === 'tailscale' || isTailscaleHost(rest.host)
     }
 
     const check = checkId ? state.checks.get(checkId)?.check : undefined
@@ -106,34 +125,27 @@ export const servers: InfraDeskApi['servers'] = {
       check.draft.user === server.user
     if (checked && check.hostKey) server.hostKey = { ...check.hostKey, trustedAt: Date.now() }
 
-    // 꺼진 Tailscale 기기는 확인할 것도 없이 응답 없음
-    const offline = !checked && server.source === 'tailscale' && isOfflineDevice(server.host)
+    // 내 Tailscale이 꺼져 있으면 서버 탓이 아니다. 꺼진 Tailscale 기기는 확인할 것도 없이 응답 없음
+    const tailscaleOff = !checked && server.viaTailscale && !state.tailscaleRunning
+    const offline = !checked && !tailscaleOff && server.source === 'tailscale' && isOfflineDevice(server.host)
     const first: ServerStatus = checked
       ? { kind: 'connected' }
-      : offline
-        ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE }
-        : { kind: 'checking' }
+      : tailscaleOff
+        ? { kind: 'tailscale-off', since: Date.now() }
+        : offline
+          ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE }
+          : { kind: 'checking' }
     state.servers.push(server)
     state.statuses = { ...state.statuses, [server.id]: first }
     if (checked) connect(server.id)
-    if (offline) state.details[server.id] = { snapshot: null, base: null, history: [], attempts: [], failures: 0 }
+    if (tailscaleOff || offline) state.details[server.id] = unread()
     emitAll()
     tailscaleChannel.emit()
 
-    if (!checked && !offline) {
+    if (first.kind === 'checking') {
       const target = state
       window.setTimeout(() => {
-        if (target !== state || !state.servers.includes(server)) return
-        const status = statusFor(server)
-        if (status.kind === 'connected') connect(server.id)
-        // 한 번도 읽지 못한 서버
-        else state.details[server.id] = { snapshot: null, base: null, history: [], attempts: [], failures: 0 }
-        setStatus(server.id, status)
-        if (status.kind === 'unreachable') {
-          retryLater(server.id, Date.now())
-          // 첫 실패 기록과 다음 확인 시각까지 담아서 다시 알린다
-          setStatus(server.id, state.statuses[server.id]!)
-        }
+        if (target === state && state.servers.includes(server)) firstRead(server)
       }, FIRST_CHECK_MS)
     }
     return ok(structuredClone(server))

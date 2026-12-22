@@ -3,6 +3,7 @@ import { useData } from '../stores/data'
 import { useUi } from '../stores/ui'
 
 export function StatusBar() {
+  const loaded = useData((s) => s.loaded)
   const servers = useData((s) => s.servers)
   const statuses = useData((s) => s.statuses)
   const minutes = useData((s) => s.settings?.monitoring.normalMin)
@@ -14,7 +15,9 @@ export function StatusBar() {
   const terminals = Object.values(tabs)
     .flatMap((t) => t.tabs)
     .filter((t) => t.kind === 'terminal' && !t.disconnected).length
-  const parts = connected > 0 ? [`서버 ${connected}대 연결`] : ['연결된 서버 없음']
+  // 처음 불러오는 동안은 없다고 하지 않는다
+  const checking = !loaded || servers.some((s) => (statuses[s.id]?.kind ?? 'checking') === 'checking')
+  const parts = [connected > 0 ? `서버 ${connected}대 연결` : checking ? '서버 확인 중' : '연결된 서버 없음']
   if (terminals > 0) parts.push(`터미널 ${terminals}`)
 
   return (

@@ -5,10 +5,14 @@ type Notice = Omit<ToastData, 'id'>
 
 let show: (notice: Notice) => void = () => {}
 
-export const notify = (notice: Notice): void => show(notice)
+let hide: (tag: string) => void = () => {}
 
-export function setNotifier(next: (notice: Notice) => void): void {
+export const notify = (notice: Notice): void => show(notice)
+export const closeNotices = (tag: string): void => hide(tag)
+
+export function setNotifier(next: (notice: Notice) => void, close: (tag: string) => void): void {
   show = next
+  hide = close
 }
 
 /** 알림 한 줄에 들어갈 만큼만 */

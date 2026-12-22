@@ -6,14 +6,15 @@ const HEIGHT = 40
 export interface SparkPoint {
   at: number
   value: number
+  /** 이 점을 남길 때의 읽는 간격(ms) */
+  interval: number
 }
 
-/** x는 시각이다. 점 사이가 gap보다 벌어지면 선을 끊는다 */
+/** x는 시각이다. 점 사이가 읽는 간격의 1.5배보다 벌어지면 선을 끊는다. 왼쪽으로 넘친 선은 잘린다 */
 export function Sparkline({
   points,
   from,
   to,
-  gap,
   label,
   max = 100,
   stale
@@ -21,17 +22,20 @@ export function Sparkline({
   points: SparkPoint[]
   from: number
   to: number
-  gap: number
   label: string
   max?: number
   stale?: boolean
 }) {
   const runs: [x: number, y: number][][] = []
-  let last = -Infinity
-  for (const { at, value } of points) {
-    if (at < from || at > to) continue
-    if (at - last > gap) runs.push([])
-    last = at
+  // 창 앞의 점 하나까지 써서 왼쪽 끝부터 잇는다
+  const first = points.findIndex((p) => p.at >= from)
+  let last: SparkPoint | undefined
+  for (const point of first < 0 ? [] : points.slice(Math.max(0, first - 1))) {
+    const { at, value } = point
+    if (at > to) continue
+    // 간격을 바꾼 앞뒤는 더 긴 쪽으로 본다
+    if (!last || at - last.at > Math.max(last.interval, point.interval) * 1.5) runs.push([])
+    last = point
     const y = HEIGHT - (Math.min(max, Math.max(0, value)) / (max || 1)) * (HEIGHT - 2) - 1
     runs.at(-1)!.push([((at - from) / (to - from)) * WIDTH, y])
   }

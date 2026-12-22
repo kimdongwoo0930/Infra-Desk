@@ -1,6 +1,7 @@
 // 연결 확인 5단계 흉내. 문구는 AddHostKey, AddFail 화면
 import type { InfraDeskApi } from '../../../shared/api'
 import type { CheckStep, CheckStepId, ConnectionCheck, Unsubscribe } from '../../../shared/models'
+import { isTailscaleHost } from './importFrom'
 import { CHANGED_KEY_HOST, failureFor, MISSING_KEY, needsTrust } from './rules'
 import { getSettings } from './settings'
 import { makeSnapshot } from './seed'
@@ -16,7 +17,7 @@ function emit(check: ConnectionCheck): void {
   watchers.get(check.id)?.forEach((cb) => cb(structuredClone(check)))
 }
 
-const AUTH_FAILURE: Record<CheckDraft['auth']['kind'], { detail: string; hints: string[] }> = {
+export const AUTH_FAILURE: Record<CheckDraft['auth']['kind'], { detail: string; hints: string[] }> = {
   key: {
     detail: 'Permission denied (publickey)',
     hints: ['이 키가 서버의 authorized_keys에 있는지', '사용자 이름이 맞는지 (OCI Ubuntu는 ubuntu)']
@@ -47,6 +48,9 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
   const seconds = getSettings().servers.checkTimeoutSec
   switch (id) {
     case 'dns':
+      if (!state.tailscaleRunning && (check.draft.source === 'tailscale' || isTailscaleHost(host))) {
+        return { state: 'failed', detail: 'Tailscale이 꺼져 있어요', hints: ['Tailscale을 켜고 다시 확인해 주세요'] }
+      }
       return failure === 'dns'
         ? { state: 'failed', detail: '주소를 찾을 수 없어요', hints: ['주소에 오타가 없는지', 'Tailscale 이름이면 Tailscale이 켜져 있는지'] }
         : { state: 'ok', detail: `${host} · 바로 찾음` }

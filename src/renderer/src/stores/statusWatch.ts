@@ -5,12 +5,30 @@ import type { Server, ServerStatus } from '../../../shared/models'
 import { clock } from '../lib/format'
 import { statusText } from '../lib/status'
 import { useData } from './data'
-import { notify, shortName } from './notices'
+import { closeNotices, notify, shortName } from './notices'
 
 /** "확인 중"을 뺀 마지막 상태. 다시 확인하는 동안 화면이 이것을 계속 보여준다 */
 const settled = new Map<string, ServerStatus>()
 /** 알림의 기준. Tailscale이 꺼지고 켜지는 것은 띠가 알려서 여기에 남기지 않는다 */
-const noted = new Map<string, ServerStatus['kind']>()
+const noted = new Map<string, Mark>()
+/** 여러 대를 묶은 알림마다 아직 돌아오지 않은 서버 */
+const bundles = new Map<string, Set<string>>()
+let bundleCount = 0
+
+/** 호스트 키가 바뀐 것은 인증 실패였어도 다른 일로 친다 */
+type Mark = ServerStatus['kind'] | 'host-key'
+const markOf = (status: ServerStatus): Mark =>
+  status.kind === 'auth-failed' && status.reason === 'host-key' ? 'host-key' : status.kind
+
+/** 그 서버가 돌아왔거나 없어졌으면 묶은 알림에서 뺀다 */
+function leaveBundles(id: string): void {
+  for (const [tag, waiting] of bundles) {
+    if (waiting.delete(id) && waiting.size === 0) {
+      bundles.delete(tag)
+      closeNotices(tag)
+    }
+  }
+}
 
 export const settledStatus = (id: string): ServerStatus | undefined => settled.get(id)
 
@@ -28,10 +46,12 @@ const AUTH_CHECK = {
 
 function tell({ server, status }: Change): void {
   const name = shortName(server.name)
+  const tag = `server:${server.id}`
   if (status.kind === 'connected') {
-    notify({ tone: 'success', title: `${name} 서버에 다시 연결됐어요` })
+    notify({ tag, tone: 'success', title: `${name} 서버에 다시 연결됐어요` })
   } else if (status.kind === 'unreachable') {
     notify({
+      tag,
       tone: 'neutral',
       icon: createElement(Unplug),
       title: `${name} 서버가 응답하지 않아요`,
@@ -39,6 +59,7 @@ function tell({ server, status }: Change): void {
     })
   } else {
     notify({
+      tag,
       tone: 'warning',
       icon: createElement(Lock),
       title:
@@ -62,11 +83,21 @@ function flush(): void {
   pending = []
   if (changes.length < BUNDLE_FROM) return changes.forEach(tell)
   const kinds = changes.map((c) => c.status.kind)
+  const tag = `bundle:${++bundleCount}`
+  const waiting = changes.filter((c) => c.status.kind !== 'connected').map((c) => c.server.id)
+  if (waiting.length > 0) bundles.set(tag, new Set(waiting))
   notify({
+    tag,
     tone: kinds.every((k) => k === 'connected') ? 'success' : 'warning',
     title: `서버 ${changes.length}대의 상태가 바뀌었어요`,
     body: [...new Set(kinds)].map((k) => `${statusText[k]} ${kinds.filter((x) => x === k).length}`).join(' · ')
   })
+}
+
+/** 그 서버를 두고 앞에 한 말은 이제 맞지 않는다 */
+function withdraw(id: string): void {
+  closeNotices(`server:${id}`)
+  pending = pending.filter((c) => c.server.id !== id)
 }
 
 useData.subscribe((data, before) => {
@@ -75,17 +106,25 @@ useData.subscribe((data, before) => {
     if (!(id in data.statuses)) {
       settled.delete(id)
       noted.delete(id)
+      withdraw(id)
+      leaveBundles(id)
+      closeNotices(`added:${id}`)
     }
   }
   for (const [id, status] of Object.entries(data.statuses)) {
     if (status.kind === 'checking') continue
+    const previous = settled.get(id)
     settled.set(id, status)
-    if (status.kind === 'tailscale-off' || noted.get(id) === status.kind) continue
+    if (previous && markOf(previous) !== markOf(status)) {
+      withdraw(id)
+      if (status.kind === 'connected') leaveBundles(id)
+    }
+    if (status.kind === 'tailscale-off' || noted.get(id) === markOf(status)) continue
     const server = data.servers.find((s) => s.id === id)
     // 목록을 아직 못 받았으면 다음에
     if (!server) continue
     const first = !noted.has(id)
-    noted.set(id, status.kind)
+    noted.set(id, markOf(status))
     // 앱을 켠 뒤 첫 결과는 알리지 않는다
     if (first) continue
     if (pending.length === 0) window.setTimeout(flush, BUNDLE_MS)

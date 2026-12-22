@@ -344,10 +344,9 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
 /** 1분 간격 값. null은 기록이 없는 시간 */
 function spark(values: (number | null)[]) {
   return {
-    points: values.flatMap((value, i) => (value === null ? [] : [{ at: i, value }])),
+    points: values.flatMap((value, i) => (value === null ? [] : [{ at: i, value, interval: 1 }])),
     from: 0,
-    to: values.length - 1,
-    gap: 1.5
+    to: values.length - 1
   }
 }
 

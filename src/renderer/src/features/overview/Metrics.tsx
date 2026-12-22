@@ -1,22 +1,21 @@
 // 지표 4칸. 누르면 모니터링 탭
 import type { MetricPoint, ServerSnapshot, ServerStatus } from '../../../../shared/models'
-import { cx } from '../../components/ui/cx'
 import { Skeleton } from '../../components/ui/Skeleton'
-import { Sparkline } from '../../components/ui/Sparkline'
+import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
-import { useData } from '../../stores/data'
 import { openTab } from '../../stores/ui'
 
-/** 이보다 적으면 그래프 대신 "기록을 모으는 중" */
-const MIN_POINTS = 5
-const HOUR = 3_600_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+/** 기록이 이보다 길게 모이면 그래프를 그린다 */
+const MIN_SPAN = 10 * MINUTE
 
 interface Metric {
   title: string
   corner: string
   value: string
-  points?: { at: number; value: number }[]
+  points?: SparkPoint[]
   max?: number
 }
 
@@ -32,14 +31,17 @@ export function Metrics({
   history: MetricPoint[]
   status: ServerStatus['kind']
 }) {
-  const normalMin = useData((s) => s.settings?.monitoring.normalMin ?? 1)
   const stale = status !== 'connected'
   // 연결돼 있으면 마지막 기록이 오른쪽 끝, 끊겼으면 지금까지가 빈 구간
   const to = stale ? Date.now() : (history.at(-1)?.at ?? Date.now())
   const from = to - HOUR
-  const collecting = history.length < MIN_POINTS
+  const collecting = history.length === 0 || history.at(-1)!.at - history[0]!.at <= MIN_SPAN
+  // 읽지 못하는 서버는 모으고 있지 않으니, 있는 만큼 그린다
+  const note = stale
+    ? history.some((p) => p.at >= from) ? null : '기록이 없어요'
+    : collecting ? '기록을 모으는 중' : null
 
-  const metrics = build(snapshot, history, status)
+  const metrics = build(snapshot, history, status, collecting)
 
   return (
     <div className="grid grid-cols-2 gap-3 @[45rem]:grid-cols-4">
@@ -47,46 +49,46 @@ export function Metrics({
         <button
           key={m.title}
           type="button"
-          title={m.corner || undefined}
+          // 화면 낭독기는 이 이름만 읽는다
+          aria-label={`${m.title} ${m.value === '—' ? m.corner || '값 없음' : m.value}, 모니터링 열기`}
           onClick={() => {
             openTab(serverId, 'monitoring')
             recoverFocus()
           }}
           className="flex min-w-0 cursor-pointer flex-col rounded-lg border border-line bg-surface p-4 text-left hover:bg-surface-hover"
         >
-          {/* 마지막 값은 안 바뀌어서, 좁으면 잘라내지 않고 아랫줄로 내린다 */}
-          <span className={cx('flex w-full items-baseline justify-between gap-x-2', stale && 'flex-wrap')}>
+          {/* 좁으면 오른쪽 글을 잘라내지 않고 아랫줄로 내린다 */}
+          <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
             <span className="flex-none text-small text-ink-muted">{m.title}</span>
-            <span className="min-w-0 truncate text-caption text-ink-muted tabular-nums">{m.corner}</span>
+            <span className="text-caption text-ink-muted tabular-nums">{m.corner}</span>
           </span>
           <span className="mt-2 block w-full truncate text-title tabular-nums">{m.value}</span>
           <span className="mt-2 block h-9 w-full">
-            {!snapshot || !m.points ? null : collecting ? (
-              <span className="text-small text-ink-muted">기록을 모으는 중</span>
+            {!m.points ? null : note ? (
+              <span className="text-small text-ink-muted">{note}</span>
             ) : (
-              <Sparkline
-                label={`${m.title} 최근 1시간`}
-                points={m.points}
-                from={from}
-                to={to}
-                gap={normalMin * 60_000 * 1.5}
-                max={m.max}
-                stale={stale}
-              />
+              <Sparkline label={`${m.title} 최근 1시간`} points={m.points} from={from} to={to} max={m.max} stale={stale} />
             )}
           </span>
-          <span className="sr-only">모니터링 열기</span>
         </button>
       ))}
     </div>
   )
 }
 
-function build(snapshot: ServerSnapshot | null, history: MetricPoint[], status: ServerStatus['kind']): Metric[] {
+function build(
+  snapshot: ServerSnapshot | null,
+  history: MetricPoint[],
+  status: ServerStatus['kind'],
+  collecting: boolean
+): Metric[] {
   const stale = status !== 'connected'
-  const series = (pick: (p: MetricPoint) => number) => history.map((p) => ({ at: p.at, value: pick(p) }))
+  const series = (pick: (p: MetricPoint) => number) =>
+    history.map((p) => ({ at: p.at, value: pick(p), interval: p.intervalMin * MINUTE }))
   const titles = ['CPU', '메모리', '디스크 (/)', status === 'unreachable' || status === 'auth-failed' ? '업타임' : '네트워크']
-  if (!snapshot) return titles.map((title) => ({ title, corner: '', value: '—' }))
+  if (!snapshot) {
+    return titles.map((title) => ({ title, corner: '', value: '—', points: title === '업타임' ? undefined : [] }))
+  }
 
   const root = snapshot.disks.find((d) => d.mount === '/') ?? snapshot.disks[0]
   const memory = percentOf(snapshot.memory.used, snapshot.memory.total)
@@ -95,12 +97,15 @@ function build(snapshot: ServerSnapshot | null, history: MetricPoint[], status: 
   const now = (corner: string, value: string, lastValue: string) =>
     stale ? { corner: last(lastValue), value: '—' } : { corner, value }
 
+  // 단위는 최근 1시간의 최댓값으로 정해서 갱신마다 바뀌지 않게 한다
+  const rxMax = Math.max(...history.map((p) => p.rx), 0) || snapshot.network.rxPerSec
+  const rx = rate(snapshot.network.rxPerSec, rxMax)
   const fourth: Metric =
     titles[3] === '업타임'
       ? { title: '업타임', corner: last(duration(snapshot.readAt - snapshot.facts.bootedAt)), value: '—' }
       : {
           title: '네트워크',
-          ...now('받음', rate(snapshot.network.rxPerSec), rate(snapshot.network.rxPerSec)),
+          ...now('받음', rx, rx),
           points: series((p) => p.rx),
           max: Math.max(...history.map((p) => p.rx), 1)
         }
@@ -108,7 +113,7 @@ function build(snapshot: ServerSnapshot | null, history: MetricPoint[], status: 
   return [
     {
       title: 'CPU',
-      ...now(history.length < MIN_POINTS ? '방금' : '최근 1시간', `${snapshot.cpuPercent}%`, `${snapshot.cpuPercent}%`),
+      ...now(collecting ? '방금' : '최근 1시간', `${snapshot.cpuPercent}%`, `${snapshot.cpuPercent}%`),
       points: series((p) => p.cpu)
     },
     {

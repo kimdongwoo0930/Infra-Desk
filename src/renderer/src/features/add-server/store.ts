@@ -17,7 +17,7 @@ import { NAME_MAX } from '../../../../shared/models'
 import { api } from '../../api'
 import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
-import { notify, shortName } from '../../stores/notices'
+import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 
 /** 여러 대를 확인할 때 동시에 하는 수 */
@@ -227,6 +227,7 @@ function dropCheck(): void {
   stopManual = null
   const id = useAdd.getState().manual.check?.id
   if (id) void api.check.cancel(id)
+  closeNotices('trust:manual')
 }
 
 /** 입력으로 돌아간다. 적던 값은 그대로 */
@@ -256,7 +257,7 @@ export async function startCheck(): Promise<void> {
     if (check.steps.some((s) => s.changedKey)) blocked.add(addressKey(draft.host, draft.port))
     if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
       asked = true
-      askTrust(draft.name)
+      askTrust('trust:manual', draft.name)
     }
     if (check.result === 'ok') void saveManual(check.id)
     // 개발 메뉴로 상태를 통째로 바꾼 경우
@@ -264,7 +265,10 @@ export async function startCheck(): Promise<void> {
   })
 }
 
-export const trustHost = (checkId: string): void => void api.check.trustHostKey(checkId)
+export function trustHost(checkId: string): void {
+  closeNotices('trust:manual')
+  void api.check.trustHostKey(checkId)
+}
 
 const ERROR_FIELDS: Record<string, Field> = {
   'invalid-name': 'name',
@@ -317,11 +321,13 @@ async function added(server: Server, onScreen: boolean, body: string): Promise<v
     useUi.setState({ beforeSettings: { kind: 'server', serverId: server.id } })
   }
   // 화면을 옮기면 성공 알림이 닫히니 옮긴 다음에 띄운다
-  notify({ tone: 'success', title: `${shortName(server.name)} 서버를 추가했어요`, body })
+  notify({ tag: `added:${server.id}`, tone: 'success', title: `${shortName(server.name)} 서버를 추가했어요`, body })
 }
 
-const askTrust = (name: string): void =>
-  notify({ tone: 'warning', title: '지문 확인이 필요해요', body: `${shortName(name)} 서버의 지문을 확인하면 이어서 진행해요` })
+const trustTag = (method: ImportMethod, name: string): string => `trust:${method}:${name}`
+
+const askTrust = (tag: string, name: string): void =>
+  notify({ tag, tone: 'warning', title: '지문 확인이 필요해요', body: `${shortName(name)} 서버의 지문을 확인하면 이어서 진행해요` })
 
 // ── 여러 대 ────────────────────────────────────────────────
 
@@ -439,7 +445,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
         const batch = batchOf(method)
         if (batch?.id === id && !batch.asked && !viewing(method)) {
           patchBatch(method, { asked: true })
-          askTrust(item.name)
+          askTrust(trustTag(method, item.name), item.name)
         }
         patchItem(method, id, item.name, { state: 'needs-trust', step: at + 1, hostKey: check.hostKey })
       } else if (check.result === 'ok') {
@@ -502,12 +508,16 @@ export function startBatch(method: ImportMethod, targets: { name: string; draft:
 }
 
 export function cancelBatch(method: ImportMethod): void {
-  for (const item of batchOf(method)?.items ?? []) unwatch(item.checkId)
+  for (const item of batchOf(method)?.items ?? []) {
+    unwatch(item.checkId)
+    closeNotices(trustTag(method, item.name))
+  }
   if (method === 'ssh') patchSsh({ batch: null })
   else patchTailscale({ batch: null })
 }
 
 export function trustItem(method: ImportMethod, name: string): void {
+  closeNotices(trustTag(method, name))
   const batch = batchOf(method)
   if (batch) patchItem(method, batch.id, name, { state: 'trusted' })
 }

@@ -46,7 +46,9 @@ function tick(): void {
     // 화면 값은 자주 바뀌어도 기록은 평소 간격으로 남긴다
     const last = detail.history.at(-1)
     if (!last || now - last.at >= getSettings().monitoring.normalMin * MINUTE) {
-      detail.history = [...detail.history, toPoint(detail.snapshot, now)].filter((p) => now - p.at <= HOUR)
+      const all = [...detail.history, toPoint(detail.snapshot, now, getSettings().monitoring.normalMin)]
+      // 한 시간보다 앞의 점도 하나는 남겨 선을 잇는다
+      detail.history = all.slice(Math.max(0, all.findIndex((p) => now - p.at <= HOUR) - 1))
     }
   }
   summaryChannel.emit()
@@ -63,10 +65,15 @@ export function startTicking(): void {
 export const overview: InfraDeskApi['overview'] = {
   watch(serverId, cb) {
     const send = (): void => cb(structuredClone(readOverview(serverId)))
-    const timer = window.setTimeout(() => {
+    const start = (): void => {
       overviewWatchers.add(send)
       send()
-    }, OVERVIEW_FIRST_MS)
+    }
+    // 읽어 둔 값이 있거나 읽을 수 없는 서버면 바로 준다
+    const status = state.statuses[serverId]?.kind
+    const known = state.details[serverId]?.snapshot || (status !== 'connected' && status !== 'checking')
+    const timer = known ? undefined : window.setTimeout(start, OVERVIEW_FIRST_MS)
+    if (known) start()
     return () => {
       window.clearTimeout(timer)
       overviewWatchers.delete(send)

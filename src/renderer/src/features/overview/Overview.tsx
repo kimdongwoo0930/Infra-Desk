@@ -29,6 +29,7 @@ export function Overview({ server }: { server: Server }) {
   const snapshot = overview?.snapshot ?? null
   const loading = !overview || (!snapshot && (shown.kind === 'connected' || shown.kind === 'checking'))
   const stale = shown.kind !== 'connected' && shown.kind !== 'checking'
+  const keyChanged = shown.kind === 'auth-failed' && shown.reason === 'host-key'
 
   return (
     <div className="@container flex flex-col gap-4 p-7">
@@ -44,7 +45,7 @@ export function Overview({ server }: { server: Server }) {
             <GhostCard title="디스크" rows={2} />
             <GhostCard title="열린 포트" rows={4} />
             <GhostCard title="컨테이너" rows={4} />
-            <ConnectionCard server={server} />
+            <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
           <Reading />
         </>
@@ -64,7 +65,7 @@ export function Overview({ server }: { server: Server }) {
             ) : (
               snapshot && <ContainersCard server={server} snapshot={snapshot} stale={stale} />
             )}
-            <ConnectionCard server={server} />
+            <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
           {status.kind === 'connected' && <Refreshing />}
         </>
@@ -103,45 +104,46 @@ function Head({
   const line = parts.join(' · ')
 
   return (
-    <header className="flex items-start gap-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2.5">
-          <h1 title={server.name} className="min-w-0 truncate text-title">
-            {server.name}
-          </h1>
-          <Badge
-            tone={tone}
-            icon={
-              status === 'checking' ? (
-                <LoaderCircle aria-hidden="true" className="size-3 text-accent-ink motion-safe:animate-spin" />
-              ) : tone ? undefined : (
-                <StatusDot status={status} label={statusText[status]} decorative />
-              )
-            }
+    <header>
+      {/* 자리가 모자라면 배지와 버튼이 아랫줄로 간다. 이름은 혼자서도 넘칠 때만 줄인다 */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+        <h1 title={server.name} className="max-w-full min-w-0 truncate text-title">
+          {server.name}
+        </h1>
+        <Badge
+          tone={tone}
+          icon={
+            status === 'checking' ? (
+              <LoaderCircle aria-hidden="true" className="size-3 text-accent-ink motion-safe:animate-spin" />
+            ) : tone ? undefined : (
+              <StatusDot status={status} label={statusText[status]} decorative />
+            )
+          }
+        >
+          {statusText[status]}
+        </Badge>
+        <div className="ml-auto">
+          <Button
+            variant="primary"
+            icon={<Terminal />}
+            disabled={status !== 'connected'}
+            onClick={() => {
+              openTab(server.id, 'terminal')
+              recoverFocus()
+            }}
           >
-            {statusText[status]}
-          </Badge>
+            터미널 열기
+          </Button>
         </div>
-        <p title={line} className="flex min-w-0 items-center gap-1.5 text-body text-ink-muted">
-          <span className="min-w-0 break-keep">{line}</span>
-          {loading && (
-            <>
-              ·<Skeleton className="h-2.5 w-37" />
-            </>
-          )}
-        </p>
       </div>
-      <Button
-        variant="primary"
-        icon={<Terminal />}
-        disabled={status !== 'connected'}
-        onClick={() => {
-          openTab(server.id, 'terminal')
-          recoverFocus()
-        }}
-      >
-        터미널 열기
-      </Button>
+      <p title={line} className="flex min-w-0 items-center gap-1.5 text-body text-ink-muted">
+        <span className="min-w-0 break-keep">{line}</span>
+        {loading && (
+          <>
+            ·<Skeleton className="h-2.5 w-37" />
+          </>
+        )}
+      </p>
     </header>
   )
 }

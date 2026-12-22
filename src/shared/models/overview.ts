@@ -41,6 +41,8 @@ export interface MetricPoint {
   disk: number
   rx: number
   tx: number
+  /** 이 점을 남길 때의 읽는 간격(분). 빈 구간을 이 값으로 판단한다 */
+  intervalMin: number
 }
 
 export interface ConnectionAttempt {

@@ -30,7 +30,8 @@ const short = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(
 
 export const gigabytes = (bytes: number): string => short(bytes / GB)
 
-export const rate = (bytes: number): string =>
-  bytes >= 0.1 * MB ? `${(bytes / MB).toFixed(1)} MB/s` : `${Math.round(bytes / 1024)} KB/s`
+/** reference로 단위를 정한다. 1 MB/s부터 MB/s */
+export const rate = (bytes: number, reference = bytes): string =>
+  reference >= MB ? `${(bytes / MB).toFixed(1)} MB/s` : `${Math.round(bytes / 1024)} KB/s`
 
 export const percentOf = (used: number, total: number): number => (total > 0 ? Math.round((used / total) * 100) : 0)
