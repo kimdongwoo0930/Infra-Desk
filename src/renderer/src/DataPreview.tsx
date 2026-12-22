@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   ConnectionCheck,
+  DeepPartial,
   Server,
   ServerDraft,
   ServerGroup,
@@ -38,6 +39,14 @@ const toDraft = (p: (typeof checkPresets)[number], groupId: string): ServerDraft
   auth: { kind: 'agent' },
   source: 'manual'
 })
+
+// 연달아 눌러도 화면의 예전 값이 아니라 최신 설정에서 계산하도록 차례로 처리한다
+let pendingSettings: Promise<unknown> = Promise.resolve()
+function changeSettings(patch: (current: Settings) => DeepPartial<Settings>): void {
+  pendingSettings = pendingSettings.then(async () =>
+    api.settings.update(patch(await api.settings.get()))
+  )
+}
 
 const GB = 1024 ** 3
 const time = (at: number): string => new Date(at).toLocaleTimeString('ko-KR')
@@ -224,17 +233,13 @@ export function DataPreview({ settings }: { settings: Settings | null }) {
         <div className="flex gap-2">
           <Action
             onClick={() =>
-              void api.settings.update({
-                terminal: { fontSizePx: (settings?.terminal.fontSizePx ?? 13) + 1 }
-              })
+              changeSettings((s) => ({ terminal: { fontSizePx: s.terminal.fontSizePx + 1 } }))
             }
           >
             글자 크기 +1
           </Action>
           <Action
-            onClick={() =>
-              void api.settings.update({ files: { showHidden: !settings?.files.showHidden } })
-            }
+            onClick={() => changeSettings((s) => ({ files: { showHidden: !s.files.showHidden } }))}
           >
             숨김 파일 바꾸기
           </Action>

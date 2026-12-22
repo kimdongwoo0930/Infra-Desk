@@ -1,9 +1,9 @@
 import type { InfraDeskApi } from '../../../shared/api'
 import type { SshConfigHost, TailscaleDevice, TailscaleState } from '../../../shared/models'
-import { channel, delay, ok, state } from './store'
+import { channel, delay, ok, sameName, state } from './store'
 import { DAY } from './timing'
 
-const added = (name: string): boolean => state.servers.some((s) => s.name === name)
+const added = (name: string): boolean => state.servers.some((s) => sameName(s.name, name))
 
 function sshHosts(): SshConfigHost[] {
   const host = (alias: string, address: string, user: string, auth: string, keyMissing = false): SshConfigHost => ({

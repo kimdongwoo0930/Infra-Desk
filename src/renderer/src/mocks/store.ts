@@ -58,7 +58,6 @@ export function createState(): State {
 export let state = createState()
 
 export function replaceState(next: State): void {
-  for (const { timer } of state.checks.values()) window.clearTimeout(timer)
   state = next
 }
 
@@ -123,6 +122,10 @@ export function setStatus(id: string, status: ServerStatus): void {
   summaryChannel.emit()
   overviewWatchers.forEach((send) => send())
 }
+
+/** 서버·그룹 이름은 앞뒤 공백과 대소문자를 빼고 비교한다 */
+export const sameName = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase()
 
 let sequence = 0
 export const newId = (prefix: string): string => `${prefix}-${++sequence}`

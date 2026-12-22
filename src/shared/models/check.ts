@@ -15,7 +15,7 @@ export interface ConnectionCheck {
   draft: Omit<ServerDraft, 'password'>
   steps: CheckStep[]
   hostKey?: HostKey
-  result: 'running' | 'needs-trust' | 'ok' | 'failed'
+  result: 'running' | 'needs-trust' | 'ok' | 'failed' | 'cancelled'
 }
 
 export interface SshConfigHost {

@@ -8,6 +8,7 @@ import {
   listChannel,
   newId,
   ok,
+  sameName,
   setStatus,
   state,
   statusChannel,
@@ -18,7 +19,7 @@ import { FIRST_CHECK_MS, MINUTE } from './timing'
 function validate(draft: ServerDraft) {
   const name = draft.name.trim()
   if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
-  if (state.servers.some((s) => s.name === name)) return fail('duplicate-name', '같은 이름의 서버가 있어요')
+  if (state.servers.some((s) => sameName(s.name, name))) return fail('duplicate-name', '같은 이름의 서버가 있어요')
   if (!draft.host.trim()) return fail('invalid-host', '주소를 넣어주세요')
   if (!draft.user.trim()) return fail('invalid-user', '사용자를 넣어주세요')
   if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
@@ -26,6 +27,10 @@ function validate(draft: ServerDraft) {
   }
   if (!state.groups.some((g) => g.id === draft.groupId)) return fail('invalid-group', '그룹을 골라주세요')
   const { auth } = draft
+  // 안 보낸 것(나중에 물어봄)은 괜찮고, 빈 칸을 저장하는 것은 막는다
+  if (auth.kind === 'password' && draft.password === '') {
+    return fail('invalid-password', '비밀번호를 넣어주세요')
+  }
   if (auth.kind === 'key' && !state.keys.some((k) => k.id === auth.keyId)) {
     return fail('invalid-key', '키를 골라주세요')
   }
@@ -150,7 +155,7 @@ export const groups: InfraDeskApi['groups'] = {
     await delay()
     const trimmed = name.trim()
     if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
-    if (state.groups.some((g) => g.name === trimmed)) return fail('duplicate-name', '같은 이름의 그룹이 있어요')
+    if (state.groups.some((g) => sameName(g.name, trimmed))) return fail('duplicate-name', '같은 이름의 그룹이 있어요')
     const group = { id: newId('group'), name: trimmed, order: state.groups.length, isDefault: false, collapsed: false }
     state.groups.push(group)
     listChannel.emit()
@@ -163,7 +168,7 @@ export const groups: InfraDeskApi['groups'] = {
     const trimmed = name.trim()
     if (!group) return fail('not-found', '그룹이 없어요')
     if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
-    if (state.groups.some((g) => g !== group && g.name === trimmed)) {
+    if (state.groups.some((g) => g !== group && sameName(g.name, trimmed))) {
       return fail('duplicate-name', '같은 이름의 그룹이 있어요')
     }
     group.name = trimmed

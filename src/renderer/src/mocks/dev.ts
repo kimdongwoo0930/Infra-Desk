@@ -1,5 +1,6 @@
 // 개발 메뉴의 상태 전환. api/index.ts가 개발 실행에서만 부른다
 import type { DevScenario } from '../../../shared/dev'
+import { abortChecks } from './check'
 import { tailscaleChannel } from './importFrom'
 import { KNOWN_HOSTS, makeDetail, seedAuthFailServer, seedGroups, unreachable } from './seed'
 import { resetSettings } from './settings'
@@ -49,6 +50,7 @@ const apply: Record<DevScenario, (next: State) => void> = {
 export function applyScenario(scenario: DevScenario): void {
   const next = createState()
   apply[scenario](next)
+  abortChecks()
   replaceState(next)
   emitAll()
   tailscaleChannel.emit()

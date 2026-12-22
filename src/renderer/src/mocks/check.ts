@@ -80,6 +80,22 @@ function advance(checkId: string): void {
   }, CHECK_STEP_MS)
 }
 
+/** 상태를 통째로 바꾸기 전에 부른다. 진행 중이던 확인은 취소로 끝내고 화면에 알린다 */
+export function abortChecks(): void {
+  for (const { check: current, timer } of state.checks.values()) {
+    window.clearTimeout(timer)
+    if (current.result !== 'running' && current.result !== 'needs-trust') continue
+    for (const step of current.steps) {
+      if (step.state === 'waiting' || step.state === 'running' || step.state === 'needs-trust') {
+        step.state = 'skipped'
+        delete step.detail
+      }
+    }
+    current.result = 'cancelled'
+    emit(current)
+  }
+}
+
 export const check: InfraDeskApi['check'] = {
   async start(draft) {
     await delay()
