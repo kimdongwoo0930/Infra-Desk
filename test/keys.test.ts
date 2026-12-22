@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { before, test } from 'node:test'
+import { ensureSshDir, moveFile, setMode } from '../src/main/keys/fixKey'
+import { inspectKey, KEY_FILE_MAX } from '../src/main/keys/inspectKey'
+import { tempDir } from './temp'
+
+// 연습용 키는 임시 폴더에 ssh-keygen으로 만든다
+const home = tempDir()
+const PASS = 'test pass 암호'
+
+const make = (name: string, args: string[], pass = ''): void => {
+  execFileSync('ssh-keygen', ['-q', '-f', join(home, name), '-N', pass, '-C', 'test', ...args])
+}
+/** ssh-keygen이 말하는 지문 */
+const fingerprint = (name: string): string =>
+  execFileSync('ssh-keygen', ['-lf', join(home, `${name}.pub`)]).toString().split(' ')[1]!
+
+const KINDS: [string, string[], string, 'openssh' | 'pem'][] = [
+  ['ed', ['-t', 'ed25519'], 'ED25519', 'openssh'],
+  ['rsa', ['-t', 'rsa', '-b', '2048'], 'RSA 2048', 'openssh'],
+  ['ec', ['-t', 'ecdsa', '-b', '384'], 'ECDSA 384', 'openssh'],
+  ['rsapem', ['-t', 'rsa', '-b', '2048', '-m', 'PEM'], 'RSA 2048', 'pem'],
+  ['ecpem', [], 'ECDSA 256', 'pem']
+]
+
+/** macOS ssh-keygen의 PEM ECDSA는 ssh2가 못 읽는 모양이라, 곡선 이름을 적는 openssl로 만든다 */
+function makeEcPem(name: string, pass: string): void {
+  const path = join(home, name)
+  execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path])
+  if (pass) execFileSync('openssl', ['ec', '-in', path, '-aes128', '-passout', `pass:${pass}`, '-out', path], { stdio: 'ignore' })
+  chmodSync(path, 0o600)
+  const pub = execFileSync('ssh-keygen', ['-y', '-P', pass, '-f', path])
+  writeFileSync(`${path}.pub`, `${pub.toString().trim()} test\n`)
+}
+
+before(() => {
+  for (const [name, args] of KINDS) {
+    if (name === 'ecpem') {
+      makeEcPem(name, '')
+      makeEcPem(`${name}-enc`, PASS)
+      continue
+    }
+    make(name, args)
+    make(`${name}-enc`, args, PASS)
+  }
+})
+
+const get = async (name: string, pass?: string) => {
+  const result = await inspectKey(`~/${name}`, home, pass)
+  assert.ok(result.ok, `${name}: ${!result.ok && result.message}`)
+  return result.value
+}
+
+const code = async (path: string, pass?: string) => {
+  const result = await inspectKey(path, home, pass)
+  return result.ok ? 'ok' : result.code
+}
+
+for (const [name, , type, format] of KINDS) {
+  test(`${type} (${format}), 암호 없음`, async () => {
+    const key = await get(name)
+    assert.deepEqual(
+      [key.type, key.format, key.encrypted, key.fingerprint, key.path, key.mode, key.tooOpen],
+      [type, format, false, fingerprint(name), `~/${name}`, '600', false]
+    )
+  })
+
+  test(`${type} (${format}), 암호 있음`, async () => {
+    const locked = await get(`${name}-enc`)
+    assert.equal(locked.encrypted, true)
+    // 옛 PEM은 풀기 전에는 지문을 알 수 없다
+    assert.equal(locked.fingerprint, format === 'pem' ? '' : fingerprint(`${name}-enc`))
+    const open = await get(`${name}-enc`, PASS)
+    assert.deepEqual([open.type, open.fingerprint], [type, fingerprint(`${name}-enc`)])
+    assert.equal(await code(`~/${name}-enc`, 'wrong'), 'wrong-passphrase')
+  })
+}
+
+test('ssh2가 못 읽는 PEM은 지원하지 않는다고 알린다', async () => {
+  make('explicit', ['-t', 'ecdsa', '-m', 'PEM'])
+  make('explicit-enc', ['-t', 'ecdsa', '-m', 'PEM'], PASS)
+  const result = await inspectKey('~/explicit', home)
+  // ssh-keygen이 곡선 이름을 적는 환경이면 읽힌다
+  if (!result.ok) {
+    assert.equal(result.code, 'unsupported')
+    assert.equal(await code('~/explicit-enc', PASS), 'unsupported')
+    assert.equal(await code('~/explicit-enc', 'wrong'), 'wrong-passphrase')
+  }
+})
+
+test('공개 키, 엉뚱한 파일, 깨진 키, 큰 파일, 폴더, 파이프, 없는 파일', async () => {
+  writeFileSync(join(home, 'note.txt'), 'hello')
+  writeFileSync(join(home, 'broken'), '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n')
+  writeFileSync(join(home, 'broken-pem'), '-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n')
+  writeFileSync(join(home, 'pkcs8'), '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n')
+  writeFileSync(join(home, 'big'), Buffer.alloc(KEY_FILE_MAX + 1, 'a'))
+  mkdirSync(join(home, 'folder'))
+  execFileSync('mkfifo', [join(home, 'pipe')])
+  assert.equal(await code('~/ed.pub'), 'public-key')
+  assert.equal(await code('~/note.txt'), 'not-a-key')
+  assert.equal(await code('~/broken'), 'not-a-key')
+  assert.equal(await code('~/broken-pem'), 'not-a-key')
+  assert.equal(await code('~/pkcs8'), 'unsupported')
+  assert.equal(await code('~/big'), 'too-big')
+  assert.equal(await code('~/folder'), 'not-a-file')
+  assert.equal(await code('~/pipe'), 'not-a-file')
+  assert.equal(await code('~/nothing'), 'not-found')
+  assert.equal(await code('relative/path'), 'not-found')
+  assert.equal(await code('~/a\0b'), 'not-found')
+})
+
+test('권한이 열려 있고 다운로드 폴더에 있는 것, 링크를 알아본다', async () => {
+  mkdirSync(join(home, 'Downloads'))
+  writeFileSync(join(home, 'Downloads/dl.key'), readFileSync(join(home, 'ed')))
+  chmodSync(join(home, 'Downloads/dl.key'), 0o644)
+  const risky = await get('Downloads/dl.key')
+  assert.deepEqual([risky.mode, risky.tooOpen, risky.inDownloads, risky.link], ['644', true, true, false])
+  symlinkSync(join(home, 'Downloads/dl.key'), join(home, 'link'))
+  const linked = await get('link')
+  assert.deepEqual([linked.link, linked.path], [true, '~/link'])
+})
+
+test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰지 않는다', async () => {
+  const other = tempDir()
+  writeFileSync(join(other, 'target'), 'x', { mode: 0o644 })
+  symlinkSync(join(other, 'target'), join(other, 'link'))
+  await assert.rejects(setMode(join(other, 'link'), 0o600))
+  assert.equal(statSync(join(other, 'target')).mode & 0o777, 0o644)
+
+  await ensureSshDir(other)
+  assert.equal(statSync(join(other, '.ssh')).mode & 0o777, 0o700)
+  writeFileSync(join(other, '.ssh/target'), 'already')
+  await assert.rejects(moveFile(join(other, 'target'), join(other, '.ssh/target')), { code: 'EEXIST' })
+  assert.equal(readFileSync(join(other, '.ssh/target'), 'utf8'), 'already')
+  await moveFile(join(other, 'target'), join(other, '.ssh/moved'))
+  assert.equal(existsSync(join(other, 'target')), false)
+  assert.equal(readFileSync(join(other, '.ssh/moved'), 'utf8'), 'x')
+})

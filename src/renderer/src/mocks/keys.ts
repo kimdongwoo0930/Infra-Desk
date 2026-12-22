@@ -10,6 +10,8 @@ function inspectPath(path: string): KeyInspection | null {
   const risky = path.startsWith('~/Downloads/')
   return {
     path,
+    format: 'openssh',
+    link: false,
     type: risky ? 'RSA 4096' : 'ED25519',
     fingerprint: risky ? 'SHA256:9fQ2…kX0w' : 'SHA256:b6Yt1KdE…s8Hn',
     mode: risky ? '644' : '600',
