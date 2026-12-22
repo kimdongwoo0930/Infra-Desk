@@ -8,6 +8,7 @@ import { PasswordInput } from '../../components/ui/PasswordInput'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
+import { focusField } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { NAME_MAX } from '../../../../shared/models'
@@ -36,7 +37,7 @@ export function ManualForm() {
   // 오류가 있거나 확인에서 돌아오면 그 칸으로
   useEffect(() => {
     if (!focus) return
-    form.current?.querySelector<HTMLElement>(`[data-field=${focus}] :is(input, button)`)?.focus()
+    focusField(form.current?.querySelector(`[data-field=${focus}]`))
     patchManual({ focus: null })
   }, [focus])
 

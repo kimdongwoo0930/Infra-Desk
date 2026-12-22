@@ -207,7 +207,7 @@ function Outcome({
           지문 보고 신뢰
         </Button>
       ) : (
-        <>
+        <div className="ml-auto flex flex-none gap-2">
           {item.savable && (
             <Button size="sm" variant="ghost" onClick={onSave}>
               그래도 저장
@@ -216,7 +216,7 @@ function Outcome({
           <Button size="sm" onClick={onRetry}>
             다시 확인
           </Button>
-        </>
+        </div>
       )}
     </div>
   )

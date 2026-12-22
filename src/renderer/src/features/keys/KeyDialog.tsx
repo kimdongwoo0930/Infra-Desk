@@ -8,6 +8,7 @@ import { Checkbox } from '../../components/ui/Checkbox'
 import { Modal } from '../../components/ui/Modal'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { TextInput } from '../../components/ui/TextInput'
+import { focusField } from '../../lib/focus'
 import { afterPointer } from '../../lib/pointer'
 import { useData } from '../../stores/data'
 
@@ -48,7 +49,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const adding = useRef(false)
 
   const focusError = (field: keyof Errors): void => {
-    requestAnimationFrame(() => form.current?.querySelector<HTMLElement>(`[data-field=${field}] input`)?.focus())
+    requestAnimationFrame(() => focusField(form.current?.querySelector(`[data-field=${field}]`), 'input'))
   }
 
   const fail = (next: Errors): void => {
@@ -107,8 +108,10 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
       if (!checked) return focusError('path')
       // 처음 나온 결과에 봐야 할 것이 있으면 보여주고 멈춘다
       if (!seen && (checked.encrypted || checked.tooOpen || checked.inDownloads)) {
-        const target = checked.encrypted ? '[data-field=passphrase] input' : '[data-results]'
-        window.setTimeout(() => form.current?.querySelector<HTMLElement>(target)?.focus(), 50)
+        window.setTimeout(() => {
+          if (checked.encrypted) focusField(form.current?.querySelector('[data-field=passphrase]'), 'input')
+          else form.current?.querySelector<HTMLElement>('[data-results]')?.focus()
+        }, 50)
         return
       }
       const next: Errors = {}

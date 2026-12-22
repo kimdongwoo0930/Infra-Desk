@@ -18,6 +18,11 @@
     @apply overflow-hidden bg-bg text-body text-ink;
   }
 
+  /* 오류 칸을 화면에 들일 때 가장자리에 붙지 않게 */
+  [data-field] {
+    scroll-margin-block: 16px;
+  }
+
   /* 키보드 포커스 링: 브라우저 기본 색 대신 accent 2px */
   :focus-visible {
     outline: 2px solid var(--color-accent);

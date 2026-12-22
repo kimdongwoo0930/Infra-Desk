@@ -349,7 +349,7 @@ const AUTH_PLAIN: Record<DraftAuth['kind'], string> = {
 }
 
 /** 실패한 단계를 쉬운 말로. 서버가 준 말은 아래에 작게 */
-function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail: string } {
+export function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail: string } {
   const detail = step.detail ?? ''
   if (step.changedKey) return { title: '전에 신뢰한 키와 다름', detail }
   if (step.id !== 'auth') return { title: `${STEP_NAMES[step.id]} 실패`, detail }

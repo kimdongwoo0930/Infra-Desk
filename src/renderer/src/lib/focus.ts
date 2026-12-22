@@ -9,6 +9,13 @@ const fallback = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('[data-home]') ??
   document.querySelector<HTMLElement>('[data-settings-back]')
 
+/** 칸으로 갈 때. 이름표와 오류 글까지 보이게 칸 전체를 화면에 들인 뒤 포커스를 준다 */
+export function focusField(field: Element | null | undefined, control = 'input, button'): void {
+  if (!field) return
+  field.scrollIntoView({ block: 'nearest' })
+  field.querySelector<HTMLElement>(control)?.focus({ preventScroll: true })
+}
+
 /** 확인 창이나 입력 창이 떠 있는지 */
 export const dialogOpen = (): boolean => document.querySelector('[role=dialog], [role=alertdialog]') !== null
 

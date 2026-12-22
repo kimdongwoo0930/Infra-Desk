@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { useData } from '../../stores/data'
 import { authLabel } from './authLabel'
-import { editInput, groupOf, manualDraft, saveManual, startCheck, trustHost, useAdd, type Field } from './store'
+import { editInput, failureText, groupOf, manualDraft, saveManual, startCheck, trustHost, useAdd, type Field } from './store'
 
 const STEPS: Record<CheckStepId, string> = {
   dns: '주소 찾기',
@@ -99,7 +99,10 @@ export function CheckPanel() {
           {current ? `${at}단계 ${STEPS[current.id]} ${STATE_NAMES[current.state]}` : result === 'ok' ? '모두 통과' : ''}
         </p>
         <ol className="divide-y divide-line">
-          {steps.map((step, index) => (
+          {steps.map((step, index) => {
+            // 인증 실패는 여러 대와 같이 쉬운 말을 먼저, 서버가 준 말은 작게
+            const plain = step.state === 'failed' && step.id === 'auth' ? failureText(step, draft.auth) : null
+            return (
             <li
               key={step.id}
               tabIndex={step.state === 'failed' ? -1 : undefined}
@@ -120,9 +123,12 @@ export function CheckPanel() {
                         ? '건너뜀'
                         : step.changedKey
                           ? ''
-                          : (step.detail ?? (step.id === 'facts' && step.state === 'waiting' ? 'hostname, OS, 아키텍처, 업타임만 읽어요' : ''))}
+                          : plain
+                            ? plain.title
+                            : (step.detail ?? (step.id === 'facts' && step.state === 'waiting' ? 'hostname, OS, 아키텍처, 업타임만 읽어요' : ''))}
                   </span>
                 </p>
+                {plain?.detail && <p className="text-small break-words text-ink-muted">{plain.detail}</p>}
                 {step.state === 'needs-trust' && check && <Trust check={check} message={step.detail} onCancel={back} />}
                 {step.changedKey && <Changed message={step.detail} {...step.changedKey} />}
                 {step.hints && (
@@ -138,7 +144,8 @@ export function CheckPanel() {
                 )}
               </div>
             </li>
-          ))}
+            )
+          })}
         </ol>
       </section>
 
