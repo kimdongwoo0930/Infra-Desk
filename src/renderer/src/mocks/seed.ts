@@ -1,0 +1,143 @@
+// design/screens의 Mon*, Add*, Set* 화면과 같은 값
+import type {
+  ConnectionAttempt,
+  MetricPoint,
+  Server,
+  ServerGroup,
+  ServerSnapshot,
+  ServerStatus,
+  SshKey
+} from '../../../shared/models'
+import { DAY, HISTORY_POINTS, MINUTE } from './timing'
+
+const GB = 1024 ** 3
+const MB = 1024 ** 2
+
+export interface Detail {
+  snapshot: ServerSnapshot | null
+  base: ServerSnapshot | null // 값이 흔들리는 기준
+  history: MetricPoint[]
+  attempts: ConnectionAttempt[]
+}
+
+export const DEFAULT_GROUP_ID = 'home'
+
+/** ~/.ssh/known_hosts에 이미 있다고 치는 주소 (oci-a1, oci-a2) */
+export const KNOWN_HOSTS = ['129.154.52.10', '129.154.60.211']
+
+export function seedGroups(): ServerGroup[] {
+  return [
+    { id: DEFAULT_GROUP_ID, name: '집', order: 0, isDefault: true, collapsed: false },
+    { id: 'oci', name: 'OCI', order: 1, isDefault: false, collapsed: false }
+  ]
+}
+
+export function seedKeys(): SshKey[] {
+  return [
+    { id: 'oci-default', name: 'oci-default', path: '~/.ssh/oci_ed25519', type: 'ED25519', fingerprint: 'SHA256:Vd3kP8mZ…a1Qe', passphrase: 'none' },
+    { id: 'oci-db', name: 'oci-db', path: '~/.ssh/oci-db.key', type: 'RSA 4096', fingerprint: 'SHA256:9fQ2…kX0w', passphrase: 'session' },
+    { id: 'id_ed25519', name: 'id_ed25519', path: '~/.ssh/id_ed25519', type: 'ED25519', fingerprint: 'SHA256:r7Ls0YbN…m4Ct', passphrase: 'keychain' }
+  ]
+}
+
+const trusted = (month: number, day: number): NonNullable<Server['hostKey']> => ({
+  type: 'ED25519',
+  fingerprint: 'SHA256:Hn5cT2wQ…p9Lk',
+  trustedAt: new Date(new Date().getFullYear(), month - 1, day).getTime()
+})
+
+export function seedServers(): Server[] {
+  return [
+    { id: 'mac-mini', name: 'mac-mini', groupId: DEFAULT_GROUP_ID, order: 0, host: '192.168.0.10', port: 22, user: 'dongwoo', auth: { kind: 'key', keyId: 'id_ed25519' }, source: 'ssh-config', viaTailscale: true, hostKey: trusted(10, 2) },
+    { id: 'discord-bot', name: 'discord-bot', groupId: 'oci', order: 0, host: 'discord-bot', port: 22, user: 'ubuntu', auth: { kind: 'key', keyId: 'oci-default' }, source: 'tailscale', viaTailscale: true, hostKey: trusted(11, 12) },
+    { id: 'api-gateway', name: 'api-gateway', groupId: 'oci', order: 1, host: '132.145.88.19', port: 22, user: 'ubuntu', auth: { kind: 'key', keyId: 'oci-db' }, source: 'manual', viaTailscale: false, hostKey: trusted(11, 3) },
+    { id: 'batch-worker', name: 'batch-worker', groupId: 'oci', order: 2, host: '140.238.10.5', port: 22, user: 'ubuntu', auth: { kind: 'key', keyId: 'oci-default' }, source: 'manual', viaTailscale: false, hostKey: trusted(10, 30) }
+  ]
+}
+
+/** 인증 실패 상태에서만 목록에 있는 서버 (MonAuthFail) */
+export function seedAuthFailServer(): Server {
+  return { id: 'oci-db', name: 'oci-db', groupId: 'oci', order: 3, host: '158.180.71.42', port: 22, user: 'ubuntu', auth: { kind: 'key', keyId: 'oci-db' }, source: 'manual', viaTailscale: false, hostKey: trusted(12, 20) }
+}
+
+interface Spec {
+  os: string
+  arch: string
+  cores: number
+  uptimeDays: number
+  cpu: number
+  memory: [used: number, total: number]
+  disks: [mount: string, used: number, total: number][]
+  rxMB: number
+  ports: [port: number, process: string, docker: boolean, address: string][]
+  containers?: [name: string, running: boolean, days: number][]
+}
+
+const specs: Record<string, Spec> = {
+  'mac-mini': { os: 'macOS 15.5', arch: 'arm64', cores: 10, uptimeDays: 21, cpu: 8, memory: [9.1, 16], disks: [['/', 212, 460]], rxMB: 0.4, ports: [[22, 'sshd', false, '0.0.0.0']] },
+  'discord-bot': {
+    os: 'Ubuntu 24.04', arch: 'aarch64', cores: 4, uptimeDays: 9, cpu: 14, memory: [10.8, 24],
+    disks: [['/', 19.6, 46.6], ['/data', 141, 200]], rxMB: 2.6,
+    ports: [[22, 'sshd', false, '0.0.0.0'], [80, 'nginx', true, '0.0.0.0'], [443, 'nginx', true, '0.0.0.0'], [6379, 'redis', true, '127.0.0.1']],
+    containers: [['bot', true, 14], ['nginx', true, 9], ['redis', true, 14], ['watchtower', false, 3]]
+  },
+  'api-gateway': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 44, cpu: 11, memory: [1.9, 8], disks: [['/', 12.2, 46.6]], rxMB: 0.8, ports: [[22, 'sshd', false, '0.0.0.0'], [443, 'nginx', false, '0.0.0.0']] },
+  'batch-worker': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 31, cpu: 71, memory: [5.9, 8], disks: [['/', 41, 46.6]], rxMB: 1.1, ports: [[22, 'sshd', false, '0.0.0.0'], [9100, 'node_exporter', false, '0.0.0.0']] },
+  'oci-db': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 2, cpu: 12, memory: [1.2, 4], disks: [['/', 8.4, 46.6]], rxMB: 0.1, ports: [[22, 'sshd', false, '0.0.0.0'], [5432, 'postgres', false, '127.0.0.1']] }
+}
+
+/** 시안에 없는(새로 추가한) 서버의 값 */
+const newServerSpec: Spec = { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 2, cpu: 3, memory: [0.8, 4], disks: [['/', 8.4, 46.6]], rxMB: 0.1, ports: [[22, 'sshd', false, '0.0.0.0']] }
+
+export function makeSnapshot(id: string, readAt: number): ServerSnapshot {
+  const spec = specs[id] ?? newServerSpec
+  return {
+    readAt,
+    facts: { os: spec.os, arch: spec.arch, cores: spec.cores, bootedAt: readAt - spec.uptimeDays * DAY },
+    cpuPercent: spec.cpu,
+    memory: { used: spec.memory[0] * GB, total: spec.memory[1] * GB },
+    disks: spec.disks.map(([mount, used, total]) => ({ mount, used: used * GB, total: total * GB })),
+    network: { rxPerSec: spec.rxMB * MB, txPerSec: spec.rxMB * 0.3 * MB },
+    ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, address })),
+    containers: spec.containers
+      ? { kind: 'ok', items: spec.containers.map(([name, running, days]) => ({ name, running, since: readAt - days * DAY })) }
+      : { kind: 'no-docker' }
+  }
+}
+
+export function toPoint(s: ServerSnapshot, at: number): MetricPoint {
+  return {
+    at,
+    cpu: s.cpuPercent,
+    memory: (s.memory.used / s.memory.total) * 100,
+    disk: s.disks[0] ? (s.disks[0].used / s.disks[0].total) * 100 : 0,
+    rx: s.network.rxPerSec,
+    tx: s.network.txPerSec
+  }
+}
+
+export function makeDetail(id: string, readAt: number, withHistory = true): Detail {
+  const snapshot = makeSnapshot(id, readAt)
+  const count = withHistory ? HISTORY_POINTS : 1
+  const history = Array.from({ length: count }, (_, i) => {
+    const point = toPoint(snapshot, readAt - (count - 1 - i) * MINUTE)
+    const wave = i === count - 1 ? 1 : 1 + Math.sin(i / 3) * 0.12
+    return { ...point, cpu: point.cpu * wave, rx: point.rx * wave, tx: point.tx * wave }
+  })
+  return { snapshot, base: snapshot, history, attempts: [] }
+}
+
+export function unreachable(now: number): { status: ServerStatus; readAt: number; attempts: ConnectionAttempt[] } {
+  const readAt = now - 9 * MINUTE
+  const fail = (minutes: number, next: number): ConnectionAttempt => ({
+    at: readAt + minutes * MINUTE,
+    ok: false,
+    text: `포트 연결 시간 초과 · 다음은 ${next}분 뒤`
+  })
+  return {
+    status: { kind: 'unreachable', since: readAt + MINUTE, reason: 'timeout', nextCheckAt: now + 3 * MINUTE },
+    readAt,
+    // 최신이 앞
+    attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, ok: true, text: '정상 응답 · 38ms' }]
+  }
+}

@@ -1,9 +1,11 @@
 // 토큰 확인용 임시 화면. 4단계(3단 레이아웃)에서 지운다
 import { useEffect, useState } from 'react'
+import type { ThemeName } from '../../shared/bridge'
+import type { Settings } from '../../shared/models'
+import { api } from './api'
+import { DataPreview } from './DataPreview'
 
-type Theme = 'dark' | 'light'
-
-const themes: { id: Theme; name: string }[] = [
+const themes: { id: ThemeName; name: string }[] = [
   { id: 'dark', name: '다크' },
   { id: 'light', name: '라이트' }
 ]
@@ -63,12 +65,16 @@ const shapes = [
 ]
 
 export function TokenPreview() {
-  const [theme, setTheme] = useState<Theme>('dark')
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const theme: ThemeName = settings?.general.theme ?? 'dark'
+
+  useEffect(() => api.settings.changed(setSettings), [])
 
   useEffect(() => {
+    if (!settings) return // 설정을 읽기 전에는 처음 상태(다크)를 그대로 둔다
     document.documentElement.dataset.theme = theme
     window.api.setNativeTheme(theme)
-  }, [theme])
+  }, [settings, theme])
 
   return (
     <div className="flex h-screen flex-col">
@@ -82,7 +88,7 @@ export function TokenPreview() {
               key={id}
               type="button"
               aria-pressed={theme === id}
-              onClick={() => setTheme(id)}
+              onClick={() => void api.settings.update({ general: { theme: id } })}
               className="h-control-sm rounded-sm border border-line-control px-3 text-body-strong aria-pressed:bg-surface-selected"
             >
               {name}
@@ -92,6 +98,8 @@ export function TokenPreview() {
       </header>
 
       <main className="flex-1 space-y-8 overflow-auto p-6">
+        <DataPreview settings={settings} />
+
         <section className="space-y-3">
           <h2 className="text-heading">색</h2>
           <ul className="grid grid-cols-6 gap-3">

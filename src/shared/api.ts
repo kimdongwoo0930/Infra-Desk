@@ -1,0 +1,68 @@
+import type {
+  AppInfo,
+  ConnectionCheck,
+  DeepPartial,
+  FileEntry,
+  KeyInput,
+  KeyInspection,
+  Result,
+  Server,
+  ServerDraft,
+  ServerGroup,
+  ServerOverview,
+  ServerStatus,
+  ServerSummary,
+  Settings,
+  SshConfigHost,
+  SshKey,
+  TailscaleState,
+  Unsubscribe
+} from './models'
+
+// 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
+export interface InfraDeskApi {
+  servers: {
+    list(): Promise<Server[]>
+    /** 서버·그룹·키 목록이 바뀌면 부른다. 받은 쪽이 list를 다시 읽는다 */
+    changed(cb: () => void): Unsubscribe
+    statuses(cb: (all: Record<string, ServerStatus>) => void): Unsubscribe
+    /** checkId 없이 부르면 "확인 없이 저장". 통과한 확인의 id를 주면 호스트 키까지 저장한다 */
+    save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
+    move(id: string, groupId: string, order: number): Promise<Result<void>>
+    remove(id: string): Promise<Result<void>> // 앱 목록에서만
+    recheck(id: string): Promise<void>
+  }
+  groups: {
+    list(): Promise<ServerGroup[]>
+    create(name: string): Promise<Result<ServerGroup>>
+    rename(id: string, name: string): Promise<Result<void>>
+    remove(id: string): Promise<Result<void>> // 서버는 기본 그룹으로
+  }
+  keys: {
+    list(): Promise<SshKey[]>
+    inspect(path: string): Promise<Result<KeyInspection>> // 형식, 권한, 암호, 위치 검사
+    add(input: KeyInput): Promise<Result<SshKey>>
+  }
+  check: {
+    start(draft: ServerDraft): Promise<string> // checkId
+    watch(checkId: string, cb: (c: ConnectionCheck) => void): Unsubscribe
+    trustHostKey(checkId: string): Promise<void>
+    cancel(checkId: string): Promise<void>
+  }
+  importFrom: {
+    sshConfig(): Promise<Result<SshConfigHost[]>>
+    tailscale(cb: (s: TailscaleState) => void): Unsubscribe
+  }
+  overview: {
+    watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
+    /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
+    summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
+  }
+  files: { list(serverId: string, path: string): Promise<Result<FileEntry[]>> }
+  settings: {
+    get(): Promise<Settings>
+    update(patch: DeepPartial<Settings>): Promise<Settings>
+    changed(cb: (s: Settings) => void): Unsubscribe
+  }
+  app: { info(): Promise<AppInfo> }
+}

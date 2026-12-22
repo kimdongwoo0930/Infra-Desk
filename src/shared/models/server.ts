@@ -1,0 +1,47 @@
+// 시간은 epoch ms, 크기는 바이트, 비율은 0~100 숫자
+export type ServerSource = 'manual' | 'ssh-config' | 'tailscale' // 나중에 'oci' | 'aws'
+
+// 비밀값은 화면 → main 한 방향으로만 간다. 돌려주는 타입에는 "저장돼 있는지"만 있다
+export type ServerAuth =
+  | { kind: 'key'; keyId: string }
+  | { kind: 'agent'; identityAgent?: string } // 1Password 등
+  | { kind: 'password'; saved: boolean }
+  | { kind: 'tailscale-ssh' }
+
+export interface HostKey {
+  type: string
+  fingerprint: string
+}
+
+export interface Server {
+  id: string
+  name: string
+  groupId: string
+  order: number
+  host: string
+  port: number
+  user: string
+  auth: ServerAuth
+  source: ServerSource // 어디서 추가했나
+  viaTailscale: boolean // Tailscale로 연결하나 (추가한 방법과 다를 수 있음)
+  hostKey?: HostKey & { trustedAt: number }
+}
+
+export interface ServerGroup {
+  id: string
+  name: string
+  order: number
+  isDefault: boolean
+  collapsed: boolean
+}
+
+export interface ServerDraft {
+  name: string
+  groupId: string
+  host: string
+  port: number
+  user: string
+  auth: ServerAuth
+  source: ServerSource
+  password?: string // 보낼 때만 있음
+}

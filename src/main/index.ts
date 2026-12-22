@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
 import { IPC } from '../shared/bridge'
+import { installDevMenu } from './devMenu'
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', join(app.getPath('appData'), 'InfraDesk-App'))
@@ -69,6 +70,7 @@ void app.whenReady().then(() => {
   // 화면이 테마를 알려주기 전에는 다크
   nativeTheme.themeSource = 'dark'
   handleNativeTheme()
+  if (import.meta.env.DEV) installDevMenu()
   createWindow()
 
   app.on('activate', () => {

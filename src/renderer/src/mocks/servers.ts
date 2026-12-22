@@ -1,0 +1,189 @@
+import type { InfraDeskApi } from '../../../shared/api'
+import type { Server, ServerDraft, ServerStatus } from '../../../shared/models'
+import { failureFor } from './rules'
+import { DEFAULT_GROUP_ID, makeDetail, toPoint } from './seed'
+import {
+  delay,
+  fail,
+  listChannel,
+  newId,
+  ok,
+  setStatus,
+  state,
+  statusChannel,
+  emitAll
+} from './store'
+import { FIRST_CHECK_MS, MINUTE } from './timing'
+
+function validate(draft: ServerDraft) {
+  const name = draft.name.trim()
+  if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
+  if (state.servers.some((s) => s.name === name)) return fail('duplicate-name', '같은 이름의 서버가 있어요')
+  if (!draft.host.trim()) return fail('invalid-host', '주소를 넣어주세요')
+  if (!draft.user.trim()) return fail('invalid-user', '사용자를 넣어주세요')
+  if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
+    return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
+  }
+  if (!state.groups.some((g) => g.id === draft.groupId)) return fail('invalid-group', '그룹을 골라주세요')
+  const { auth } = draft
+  if (auth.kind === 'key' && !state.keys.some((k) => k.id === auth.keyId)) {
+    return fail('invalid-key', '키를 골라주세요')
+  }
+  return null
+}
+
+/** 확인하지 않고 저장한 서버가 나중에 갖게 되는 상태 */
+function statusFor(server: Server): ServerStatus {
+  const failure = failureFor(server.host, server.port)
+  const now = Date.now()
+  if (failure === 'auth') return { kind: 'auth-failed', since: now, message: 'Permission denied (publickey)' }
+  if (failure) {
+    const reason = failure === 'dns' ? 'dns' : 'timeout'
+    return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE }
+  }
+  return { kind: 'connected' }
+}
+
+function connect(id: string): void {
+  const detail = makeDetail(id, Date.now(), false)
+  detail.history = detail.snapshot ? [toPoint(detail.snapshot, detail.snapshot.readAt)] : []
+  state.details[id] = detail
+}
+
+const groupServers = (groupId: string): Server[] =>
+  state.servers.filter((s) => s.groupId === groupId).sort((a, b) => a.order - b.order)
+
+export const servers: InfraDeskApi['servers'] = {
+  async list() {
+    await delay()
+    return structuredClone(state.servers)
+  },
+  changed: (cb) => listChannel.subscribe(() => cb()),
+  statuses: (cb) => statusChannel.subscribe(cb),
+
+  async save(draft, checkId) {
+    await delay()
+    const error = validate(draft)
+    if (error) return error
+
+    // 비밀번호는 여기서 버린다. 저장하지도 기록하지도 않는다
+    const { password, ...rest } = draft
+    const auth = rest.auth.kind === 'password' ? { ...rest.auth, saved: password !== undefined } : rest.auth
+    const server: Server = {
+      ...rest,
+      auth,
+      id: newId('server'),
+      name: rest.name.trim(),
+      order: groupServers(rest.groupId).length,
+      viaTailscale: rest.source === 'tailscale' || rest.host.startsWith('100.')
+    }
+
+    const check = checkId ? state.checks.get(checkId)?.check : undefined
+    const checked =
+      check?.result === 'ok' && check.draft.host === server.host && check.draft.port === server.port &&
+      check.draft.user === server.user
+    if (checked && check.hostKey) server.hostKey = { ...check.hostKey, trustedAt: Date.now() }
+
+    state.servers.push(server)
+    state.statuses = { ...state.statuses, [server.id]: { kind: checked ? 'connected' : 'checking' } }
+    if (checked) connect(server.id)
+    emitAll()
+
+    if (!checked) {
+      const target = state
+      window.setTimeout(() => {
+        if (target !== state || !state.servers.includes(server)) return
+        const status = statusFor(server)
+        if (status.kind === 'connected') connect(server.id)
+        setStatus(server.id, status)
+      }, FIRST_CHECK_MS)
+    }
+    return ok(structuredClone(server))
+  },
+
+  async move(id, groupId, order) {
+    await delay()
+    const server = state.servers.find((s) => s.id === id)
+    if (!server || !state.groups.some((g) => g.id === groupId)) return fail('not-found', '서버나 그룹이 없어요')
+    const from = server.groupId
+    const target = groupServers(groupId).filter((s) => s !== server)
+    target.splice(order, 0, server)
+    server.groupId = groupId
+    target.forEach((s, i) => (s.order = i))
+    if (from !== groupId) groupServers(from).forEach((s, i) => (s.order = i))
+    listChannel.emit()
+    return ok(undefined)
+  },
+
+  async remove(id) {
+    await delay()
+    const server = state.servers.find((s) => s.id === id)
+    if (!server) return fail('not-found', '서버가 없어요')
+    state.servers = state.servers.filter((s) => s !== server)
+    delete state.details[id]
+    const { [id]: _removed, ...rest } = state.statuses
+    state.statuses = rest
+    groupServers(server.groupId).forEach((s, i) => (s.order = i))
+    emitAll()
+    return ok(undefined)
+  },
+
+  async recheck(id) {
+    const before = state.statuses[id]
+    // Tailscale이 꺼져 있으면 서버 탓이 아니라서 확인하지 않는다
+    if (!before || before.kind === 'checking' || before.kind === 'tailscale-off') return
+    const target = state
+    setStatus(id, { kind: 'checking' })
+    await delay(FIRST_CHECK_MS)
+    if (target !== state || !state.statuses[id]) return
+    setStatus(id, before)
+  }
+}
+
+export const groups: InfraDeskApi['groups'] = {
+  async list() {
+    await delay()
+    return structuredClone(state.groups)
+  },
+
+  async create(name) {
+    await delay()
+    const trimmed = name.trim()
+    if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
+    if (state.groups.some((g) => g.name === trimmed)) return fail('duplicate-name', '같은 이름의 그룹이 있어요')
+    const group = { id: newId('group'), name: trimmed, order: state.groups.length, isDefault: false, collapsed: false }
+    state.groups.push(group)
+    listChannel.emit()
+    return ok(structuredClone(group))
+  },
+
+  async rename(id, name) {
+    await delay()
+    const group = state.groups.find((g) => g.id === id)
+    const trimmed = name.trim()
+    if (!group) return fail('not-found', '그룹이 없어요')
+    if (!trimmed) return fail('invalid-name', '그룹 이름을 넣어주세요')
+    if (state.groups.some((g) => g !== group && g.name === trimmed)) {
+      return fail('duplicate-name', '같은 이름의 그룹이 있어요')
+    }
+    group.name = trimmed
+    listChannel.emit()
+    return ok(undefined)
+  },
+
+  async remove(id) {
+    await delay()
+    const group = state.groups.find((g) => g.id === id)
+    if (!group) return fail('not-found', '그룹이 없어요')
+    if (group.isDefault) return fail('default-group', '기본 그룹은 지울 수 없어요')
+    let order = groupServers(DEFAULT_GROUP_ID).length
+    for (const server of groupServers(id)) {
+      server.groupId = DEFAULT_GROUP_ID
+      server.order = order++
+    }
+    state.groups = state.groups.filter((g) => g !== group)
+    state.groups.forEach((g, i) => (g.order = i))
+    listChannel.emit()
+    return ok(undefined)
+  }
+}
