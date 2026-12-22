@@ -17,7 +17,7 @@ export function Table({ label, plain, columns, rows }: TableProps) {
         <thead>
           <tr className={cx(!plain && 'bg-surface-sunken')}>
             {columns.map((column, i) => (
-              <th key={i} scope="col" className={cx('px-3 py-2 text-label whitespace-nowrap text-ink-muted', column.className)}>
+              <th key={i} scope="col" className={cx('px-3 py-2 text-label whitespace-nowrap text-ink-muted', plain && 'first:pl-4.5 last:pr-4.5', column.className)}>
                 {column.header}
               </th>
             ))}
@@ -31,7 +31,7 @@ export function Table({ label, plain, columns, rows }: TableProps) {
               className={cx('border-t border-line', row.disabled && 'text-ink-muted')}
             >
               {row.cells.map((cell, i) => (
-                <td key={i} className={cx('h-11 px-3 py-2 align-middle', columns[i]?.className)}>
+                <td key={i} className={cx('h-11 px-3 py-2 align-middle', plain && 'first:pl-4.5 last:pr-4.5', columns[i]?.className)}>
                   {cell}
                 </td>
               ))}

@@ -7,10 +7,10 @@ import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { isComposing } from '../../components/ui/ime'
 import { dialogOpen } from '../../lib/focus'
-import { useData } from '../../stores/data'
+import { useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
-import { ITEMS, SECTIONS, search, type Context, type Item } from './items'
+import { ITEMS, SECTIONS, search, secretCounts, type Context, type Item } from './items'
 import { Row, type ButtonAction } from './Row'
 import { SEARCH_ID } from './SettingsSidebar'
 
@@ -25,8 +25,10 @@ function useSettingsKeys(): void {
         input?.focus()
         input?.select()
       } else if (event.key === 'Escape') {
-        if (useUi.getState().settingsQuery) useUi.setState({ settingsQuery: '' })
-        else closeSettings()
+        if (!useUi.getState().settingsQuery) return closeSettings()
+        // 결과에 있던 포커스는 결과와 함께 사라지니 찾기 칸으로
+        if (document.activeElement?.closest('main')) document.getElementById(SEARCH_ID)?.focus()
+        useUi.setState({ settingsQuery: '' })
       }
     }
     window.addEventListener('keydown', onKey)
@@ -94,6 +96,9 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
   const query = useUi((s) => s.settingsQuery)
   const [asking, setAsking] = useState<ButtonAction | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const keys = useData((s) => s.keys)
+  /** 지우는 중에는 확인 창을 다시 열지 않는다 */
+  const clearing = useRef(false)
   useSettingsKeys()
 
   // 분류를 바꾸거나 찾으면 맨 위부터
@@ -101,20 +106,42 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
     root.current?.closest('main')?.scrollTo(0, 0)
   }, [sectionId, query])
 
-  const context: Context = { settings, servers, usage, app, checkingUpdate }
+  const context: Context = { settings, servers, keys, usage, app, checkingUpdate }
   const searching = query.trim() !== ''
   const section = SECTIONS.find((s) => s.id === sectionId) ?? SECTIONS[0]
   const found = searching ? search(query, context) : []
   const cards = searching
-    ? grouped(found, (item) => SECTIONS.find((s) => s.id === item.section)!.label)
+    ? grouped(found, (item) =>
+        [SECTIONS.find((s) => s.id === item.section)!.label, item.group].filter(Boolean).join(' · ')
+      )
     : grouped(
         ITEMS.filter((item) => item.section === section.id),
         (item) => item.group
       )
 
+  // 값이 바뀌어 결과가 사라지면서 포커스도 없어지면 찾기 칸으로
+  const foundIds = found.map((item) => item.id).join()
+  useLayoutEffect(() => {
+    if (searching && document.activeElement === document.body) document.getElementById(SEARCH_ID)?.focus()
+  }, [foundIds])
+
+  const ask = (action: ButtonAction): void => {
+    if (!clearing.current) setAsking(action)
+  }
+
   const clear = async (action: ButtonAction): Promise<void> => {
     setAsking(null)
-    const result = await (action === 'clear-secrets' ? api.data.clearSecrets() : api.data.clearMonitoring())
+    if (clearing.current) return
+    clearing.current = true
+    const secrets = action === 'clear-secrets'
+    const result = await (secrets ? api.data.clearSecrets() : api.data.clearMonitoring())
+    // 화면의 개수가 바뀌어 버튼이 꺼질 때까지 기다린다
+    if (result.ok) {
+      await whenData((d) =>
+        secrets ? !d.usage?.passwordCount && !d.usage?.passphraseCount : !d.usage?.monitoringBytes
+      )
+    }
+    clearing.current = false
     if (!result.ok) return
     onDone(action === 'clear-secrets' ? '저장한 비밀값을 모두 지웠어요' : '모니터링 기록을 지웠어요')
   }
@@ -142,7 +169,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
             items={items}
             context={context}
             addKey={!searching && items.some((item) => item.id === 'keys')}
-            onAction={setAsking}
+            onAction={ask}
           />
         ))}
       </div>
@@ -165,7 +192,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
         title="저장한 비밀값을 모두 지울까요?"
         description="키체인에 저장한 비밀번호와 키 암호를 지워요. 되돌릴 수 없어요."
         items={[
-          `비밀번호 ${usage?.passwordCount ?? 0}개와 키 암호 ${usage?.passphraseCount ?? 0}개를 지워요`,
+          `${secretCounts(usage, '와 ')}를 지워요`,
           '다음 접속 때 다시 물어요',
           '서버 목록과 키 파일은 그대로예요'
         ]}

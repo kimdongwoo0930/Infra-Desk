@@ -9,6 +9,7 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { Switch } from '../../components/ui/Switch'
 import { changeSettings } from '../../stores/data'
+import { useUi } from '../../stores/ui'
 import { text, type Context, type Control, type Item, type SettingKey } from './items'
 
 export type ButtonAction = NonNullable<Extract<Control, { kind: 'button' }>['action']>
@@ -20,6 +21,8 @@ function read(settings: Settings, key: SettingKey): unknown {
 
 function write(key: SettingKey, value: unknown): void {
   const [group, name] = key.split('.') as [string, string]
+  // 창이 좁으면 저장한 값과 따로 여닫으니, 지금 패널도 같이 맞춘다
+  if (key === 'general.rightPanel' && useUi.getState().narrow) useUi.setState({ narrowRight: Boolean(value) })
   changeSettings(() => ({ [group]: { [name]: value } }) as DeepPartial<Settings>)
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { afterPointer } from '../../lib/pointer'
 import { cx } from './cx'
 import { Field, inputClass, type FieldProps } from './Field'
 import { isComposing } from './ime'
@@ -66,7 +67,8 @@ export function NumberInput({
               setDraft(event.target.value)
               setInvalid(false)
             }}
-            onBlur={commit}
+            // 저장하면 아래에 줄이 생길 수 있어서, 누르는 중이면 누른 것이 처리될 때 저장한다
+            onBlur={() => afterPointer(commit)}
             onKeyDown={(event) => {
               if (isComposing(event.nativeEvent)) return
               if (event.key === 'Enter') commit()

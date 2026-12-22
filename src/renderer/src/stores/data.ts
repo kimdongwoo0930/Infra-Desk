@@ -98,18 +98,20 @@ export async function checkUpdate(): Promise<void> {
   }))
 }
 
-/** 지운 서버가 목록에서 빠질 때까지 기다린다 */
-export function whenServerGone(id: string): Promise<void> {
-  const gone = (): boolean => !useData.getState().servers.some((s) => s.id === id)
-  if (gone()) return Promise.resolve()
+/** 화면의 데이터가 조건에 맞을 때까지 기다린다 */
+export function whenData(ready: (data: DataState) => boolean): Promise<void> {
+  if (ready(useData.getState())) return Promise.resolve()
   return new Promise((resolve) => {
-    const stop = useData.subscribe(() => {
-      if (!gone()) return
+    const stop = useData.subscribe((data) => {
+      if (!ready(data)) return
       stop()
       resolve()
     })
   })
 }
+
+/** 지운 서버가 목록에서 빠질 때까지 기다린다 */
+export const whenServerGone = (id: string): Promise<void> => whenData((d) => !d.servers.some((s) => s.id === id))
 
 export const serversInGroup = (servers: Server[], groupId: string): Server[] =>
   servers.filter((s) => s.groupId === groupId).sort((a, b) => a.order - b.order)

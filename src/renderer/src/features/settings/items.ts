@@ -1,5 +1,5 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
-import type { AppInfo, DataUsage, Server, Settings } from '../../../../shared/models'
+import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
 
 export const SECTIONS = [
   { id: 'general', label: '일반', description: '화면, 시작, 업데이트' },
@@ -24,6 +24,7 @@ export type SettingKey = { [G in Group]: `${G}.${keyof Settings[G] & string}` }[
 export interface Context {
   settings: Settings
   servers: Server[]
+  keys: SshKey[]
   usage: DataUsage | null
   app: AppInfo | null
   checkingUpdate: boolean
@@ -64,6 +65,17 @@ export interface Item {
 const hours = [1, 3, 6, 12, 24]
 
 const secrets = (usage: DataUsage | null): number => (usage ? usage.passwordCount + usage.passphraseCount : 0)
+
+const THEME_LABELS = ['다크', '라이트']
+
+/** 개수가 0인 것은 적지 않는다. 하나도 없으면 빈 글 */
+export const secretCounts = (usage: DataUsage | null, join: string): string =>
+  [
+    usage?.passwordCount ? `비밀번호 ${usage.passwordCount}개` : '',
+    usage?.passphraseCount ? `키 암호 ${usage.passphraseCount}개` : ''
+  ]
+    .filter(Boolean)
+    .join(join)
 
 const time = (at: number): string =>
   new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -154,7 +166,7 @@ export const ITEMS: Item[] = [
   item('data', '기록', 'commandLog', '명령 기록 보기', (c) => `최근 ${c.settings.data.keepLogDays}일 · ${(c.usage?.commandCount ?? 0).toLocaleString('ko-KR')}건`, { kind: 'button', label: '열기' }),
   item('data', '저장한 비밀값', 'secrets', '키체인에 저장한 항목', (c) =>
     secrets(c.usage) > 0
-      ? `비밀번호 ${c.usage?.passwordCount}개, 키 암호 ${c.usage?.passphraseCount}개. 지우면 다음 접속 때 다시 물어요`
+      ? `${secretCounts(c.usage, ', ')}. 지우면 다음 접속 때 다시 물어요`
       : '저장한 항목이 없어요', {
     kind: 'button',
     label: '모두 지우기',
@@ -178,13 +190,23 @@ export const ITEMS: Item[] = [
 export const text = (value: Text | undefined, context: Context): string =>
   typeof value === 'function' ? value(context) : (value ?? '')
 
-/** 이름, 설명, 묶음 이름, 분류 이름에서 찾는다 */
+/** 고를 수 있는 값의 이름. 키 목록은 키 이름 */
+function choices(item: Item, context: Context): string[] {
+  if (item.control.kind === 'theme') return THEME_LABELS
+  if (item.control.kind === 'select') return item.control.options.map((option) => option.label)
+  if (item.control.kind === 'block' && item.control.block === 'keys') return context.keys.map((key) => key.name)
+  return []
+}
+
+const squash = (value: string): string => value.replace(/\s+/g, '').toLowerCase()
+
+/** 이름, 설명, 묶음, 분류, 선택지와 키 이름에서 띄어쓰기를 무시하고 찾는다 */
 export function search(query: string, context: Context): Item[] {
-  const needle = query.trim().toLowerCase()
+  const needle = squash(query)
   return ITEMS.filter((it) => {
     const section = SECTIONS.find((s) => s.id === it.section)?.label ?? ''
-    return [text(it.name, context), text(it.description, context), it.group, section].some((value) =>
-      value.toLowerCase().includes(needle)
+    return [text(it.name, context), text(it.description, context), it.group, section, ...choices(it, context)].some(
+      (value) => squash(value).includes(needle)
     )
   })
 }
