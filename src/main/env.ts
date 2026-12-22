@@ -23,5 +23,7 @@ export const userDataDir = (): string =>
 /** 시험용으로 켰으면 사용자의 키체인에 항목을 만들지 않는다. 배포한 앱에서는 켜지지 않는다 */
 export const useTestCipher = (): boolean => !app.isPackaged && dataDirOverride !== undefined
 
+const homeOverride = override('INFRADESK_HOME_DIR')
+
 /** `~`를 푸는 곳은 모두 이 함수를 지난다 */
-export const homeDir = (): string => app.getPath('home')
+export const homeDir = (): string => homeOverride ?? app.getPath('home')
