@@ -3,7 +3,7 @@ import { useData } from '../../stores/data'
 import type { CheckStep } from '../../../../shared/models'
 import { DraftCheck } from '../check/DraftCheck'
 import { authLabel } from './authLabel'
-import { editInput, groupOf, manualDraft, saveManual, startCheck, trustHost, useAdd } from './store'
+import { editInput, forgetTrust, groupOf, manualDraft, saveManual, startCheck, trustHost, useAdd } from './store'
 
 /** "확인 없이 저장"했을 때 목록에 보일 상태. main의 판단과 같게 */
 const savedAs = (failed: CheckStep): string =>
@@ -30,6 +30,7 @@ export function CheckPanel() {
       saveError={saveError}
       onBack={editInput}
       onTrust={trustHost}
+      onCancel={forgetTrust}
       onRetry={() => void startCheck()}
       onSaveAnyway={(id) => void saveManual(id)}
       failedNote={failedNote}

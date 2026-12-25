@@ -21,7 +21,7 @@ import type { AuthKind } from '../server-form/authKind'
 import { BLOCKED_NOTES, ConnectionFields } from '../server-form/ConnectionFields'
 import { ChangedNote, Panel } from '../server-form/parts'
 import { agentPair, changesOf, draftOf, modeOf, passwordNote, valuesOf, type EditValues } from './diff'
-import { backToInput, changeValue, patchEdit, saveEdit, startEditCheck, trustEdit, useEdit, type Edit } from './store'
+import { backToInput, changeValue, forgetEditTrust, patchEdit, saveEdit, startEditCheck, trustEdit, useEdit, type Edit } from './store'
 
 const SOURCES = { manual: '직접 입력으로', 'ssh-config': 'ssh config에서', tailscale: 'Tailscale에서' }
 
@@ -70,6 +70,7 @@ function EditCheck({ server, edit }: { server: Server; edit: Edit }) {
       saveError={edit.saveError}
       onBack={(focus) => backToInput(server.id, focus)}
       onTrust={(id) => trustEdit(server.id, id)}
+      onCancel={() => forgetEditTrust(server.id)}
       onRetry={() => void startEditCheck(server.id)}
       onSaveAnyway={(id) => void saveEdit(server.id, id)}
       blockedNote={reason && BLOCKED_NOTES[reason]}

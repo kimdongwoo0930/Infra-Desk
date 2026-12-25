@@ -19,6 +19,7 @@ import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 import { failureText } from '../check/text'
+import { trustedBefore, trustedIn, type Trusted } from '../check/trusted'
 import type { AuthKind } from '../server-form/authKind'
 import { batchFailure } from './batchFailure'
 import { batchCheckConcurrency } from '../../config/lists'
@@ -44,6 +45,8 @@ export interface Manual {
   saveError: { code: string; message: string } | null
   /** 입력으로 돌아갈 때 포커스를 둘 칸 */
   focus: Field | null
+  /** 이 탭에서 신뢰한 지문. 탭을 닫거나 [취소]하면 잊는다 */
+  trusted?: Trusted
 }
 
 export interface BatchItem {
@@ -264,6 +267,8 @@ export function editInput(focus: Field | null = null): void {
   patchManual({ checking: false, check: null, saveError: null, focus: focus ?? 'name' })
 }
 
+export const forgetTrust = (): void => patchManual({ trusted: undefined })
+
 export async function startCheck(): Promise<void> {
   const { manual } = useAdd.getState()
   if (manual.saving || !features.connectionCheck) return
@@ -286,6 +291,7 @@ export async function startCheck(): Promise<void> {
   let asked = false
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
+    if (trustedBefore(useAdd.getState().manual.trusted, check)) return void api.check.trustHostKey(check.id)
     patchManual({ check })
     rememberBlock(check)
     if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
@@ -300,6 +306,8 @@ export async function startCheck(): Promise<void> {
 
 export function trustHost(checkId: string): void {
   closeNotices('trust:manual')
+  const { check } = useAdd.getState().manual
+  if (check?.id === checkId) patchManual({ trusted: trustedIn(check) })
   void api.check.trustHostKey(checkId)
 }
 

@@ -7,6 +7,7 @@ import { closeNotices, notify, shortName } from '../../stores/notices'
 import { hushConnected } from '../../stores/statusWatch'
 import { closeEditTab, openTab, tabsOf, useUi } from '../../stores/ui'
 import { ERROR_FIELDS, isBlocked, rememberBlock } from '../add-server/store'
+import { trustedBefore, trustedIn, type Trusted } from '../check/trusted'
 import {
   authFailureOf,
   changesOf,
@@ -36,6 +37,8 @@ export interface Edit {
   saveError: { code: string; message: string } | null
   /** [인증 재설정]으로 열었다 */
   failure: AuthFailure | null
+  /** 이 탭에서 신뢰한 지문. 탭을 닫거나 [취소]하면 잊는다 */
+  trusted?: Trusted
 }
 
 export const useEdit = create<{ byServer: Record<string, Edit> }>()(() => ({ byServer: {} }))
@@ -158,6 +161,7 @@ export async function startEditCheck(id: string): Promise<void> {
     id,
     api.check.watch(started.value, (check) => {
       if (run !== runs.get(id)) return
+      if (trustedBefore(useEdit.getState().byServer[id]?.trusted, check)) return void api.check.trustHostKey(check.id)
       patchEdit(id, { check })
       rememberBlock(check)
       if (check.result === 'needs-trust' && !asked && !viewing(id)) {
@@ -171,8 +175,12 @@ export async function startEditCheck(id: string): Promise<void> {
   )
 }
 
+export const forgetEditTrust = (id: string): void => patchEdit(id, { trusted: undefined })
+
 export function trustEdit(id: string, checkId: string): void {
   closeNotices(trustTag(id))
+  const check = useEdit.getState().byServer[id]?.check
+  if (check?.id === checkId) patchEdit(id, { trusted: trustedIn(check) })
   void api.check.trustHostKey(checkId)
 }
 

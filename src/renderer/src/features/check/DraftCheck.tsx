@@ -18,6 +18,7 @@ export function DraftCheck({
   saveError,
   onBack,
   onTrust,
+  onCancel,
   onRetry,
   onSaveAnyway,
   failedNote,
@@ -31,6 +32,8 @@ export function DraftCheck({
   saveError: { code: string; message: string } | null
   onBack: (focus: FixField | null) => void
   onTrust: (checkId: string) => void
+  /** 묻는 곳의 [취소]. [입력 고치기]와 달리 신뢰한 지문을 잊는다 */
+  onCancel?: () => void
   onRetry: () => void
   onSaveAnyway: (checkId: string) => void
   /** 확인 없이 저장하면 어떻게 되는지 */
@@ -68,7 +71,7 @@ export function DraftCheck({
       <p aria-live="polite" className="sr-only">
         {announce(check)}
       </p>
-      <CheckSteps draft={draft} check={check} onTrust={onTrust} onCancel={back} />
+      <CheckSteps draft={draft} check={check} onTrust={onTrust} onCancel={() => (onCancel?.(), back())} />
 
       {saveError && (
         <p role="alert" className="text-right text-small text-danger">
