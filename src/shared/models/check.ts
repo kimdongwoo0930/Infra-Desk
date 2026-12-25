@@ -24,7 +24,7 @@ export interface CheckStep {
   /** [입력 고치기]가 갈 칸. 없으면 단계를 보고 고른다 */
   fix?: 'user' | 'port' | 'method'
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
-  reason?: 'tailscale-off' | 'key-missing' | 'password-rejected' | 'agent-silent'
+  reason?: 'tailscale-off' | 'key-missing' | 'password-rejected' | 'agent-silent' | 'keychain-silent'
   /** 지문 때문에 막음 */
   blocked?: BlockReason
   /** 서버에 닿지 못한 실패. 로그인이 거절된 것과 다르다 */

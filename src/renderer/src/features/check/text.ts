@@ -1,5 +1,6 @@
 // 연결 확인의 이름과 글. 서버 추가, 개요, 여러 대 확인이 같이 쓴다
 import type { CheckStep, CheckStepId, ConnectionCheck } from '../../../../shared/models'
+import { addressKind } from '../../../../shared/rules/serverRules'
 
 export const STEP_NAMES: Record<CheckStepId, string> = {
   dns: '주소 찾기',
@@ -56,4 +57,12 @@ export function trustedLabel({ blocked, changedKey }: CheckStep): string {
 export const trustedDay = (at: number): string =>
   `${new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 확인`
 
-export const CHANGE_REASONS = ['서버를 다시 설치했거나 OS를 바꿨을 때', 'IP가 다른 서버로 넘어갔을 때', '누군가 연결을 가로채고 있을 때']
+export const INTERCEPTED = '누군가 연결을 가로채고 있을 때'
+const OTHER_DEVICE = '다른 네트워크에 있어서 같은 주소의 다른 기기가 답했을 때'
+
+/** 바뀐 키의 흔한 이유. 집 안에서만 쓰는 주소면 다른 네트워크의 같은 주소가 가장 흔하다 */
+export function changeReasons(host: string): string[] {
+  const numeric = /^[\d.]+$/.test(host) || host.includes(':')
+  const home = /\.local\.?$/i.test(host) || (numeric && addressKind(host, host) === 'lan')
+  return [...(home ? [OTHER_DEVICE] : []), '서버를 다시 설치했거나 OS를 바꿨을 때', 'IP가 다른 서버로 넘어갔을 때', INTERCEPTED]
+}

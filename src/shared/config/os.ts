@@ -7,6 +7,8 @@ export function osTextFor(os: Os, testData = false) {
   if (testData) {
     return {
       secretsNote: '시험용 데이터로 켰어요. 진짜 비밀번호와 키 암호는 넣지 마세요.',
+      secretsSilent: '저장한 비밀값을 읽지 못했어요. 답이 없어요',
+      secretsSilentHint: '잠시 뒤에 [다시 확인]을 눌러주세요',
       savePassphrase: '시험용 암호화로 저장',
       savedPassphrase: '시험용 암호화',
       passwordHint: '시험용 암호화라 보호되지 않아요. 진짜 비밀번호를 넣지 마세요',
@@ -16,6 +18,9 @@ export function osTextFor(os: Os, testData = false) {
     }
   }
   return {
+    /** 저장한 비밀값을 시간 안에 읽지 못함 */
+    secretsSilent: mac ? '이 컴퓨터의 키체인이 답하지 않았어요' : '저장한 비밀값을 읽지 못했어요. 답이 없어요',
+    secretsSilentHint: mac ? '키체인 접근을 묻는 창이 떠 있으면 허용한 뒤 [다시 확인]을 눌러주세요' : '잠시 뒤에 [다시 확인]을 눌러주세요',
     /** 시작 화면의 안내 */
     secretsNote: mac
       ? '비밀번호와 키 암호는 macOS 키체인에만 저장해요.'

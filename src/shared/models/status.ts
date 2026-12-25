@@ -1,6 +1,6 @@
 /** 자동 연결은 묻지 않고 그만둔다. 무엇이 있어야 하는지 */
-/** agent는 ssh-agent가 키 사용 승인을 기다리다 시간이 지남 */
-export type InputNeed = 'password' | 'passphrase' | 'browser-login' | 'agent'
+/** agent는 ssh-agent가 키 사용 승인을 기다리다 시간이 지남. keychain은 이 컴퓨터의 비밀 보관함이 답하지 않음 */
+export type InputNeed = 'password' | 'passphrase' | 'browser-login' | 'agent' | 'keychain'
 
 /** main이 아는 실패의 이유. 화면은 종류만 보고 짐작해서 말하지 않는다 */
 export interface Why {

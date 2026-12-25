@@ -1,6 +1,6 @@
 // 진행 중인 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다. Electron을 가져오지 않는다.
 // 저장한 서버의 확인은 main이 가진 값만 쓰고, 지문과 비밀번호는 여기 기록에서 꺼내 저장한다
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Problem } from '../../../shared/models/app'
 import type { ConnectionCheck } from '../../../shared/models/check'
 import type { Result } from '../../../shared/models/result'
@@ -48,6 +48,8 @@ interface Entry {
   draft: ConnectionCheck['draft']
   /** 추가 중에 적은 비밀번호. 로그인 단계가 끝나면 버린다 */
   password?: string
+  /** 추가 중에 로그인에 쓴 비밀번호의 해시. 저장하는 것과 같은지만 본다 */
+  used?: string
   /** 저장한 비밀번호를 쓰지 않고 묻는다 */
   askPassword?: boolean
   /** 추가 중에 물어서 받았고 저장하기로 한 비밀번호. 저장할 때 쓴다 */
@@ -61,6 +63,8 @@ interface Entry {
   passed?: Passed & { timer: NodeJS.Timeout }
   timer?: NodeJS.Timeout
 }
+
+const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어요. 다시 확인해 주세요')
 
@@ -161,8 +165,10 @@ export function createCheckService(deps: CheckDeps) {
     return {
       // 저장한 비밀번호는 저장한 서버의 확인에서만. 주소와 사용자는 main의 것이다
       password: async () => {
-        const { server, password, askPassword } = entry()
+        const current = entry()
+        const { server, password, askPassword } = current
         if (askPassword) return undefined
+        if (!server && password) current.used = digest(password)
         return server ? data.secrets.serverPassword(server.id) : password
       },
       passphrase: async ({ keyId }) => (keyId ? data.secrets.passphrase(keyId) : undefined),
@@ -174,7 +180,10 @@ export function createCheckService(deps: CheckDeps) {
           const result = await data.secrets.rememberPassphrase(auth.keyId, answer.value, answer.remember)
           if (!result.ok) noEncryption('키 암호를')
           pool.passphraseReady(auth.keyId)
-        } else if (answer.remember) {
+          return
+        }
+        if (!current.server) current.used = digest(answer.value)
+        if (answer.remember) {
           if (current.server) {
             const result = await data.secrets.rememberPassword(current.server.id, answer.value)
             if (result.ok) deps.dataChanged()
@@ -297,6 +306,11 @@ export function createCheckService(deps: CheckDeps) {
       if (entry) drop(id, entry)
     },
 
+    /** 저장한 비밀값을 모두 지울 때. 저장을 기다리며 들고 있던 비밀번호도 놓는다 */
+    forgetRemembered(): void {
+      for (const entry of entries.values()) entry.remembered = undefined
+    },
+
     /** 창을 닫거나 새로 고침 */
     cancelOwner: (owner: number): void => dropWhere((e) => e.owner === owner),
     cancelAll: (): void => dropWhere(() => true),
@@ -327,7 +341,9 @@ export function createCheckService(deps: CheckDeps) {
       const { latest } = entry
       const passed = latest?.steps.some((s) => s.id === 'host-key' && s.state === 'ok')
       const hostKey = sameAddress && passed && latest?.hostKey ? { ...latest.hostKey, trustedAt: Date.now() } : undefined
-      const same = sameLogin(entry.draft, draft)
+      // 확인한 것과 다른 비밀번호를 저장하면 그 연결도 결과도 그 비밀번호의 것이 아니다
+      const retyped = draft.password !== undefined && entry.used !== undefined && digest(draft.password) !== entry.used
+      const same = sameLogin(entry.draft, draft) && !retyped
       const password =
         draft.password ?? (same && draft.auth.kind === 'password' ? entry.remembered : undefined)
       // 저장하면 확인은 그만둔다. 진행 중의 상태는 옮기지 않는다

@@ -125,7 +125,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     if (status?.kind !== 'unreachable' || !enabled) return show(id, state, status)
     checkNetwork()
     if (!online) return show(id, state, offline())
-    if (Date.now() < graceUntil) {
+    // 'dropped'는 로그인까지 한 뒤의 끊김이다. 유예로 거듭하면 몇 초마다 로그인하게 된다
+    if (status.reason !== 'dropped' && Date.now() < graceUntil) {
       // 막 깨어났거나 네트워크가 막 돌아왔다. 잠깐 뒤에 다시 하고, 그동안은 보이던 것을 둔다
       board.failedAt(id, status.since)
       board.set(id, state.settled?.kind === 'unreachable' ? state.settled : { kind: 'checking' })

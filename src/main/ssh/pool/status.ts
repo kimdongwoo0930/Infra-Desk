@@ -23,6 +23,7 @@ export function statusOf(check: ConnectionCheck, run: Pick<RunningCheck, 'blocke
   if (!step) return undefined
   if (step.reason === 'tailscale-off') return { kind: 'tailscale-off', since }
   if (step.reason === 'agent-silent') return { kind: 'input-needed', need: 'agent' }
+  if (step.reason === 'keychain-silent') return { kind: 'input-needed', need: 'keychain' }
   const down = run.down()
   const why = {
     detail: step.detail ?? '',

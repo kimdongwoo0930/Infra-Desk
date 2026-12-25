@@ -197,7 +197,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
         description={osText.clearSecrets}
         items={[
           `${secretCounts(usage, '와 ')}를 지워요`,
-          '다음 접속 때 다시 물어요',
+          '지금 연결은 유지돼요. 다음에 연결할 때 다시 물어요',
           '서버 목록과 키 파일은 그대로예요'
         ]}
         bullets

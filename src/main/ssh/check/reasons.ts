@@ -1,6 +1,8 @@
 // 연결 확인이 실패한 이유를 사용자가 읽을 글과 안내로 바꾼다. 글은 여기에만 둔다
 import type { Os } from '../../../shared/config/os'
-import { isTailscaleName } from '../../../shared/rules/serverRules'
+import { addressKind, type AddressKind } from '../../../shared/rules/serverRules'
+
+export { addressKind, type AddressKind }
 
 export type DnsReason = 'not-found' | 'dns-unavailable' | 'timeout' | 'invalid' | 'cancelled' | 'unknown'
 export type PortReason = 'refused' | 'timeout' | 'unreachable' | 'cancelled' | 'unknown'
@@ -10,20 +12,6 @@ export interface Failure<Reason extends string> {
   detail: string
   hints: string[]
   todo?: string[]
-}
-
-/** 안내가 달라지는 주소의 종류 */
-export type AddressKind = 'local' | 'lan' | 'tailscale' | 'public'
-
-/** address는 IP, host는 사용자가 적은 것 */
-export function addressKind(host: string, address: string): AddressKind {
-  const ip = address.toLowerCase().replace(/^::ffff:(?=\d)/, '')
-  // 아래의 사설 대역(fc00::/7)보다 먼저 본다
-  if (isTailscaleName(host) || isTailscaleName(ip)) return 'tailscale'
-  if (ip === '::1' || ip.startsWith('127.')) return 'local'
-  if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return 'lan'
-  if (/^(fe[89ab]|f[cd])[0-9a-f]{0,2}:/.test(ip)) return 'lan'
-  return 'public'
 }
 
 export const INVALID_HOST: Failure<'invalid'> = {

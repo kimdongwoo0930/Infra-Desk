@@ -8,7 +8,7 @@ import { cx } from '../../components/ui/cx'
 import { useReturnFocus } from '../../lib/focus'
 import { clock } from '../../lib/format'
 import { useData } from '../../stores/data'
-import { CHANGE_REASONS } from '../check/text'
+import { changeReasons } from '../check/text'
 import { minuteMs, secondMs } from '../../../../shared/config/time'
 import { retryStepsMin } from '../../../../shared/config/settings'
 
@@ -179,7 +179,7 @@ export function KeyChangedNotice({ server, checking }: { server: Server; checkin
         <>
           키가 바뀌는 이유
           <ul>
-            {CHANGE_REASONS.map((reason) => (
+            {changeReasons(server.host).map((reason) => (
               <li key={reason}>• {reason}</li>
             ))}
           </ul>

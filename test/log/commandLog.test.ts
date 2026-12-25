@@ -195,3 +195,27 @@ test('확인과 자동 연결의 명령이 서버와 함께 기록되고, 비밀
   const all = JSON.stringify(s.recorded)
   assert.ok(!all.includes(PASSWORD) && !all.includes('practice-box'))
 })
+
+test('하루 상한을 넘어도 변경·위험 명령은 적는다. 상한 줄은 하나이고 건수에 넣지 않는다', async (t) => {
+  const s = open(t, { maxDayBytes: 500 })
+  for (let i = 0; i < 6; i++) s.log.record(entry())
+  s.log.record(entry({ risk: 'change' }))
+  s.log.record(entry({ risk: 'danger' }))
+  s.log.record(entry())
+  await s.log.idle()
+  const again = createCommandLog({ dir: s.dir, keepDays: () => 30, report: () => {}, now: () => s.clock.now, maxDayBytes: 500 })
+  again.record(entry())
+  again.record(entry({ risk: 'danger' }))
+  await again.idle()
+  const written = s.lines()
+  assert.equal(written.filter((line) => line.full).length, 1)
+  assert.deepEqual(written.slice(-3).map((line) => line.risk), ['change', 'danger', 'danger'])
+  assert.equal(await s.log.count(), written.length - 1)
+})
+
+test('기록에 넣는 서버 이름은 64자까지', async (t) => {
+  const s = open(t)
+  s.log.record(entry({ server: { name: '가'.repeat(4096) } }))
+  await s.log.idle()
+  assert.deepEqual(s.lines()[0]!.server, { name: '가'.repeat(64) })
+})

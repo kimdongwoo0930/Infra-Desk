@@ -99,7 +99,7 @@ export function runCommand(
           // 답이 빠르면 'exit'는 여기 붙기 전에 지나간다. ssh2는 'close'에도 종료 코드를 준다
           .on('close', (code?: number | null) => finish({ ok: true, stdout: Buffer.concat(out).toString('utf8'), exit: code ?? exit }))
         // 읽어야 창이 막히지 않는다
-        opened.stderr.on('data', count)
+        opened.stderr.on('data', count).on('error', () => {})
         // 입력을 기다리는 강제 명령이 있다
         opened.end()
       },

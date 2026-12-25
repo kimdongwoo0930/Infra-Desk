@@ -4,15 +4,17 @@ import { useRef } from 'react'
 import type { CheckStep } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { DialogFrame } from '../../components/ui/DialogFrame'
-import { CHANGE_REASONS, hostKeyFile, trustedDay, trustedLabel } from './text'
+import { changeReasons, hostKeyFile, INTERCEPTED, trustedDay, trustedLabel } from './text'
 
 export function ChangedKeyDialog({
   name,
+  host,
   step,
   onTrust,
   onClose
 }: {
   name: string
+  host: string
   step: CheckStep
   onTrust: (fingerprint: string) => void
   onClose: () => void
@@ -57,8 +59,8 @@ export function ChangedKeyDialog({
       <div className="text-body text-ink-secondary">
         <p>이럴 때 바뀌어요:</p>
         <ul className="list-disc pl-4.5">
-          {CHANGE_REASONS.map((reason, i) => (
-            <li key={reason} className={i === 2 ? 'font-semibold text-ink' : undefined}>
+          {changeReasons(host).map((reason) => (
+            <li key={reason} className={reason === INTERCEPTED ? 'font-semibold text-ink' : undefined}>
               {reason}
             </li>
           ))}

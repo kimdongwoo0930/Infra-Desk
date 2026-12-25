@@ -157,7 +157,12 @@ async function login(wire: Wire, { want, provide, signal }: LoginPlan): Promise<
         extraPrompt = true
         extra('extra')
       }
-      return end(await attempt({ type: 'keyboard-interactive', username, prompt }, asked as never), method, methods)
+      try {
+        return end(await attempt({ type: 'keyboard-interactive', username, prompt }, asked as never), method, methods)
+      } finally {
+        // 아무것도 묻지 않고 받아주면 prompt가 비우지 않았다
+        credential.password = ''
+      }
     }
 
     if (credential.type === 'password') {

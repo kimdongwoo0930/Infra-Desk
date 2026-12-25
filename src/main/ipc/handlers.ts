@@ -111,6 +111,7 @@ export function createHandlers({ data, checks, pool, log, pickKeyFile, takeProbl
     // 일부만 지워도 화면이 다시 세어야 한다
     [INVOKE.dataClearSecrets]: async () => {
       const result = await data.clearSecrets()
+      checks.forgetRemembered()
       dataChanged()
       return result
     },

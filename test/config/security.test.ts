@@ -28,3 +28,7 @@ test('보안값: 키 파일 크기, 키를 푸는 횟수, CSP nonce', () => {
   assert.equal(kdfRoundsMax, 500)
   assert.equal(cspNonceBytes, 16)
 })
+
+test('보안값: 서버에 보내지 못하고 쌓이는 것의 상한', () => {
+  assert.equal(ssh.unsentMaxBytes, 8388608)
+})

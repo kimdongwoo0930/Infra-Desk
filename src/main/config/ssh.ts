@@ -33,6 +33,11 @@ export const connectStaggerMs = 250
 /** 서버 인사말을 찾으려고 남겨 두는 뒷부분. 줄이면 긴 안내 뒤의 인사말을 놓칠 수 있다 */
 export const greetingPeekMaxChars = 4096
 
+/**
+ * 보안. 서버에 아직 보내지 못한 것의 상한(byte). 넘으면 끊는다.
+ * 늘리면 서버가 읽지 않고 답만 쌓게 할 때 메모리를 그만큼 더 쓴다. 줄이면 큰 업로드가 끊길 수 있다
+ */
+export const unsentMaxBytes = 8 * 1024 * 1024
 /** 서버 명령 하나를 기다리는 시간(ms). 늘리면 멈춘 명령을 더 오래 기다린다 */
 export const commandTimeoutMs = 10_000
 /** 서버 명령의 출력 상한(byte). 넘으면 명령을 실패로 친다 */

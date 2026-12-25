@@ -1,4 +1,5 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
+import { osTextFor } from '../../../shared/config/os'
 import { join } from 'node:path'
 import type { Os } from '../../../shared/config/os'
 import type { BlockReason, CheckStep, ConnectionCheck } from '../../../shared/models/check'
@@ -204,7 +205,7 @@ const hostKeyStep =
 function credentials(options: CheckStepOptions, context: StepContext) {
   const { draft, signal, answer } = context
   const { auth } = draft
-  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer; sent: boolean } = { keyChanged: false, sent: false }
+  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer; sent: boolean; reading: boolean } = { keyChanged: false, sent: false, reading: false }
   const give = (stop: StepResult): undefined => void (state.stop = stop)
   const fail = (text: { detail: string; hints: string[]; todo?: string[]; fix?: CheckStep['fix']; reason?: CheckStep['reason'] }): undefined =>
     give({ state: 'failed', ...text })
@@ -222,9 +223,17 @@ function credentials(options: CheckStepOptions, context: StepContext) {
       ...(detail !== SECRET_ASK[secret] && { retry: true })
     })
 
+  /** 저장한 비밀값을 읽는다. 답이 오지 않은 채 시간이 지난 것은 서버의 탓이 아니라서 따로 적어 둔다 */
+  async function read<T>(from: Promise<T>): Promise<T> {
+    state.reading = true
+    const value = await from
+    state.reading = false
+    return value
+  }
+
   async function password(): Promise<Credential | undefined> {
     const typed = answer?.secret === 'password' ? answer : undefined
-    const value = typed?.value ?? (await options.secrets.password(draft))
+    const value = typed?.value ?? (await read(options.secrets.password(draft)))
     if (!value) return ask('password')
     state.used = typed
     return { type: 'password', password: value }
@@ -259,7 +268,7 @@ function credentials(options: CheckStepOptions, context: StepContext) {
     if (!loaded) {
       loaded = await loadKey(path, home, undefined, signal)
       if (!loaded.ok && loaded.code === 'passphrase-required') {
-        const stored = await options.secrets.passphrase({ keyId, path })
+        const stored = await read(options.secrets.passphrase({ keyId, path }))
         if (!stored) return ask('passphrase', SECRET_ASK.passphrase, verify)
         loaded = await loadKey(path, home, stored, signal)
         if (!loaded.ok && loaded.code === 'wrong-passphrase') return ask('passphrase', STORED_PASSPHRASE_WRONG, verify)
@@ -338,6 +347,10 @@ const authStep =
       state.agent?.close()
     }
     if (state.stop) return state.stop
+    if (!result.ok && state.reading && result.code !== 'cancelled') {
+      const { secretsSilent, secretsSilentHint } = osTextFor(options.os)
+      return { state: 'failed', reason: 'keychain-silent', detail: secretsSilent, hints: [secretsSilentHint] }
+    }
     const changed = state.keyChanged ? ` · ${KEY_CHANGED}` : ''
     if (result.ok) {
       if (state.used) {

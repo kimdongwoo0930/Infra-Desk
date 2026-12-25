@@ -17,6 +17,8 @@ export function hold(connection: VerifiedConnection, onLost: (keyChanged: boolea
   connection.onClose(() => {
     if (closed) return
     closed = true
+    // 서버가 끊겠다고만 하고 소켓을 열어 둔 경우에 남지 않게
+    connection.close()
     onLost(connection.keyChanged(), Date.now() - since)
   })
   return {

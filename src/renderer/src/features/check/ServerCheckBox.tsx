@@ -99,6 +99,7 @@ function Body({ server, status, entry }: { server: Server; status: ServerStatus;
       {showing && changed?.changedKey && (
         <ChangedKeyDialog
           name={server.name}
+          host={server.host}
           step={changed}
           onClose={() => setShowing(false)}
           onTrust={(fingerprint) => {

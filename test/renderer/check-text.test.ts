@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AGENT_FAILURE, loginFailure, UNKNOWN_LOGIN_LINK } from '../../src/main/ssh/check/reasons'
-import { announce, failureText } from '../../src/renderer/src/features/check/text'
+import { announce, changeReasons, failureText } from '../../src/renderer/src/features/check/text'
 import type { CheckStep, ConnectionCheck } from '../../src/shared/models/check'
 
 const failed = (detail: string): CheckStep => ({ id: 'auth', state: 'failed', detail })
@@ -29,4 +29,14 @@ test('인증 실패의 제목은 진짜 원인이고 같은 말이 두 줄이 �
 
 test('키 파일을 읽지 못한 글은 원인과 경로로 나눈다', () => {
   assert.deepEqual(failureText(failed('키 파일이 없어요 · ~/.ssh/a · b')), { title: '키 파일이 없어요', detail: '~/.ssh/a · b' })
+})
+
+test('바뀐 키의 이유: 집 안 주소면 다른 네트워크의 같은 주소가 맨 앞, 아니면 넣지 않는다', () => {
+  const other = '다른 네트워크에 있어서 같은 주소의 다른 기기가 답했을 때'
+  for (const host of ['192.168.0.31', '10.0.0.2', '172.16.0.1', '172.31.255.1', 'macmini.local']) {
+    assert.equal(changeReasons(host)[0], other, host)
+  }
+  for (const host of ['140.238.10.5', '172.32.0.1', '10.example.com', 'box.tail1.ts.net', '100.64.0.1']) {
+    assert.ok(!changeReasons(host).includes(other), host)
+  }
 })

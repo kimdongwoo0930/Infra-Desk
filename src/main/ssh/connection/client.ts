@@ -7,7 +7,7 @@ import ssh2, { type ClientChannel } from 'ssh2'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
-import { greetingPeekMaxChars, kexAlgorithms, sshCompression } from '../../config/ssh'
+import { greetingPeekMaxChars, kexAlgorithms, sshCompression, unsentMaxBytes } from '../../config/ssh'
 
 export interface VerifiedOptions {
   /** 이미 연결된 소켓. 여기서부터는 이 함수가 닫는다 */
@@ -125,6 +125,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         return runLogin(wire, plan)
           .then((result) => {
             authenticated = result.ok
+            // 로그인 성공과 끊김이 한 덩어리로 오면 drop()은 로그인 전이라 소켓을 남겼다
+            if (lost) close()
             return result
           })
           // 이 함수가 붙든 것(물어서 받은 답까지)을 연결이 열려 있는 동안 남기지 않는다
@@ -191,6 +193,10 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
 
     // 끝난 뒤에 오는 오류도 받는다. 리스너가 없으면 앱이 죽는다
     socket.on('error', () => {})
+    // 서버가 우리 답은 읽지 않고 답할 것만 보내면 답이 메모리에 쌓인다
+    socket.on('data', () => {
+      if (socket.writableLength > unsentMaxBytes) close()
+    })
     client
       .on('handshake', () => {
         handshaken = true
@@ -263,8 +269,19 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       const disconnect = handlers['DISCONNECT']!.bind(handlers) as (...args: unknown[]) => void
       handlers['DISCONNECT'] = ((...args: unknown[]) => {
         disconnect(...args)
-        if (authenticated) drop()
+        // 로그인 중이어도 알린다. 로그인 성공과 한 덩어리로 오면 아직 authenticated가 아니다
+        if (done) drop()
       }) as never
+      // ssh2는 채널이 끝난(EOF, CLOSE) 뒤에 온 데이터도 스트림에 넣는다. 그 오류는 받을 곳이 없으면 앱을 죽인다
+      const channels = (client as unknown as { _chanMgr: { get(id: number): unknown } })._chanMgr
+      for (const name of ['CHANNEL_DATA', 'CHANNEL_EXTENDED_DATA']) {
+        const push = handlers[name]!.bind(handlers) as (...args: unknown[]) => void
+        handlers[name] = ((protocol: unknown, recipient: number, ...rest: unknown[]) => {
+          const channel = channels.get(recipient) as { incoming?: { state: string } } | null | undefined
+          if (channel?.incoming && channel.incoming.state !== 'open') return
+          push(protocol, recipient, ...rest)
+        }) as never
+      }
       handlers['USERAUTH_FAILURE'] = ((protocol: unknown, methods: string[], partial: boolean) => {
         failure = { type: 'failure', methods: [...methods], partial }
         // 추가 인증은 하지 않는다. ssh2가 다음 것을 보내기 전에 끝낸다

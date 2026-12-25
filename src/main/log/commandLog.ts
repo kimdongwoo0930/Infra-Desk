@@ -8,7 +8,7 @@ import { dayMs } from '../../shared/config/time'
 import { errorCode, reasonOf } from '../store/jsonDoc'
 import { Queue } from '../store/queue'
 import { platform } from '../system/platform'
-import { commandLogCleanupCheckMs, commandLogDayMaxBytes, commandLogReadBytes } from '../config/files'
+import { commandLogCleanupCheckMs, commandLogDayMaxBytes, commandLogNameMaxChars, commandLogReadBytes } from '../config/files'
 import type { CommandEntry, Recorder } from './record'
 
 /** 줄의 모양이 바뀌면 올린다 */
@@ -39,6 +39,8 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
   const queue = new Queue()
   let reported = false
   let cleanedOn = ''
+  /** 상한 줄을 적은 날 */
+  let fullOn = ''
   let timer: NodeJS.Timeout | undefined
 
   function failed(error: unknown): void {
@@ -80,18 +82,29 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
 
   const endsFull = (tail: string): boolean => tail.split('\n').filter(Boolean).at(-1)?.startsWith(FULL) ?? false
 
-  async function append(at: Date, line: string): Promise<void> {
+  /** 상한 줄이 이미 있는지. 뒤에 변경·위험 명령이 붙었을 수 있어 마지막 줄만 보지 않는다 */
+  const marked = async (handle: FileHandle): Promise<boolean> => `\n${await handle.readFile('utf8')}`.includes(`\n${FULL}`)
+
+  async function append(at: Date, line: string, always: boolean): Promise<void> {
     await ownDir()
     const handle = await openRegular(join(dir, `commands-${dayOf(at)}.jsonl`), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT)
     try {
       if (platform().hasFileModes) await handle.chmod(0o600)
       const { size } = await handle.stat()
       const tail = size > 0 ? await lastBytes(handle, size) : ''
-      if (endsFull(tail)) return
       // 쓰다 만 줄에 이어 붙이지 않는다
       const gap = tail && !tail.endsWith('\n') ? '\n' : ''
-      const full = size + Buffer.byteLength(line) > maxDayBytes
-      await handle.appendFile(gap + (full ? `${FULL},"at":"${at.toISOString()}"}\n` : line), 'utf8')
+      let text = line
+      if (!always) {
+        const day = dayOf(at)
+        if (fullOn === day || endsFull(tail)) return
+        if (size + Buffer.byteLength(line) > maxDayBytes) {
+          fullOn = day
+          if (await marked(handle)) return
+          text = `${FULL},"at":"${at.toISOString()}"}\n`
+        }
+      }
+      await handle.appendFile(gap + text, 'utf8')
     } finally {
       await handle.close()
     }
@@ -130,13 +143,22 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
       const chunk = Buffer.alloc(commandLogReadBytes)
       let lines = 0
       let size = 0
+      /** 앞 조각에서 끝나지 않은 줄의 앞부분 */
+      let head = ''
       for (;;) {
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, size)
         if (bytesRead === 0) break
-        for (let i = chunk.indexOf(NEWLINE); i >= 0 && i < bytesRead; i = chunk.indexOf(NEWLINE, i + 1)) lines++
+        let from = 0
+        for (let i = chunk.indexOf(NEWLINE); i >= 0 && i < bytesRead; i = chunk.indexOf(NEWLINE, i + 1)) {
+          // 상한 줄은 건수가 아니다
+          if (!(head + chunk.toString('latin1', from, Math.min(i, from + FULL.length))).startsWith(FULL)) lines++
+          head = ''
+          from = i + 1
+        }
+        head = (head + chunk.toString('latin1', from, Math.min(bytesRead, from + FULL.length))).slice(0, FULL.length)
         size += bytesRead
       }
-      return size > 0 && endsFull(await lastBytes(handle, size)) ? lines - 1 : lines
+      return lines
     } finally {
       await handle.close()
     }
@@ -147,7 +169,7 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
     const line = `${JSON.stringify({
       v: FORMAT,
       at: at.toISOString(),
-      server: { ...(server.id && { id: server.id }), name: server.name },
+      server: { ...(server.id && { id: server.id }), name: Array.from(server.name).slice(0, commandLogNameMaxChars).join('') },
       by: requester,
       risk,
       label,
@@ -157,7 +179,7 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
       ms
     })}\n`
     void cleanIfNewDay()
-    void queue.run(() => append(at, line).catch(failed))
+    void queue.run(() => append(at, line, risk !== 'read').catch(failed))
   }
 
   return {
