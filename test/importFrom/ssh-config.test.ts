@@ -90,7 +90,7 @@ test('Match: all, host, originalhost, user, localuser와 부정', async () => {
   const config = [
     'Host a', '  HostName real.example', '  User bob',
     'Match host *.example user bob', '  Port 2001',
-    'Match originalhost a,zzz localuser me', '  IdentitiesOnly yes', '  ProxyJump none',
+    'Match originalhost a,zzz localuser me', '  PubkeyAuthentication yes', '  ProxyJump none',
     'Match !originalhost a', '  Port 9',
     'Match localuser other', '  HostName wrong',
     'Match all', '  IdentityAgent /tmp/x.sock'

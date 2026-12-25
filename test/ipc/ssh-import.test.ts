@@ -274,3 +274,41 @@ test('~/.ssh/config를 못 읽은 글은 조사가 맞다', { skip }, async (t) 
   chmodSync(config, 0o622)
   assert.equal(await message(), '~/.ssh/config는 다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요')
 })
+
+test('읽는 중에 새로 고친 창은 앞의 읽기를 물려받지 않는다', async (t) => {
+  const offered = createOffered()
+  const s = setup(t, [], { offered })
+  const gates: (() => void)[] = []
+  const list: SshConfigList = {
+    hosts: [{ alias: 'h', host: '127.0.0.1', port: 22, user: 'u', auth: { kind: 'key', path: '~/k' }, keyMissing: false }],
+    skippedMatches: [],
+    unread: [],
+    truncated: false,
+    droppedLines: 0,
+    timedOut: false
+  }
+  const handlers = createHandlers({
+    data: s.data,
+    checks: s.checks,
+    pool: s.pool,
+    log: { count: async () => 0 },
+    offered,
+    readSshConfig: () => new Promise((resolve) => gates.push(() => resolve({ ok: true, value: list }))),
+    pickKeyFile: async () => null,
+    takeProblems: () => [],
+    openDataFolder: async () => '',
+    dataChanged: () => {},
+    settingsChanged: () => {}
+  })
+  const read = () => Promise.resolve((handlers(WIN) as Record<string, () => unknown>)[INVOKE.importSshConfig]!())
+  const old = read()
+  s.checks.cancelOwner(WIN)
+  const fresh = read()
+  assert.equal(gates.length, 2)
+  gates[0]!()
+  await old
+  assert.equal(offered.allows(WIN, { kind: 'key-path', path: '~/k' }), false)
+  gates[1]!()
+  await fresh
+  assert.equal(offered.allows(WIN, { kind: 'key-path', path: '~/k' }), true)
+})

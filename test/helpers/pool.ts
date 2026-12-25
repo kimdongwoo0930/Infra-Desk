@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type ssh2 from 'ssh2'
 import { createCheckService, type CheckDeps } from '../../src/main/ssh/check/service'
 import { createPool, type PoolOptions } from '../../src/main/ssh/pool/pool'
+import { createSignLine } from '../../src/main/ssh/connection/signLine'
 import type { CheckStepOptions } from '../../src/main/ssh/check/steps'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createData, type DataService } from '../../src/main/store/dataService'
@@ -106,7 +107,9 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
   const recorded: CommandEntry[] = []
   const history: Record<string, ServerStatus>[] = []
   const stepOptions = { log: { record: (entry: CommandEntry) => void recorded.push(entry) }, os: 'mac' as const, home: () => home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive, tailscaleOn: options.tailscaleOn, lookup: options.lookup }
+  const signLine = createSignLine()
   const pool = createPool({
+    signLine,
     data,
     stepOptions,
     enabled: options.enabled ?? true,
@@ -126,6 +129,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     dataChanged: () => {}
   })
   const deps: CheckDeps = {
+    signLine,
     data,
     pool,
     ...stepOptions,

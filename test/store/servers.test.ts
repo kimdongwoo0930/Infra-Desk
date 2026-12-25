@@ -122,3 +122,13 @@ test('저장된 viaTailscale은 읽을 때 주소로 다시 정한다. Tailscale
   )
   assert.deepEqual(open(dir).doc.data.servers.map((s) => s.viaTailscale), [false, true, true])
 })
+
+test('agent의 경로가 적혀 있는데 틀린 값이면 기본 agent로 바꾸지 않고 파일이 잘못된 것으로 본다', () => {
+  for (const wrong of [{ identityAgent: 5 }, { identityAgent: '' }, { publicKey: null }]) {
+    const dir = tempDir()
+    const server = { ...draft, auth: { kind: 'agent', ...wrong }, id: 's', order: 0, viaTailscale: false }
+    writeFileSync(join(dir, 'servers.json'), JSON.stringify({ version: 1, groups: [{ id: 'default', name: '기본', order: 0, isDefault: true, collapsed: false }], servers: [server] }))
+    const { doc, problems } = open(dir)
+    assert.deepEqual([doc.data.servers.length, problems.length > 0], [0, true], JSON.stringify(wrong))
+  }
+})

@@ -116,8 +116,9 @@ test('거절해도 나머지는 창을 더 띄우지 않는다. [연결 확인]�
   assert.equal(w.agent.signs, 4)
 })
 
-test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 기다리지 않는다', { skip }, async (t) => {
+test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 같이 선다', { skip }, async (t) => {
   const w = await world(t, 3, { maxConnecting: 2 })
+  await w.s.data.settings.update({ servers: { checkTimeoutSec: 3 } })
   w.agent.mode = 'stall'
   const other = await w.s.save(w.s.draft(w.ssh.port, { name: 'pw', password: PASSWORD }))
   w.s.pool.start()
@@ -125,7 +126,12 @@ test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용
   assert.equal(w.agent.signs, 1)
   w.agent.mode = 'sign'
   w.s.recheck(w.ids[1]!)
+  // 저절로 한 부탁의 승인 창이 떠 있는 동안에는 하나를 더 띄우지 않는다
+  await sleep(300)
+  assert.equal(w.agent.signs, 1)
+  await until(() => w.agent.signs === 2, '그 시도가 끝난 뒤', 10_000)
   await w.connected(w.ids[1]!)
+  assert.equal(w.agent.mostOpen, 1)
 })
 
 test('잠들면 기다리던 부탁은 나가지 않는다', { skip }, async (t) => {

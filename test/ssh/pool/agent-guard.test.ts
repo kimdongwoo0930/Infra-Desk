@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ssh2 from 'ssh2'
 import { countingAgent } from '../../helpers/fake-agent'
-import { server, setup, until } from '../../helpers/pool'
+import { server, setup, until, WIN } from '../../helpers/pool'
 import { PASSWORD } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
@@ -118,4 +118,30 @@ test('"지문 바뀜"인 agent 서버는 횟수를 다 썼어도 경고를 둔�
   network = 'b'
   await sleep(300)
   assert.deepEqual([s.status(id)?.kind, ssh.logins()], ['key-changed', logins])
+})
+
+test('사용자의 확인과 저절로 하는 연결이 차례를 같이 선다. 사용자의 것이 먼저다', { skip }, async (t) => {
+  const agent = await countingAgent(t, [KEYS[0]!])
+  agent.mode = 'stall'
+  const ssh = await server(t, { publicKeys: [KEYS[0]!] })
+  const s = setup(t, [ssh.port], { agentSocket: () => agent.path })
+  const draft = (name: string) => s.draft(ssh.port, { name, user: name }, agentAuth)
+  const first = s.start(draft('a'))
+  await until(() => agent.signs === 1, '확인의 서명')
+  const b = await s.save(draft('b'))
+  s.pool.saved(b.id, undefined)
+  await sleep(300)
+  const second = s.start(draft('c'))
+  await sleep(300)
+  assert.deepEqual([agent.signs, agent.mostOpen], [1, 1])
+
+  // 사용자의 것이 먼저 기다린 자동 연결보다 앞이다. 저장하지 않은 c의 확인이 통과한다
+  // 서명이 늦게 오게 해서 뒤의 자동 연결이 아직 안 붙은 때를 본다
+  agent.mode = 'sign'
+  agent.delayMs = 500
+  s.checks.cancel(WIN, first)
+  await until(() => s.events.some((c) => c.id === second && c.result === 'ok'), '둘째 확인')
+  assert.equal(s.status(b.id)?.kind === 'connected', false)
+  await s.is(b.id, 'connected')
+  assert.equal(agent.mostOpen, 1)
 })
