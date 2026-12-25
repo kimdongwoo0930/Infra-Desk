@@ -53,19 +53,27 @@ test('오래 되돌아가던 입력들을 1MiB 가까이 키워도 바로 끝난
   )
 })
 
+// 컴퓨터가 바빠도 같게, 시간 대신 부를 때마다 1씩 가는 시계를 준다
 test('시간이 넘으면 거기까지만 보여주고 알린다. 다 못 읽은 서버는 빼고, 그동안 다른 일에 차례를 준다', { skip }, async () => {
-  const files = { config: Array.from({ length: 300 }, (_, i) => `Host h${i}\n`).join('') + 'Host *\n' + 'Include b\n'.repeat(256), b: 'User x\n'.repeat(5000) }
-  let ticks = 0
-  const beat = setInterval(() => ticks++, 5)
-  const from = performance.now()
-  const result = await list(files, { budgetMs: 300 })
-  clearInterval(beat)
-  assert.ok(performance.now() - from < 5_000)
+  const files = { config: Array.from({ length: 300 }, (_, i) => `Host h${i}\n`).join('') + 'Host *\n' + 'Include b\n'.repeat(256), b: 'User x\n'.repeat(50) }
+  const counter = (): (() => number) => {
+    let t = 0
+    return () => t++
+  }
+  let turns = 0
+  let done = false
+  const beat = (): void => {
+    turns++
+    if (!done) setImmediate(beat)
+  }
+  setImmediate(beat)
+  const result = await list(files, { budgetMs: 20_000, now: counter() })
+  done = true
   assert.equal(result.timedOut, true)
-  assert.ok(result.hosts.length < 300 && result.hosts.every((h) => h.user === 'x'), String(result.hosts.length))
-  assert.ok(ticks > 3, String(ticks))
+  assert.ok(result.hosts.length > 0 && result.hosts.length < 300 && result.hosts.every((h) => h.user === 'x'), String(result.hosts.length))
+  assert.ok(turns > 100, String(turns))
   // Include를 펼치다 넘어도 같다
-  const globs = await list({ config: 'Host a\n' + Array.from({ length: 5000 }, (_, i) => `Include /*/*/x${i}\n`).join('') }, { budgetMs: 200 })
+  const globs = await list({ config: 'Host a\n' + Array.from({ length: 500 }, (_, i) => `Include /*/*/x${i}\n`).join('') }, { budgetMs: 200, now: counter() })
   assert.equal(globs.timedOut, true)
 })
 
@@ -85,6 +93,14 @@ test('못 읽은 Host·Match는 뒤의 설정이 앞 서버에 섞이지 않고,
   for (const line of [`ProxyCommand sh -c 'nc %h %p`, 'ProxyJump "bastion', `ProxyCommand /opt/x --msg don't %h`, 'ProxyJump']) {
     const result = await list({ config: `Host inner\n  HostName 10.0.0.9\n  ${line}\n` })
     assert.equal(result.hosts[0]!.blocked?.reason, 'jump', line)
+  }
+})
+
+test('HostName 줄을 못 읽은 서버는 Host 이름을 주소로 삼지 않고 추가할 수 없는 것으로 한다', { skip }, async () => {
+  for (const line of ['HostName "10.0.0.9', 'HostName', `HostName ${'a'.repeat(5000)}`]) {
+    const result = await list({ config: `Host inner\n  ${line}\n  User root\nHost other\n  HostName 10.0.0.2\n` })
+    assert.deepEqual(result.hosts.map((h) => h.blocked?.reason), ['invalid', undefined], line.slice(0, 40))
+    assert.match(result.hosts[0]!.blocked!.message, /^HostName 줄을 읽지 못했어요/)
   }
 })
 

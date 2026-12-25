@@ -21,6 +21,8 @@ export interface ReadOptions {
   uid?: number
   /** 읽는 데 쓰는 시간의 상한(ms) */
   budgetMs?: number
+  /** 시험에서만 바꾼다. 시간을 재는 시계 */
+  now?: () => number
 }
 
 interface File {
@@ -83,7 +85,7 @@ export async function readSshConfig(options: ReadOptions): Promise<Result<SshCon
   }
 }
 
-async function readConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.(), budgetMs = readBudgetMs }: ReadOptions): Promise<Result<SshConfigList>> {
+async function readConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.(), budgetMs = readBudgetMs, now }: ReadOptions): Promise<Result<SshConfigList>> {
   const path = platform().path.join(home, '.ssh', 'config')
   const files = fileReader(uid)
   const lines = files.load(path)
@@ -91,8 +93,8 @@ async function readConfig({ home, env = process.env, localUser = userInfo().user
   if (typeof lines === 'string') return fail(lines, rootProblemText(lines))
 
   // 이름을 모으는 데는 절반까지만. 모은 이름을 해석할 시간을 남긴다
-  const gathering = createClock(budgetMs / 2, readTurnMs)
-  const clock = createClock(budgetMs, readTurnMs)
+  const gathering = createClock(budgetMs / 2, readTurnMs, now)
+  const clock = createClock(budgetMs, readTurnMs, now)
   let current = gathering
   const globbed = new Map<string, File[]>()
   const include = (pattern: string): File[] => {

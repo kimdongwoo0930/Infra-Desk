@@ -10,17 +10,18 @@ export interface Clock {
   pause(): Promise<void>
 }
 
-export function createClock(budgetMs: number, turnMs: number): Clock {
-  const end = performance.now() + budgetMs
-  let turned = performance.now()
+/** now는 시험에서만 바꾼다 */
+export function createClock(budgetMs: number, turnMs: number, now = (): number => performance.now()): Clock {
+  const end = now() + budgetMs
+  let turned = now()
   return {
     check() {
-      if (performance.now() > end) throw new TimeUp()
+      if (now() > end) throw new TimeUp()
     },
     async pause() {
-      if (performance.now() - turned < turnMs) return
+      if (now() - turned < turnMs) return
       await nextTurn()
-      turned = performance.now()
+      turned = now()
     }
   }
 }
