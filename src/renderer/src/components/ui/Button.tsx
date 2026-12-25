@@ -7,7 +7,7 @@ export type ButtonSize = 'md' | 'sm'
 const variants: Record<ButtonVariant, string> = {
   primary: 'border-transparent bg-primary text-on-primary',
   secondary: 'border-line-control text-ink enabled:not-aria-disabled:hover:bg-surface-hover',
-  ghost: 'border-transparent font-medium text-ink-secondary enabled:hover:bg-surface-hover enabled:hover:text-ink',
+  ghost: 'border-transparent font-medium text-ink-secondary enabled:not-aria-disabled:hover:bg-surface-hover enabled:not-aria-disabled:hover:text-ink',
   /** 채운 빨강은 확인 창 안에서만 */
   danger: 'border-transparent bg-danger text-on-danger',
   'danger-outline': 'border-danger text-danger enabled:not-aria-disabled:hover:bg-danger-soft'

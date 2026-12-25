@@ -3,11 +3,12 @@ import { Ellipsis, RefreshCw } from 'lucide-react'
 import type { SshKey } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { IconButton } from '../../components/ui/IconButton'
+import { OffReason } from '../../components/ui/OffReason'
 import { Table } from '../../components/ui/Table'
 import { LogoTile } from '../../layout/Logo'
 import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
-import { text, type Context, type Item } from './items'
+import { NOT_YET, text, type Context, type Item } from './items'
 
 const PASSPHRASE: Record<SshKey['passphrase'], string> = {
   none: '없음',
@@ -49,14 +50,9 @@ function KeyList({ item, context }: { item: Item; context: Context }) {
               <span key="used" className="whitespace-nowrap text-ink-muted">
                 {used(key.id) ? `서버 ${used(key.id)}` : '없음'}
               </span>,
-              <IconButton
-                key="menu"
-                size="sm"
-                label={`${key.name} 키 메뉴`}
-                title="이름 바꾸기와 목록에서 빼기는 아직 할 수 없어요"
-                icon={<Ellipsis />}
-                disabled
-              />
+              <OffReason key="menu" reason="이름 바꾸기와 목록에서 빼기는 아직 할 수 없어요">
+                <IconButton size="sm" label={`${key.name} 키 메뉴`} icon={<Ellipsis />} />
+              </OffReason>
             ]
           }))}
         />
@@ -74,9 +70,9 @@ function Version({ item, context }: { item: Item; context: Context }) {
         <span className="text-heading">{text(item.name, context)}</span>
         <span className="text-body text-ink-muted">{text(item.description, context)}</span>
       </div>
-      <Button icon={<RefreshCw />} disabled>
-        지금 확인
-      </Button>
+      <OffReason reason={NOT_YET}>
+        <Button icon={<RefreshCw />}>지금 확인</Button>
+      </OffReason>
     </div>
   )
 }

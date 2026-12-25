@@ -5,12 +5,13 @@ import { DEFAULT_SETTINGS, type DeepPartial, type Settings } from '../../../../s
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { NumberInput } from '../../components/ui/NumberInput'
+import { OffReason } from '../../components/ui/OffReason'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { Switch } from '../../components/ui/Switch'
 import { changeSettings } from '../../stores/data'
 import { useUi } from '../../stores/ui'
-import { text, type Context, type Control, type Item, type SettingKey } from './items'
+import { NOT_YET, text, type Context, type Control, type Item, type SettingKey } from './items'
 
 export type ButtonAction = NonNullable<Extract<Control, { kind: 'button' }>['action']>
 
@@ -164,17 +165,18 @@ function RowControl({
       // 지운 뒤에도 포커스가 남게, 지울 것이 없을 때는 모양과 동작만 끈다
       const empty = control.empty?.(context) ?? false
       return (
-        <Button
-          size="sm"
-          variant={control.variant}
-          aria-label={`${name} ${control.label}`}
-          disabled={!control.action}
-          aria-disabled={empty || undefined}
-          className={cx(empty && 'cursor-not-allowed opacity-45')}
-          onClick={() => !empty && control.action && onAction(control.action)}
-        >
-          {control.label}
-        </Button>
+        <OffReason reason={control.action ? undefined : NOT_YET}>
+          <Button
+            size="sm"
+            variant={control.variant}
+            aria-label={`${name} ${control.label}`}
+            aria-disabled={empty || undefined}
+            className={cx(empty && 'cursor-not-allowed opacity-45')}
+            onClick={() => !empty && control.action && onAction(control.action)}
+          >
+            {control.label}
+          </Button>
+        </OffReason>
       )
     }
     case 'always':

@@ -40,19 +40,23 @@ export function MenuEntries({
         </Menu.Sub>
       )
     }
+    // 이유가 있는 꺼진 항목은 Radix의 disabled를 쓰지 않는다. 쓰면 화살표가 건너뛰어 이유에 닿지 못한다
+    const off = Boolean(entry.disabled && entry.note)
+    const dim = off && 'opacity-45'
     return (
       <Menu.Item
         key={index}
-        disabled={entry.disabled}
-        onSelect={() => select(entry.onSelect)}
+        disabled={entry.disabled && !off}
+        aria-disabled={off || undefined}
+        // 기본 동작을 막으면 메뉴가 닫히지 않는다
+        onSelect={(event) => (off ? event.preventDefault() : select(entry.onSelect))}
         aria-current={entry.checked || undefined}
-        title={entry.note}
-        className={cx(popupItemClass, 'h-control-sm', entry.danger && 'text-danger')}
+        className={cx(popupItemClass, 'h-control-sm', off && 'cursor-not-allowed', entry.danger && 'text-danger')}
       >
-        <span className={cx('flex w-3.5 flex-none [&_svg]:size-3.5', !entry.danger && 'text-ink-secondary')}>
+        <span className={cx('flex w-3.5 flex-none [&_svg]:size-3.5', !entry.danger && 'text-ink-secondary', dim)}>
           {entry.checked ? <Check /> : entry.icon}
         </span>
-        <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+        <span className={cx('min-w-0 flex-1 truncate', dim)}>{entry.label}</span>
         {entry.note ? (
           <span className="flex-none text-caption text-ink-muted">{entry.note}</span>
         ) : (

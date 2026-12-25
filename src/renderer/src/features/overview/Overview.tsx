@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { Server, ServerSnapshot, ServerStatus } from '../../../../shared/models'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import { OffReason } from '../../components/ui/OffReason'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { recoverFocus } from '../../lib/focus'
@@ -123,18 +124,18 @@ function Head({
           {statusText[status]}
         </Badge>
         <div className="ml-auto">
-          <Button
-            variant="primary"
-            icon={<Terminal />}
-            disabled={status !== 'connected'}
-            title={terminalOffReason(status)}
-            onClick={() => {
-              openTab(server.id, 'terminal')
-              recoverFocus()
-            }}
-          >
-            터미널 열기
-          </Button>
+          <OffReason reason={terminalOffReason(status)}>
+            <Button
+              variant="primary"
+              icon={<Terminal />}
+              onClick={() => {
+                openTab(server.id, 'terminal')
+                recoverFocus()
+              }}
+            >
+              터미널 열기
+            </Button>
+          </OffReason>
         </div>
       </div>
       <p title={line} className="flex min-w-0 items-center gap-1.5 text-body text-ink-muted">

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { features } from '../../api'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import { OffReason } from '../../components/ui/OffReason'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
@@ -181,15 +182,11 @@ export function ManualForm() {
         <Button aria-disabled={blocked} aria-describedby={blocked ? 'blocked-note' : undefined} onClick={() => void saveManual()}>
           확인 없이 저장
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          icon={<Check />}
-          disabled={!features.connectionCheck}
-          aria-describedby="check-note"
-        >
-          연결 확인 후 저장
-        </Button>
+        <OffReason reason={features.connectionCheck ? undefined : '연결 확인은 아직 할 수 없어요'}>
+          <Button type="submit" variant="primary" icon={<Check />} aria-describedby="check-note">
+            연결 확인 후 저장
+          </Button>
+        </OffReason>
       </div>
 
       {blocked && (

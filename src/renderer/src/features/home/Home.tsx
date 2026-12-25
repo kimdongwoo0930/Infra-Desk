@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { SshConfigHost, TailscaleState } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
+import { OffReason } from '../../components/ui/OffReason'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { LogoTile } from '../../layout/Logo'
@@ -130,27 +131,28 @@ function Card({
 }) {
   const highlight = best === method
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={() => openAddServer(null, method)}
-      className={cx(
-        'flex min-w-0 flex-1 basis-55 cursor-pointer flex-col items-start gap-2.5 rounded-lg border bg-surface p-5 text-left enabled:hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45',
-        highlight ? 'border-accent' : 'border-line'
-      )}
-    >
-      <span
-        aria-hidden="true"
+    <OffReason reason={disabled ? '아직 가져올 수 없어요' : undefined}>
+      <button
+        type="button"
+        onClick={() => openAddServer(null, method)}
         className={cx(
-          'flex size-9 flex-none items-center justify-center rounded-md [&_svg]:size-4.5',
-          highlight ? 'bg-accent-soft text-accent-ink' : 'bg-surface-hover text-ink-secondary'
+          'flex min-w-0 flex-1 basis-55 cursor-pointer flex-col items-start gap-2.5 rounded-lg border bg-surface p-5 text-left enabled:not-aria-disabled:hover:bg-surface-hover',
+          highlight ? 'border-accent' : 'border-line'
         )}
       >
-        {icon}
-      </span>
-      <span className="text-heading">{title}</span>
-      <span className="text-body text-ink-secondary">{description}</span>
-      {children && <span className="mt-auto flex min-h-5 items-center pt-1.5 text-small text-accent-ink">{children}</span>}
-    </button>
+        <span
+          aria-hidden="true"
+          className={cx(
+            'flex size-9 flex-none items-center justify-center rounded-md [&_svg]:size-4.5',
+            highlight ? 'bg-accent-soft text-accent-ink' : 'bg-surface-hover text-ink-secondary'
+          )}
+        >
+          {icon}
+        </span>
+        <span className="text-heading">{title}</span>
+        <span className="text-body text-ink-secondary">{description}</span>
+        {children && <span className="mt-auto flex min-h-5 items-center pt-1.5 text-small text-accent-ink">{children}</span>}
+      </button>
+    </OffReason>
   )
 }

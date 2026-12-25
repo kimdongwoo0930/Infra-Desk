@@ -3,6 +3,8 @@ import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../s
 import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/settings'
 import { osText } from '../../lib/osText'
 
+export const NOT_YET = '아직 할 수 없어요'
+
 export const SECTIONS = [
   { id: 'general', label: '일반', description: '화면, 시작, 업데이트' },
   { id: 'servers', label: '서버 & 연결', description: '키, 호스트 키, 연결 시간' },

@@ -5,6 +5,7 @@ import { cx } from '../components/ui/cx'
 import { IconButton } from '../components/ui/IconButton'
 import { Menu } from '../components/ui/Menu'
 import type { MenuEntry } from '../components/ui/menuEntries'
+import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from '../stores/data'
 import { closeAddServer, closeTab, openTab, selectServer, tabsOf, useUi } from '../stores/ui'
 import { tabLook } from './tabLook'
@@ -13,14 +14,14 @@ import { tabLook } from './tabLook'
 export function ServerTabStrip({ serverId }: { serverId: string }) {
   const tabs = useUi((s) => s.tabs)
   const current = tabsOf(tabs, serverId)
-  const connected = useData((s) => s.statuses[serverId]?.kind === 'connected')
+  const status = useData((s) => statusOf(s.statuses, serverId))
   const has = (kind: ServerTab['kind']): boolean => current.tabs.some((t) => t.kind === kind)
 
   const entries: MenuEntry[] = [
-    { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: !connected, onSelect: () => openTab(serverId, 'terminal') },
+    { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: status !== 'connected', note: terminalOffReason(status), onSelect: () => openTab(serverId, 'terminal') },
     { type: 'item', label: '모니터링', icon: <TrendingUp />, shortcut: has('monitoring') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'monitoring') },
     { type: 'item', label: '컨테이너', icon: <Box />, shortcut: has('containers') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'containers') },
-    { type: 'item', label: '에이전트', icon: <Sparkles />, shortcut: '나중에', disabled: true, onSelect: () => {} },
+    { type: 'item', label: '에이전트', icon: <Sparkles />, note: '나중에', disabled: true, onSelect: () => {} },
     { type: 'separator' },
     { type: 'item', label: '파일 열기…', icon: <File />, shortcut: '⌘P', disabled: true, onSelect: () => {} },
     { type: 'item', label: '탭 나눠 보기', icon: <LayoutGrid />, shortcut: '⌘\\', disabled: true, onSelect: () => {} }
