@@ -44,7 +44,9 @@ test('깜빡임, 깨어남, 끊김을 섞어도 저절로는 3번까지. 누른 
   await reconnected(3)
   w.cut()
   await w.held(id)
-  assert.equal((s.status(id) as { need: string }).need, 'agent')
+  const stopped = () => s.status(id) as Extract<ServerStatus, { kind: 'input-needed' }>
+  // 횟수를 다 쓴 것은 승인을 받지 못한 것과 다르게 말한다
+  assert.deepEqual([stopped().need, stopped().limit], ['agent', { signs: 3, minutes: 10 }])
   const logins = w.ssh.logins()
   network = 'b'
   await sleep(80)

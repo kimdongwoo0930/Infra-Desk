@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createOffered } from '../../src/main/importFrom/offered'
-import type { ImportAuth, SshConfigList } from '../../src/main/importFrom/sshConfig/types'
+import type { ImportAuth, SshConfigList } from '../../src/shared/models/importFrom'
 import { offeredPathsMax } from '../../src/main/config/importFrom'
 import type { ServerDraft } from '../../src/shared/models/server'
 import { countingAgent } from '../helpers/fake-agent'
@@ -32,7 +32,10 @@ test('창마다, 다시 읽으면 바뀐다. 추가할 수 없는 서버의 것�
     [offered.allows(1, a), offered.allows(2, a), offered.allows(1, { kind: 'key-path', path: '~/jump' }), offered.allows(1, { kind: 'key-path', path: '~/s' })],
     [true, false, false, false]
   )
-  assert.deepEqual([offered.allows(1, { kind: 'agent', identityAgent: '~/s' }), offered.allowsPublicKey(1, '~/p.pub'), offered.allows(2, { kind: 'agent' })], [true, true, true])
+  const agent = (more: { identityAgent?: string; publicKey?: string }) => offered.allows(1, { kind: 'agent', ...more })
+  assert.deepEqual([agent({ identityAgent: '~/s', publicKey: '~/p.pub' }), offered.allows(2, { kind: 'agent' })], [true, true])
+  // 공개키를 빼거나 다른 값을 넣으면 내밀 키가 달라진다
+  assert.deepEqual([agent({ identityAgent: '~/s' }), agent({ publicKey: '~/p.pub' }), agent({ identityAgent: '~/s', publicKey: '~/q.pub' })], [false, false, false])
   offered.remember(1, listed({ kind: 'key', path: '~/b' }))
   assert.equal(offered.allows(1, a), false)
   offered.forget(1)

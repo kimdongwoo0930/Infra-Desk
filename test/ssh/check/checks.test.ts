@@ -1,4 +1,5 @@
 // main의 확인 서비스. 진짜 저장소(시험용 암호화)와 127.0.0.1의 연습 서버
+import { createOffered } from '../../../src/main/importFrom/offered'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -61,6 +62,8 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (
     checks,
     pool,
     log: { count: async () => 0 },
+    offered: createOffered(),
+    readSshConfig: async () => ({ ok: false, code: 'not-found', message: '' }),
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',

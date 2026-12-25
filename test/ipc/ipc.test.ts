@@ -1,3 +1,4 @@
+import { createOffered } from '../../src/main/importFrom/offered'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -39,6 +40,8 @@ function setup() {
     checks,
     pool,
     log: { count: async () => 0 },
+    offered: createOffered(),
+    readSshConfig: async () => ({ ok: false, code: 'not-found', message: '' }),
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',

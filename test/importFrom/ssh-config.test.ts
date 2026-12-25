@@ -12,7 +12,7 @@ import { toHost } from '../../src/main/importFrom/sshConfig/choose'
 import { matchList, matchPattern } from '../../src/main/importFrom/sshConfig/match'
 import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
 import { resolve, type Resolved } from '../../src/main/importFrom/sshConfig/resolve'
-import type { ImportHost, SshConfigList } from '../../src/main/importFrom/sshConfig/types'
+import type { ImportHost, SshConfigList } from '../../src/shared/models/importFrom'
 import { usePlatform } from '../../src/main/system/platform'
 import { tempDir } from '../helpers/temp'
 

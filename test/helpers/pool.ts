@@ -87,6 +87,9 @@ export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' 
   addedMs?: number
   tailscaleOn?: () => boolean
   offered?: CheckDeps['offered']
+  /** 앞에서 쓴 저장 폴더와 홈으로 다시 켠다 */
+  dir?: string
+  home?: string
   lookup?: CheckStepOptions['lookup']
   /** 저장소를 바꿔 끼운다 */
   wrap?: (data: DataService) => DataService
@@ -94,8 +97,9 @@ export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' 
 
 /** ports의 지문이 known_hosts에 있는 홈에서 */
 export function setup(t: TestContext, ports: number[], options: SetupOptions = {}) {
-  const home = makeHome(options.knownHosts ?? ports.map((port) => `[127.0.0.1]:${port} ${HOST.line}\n`).join(''))
-  const real = createData({ dir: tempDir(), home, cipher: testCipher, report: () => {} })
+  const dir = options.dir ?? tempDir()
+  const home = options.home ?? makeHome(options.knownHosts ?? ports.map((port) => `[127.0.0.1]:${port} ${HOST.line}\n`).join(''))
+  const real = createData({ dir, home, cipher: testCipher, report: () => {} })
   const data = options.wrap?.(real) ?? real
   const events: ConnectionCheck[] = []
   const opened: string[] = []
@@ -166,7 +170,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     assert.ok(result.ok, JSON.stringify(result))
     return result.value
   }
-  return { home, data, pool, checks, events, opened, history, recorded, draft, save, status, is, checkDone, start, recheck }
+  return { dir, home, data, pool, checks, events, opened, history, recorded, draft, save, status, is, checkDone, start, recheck }
 }
 
 /** 서버 쪽에 남은 연결과 이쪽의 타이머가 없다 */
