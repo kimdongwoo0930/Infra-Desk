@@ -3,9 +3,11 @@
 import { randomBytes } from 'node:crypto'
 import {
   chmodSync,
-  copyFileSync,
-  constants,
+  closeSync,
+  fchmodSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -82,6 +84,21 @@ function replaceFileSync(from: string, to: string): void {
       if (!retryable(error, attempt)) throw error
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryFirstMs * 2 ** attempt)
     }
+  }
+}
+
+/** 새 파일에 쓰고 디스크에 내린다. 있으면 EEXIST. 켤 때 읽는 동안에 써서 동기 */
+function writeSynced(path: string, data: string | Buffer): void {
+  const file = openSync(path, 'wx', 0o600)
+  try {
+    if (platform().hasFileModes) fchmodSync(file, 0o600)
+    writeFileSync(file, data)
+    fsyncSync(file)
+  } catch (error) {
+    unlinkSync(path)
+    throw error
+  } finally {
+    closeSync(file)
   }
 }
 
@@ -205,7 +222,7 @@ export class JsonDoc<T> {
       try {
         this.backUp(version)
         const temp = `${path}.tmp-migrate`
-        writeFileSync(temp, this.text(data), { mode: 0o600 })
+        writeSynced(temp, this.text(data))
         replaceFileSync(temp, path)
       } catch (error) {
         this.data = data
@@ -234,11 +251,12 @@ export class JsonDoc<T> {
 
   private backUp(version: number): void {
     const { path } = this.spec
+    const before = readFileSync(path)
     try {
-      copyFileSync(path, `${path}.v${version}.backup`, constants.COPYFILE_EXCL)
+      writeSynced(`${path}.v${version}.backup`, before)
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') throw error
-      copyFileSync(path, `${path}.v${version}-${stamp()}.backup`, constants.COPYFILE_EXCL)
+      writeSynced(`${path}.v${version}-${stamp()}.backup`, before)
     }
   }
 

@@ -177,10 +177,12 @@ export function createCheckService(deps: CheckDeps) {
     return names.length > 0 ? { ...check, sameKey: names } : check
   }
 
-  /** 편집에서 주소를 바꿨으면 이 서버에 전에 신뢰한 키와 같은지 알린다 */
-  function withSameAsBefore({ editing, draft }: Entry, check: ConnectionCheck): ConnectionCheck {
-    const before = editing?.hostKey
-    if (!before || !check.hostKey || rules.sameAddress(editing, draft)) return check
+  /** 주소를 바꾼 서버면 이 서버에 전에 신뢰한 키와 같은지 알린다. 편집하는 중이거나, 확인 없이 저장한 뒤 */
+  function withSameAsBefore({ server, editing, draft }: Entry, check: ConnectionCheck): ConnectionCheck {
+    const known = editing ?? server
+    // 저장한 지문이 있으면 편집에서 주소를 바꿨을 때만 비교한다
+    const before = known?.hostKey ? (editing && !rules.sameAddress(editing, draft) ? known.hostKey : undefined) : known?.previousKey
+    if (!before || !check.hostKey) return check
     return check.hostKey.fingerprint === before.fingerprint
       ? { ...check, sameAsBefore: true }
       : { ...check, sameAsBefore: false, previousKey: { type: before.type, fingerprint: before.fingerprint } }

@@ -1,6 +1,7 @@
 // secrets.json: 서버 비밀번호와 저장을 고른 키 암호를 암호화해서. 평문은 쓰지 않는다.
-// 서버 비밀번호는 암호화하는 글 안에 보낼 곳(주소·포트·사용자)을 함께 넣는다.
-// servers.json만 바꿔서는 저장한 비밀번호가 다른 곳으로 가지 않는다
+// 암호화하는 글 안에 종류를 적고, 서버 비밀번호에는 보낼 곳(주소·포트·사용자)을, 키 암호에는 키 id를 함께 넣는다.
+// servers.json을 바꾸거나 암호문을 다른 자리로 옮겨서는 저장한 비밀값이 다른 곳으로 가지 않는다.
+// 파일을 버전 1 모양으로 통째로 되돌리는 것은 막지 못한다. 버전 1 읽기를 뺄 때 닫힌다
 import { readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Server } from '../../shared/models/server'
@@ -31,19 +32,41 @@ export type SecretId = ServerSecretId | KeySecretId
 /** 비밀번호를 보낼 곳 */
 export type Place = Pick<Server, 'host' | 'port' | 'user'>
 
-/** 곳과 묶은 글의 머리. 비밀번호 칸에는 줄바꿈을 넣을 수 없어서 버전 1의 것과 섞이지 않는다 */
+/** 묶은 글의 머리. 비밀번호와 키 암호 칸에는 줄바꿈을 넣을 수 없어서 버전 1의 것과 섞이지 않는다 */
 const BOUND = '\nto\n'
+const KEY_HEAD = '\nkey\n'
 
-const bind = (password: string, { host, port, user }: Place): string =>
+const bindPassword = (password: string, { host, port, user }: Place): string =>
   BOUND + JSON.stringify([host, port, user, password])
+
+const bindPassphrase = (id: KeySecretId, passphrase: string): string =>
+  KEY_HEAD + JSON.stringify([id.slice('key:'.length), passphrase])
+
+/** 머리 뒤의 배열. 모양이 다르면 undefined. JSON 오류 글에는 값이 섞일 수 있어 밖으로 내지 않는다 */
+function fields(text: string, head: string, shape: ('string' | 'number')[]): unknown[] | undefined {
+  try {
+    const value: unknown = JSON.parse(text.slice(head.length))
+    return Array.isArray(value) && value.length === shape.length && shape.every((type, i) => typeof value[i] === type) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** 꺼낸 글에서 그 곳의 비밀번호. 다른 곳의 것이면 undefined */
 function passwordFor(text: string, to: Place): string | undefined {
-  const [host, port, user, password] = JSON.parse(text.slice(BOUND.length)) as [string, number, string, string]
+  const found = fields(text, BOUND, ['string', 'number', 'string', 'string']) as [string, number, string, string] | undefined
+  if (!found) return undefined
+  const [host, port, user, password] = found
   return sameAddress({ host, port }, to) && user === to.user ? password : undefined
 }
 
-/** 버전 1에서 온 서버 비밀번호 가운데 아직 곳과 묶지 않은 것 */
+/** 그 키의 암호. 다른 키의 것이면 undefined */
+function passphraseFor(text: string, id: KeySecretId): string | undefined {
+  const found = fields(text, KEY_HEAD, ['string', 'string']) as [string, string] | undefined
+  return found && `key:${found[0]}` === id ? found[1] : undefined
+}
+
+/** 암호문 그대로. unbound는 버전 1에서 온 것 가운데 아직 묶지 않은 것 */
 interface Sealed {
   text: string
   unbound: boolean
@@ -79,7 +102,7 @@ export class SecretStore {
         // 풀지 않고 표시만 한다. 묶는 것은 처음 꺼낼 때 (키체인 창이 켤 때 뜨지 않게)
         1: (old) => ({
           ...old,
-          unbound: isRecord(old['entries']) ? Object.keys(old['entries']).filter((id) => id.startsWith('server:')) : []
+          unbound: isRecord(old['entries']) ? Object.keys(old['entries']) : []
         })
       },
       // 다른 방식으로 암호화한 파일은 옛 모양 그대로 둔다
@@ -152,50 +175,56 @@ export class SecretStore {
     }
   }
 
-  /** 키 암호. 이 PC의 파일을 여는 데만 써서 곳과 묶지 않는다 */
-  set(id: KeySecretId, value: string): Promise<void> {
-    return this.queue.run(() => this.put(id, value))
+  set(id: KeySecretId, passphrase: string): Promise<void> {
+    return this.queue.run(() => this.put(id, bindPassphrase(id, passphrase)))
   }
 
   setPassword(id: ServerSecretId, password: string, to: Place): Promise<void> {
-    return this.queue.run(() => this.put(id, bind(password, to)))
+    return this.queue.run(() => this.put(id, bindPassword(password, to)))
   }
 
-  /** main 안에서만 쓴다. 화면으로 돌려주는 길은 없다. 풀지 못하면 undefined */
-  async get(id: KeySecretId): Promise<string | undefined> {
-    return (await this.open(id))?.text
+  /** main 안에서만 쓴다. 화면으로 돌려주는 길은 없다. 풀지 못했거나 그 키의 것이 아니면 undefined */
+  get(id: KeySecretId): Promise<string | undefined> {
+    return this.read(id, KEY_HEAD, (text) => passphraseFor(text, id), (old) => bindPassphrase(id, old))
+  }
+
+  /** 그 곳에 저장한 비밀번호. 다른 곳과 묶인 것은 없는 것으로 본다 */
+  getPassword(id: ServerSecretId, to: Place): Promise<string | undefined> {
+    return this.read(id, BOUND, (text) => passwordFor(text, to), (old) => bindPassword(old, to))
   }
 
   /**
-   * 그 곳에 저장한 비밀번호. 다른 곳과 묶인 것은 없는 것으로 본다.
-   * 버전 1에서 온 것은 지금의 곳과 묶어 다시 쓴다. 다시 쓰지 못해도 비밀번호는 준다
+   * 머리가 없는 글은 버전 1에서 온 자리의 것만 받고, 지금의 자리와 묶어 다시 쓴다.
+   * 다시 쓰지 못해도 그 값은 준다
    */
-  async getPassword(id: ServerSecretId, to: Place): Promise<string | undefined> {
-    const found = await this.open(id)
-    if (!found) return undefined
-    if (found.text.startsWith(BOUND)) {
-      const password = passwordFor(found.text, to)
-      if (password === undefined) this.unreadable.add(id)
-      return password
-    }
-    await this.queue
-      .run(async () => {
-        // 그사이 바뀌었으면 새것을 덮지 않는다
-        if (this.doc.data.entries[id] === found.sealed) await this.put(id, bind(found.text, to))
-      })
-      .catch(() => {})
-    return found.text
-  }
-
-  private async open(id: SecretId): Promise<{ text: string; sealed: string } | undefined> {
+  private async read(
+    id: SecretId,
+    head: string,
+    unpack: (text: string) => string | undefined,
+    bind: (old: string) => string
+  ): Promise<string | undefined> {
     if (!this.has(id)) return undefined
     const sealed = this.doc.data.entries[id]!
+    let text: string | undefined
     try {
-      return { text: await this.cipher.decrypt(Buffer.from(sealed, 'base64')), sealed }
+      text = await this.cipher.decrypt(Buffer.from(sealed, 'base64'))
     } catch {
-      this.unreadable.add(id)
-      return undefined
+      // 아래에서 못 쓰는 것으로 친다
     }
+    const old = text !== undefined && ![BOUND, KEY_HEAD].some((h) => text.startsWith(h)) && this.doc.data.unbound?.includes(id)
+    const value = text === undefined ? undefined : old ? text : text.startsWith(head) ? unpack(text) : undefined
+    if (value === undefined) {
+      // 그사이 새로 저장했으면 새것은 못 쓰는 것이 아니다
+      if (this.doc.data.entries[id] === sealed) this.unreadable.add(id)
+    } else if (old) {
+      await this.queue
+        .run(async () => {
+          // 그사이 바뀌었으면 새것을 덮지 않는다
+          if (this.doc.data.entries[id] === sealed) await this.put(id, bind(value))
+        })
+        .catch(() => {})
+    }
+    return value
   }
 
   private async put(id: SecretId, text: string): Promise<void> {
@@ -259,7 +288,7 @@ export class SecretStore {
     this.dropOldBackups()
   }
 
-  /** 버전 1의 백업에는 곳과 묶이지 않은 비밀번호가 남는다. 모두 묶였으면 지운다 */
+  /** 버전 1의 백업에는 묶이지 않은 비밀값이 남는다. 서버 비밀번호와 키 암호가 모두 묶였으면 지운다 */
   private dropOldBackups(): void {
     const { entries, unbound } = this.doc.data
     if (!unbound || unbound.some((id) => Object.hasOwn(entries, id))) return

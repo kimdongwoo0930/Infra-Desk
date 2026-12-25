@@ -26,6 +26,8 @@ export interface Server {
   source: ServerSource // 어디서 추가했나
   viaTailscale: boolean // Tailscale로 연결하나 (추가한 방법과 다를 수 있음)
   hostKey?: HostKey & { trustedAt: number }
+  /** 주소를 바꿔 hostKey를 지웠을 때 마지막으로 신뢰한 것. 비교해 말하는 데만 쓰고 이것으로 신뢰하지 않는다 */
+  previousKey?: HostKey
 }
 
 export interface ServerGroup {

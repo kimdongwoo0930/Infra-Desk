@@ -47,8 +47,6 @@ interface FreshKey {
   checked: CheckedKey
 }
 
-/** 비밀번호나 지문을 보내고 받은 곳 */
-
 /** 확인에서 로그인까지 된 키 암호 */
 export interface Unlocked {
   value: string
@@ -283,9 +281,12 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     Object.assign(server, { name: draft.name.trim(), host: draft.host, port: draft.port, user: draft.user, auth })
     if (!sameAddress) {
       server.viaTailscale = rules.isTailscaleName(draft.host)
+      // 신뢰하지 않은 채 또 바꾸면 처음 것을 둔다
+      if (server.hostKey) server.previousKey = { type: server.hostKey.type, fingerprint: server.hostKey.fingerprint }
       delete server.hostKey
     }
     if (hostKey) server.hostKey ??= { ...hostKey }
+    if (server.hostKey) delete server.previousKey
 
     const secretId = `server:${id}` as const
     const old = keep ? undefined : secrets.sealed(secretId)
@@ -293,7 +294,13 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       if (!keep && !secrets.locked) await secrets.remove([secretId])
       await servers.save(next)
     } catch (error) {
-      if (old !== undefined) await secrets.restore(secretId, old).catch(() => {})
+      if (old !== undefined) {
+        await secrets.restore(secretId, old).catch(() => {})
+        // 지우지도 못했으면 그대로 있다
+        if (!secrets.sealed(secretId)) {
+          return refuse('write-failed', '서버를 저장하지 않았어요', `${reasonOf(error)}. 저장한 비밀번호가 지워져서 비밀번호를 다시 넣어야 해요`)
+        }
+      }
       throw error
     }
     if (password !== undefined) {
@@ -563,6 +570,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
           // 그사이 주소를 바꿨으면 옛 주소의 지문이다
           if (!server || (at && !rules.sameAddress(server, at)) || server.hostKey?.fingerprint === hostKey.fingerprint) return { ok: true, value: false }
           server.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint, trustedAt: Date.now() }
+          delete server.previousKey
           await servers.save(next)
           return { ok: true, value: true }
         }),

@@ -71,6 +71,13 @@ function parseServer(raw: Raw): Server | null {
     if (!type || !fingerprint || trustedAt === null) return null
     server.hostKey = { type, fingerprint, trustedAt }
   }
+  // 알려 주는 데만 쓰는 것이라 깨졌으면 그 칸만 버린다
+  const previous = raw['previousKey']
+  if (!server.hostKey && isRecord(previous)) {
+    const type = text(previous['type'])
+    const fingerprint = text(previous['fingerprint'])
+    if (type && fingerprint) server.previousKey = { type, fingerprint }
+  }
   return server
 }
 
