@@ -28,6 +28,8 @@ export interface Resolved {
   unreadableKey?: boolean
   /** 이 서버에 맞는 블록에 무엇인지 모르는 줄이 있다 */
   unreadableLine?: boolean
+  /** 읽는 설정 어딘가에 깨진 Host·Match 줄이 있다. 어느 서버의 블록인지 알 수 없다 */
+  unreadableBlock?: boolean
 }
 
 export interface ResolveContext {
@@ -67,6 +69,8 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
         clock.check()
         if (ignored && matchList(unknown, ignored, () => clock.check())) continue
         if (active) out.unreadableLine = true
+        // 앞에 붙은 안 보이는 빈칸은 빼고 본다. 맞지 않는 블록이 Include한 파일의 것은 켜지지 않는다
+        if (!never && /^[^a-z0-9]*(host|match)/.test(unknown)) out.unreadableBlock = true
         // 새 블록의 시작일 수 있다. 뒤의 설정을 이 서버에 붙이지 않는다
         active = false
       } else if (keyword === 'host') {

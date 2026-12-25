@@ -122,6 +122,7 @@ function blockedBy(host: string, port: number, user: string, alias: string, foun
     return { reason: 'not-a-server', message: 'Git 전용' }
   }
   const invalid = (message: string): Blocked => ({ reason: 'invalid', message })
+  if (found.unreadableBlock) return invalid('config에 읽지 못한 Host·Match 줄이 있어요. 그 줄을 고쳐 주세요')
   // 그 줄부터는 읽지 않았다. ProxyJump나 IdentitiesOnly가 빠졌을 수 있다. OpenSSH는 이런 파일을 쓰지 않는다
   if (found.unreadableLine) return invalid('읽지 못한 줄이 있어요. config의 그 줄을 고쳐 주세요')
   // 못 읽은 HostName 대신 Host 이름을 주소로 쓰면 다른 곳에 접속할 수 있다

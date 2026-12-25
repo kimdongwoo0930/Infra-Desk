@@ -86,7 +86,8 @@ export function parseConfig(text: string): Parsed {
     if (line[start] === '"') {
       // OpenSSH는 `"Host" dev`도 받는다
       const close = line.indexOf('"', start + 1)
-      written = close < 0 ? '' : line.slice(start + 1, close)
+      // 안 닫혔으면 적힌 것을 그대로 남긴다. Host·Match 줄이었는지 본다
+      written = close < 0 ? line.slice(start) : line.slice(start + 1, close)
       at = close < 0 ? line.length : close + 1
     } else {
       while (at < line.length && !isSpace(line[at]) && line[at] !== '=' && line[at] !== '"') at++
