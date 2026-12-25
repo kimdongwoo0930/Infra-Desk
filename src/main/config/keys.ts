@@ -4,3 +4,5 @@
 export const keyFileMaxBytes = 128 * 1024
 /** 보안. 암호 걸린 키를 푸는 횟수(bcrypt rounds). 늘리면 그만큼 오래 걸리는 키도 받는다 (100회에 약 1초) */
 export const kdfRoundsMax = 500
+/** 보안. agent의 키를 고르는 공개키 파일의 크기(byte). RSA 16384도 3KB쯤이다 */
+export const publicKeyFileMaxBytes = 16 * 1024

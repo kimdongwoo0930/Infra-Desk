@@ -1,0 +1,31 @@
+// 따로 정한 agent(1Password 등)의 경로. 붙기 전에 여기서만 본다
+import { statSync } from 'node:fs'
+import { errorCode } from '../../store/jsonDoc'
+import { expandPath } from '../../system/paths'
+import { platform } from '../../system/platform'
+
+/** missing: 그 자리에 아무것도 없음 / unsafe: 소켓이 아니거나 남의 것이거나 쓸 수 없는 경로 */
+export type AgentSocketCheck = { ok: true; path: string } | { ok: false; reason: 'missing' | 'unsafe' }
+
+const PIPE = /^\\\\\.\\pipe\\[^\\]+$/i
+
+/**
+ * 맥·리눅스는 절대 경로(`~` 가능)의 소켓이고 주인이 나나 root일 때만. 링크는 따라간다 (`~/.1password/agent.sock`).
+ * Windows는 이름 있는 파이프만
+ */
+export function checkAgentSocket(written: string, home: string, uid = process.getuid?.()): AgentSocketCheck {
+  if (platform().os === 'windows') {
+    const path = written.replaceAll('/', '\\')
+    return PIPE.test(path) ? { ok: true, path } : { ok: false, reason: 'unsafe' }
+  }
+  const path = expandPath(written, home)
+  if (path === null) return { ok: false, reason: 'unsafe' }
+  try {
+    const stats = statSync(path)
+    if (!stats.isSocket() || (stats.uid !== 0 && stats.uid !== uid)) return { ok: false, reason: 'unsafe' }
+    return { ok: true, path }
+  } catch (error) {
+    const code = errorCode(error)
+    return { ok: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unsafe' }
+  }
+}

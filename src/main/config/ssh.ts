@@ -87,3 +87,6 @@ export const wakeProbeMs = 5_000
 export const networkPollMs = 5_000
 /** 네트워크가 바뀌거나 돌아와서 다시 살피는 가장 짧은 간격(ms). 줄이면 네트워크가 깜빡이는 곳에서 그만큼 자주 로그인한다 */
 export const addressChangeMinMs = 30_000
+/** 저절로 하는 연결이 서버 하나에 agentSignWindowMs 동안 agent에 서명을 부탁하는 횟수. 늘리면 1Password의 승인 창이 그만큼 자주 뜬다 */
+export const agentSignsMax = 3
+export const agentSignWindowMs = 10 * 60_000

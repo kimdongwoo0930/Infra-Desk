@@ -46,3 +46,6 @@ export const tailscalePaths = {
   mac: ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale'],
   linux: ['/usr/bin/tailscale']
 } as const
+
+/** 보안. 화면에서 되돌려 받을 수 있게 창마다 기억하는 경로(키, agent, 공개키 각각)의 수. 넘는 것은 거절한다 */
+export const offeredPathsMax = 1000

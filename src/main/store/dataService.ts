@@ -12,6 +12,7 @@ import { fail, sameName, type Failure, type ServerData } from '../../shared/rule
 import { ensureSshDir, moveFile, setMode, sshTarget } from '../keys/fixKey'
 import { fileStamp, inspectKey, type Inspected } from '../keys/inspectKey'
 import { expandPath, samePath, tildify } from '../system/paths'
+import { platform } from '../system/platform'
 import { ensureDir, errorCode, reasonOf, type Report, type WriteText } from './jsonDoc'
 import { keyDoc } from './keyData'
 import { Queue } from './queue'
@@ -32,6 +33,25 @@ export interface DataOptions {
 }
 
 const NO_ENCRYPTION = '이 컴퓨터에서 암호화를 쓸 수 없어서 저장하지 않았어요'
+
+interface CheckedKey {
+  name: string
+  passphrase?: string
+  target: string
+  found: Inspected
+  opened: Inspected
+}
+
+interface FreshKey {
+  input: KeyInput
+  checked: CheckedKey
+}
+
+/** 확인에서 로그인까지 된 키 암호 */
+export interface Unlocked {
+  value: string
+  remember: boolean
+}
 
 export function createData({ dir, home, cipher, report, write }: DataOptions) {
   ensureDir(dir)
@@ -112,27 +132,63 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       key.passphrase === 'keychain' && !secrets.has(`key:${key.id}`) ? { ...key, passphrase: 'session' } : key
     )
 
-  async function saveServer(draft: ServerDraft, hostKey?: Server['hostKey']): Promise<Result<Server>> {
+  /** 그 파일을 이미 키 목록에 넣었으면 그 키 */
+  function keyAt(written: string) {
+    const wanted = expandPath(written.trim(), home)
+    return wanted ? keys.data.keys.find((k) => samePath(expandPath(k.path, home) ?? '', wanted)) : undefined
+  }
+
+  /** 가져온 키의 이름은 파일 이름. 겹치면 번호를 붙인다 */
+  function freeKeyName(path: string): string {
+    const file = platform().path.basename(path).replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
+    const base = (file || 'ssh 키').slice(0, nameMaxChars - 6)
+    let name = base
+    for (let n = 2; keys.data.keys.some((k) => sameName(k.name, name)); n++) name = `${base} (${n})`
+    return name
+  }
+
+  /** 저장 줄 안에서만 */
+  async function keepPassphrase(keyId: string, value: string, save: boolean): Promise<void> {
+    sessionPassphrases.set(keyId, value)
+    if (!save) return
+    await secrets.set(`key:${keyId}`, value)
+    await keys.save({
+      keys: keys.data.keys.map((k) => (k.id === keyId ? { ...k, passphrase: 'keychain' as const } : k))
+    })
+  }
+
+  async function saveServer(draft: ServerDraft, hostKey?: Server['hostKey'], fresh?: FreshKey, unlocked?: Unlocked): Promise<Result<Server>> {
     const invalid = rules.checkDraft(servers.data, draft, (id) => keys.data.keys.some((k) => k.id === id))
     if (invalid) return invalid
 
     const { password, auth: draftAuth, ...rest } = draft
     const id = randomUUID()
+    // 확인한 뒤 저장하는 사이에 같은 주소에서 다른 지문을 신뢰했을 수 있다
+    if (hostKey && trustedKeysAt(draft.host, draft.port).some((k) => k.fingerprint !== hostKey.fingerprint)) {
+      return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+    }
+
     let auth: Server['auth']
+    /** 이 저장에서 키 목록에 넣은 키. 서버를 저장하지 못하면 뺀다 */
+    let added: string | undefined
     if (draftAuth.kind === 'key-path') {
-      const wanted = expandPath(draftAuth.path, home)
-      const key = keys.data.keys.find((k) => wanted && samePath(expandPath(k.path, home) ?? '', wanted))
-      if (!key) return fail('invalid-key', '키를 골라주세요')
+      let key = keyAt(draftAuth.path)
+      if (!key) {
+        if (!fresh) return fail('invalid-key', '키를 골라주세요')
+        const name = freeKeyName(draftAuth.path)
+        const remember = fresh.input.savePassphrase && (await secrets.available())
+        const saved = await saveKey({ ...fresh.input, name, savePassphrase: remember }, { ...fresh.checked, name }, new AbortController().signal)
+        if (!saved.ok) return saved
+        key = saved.value
+        added = key.id
+      } else if (unlocked) {
+        await keepPassphrase(key.id, unlocked.value, unlocked.remember && (await secrets.available()))
+      }
       auth = { kind: 'key', keyId: key.id }
     } else if (draftAuth.kind === 'password') {
       auth = { kind: 'password', saved: password !== undefined }
     } else {
       auth = draftAuth
-    }
-
-    // 확인한 뒤 저장하는 사이에 같은 주소에서 다른 지문을 신뢰했을 수 있다
-    if (hostKey && trustedKeysAt(draft.host, draft.port).some((k) => k.fingerprint !== hostKey.fingerprint)) {
-      return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
     }
 
     const next = structuredClone(servers.data)
@@ -148,14 +204,39 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     next.servers.push(server)
 
     const secret = auth.kind === 'password' && password !== undefined
-    if (secret) await secrets.set(`server:${id}`, password)
     try {
+      if (secret) await secrets.set(`server:${id}`, password)
       await servers.save(next)
     } catch (error) {
       if (secret) await secrets.remove([`server:${id}`]).catch(() => {})
+      if (added) await dropKey(added)
       throw error
     }
     return { ok: true, value: structuredClone(server) }
+  }
+
+  /** 방금 넣은 키를 되돌린다 */
+  async function dropKey(id: string): Promise<void> {
+    sessionPassphrases.delete(id)
+    await keys.save({ keys: keys.data.keys.filter((k) => k.id !== id) }).catch(() => {})
+    await secrets.remove([`key:${id}`]).catch(() => {})
+  }
+
+  /** 가져온 서버의 키. 목록에 없으면 저장 줄 밖에서 검사해 두고, 서버를 저장할 때 같이 넣는다 */
+  async function saveWithKey(draft: ServerDraft & { auth: { kind: 'key-path' } }, hostKey?: Server['hostKey'], unlocked?: Unlocked): Promise<Result<Server>> {
+    const { path } = draft.auth
+    let fresh: FreshKey | undefined
+    if (!keyAt(path)) {
+      // 다른 잘못이 있으면 키를 읽기 전에 말한다
+      const invalid = rules.checkDraft(servers.data, draft, () => true)
+      if (invalid) return invalid
+      const input: KeyInput = { path, name: freeKeyName(path), passphrase: unlocked?.value, savePassphrase: unlocked?.remember === true, fixMode: false, moveToSsh: false }
+      const checked = await checkNewKey(input, new AbortController().signal, true)
+      // 그사이 다른 저장이 넣었으면 그것을 쓴다
+      if (checked.ok) fresh = { input, checked: checked.value }
+      else if (!keyAt(path)) return checked
+    }
+    return change(() => saveServer(draft, hostKey, fresh, unlocked))
   }
 
   /** 푸는 중인 키 추가. 창이 닫히거나 창에서 취소하면 그만둔다 */
@@ -190,8 +271,10 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
   async function checkNewKey(
     input: KeyInput,
-    signal: AbortSignal
-  ): Promise<Result<{ name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected }>> {
+    signal: AbortSignal,
+    /** 암호를 모르는 채로 넣어도 된다. 연결할 때 묻는다 */
+    allowLocked = false
+  ): Promise<Result<CheckedKey>> {
     const passphrase = input.passphrase && input.passphrase.length <= secretMaxChars ? input.passphrase : undefined
     let inspected = await inspectKey(input.path, home)
     if (!inspected.ok) return inspected
@@ -207,7 +290,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     const taken = keyTaken(name, [found.absolute, target])
     if (taken) return taken
 
-    if (found.encrypted) {
+    if (found.encrypted && (passphrase || !allowLocked)) {
       if (!passphrase) return fail('passphrase-required', '키 암호를 넣어주세요')
       // 진짜로 풀어 봐야 맞는지 안다
       inspected = await inspectKey(input.path, home, passphrase, signal)
@@ -218,7 +301,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
   async function saveKey(
     input: KeyInput,
-    { name, passphrase, target, found, opened }: { name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected },
+    { name, passphrase, target, found, opened }: CheckedKey,
     signal: AbortSignal
   ): Promise<Result<SshKey>> {
     const taken = keyTaken(name, [found.absolute, target])
@@ -239,7 +322,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     if ((fixMode || move) && link) {
       return fail('link', '바로 가기(링크) 파일이라 권한을 고치거나 옮기지 않아요')
     }
-    const remember = encrypted && input.savePassphrase
+    const remember = encrypted && input.savePassphrase && passphrase !== undefined
     if (remember && !(await secrets.available())) return fail('no-encryption', NO_ENCRYPTION)
 
     const key: SshKey = {
@@ -301,7 +384,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       await revert(undo)
       throw error
     }
-    if (encrypted && !remember) sessionPassphrases.set(key.id, passphrase!)
+    if (encrypted && !remember && passphrase) sessionPassphrases.set(key.id, passphrase)
     return { ok: true, value: { ...key } }
   }
 
@@ -332,7 +415,13 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       get: (id: string): Server | undefined => listServers().find((s) => s.id === id),
       trustedKeysAt,
       /** hostKey는 main이 확인한 것만. 화면에서 온 값을 넘기지 않는다 */
-      save: (draft: ServerDraft, hostKey?: Server['hostKey']) => change(() => saveServer(draft, hostKey)),
+      /** unlocked는 키 경로로 온 서버를 확인하면서 물은 키 암호 */
+      save: (draft: ServerDraft, hostKey?: Server['hostKey'], unlocked?: Unlocked) =>
+        draft.auth.kind === 'key-path'
+          ? saveWithKey({ ...draft, auth: draft.auth }, hostKey, unlocked)
+          : change(() => saveServer(draft, hostKey)),
+      /** 그 파일의 키가 목록에 있으면 그 id */
+      keyIdAt: (path: string): string | undefined => keyAt(path)?.id,
       /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true */
       setHostKey: (id: string, hostKey: HostKey): Promise<Result<boolean>> =>
         change(async () => {
@@ -418,12 +507,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       rememberPassphrase: (keyId: string, value: string, save: boolean): Promise<Result<void>> =>
         change(async () => {
           if (!keys.data.keys.some((k) => k.id === keyId)) return done
-          sessionPassphrases.set(keyId, value)
-          if (!save) return done
-          await secrets.set(`key:${keyId}`, value)
-          await keys.save({
-            keys: keys.data.keys.map((k) => (k.id === keyId ? { ...k, passphrase: 'keychain' as const } : k))
-          })
+          await keepPassphrase(keyId, value, save)
           return done
         })
     },

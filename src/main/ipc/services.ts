@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainInvokeEvent } from 'electron'
 import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
+import { createOffered } from '../importFrom/offered'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
 import { createCommandLog } from '../log/commandLog'
@@ -61,7 +62,10 @@ export function createServices(onSettings: () => void) {
     dataChanged: () => sendToWindows(EVENTS.dataChanged)
   })
 
+  // ssh config를 읽어 화면에 보여줄 때 여기에 적는다 (화면 조각에서)
+  const offered = createOffered()
   const checks = createCheckService({
+    offered,
     data,
     pool,
     ...stepOptions,

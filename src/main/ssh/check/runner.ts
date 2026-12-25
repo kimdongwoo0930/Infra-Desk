@@ -53,6 +53,8 @@ export interface StepContext {
   adding?: boolean
   /** 단계 상태를 바꿔 알리고, 시간 제한 없이 기다린다. 취소는 그대로 된다 */
   wait(shown: { detail: string; loginUrl: string }): void
+  /** 이 단계의 시간을 잠시 세지 않는다. 돌려준 함수를 부르면 처음부터 다시 센다. 취소는 그대로 된다 */
+  hold(): () => void
   /** 확인이 끝나거나 멈출 때 닫을 것. 이미 끝났으면 바로 닫는다 */
   keep(close: () => void): void
 }
@@ -204,7 +206,9 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     emit()
     // 알림을 받은 쪽이 바로 취소했을 수 있다
     if (cancelled) return false
-    const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * secondMs)
+    const countDown = (): NodeJS.Timeout => setTimeout(() => controller.abort(timeoutReason()), timeoutSec * secondMs)
+    let timer = countDown()
+    let running = true
     let result: StepResult
     let context: StepContext | undefined
     try {
@@ -226,6 +230,13 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
           Object.assign(step, { detail, loginUrl })
           emit()
         },
+        hold: () => {
+          clearTimeout(timer)
+          return () => {
+            clearTimeout(timer)
+            if (running && !controller.signal.aborted) timer = countDown()
+          }
+        },
         // 그 구간이 이미 끝났으면 바로 닫는다
         keep: (closer) => (opened === closers && phase === 'running' ? void opened.push(closer) : close(closer))
       }
@@ -234,6 +245,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
       // 오류의 글은 화면에 옮기지 않는다. 무엇이 섞였는지 모른다
       result = { state: 'failed', detail: '확인하다가 문제가 생겼어요' }
     } finally {
+      running = false
       clearTimeout(timer)
       // 연결이 남기는 함수가 context를 붙들어도 답은 따라가지 않는다
       if (context) context.answer = undefined

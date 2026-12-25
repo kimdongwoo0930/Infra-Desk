@@ -15,7 +15,8 @@ import { startCheck, type RunningCheck } from './runner'
 import type { Recorder } from '../../log/record'
 import type { Keepalive } from '../connection/client'
 import { checkSteps, keepaliveOf, type CheckStepOptions, type Secrets } from './steps'
-import type { DataService } from '../../store/dataService'
+import type { DataService, Unlocked } from '../../store/dataService'
+import { createOffered, type Offered } from '../../importFrom/offered'
 import { addedKeepMs, checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
 
 export interface CheckDeps {
@@ -24,6 +25,8 @@ export interface CheckDeps {
   home: () => string
   agentSocket: () => string | undefined
   log: Recorder
+  /** 화면에 보여준 ssh config의 경로. 없으면 어떤 경로도 받지 않는다 */
+  offered?: Offered
   tailscaleOn?: CheckStepOptions['tailscaleOn']
   lookup?: CheckStepOptions['lookup']
   /** 테스트에서 바꾼다. 없으면 설정의 간격 */
@@ -59,6 +62,8 @@ interface Entry {
   askPassword?: boolean
   /** 추가 중에 물어서 받았고 저장하기로 한 비밀번호. 저장할 때 쓴다 */
   remembered?: string
+  /** 키 경로로 온 서버를 확인하면서 물었고 로그인까지 된 키 암호. 저장할 때 그 키의 것이 된다 */
+  unlocked?: Unlocked
   run: RunningCheck
   latest?: ConnectionCheck
   finished: boolean
@@ -71,10 +76,12 @@ interface Entry {
 
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
 
+const NOT_OFFERED = (): Failure => fail('not-offered', 'ssh config를 다시 읽은 뒤에 골라 주세요')
+
 const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어요. 다시 확인해 주세요')
 
 export function createCheckService(deps: CheckDeps) {
-  const { data, pool, maxActive = checksMaxActive, keptMs = checkKeepMs, addedMs = addedKeepMs } = deps
+  const { data, pool, maxActive = checksMaxActive, keptMs = checkKeepMs, addedMs = addedKeepMs, offered = createOffered() } = deps
   const entries = new Map<string, Entry>()
 
   /** 화면에 알리기. 창이 닫히는 중이라 실패해도 정리와 다음 항목은 이어서 한다 */
@@ -120,6 +127,7 @@ export function createCheckService(deps: CheckDeps) {
     // 비밀값과 연결부터 정리하고, 상태는 마지막에 알린다
     entry.dead = true
     entry.password = entry.remembered = undefined
+    entry.unlocked = undefined
     clearTimeout(entry.timer)
     entries.delete(id)
     entry.run.cancel()
@@ -156,7 +164,10 @@ export function createCheckService(deps: CheckDeps) {
     entry.finished = true
     entry.password = undefined
     // 통과가 아니면 물어서 받은 비밀번호도 바로 놓는다
-    if (entry.latest?.result !== 'ok') entry.remembered = undefined
+    if (entry.latest?.result !== 'ok') {
+      entry.remembered = undefined
+      entry.unlocked = undefined
+    }
     entry.timer = setTimeout(() => drop(id, entry), keptMs)
     entry.timer.unref()
     const done = [...entries].filter(([, e]) => e.finished)
@@ -176,15 +187,26 @@ export function createCheckService(deps: CheckDeps) {
         if (!server && password) current.used = digest(password)
         return server ? data.secrets.serverPassword(server.id) : password
       },
-      passphrase: async ({ keyId }) => (keyId ? data.secrets.passphrase(keyId) : undefined),
+      // 키 경로로 온 서버라도 그 파일이 키 목록에 있으면 그 키의 암호를 쓴다
+      passphrase: async ({ keyId, path }) => {
+        const id = keyId ?? data.servers.keyIdAt(path)
+        return id ? data.secrets.passphrase(id) : undefined
+      },
       async accepted(answer) {
         const current = entry()
         const { auth } = current.draft
         if (answer.secret === 'passphrase') {
-          if (auth.kind !== 'key') return
-          const result = await data.secrets.rememberPassphrase(auth.keyId, answer.value, answer.remember)
+          const keyId = auth.kind === 'key' ? auth.keyId : auth.kind === 'key-path' ? data.servers.keyIdAt(auth.path) : undefined
+          if (!keyId) {
+            if (auth.kind !== 'key-path') return
+            const remember = answer.remember && (await data.secrets.available())
+            if (answer.remember && !remember) noEncryption('키 암호를')
+            current.unlocked = { value: answer.value, remember }
+            return
+          }
+          const result = await data.secrets.rememberPassphrase(keyId, answer.value, answer.remember)
           if (!result.ok) noEncryption('키 암호를')
-          pool.passphraseReady(auth.keyId)
+          pool.passphraseReady(keyId)
           return
         }
         if (!current.server) current.used = digest(answer.value)
@@ -263,10 +285,8 @@ export function createCheckService(deps: CheckDeps) {
     /** 추가 중인 서버 */
     start(owner: number, { password, ...draft }: ServerDraft): Result<string> {
       const { auth } = draft
-      // 키 파일 경로와 따로 정한 agent는 ssh config에서 가져오기가 생길 때까지 받지 않는다
-      if (auth.kind === 'key-path' || (auth.kind === 'agent' && auth.identityAgent !== undefined)) {
-        return fail('unsupported-auth', '이 인증 방식은 아직 확인할 수 없어요')
-      }
+      // 화면이 보낸 경로는 방금 ssh config에서 읽어 보여준 것만
+      if (!offered.allows(owner, auth)) return NOT_OFFERED()
       const invalid = rules.checkTarget(draft)
       if (invalid) return invalid
       if (auth.kind === 'key' && !data.keys.list().some((k) => k.id === auth.keyId)) return fail('invalid-key', '키를 골라주세요')
@@ -316,12 +336,21 @@ export function createCheckService(deps: CheckDeps) {
 
     /** 저장한 비밀값을 모두 지울 때. 저장을 기다리며 들고 있던 비밀번호도 놓는다 */
     forgetRemembered(): void {
-      for (const entry of entries.values()) entry.remembered = undefined
+      for (const entry of entries.values()) {
+        entry.remembered = undefined
+        entry.unlocked = undefined
+      }
     },
 
     /** 창을 닫거나 새로 고침 */
-    cancelOwner: (owner: number): void => dropWhere((e) => e.owner === owner),
-    cancelAll: (): void => dropWhere(() => true),
+    cancelOwner(owner: number): void {
+      offered.forget(owner)
+      dropWhere((e) => e.owner === owner)
+    },
+    cancelAll(): void {
+      offered.clear()
+      dropWhere(() => true)
+    },
 
     /** 서버 목록이 바뀐 뒤에 부른다. 지워지거나 접속 정보가 바뀐 서버의 확인은 그만둔다 */
     serversChanged(): void {
@@ -336,6 +365,7 @@ export function createCheckService(deps: CheckDeps) {
 
     /** checkId가 있으면 main의 기록으로 지문과 상태, 연결을 붙인다 */
     async save(owner: number, draft: ServerDraft, checkId?: string): Promise<Result<Server>> {
+      if (!offered.allows(owner, draft.auth)) return NOT_OFFERED()
       if (checkId === undefined) {
         const result = await data.servers.save(draft)
         if (result.ok) pool.saved(result.value.id, undefined)
@@ -356,12 +386,15 @@ export function createCheckService(deps: CheckDeps) {
         draft.password ?? (same && draft.auth.kind === 'password' ? entry.remembered : undefined)
       // 저장하면 확인은 그만둔다. 진행 중의 상태는 옮기지 않는다
       const status = same && latest && latest.result !== 'running' && latest.result !== 'needs-secret' ? statusOf(latest, entry.run) : undefined
+      // 키 암호는 주소를 고쳤어도 같은 파일의 것이다
+      const unlocked = draft.auth.kind === 'key-path' && entry.draft.auth.kind === 'key-path' && draft.auth.path === entry.draft.auth.path ? entry.unlocked : undefined
       // 저장하는 사이에 시간이 지나거나 창이 닫혀도 이 연결은 여기서 정한다
       const kept = takePassed(entry)
       let handed = false
       try {
-        const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey)
+        const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey, unlocked)
         if (result.ok) {
+          if (unlocked && result.value.auth.kind === 'key') pool.passphraseReady(result.value.auth.keyId)
           drop(checkId, entry)
           // 확인한 것과 로그인에 쓰는 것과 지문이 같은 서버에만 붙인다
           const fits = same && hostKey !== undefined && result.value.hostKey?.fingerprint === hostKey.fingerprint

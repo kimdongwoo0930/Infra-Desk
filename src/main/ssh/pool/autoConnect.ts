@@ -6,6 +6,7 @@ import { draftOf } from '../check/draft'
 import { startCheck, type CheckOptions } from '../check/runner'
 import { checkSteps, keepaliveOf, type CheckStepOptions } from '../check/steps'
 import type { DataService } from '../../store/dataService'
+import type { SignAsking } from '../connection/agent'
 import { statusOf } from './status'
 
 export interface AutoOptions {
@@ -14,6 +15,8 @@ export interface AutoOptions {
   stepOptions: Omit<CheckStepOptions, 'secrets' | 'key'>
   handOver: NonNullable<CheckOptions['handOver']>
   hostKeyPassed: (hostKey: HostKey) => void
+  /** agent에 서명을 부탁하기 전에. 사용자가 누른 연결에는 없다 */
+  asking?: SignAsking
 }
 
 export interface AutoConnect {
@@ -22,10 +25,11 @@ export interface AutoConnect {
   cancel(): void
 }
 
-export function autoConnect({ server, data, stepOptions, handOver, hostKeyPassed }: AutoOptions): AutoConnect {
+export function autoConnect({ server, data, stepOptions, handOver, hostKeyPassed, asking }: AutoOptions): AutoConnect {
   let browser = false
   const steps = checkSteps({
     ...stepOptions,
+    agentAsking: asking,
     keepalive: stepOptions.keepalive ?? keepaliveOf(data.settings.get().servers.keepaliveSec),
     key: (keyId) => data.keys.list().find((k) => k.id === keyId),
     // 저장했거나 이번 실행에 기억한 것만. 없으면 단계가 needs-secret을 돌려주고 멈춘다

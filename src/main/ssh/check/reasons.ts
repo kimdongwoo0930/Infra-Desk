@@ -372,7 +372,36 @@ export const AGENT_FAILURE = {
   empty: { detail: 'ssh-agent에 등록된 키가 없어요', hints: [], todo: ['ssh-add로 키를 넣어 주세요 (ssh-add -l로 확인)'], fix: 'method' as const },
   silent: { detail: 'ssh-agent가 응답하지 않아요', hints: ['ssh-add -l이 되는지'] },
   refused: { detail: 'ssh-agent가 서명하지 않았어요', hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] },
-  custom: { detail: '따로 정한 ssh-agent(1Password 등)는 아직 쓸 수 없어요', hints: [], todo: ['키 파일이나 기본 ssh-agent를 써 주세요'], fix: 'method' as const }
+  /** 저절로 하는 연결이 서명을 더 부탁하지 않기로 함. 화면에는 "입력 필요"로만 간다 */
+  held: { detail: 'ssh-agent의 승인 창이 되풀이되지 않게 저절로 연결하지 않았어요', hints: [], todo: ['[다시 확인]을 눌러 주세요'] }
 }
+
+export type AgentProblem = 'missing' | 'unsafe' | 'silent' | 'empty' | 'refused'
+
+/** 서버에 따로 정한 agent의 실패. 기본 agent로 대신하지 않는다. 경로로 1Password인 것을 알면 그 말로 한다 */
+export function customAgentFailure(problem: AgentProblem, path: string): Text {
+  const onePassword = /1password/i.test(path)
+  const name = onePassword ? '1Password의 SSH agent' : '적어 둔 ssh-agent'
+  const where = onePassword ? '' : ` · ${path}`
+  const turnOn = '1Password 설정의 개발자 메뉴에서 SSH agent를 켜 주세요'
+  switch (problem) {
+    case 'missing':
+      return onePassword
+        ? { detail: `${name}에 연결하지 못했어요`, hints: [], todo: [turnOn], fix: 'method' }
+        : { detail: `${name}의 소켓이 없어요${where}`, hints: ['그 agent를 쓰는 앱이 켜져 있는지'], fix: 'method' }
+    case 'unsafe':
+      return { detail: `${name}의 경로는 쓸 수 없어요 · ${path}`, hints: ['내 소켓(Windows는 \\\\.\\pipe\\ 이름)만 써요'], fix: 'method' }
+    case 'silent':
+      return onePassword
+        ? { detail: `${name}에 연결하지 못했어요`, hints: [], todo: [turnOn] }
+        : { detail: `${name}가 응답하지 않아요${where}`, hints: [] }
+    case 'empty':
+      return { detail: `${name}에 등록된 키가 없어요${where}`, hints: [], fix: 'method' }
+    case 'refused':
+      return { detail: `${name}가 서명하지 않았어요${where}`, hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] }
+  }
+}
+
+export const agentKeyMissing = (path: string): Text => ({ detail: `agent에 이 키가 없어요 · ${path}`, hints: [], fix: 'method' })
 
 export const UNKNOWN_KEY: Text = { detail: '키 목록에 없는 키예요', hints: [], todo: ['키를 다시 골라 주세요'] }

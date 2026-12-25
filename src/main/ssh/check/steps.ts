@@ -5,8 +5,8 @@ import type { Os } from '../../../shared/config/os'
 import type { BlockReason, CheckStep, ConnectionCheck } from '../../../shared/models/check'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { loadKey } from '../../keys/inspectKey'
-import { abandon } from '../connection/abort'
-import { LoginAgent } from '../connection/agent'
+import type { LoginAgent, SignAsking } from '../connection/agent'
+import { prepareAgent } from './agentLogin'
 import { readBanner } from '../connection/banner'
 import { openVerified, type Keepalive, type VerifiedConnection } from '../connection/client'
 import { connectPort, type Dial } from '../connection/connect'
@@ -20,6 +20,7 @@ import type { Credential, LoginResult, ProvideMethod } from '../connection/login
 import { resolveHost, type Lookup } from '../connection/lookup'
 import {
   AGENT_FAILURE,
+  customAgentFailure,
   BLOCKED,
   forgetKnownKey,
   seeSavedServers,
@@ -81,6 +82,8 @@ export interface CheckStepOptions {
   log: Recorder
   /** 이 컴퓨터의 Tailscale이 켜져 있는지. 없으면 보지 않는다 */
   tailscaleOn?: () => boolean
+  /** 저절로 하는 연결만. agent에 서명을 부탁하기 전에 묻는다 */
+  agentAsking?: SignAsking
 }
 
 const dnsStep =
@@ -246,17 +249,25 @@ function credentials(options: CheckStepOptions, context: StepContext) {
   }
 
   async function agent(identityAgent: string | undefined): Promise<Credential | undefined> {
-    if (identityAgent) return fail(AGENT_FAILURE.custom)
-    const socket = options.agentSocket()
-    if (!socket) return fail(AGENT_FAILURE.missing(options.os))
-    const found = (state.agent = new LoginAgent(socket))
-    context.keep(() => found.close())
-    try {
-      if ((await abandon(found.list(), signal)) === 0) return fail(AGENT_FAILURE.empty)
-    } catch {
-      return fail(signal.aborted ? { ...AGENT_FAILURE.silent, reason: 'agent-silent' } : AGENT_FAILURE.missing(options.os))
-    }
-    return { type: 'agent', agent: found }
+    const { agentAsking } = options
+    const prepared = await prepareAgent({
+      os: options.os,
+      home: options.home(),
+      identityAgent,
+      defaultSocket: options.agentSocket,
+      signal,
+      keep: context.keep,
+      // 차례를 기다리는 동안은 이 단계의 시간을 세지 않는다
+      asking:
+        agentAsking &&
+        ((socket) => {
+          const resume = context.hold()
+          return agentAsking(socket).finally(resume)
+        })
+    })
+    if ('failure' in prepared) return fail(prepared.failure)
+    state.agent = prepared.agent
+    return { type: 'agent', agent: prepared.agent }
   }
 
   async function keyFile(path: string, keyId: string | undefined, remembered: string | undefined): Promise<Credential | undefined> {
@@ -379,14 +390,17 @@ const authStep =
     if (unknownLink && !told) return { state: 'failed', ...UNKNOWN_LOGIN_LINK }
     const methods = 'methods' in result ? result.methods : []
     let text = loginFailure(result.code, methods, { kind, seconds })
+    const custom = draft.auth.kind === 'agent' ? draft.auth.identityAgent : undefined
     if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, { kind, seconds })
+    else if (state.agent?.held) text = AGENT_FAILURE.held
     // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
-    else if (state.agent?.signing && result.code === 'timeout') text = AGENT_FAILURE.silent
-    else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
+    else if (state.agent?.signing && result.code === 'timeout') text = custom ? customAgentFailure('silent', custom) : AGENT_FAILURE.silent
+    else if (state.agent?.refused && result.code === 'denied') text = custom ? customAgentFailure('refused', custom) : AGENT_FAILURE.refused
     // "닿지 못함"은 저절로 다시 로그인한다. 비밀번호나 키를 보낸 뒤라면 서버가 이 PC를 막을 수 있어 넣지 않는다
     const down = state.sent ? undefined : result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
     // agent가 승인을 기다리는 중이었다. 다시 하면 승인 창이 또 뜬다
-    const waitingAgent = Boolean(state.agent?.signing) && (result.code === 'timeout' || result.code === 'closed')
+    const waitingAgent =
+      Boolean(state.agent?.held) || (Boolean(state.agent?.signing || state.agent?.queued) && (result.code === 'timeout' || result.code === 'closed'))
     return {
       state: 'failed',
       ...(waitingAgent && { reason: 'agent-silent' as const }),
