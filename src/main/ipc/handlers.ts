@@ -64,6 +64,7 @@ export function createHandlers({ data, checks, pool, pickKeyFile, takeProblems, 
     },
     [INVOKE.serversStatuses]: () => pool.statuses(),
     [INVOKE.serversInfos]: () => pool.infos(),
+    [INVOKE.serversRecheck]: (id) => (isId(id) ? pool.recheck(id) : invalid()),
 
     [INVOKE.checkStart]: (value) => {
       const draft = parseDraft(value)

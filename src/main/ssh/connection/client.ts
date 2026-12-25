@@ -38,6 +38,8 @@ export interface VerifiedConnection {
   keyChanged(): boolean
   /** 연결이 끊기면(우리가 닫아도) 한 번 부른다. 이미 끊겼으면 곧 부른다 */
   onClose(listener: () => void): void
+  /** 로그인한 연결에 신호를 하나 보낸다. 시간 안에 답이 없으면 끊는다 */
+  probe(timeoutMs: number): void
   close(): void
 }
 
@@ -141,6 +143,19 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       onClose(listener) {
         if (lost) queueMicrotask(listener)
         else listeners.push(listener)
+      },
+      probe(timeoutMs) {
+        if (!authenticated || lost) return
+        const timer = setTimeout(() => close(), timeoutMs)
+        // ssh2에는 답을 알려주는 ping이 없다. 살피는 신호와 같은 줄에 선다. 연결이 닫혀도 불린다
+        const internal = client as unknown as { _protocol: { ping(): void }; _callbacks: (() => void)[] }
+        try {
+          internal._callbacks.push(() => clearTimeout(timer))
+          internal._protocol.ping()
+        } catch {
+          clearTimeout(timer)
+          close()
+        }
       },
       close: () => close()
     }

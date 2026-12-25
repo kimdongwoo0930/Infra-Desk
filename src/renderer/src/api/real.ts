@@ -58,7 +58,7 @@ export const api: InfraDeskApi = {
     save: (draft, checkId) => store.servers.save(draft, checkId),
     move: (id, groupId, order) => store.servers.move(id, groupId, order),
     remove: (id) => store.servers.remove(id),
-    recheck: async () => {}
+    recheck: (id) => store.servers.recheck(id)
   },
   groups: store.groups,
   keys: store.keys,

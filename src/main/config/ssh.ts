@@ -68,3 +68,11 @@ export const autoConnectMax = 8
 export const stableConnectionMs = 60_000
 /** 추가 중인 서버의 연결을 저장을 기다리며 두는 시간(ms) */
 export const addedKeepMs = 30_000
+/** 잠에서 깨거나 네트워크가 돌아온 뒤 이 시간(ms) 동안의 실패는 "응답 없음"으로 바꾸지 않는다 */
+export const wakeGraceMs = 20_000
+/** 그동안 실패하면 이만큼(ms) 뒤에 다시 한다 */
+export const graceRetryMs = 3_000
+/** 깨어난 뒤 쥔 연결을 살필 때 답을 기다리는 시간(ms). 줄이면 느린 서버의 연결을 끊는다 */
+export const wakeProbeMs = 5_000
+/** 이 컴퓨터의 네트워크가 있는지 보는 간격(ms) */
+export const networkPollMs = 5_000

@@ -29,6 +29,7 @@ export const INVOKE = {
   serversRemove: 'servers:remove',
   serversStatuses: 'servers:statuses',
   serversInfos: 'servers:infos',
+  serversRecheck: 'servers:recheck',
   checkStart: 'check:start',
   checkStartSaved: 'check:start-saved',
   checkTrust: 'check:trust',
@@ -86,6 +87,8 @@ export interface DataBridge {
     /** 연결할 때 읽은 서버 정보. 메모리에만 있다 */
     infos(): Promise<Record<string, ServerInfo>>
     onInfos(cb: (all: Record<string, ServerInfo>) => void): Unsubscribe
+    /** 묻지 않는 연결을 한 번 해 본다 */
+    recheck(id: string): Promise<void>
   }
   /** 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다 */
   check: {

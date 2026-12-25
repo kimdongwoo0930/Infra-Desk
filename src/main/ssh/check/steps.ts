@@ -201,9 +201,10 @@ const hostKeyStep =
 function credentials(options: CheckStepOptions, context: StepContext) {
   const { draft, signal, answer } = context
   const { auth } = draft
-  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer } = { keyChanged: false }
+  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer; sent: boolean } = { keyChanged: false, sent: false }
   const give = (stop: StepResult): undefined => void (state.stop = stop)
-  const fail = (text: { detail: string; hints: string[]; todo?: string[]; fix?: CheckStep['fix'] }): undefined => give({ state: 'failed', ...text })
+  const fail = (text: { detail: string; hints: string[]; todo?: string[]; fix?: CheckStep['fix']; reason?: CheckStep['reason'] }): undefined =>
+    give({ state: 'failed', ...text })
   const ask = (
     secret: Answer['secret'],
     detail = SECRET_ASK[secret],
@@ -235,7 +236,7 @@ function credentials(options: CheckStepOptions, context: StepContext) {
     try {
       if ((await abandon(found.list(), signal)) === 0) return fail(AGENT_FAILURE.empty)
     } catch {
-      return fail(signal.aborted ? AGENT_FAILURE.silent : AGENT_FAILURE.missing(options.os))
+      return fail(signal.aborted ? { ...AGENT_FAILURE.silent, reason: 'agent-silent' } : AGENT_FAILURE.missing(options.os))
     }
     return { type: 'agent', agent: found }
   }
@@ -276,7 +277,14 @@ function credentials(options: CheckStepOptions, context: StepContext) {
     return { type: 'publickey', key: loaded.value.key }
   }
 
+  /** 서버에 보낼 로그인 정보를 내줬는지 적어 둔다. 내준 뒤의 실패는 저절로 되풀이하지 않는다 */
   async function provide(method: ProvideMethod): Promise<Credential | undefined> {
+    const credential = await prepare(method)
+    state.sent ||= credential !== undefined
+    return credential
+  }
+
+  async function prepare(method: ProvideMethod): Promise<Credential | undefined> {
     if (method === 'password') return password()
     if (auth.kind === 'agent') return agent(auth.identityAgent)
     if (auth.kind === 'key-path') return keyFile(auth.path, undefined, undefined)
@@ -353,9 +361,13 @@ const authStep =
     // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
     else if (state.agent?.signing && result.code === 'timeout') text = AGENT_FAILURE.silent
     else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
-    const down = result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
+    // "닿지 못함"은 저절로 다시 로그인한다. 비밀번호나 키를 보낸 뒤라면 서버가 이 PC를 막을 수 있어 넣지 않는다
+    const down = state.sent ? undefined : result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
+    // agent가 승인을 기다리는 중이었다. 다시 하면 승인 창이 또 뜬다
+    const waitingAgent = Boolean(state.agent?.signing) && (result.code === 'timeout' || result.code === 'closed')
     return {
       state: 'failed',
+      ...(waitingAgent && { reason: 'agent-silent' as const }),
       ...text,
       hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
       ...(down && { down }),

@@ -43,6 +43,10 @@ export function createBoard({ statusesChanged, infosChanged }: BoardOptions) {
     lost(id: string, at: number): void {
       downSince.set(id, at)
     },
+    /** 아직 "응답 없음"으로 보이지 않는 실패. 처음 것의 때를 둔다 */
+    failedAt(id: string, at: number): void {
+      if (!downSince.has(id)) downSince.set(id, at)
+    },
     setInfo(id: string, info: ServerInfo | undefined): void {
       if (!info && !infos[id]) return
       infos = put(infos, id, info)

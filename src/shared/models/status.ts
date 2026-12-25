@@ -1,5 +1,18 @@
 /** 자동 연결은 묻지 않고 그만둔다. 무엇이 있어야 하는지 */
-export type InputNeed = 'password' | 'passphrase' | 'browser-login'
+/** agent는 ssh-agent가 키 사용 승인을 기다리다 시간이 지남 */
+export type InputNeed = 'password' | 'passphrase' | 'browser-login' | 'agent'
+
+/** main이 아는 실패의 이유. 화면은 종류만 보고 짐작해서 말하지 않는다 */
+export interface Why {
+  /** 제목으로 쓸 한 줄 */
+  detail: string
+  /** 흔한 원인 */
+  hints: string[]
+  /** 할 일 */
+  todo?: string[]
+  /** 비밀번호를 보냈고 서버가 거절함(또는 보낸 뒤 끊음) */
+  passwordRejected?: boolean
+}
 
 /** 연결할 때 한 번 읽은 것. 메모리에만 있다 */
 export interface ServerInfo {
@@ -22,6 +35,10 @@ export type ServerStatus =
   | { kind: 'trust-needed' }
   /** 전에 신뢰한 지문(또는 known_hosts)과 달라서 막음 */
   | { kind: 'key-changed'; since: number }
-  | { kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused'; nextCheckAt?: number }
-  | { kind: 'auth-failed'; since: number; reason: 'auth'; message: string }
+  /**
+   * offline: 이 컴퓨터에 네트워크가 없음. dropped: 연결되자마자 서버가 끊음.
+   * nextCheckAt은 다음에 저절로 확인하는 때. 없으면 예약이 없다
+   */
+  | ({ kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused' | 'offline' | 'dropped'; nextCheckAt?: number } & Why)
+  | ({ kind: 'auth-failed'; since: number; reason: 'auth' } & Why)
   | { kind: 'tailscale-off'; since: number }

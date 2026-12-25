@@ -238,6 +238,12 @@ export const UNKNOWN_LOGIN_LINK: Text = {
   hints: [],
   todo: ['터미널에서 한 번 연결해 주세요']
 }
+export const OFFLINE = { detail: '이 컴퓨터가 네트워크에 연결돼 있지 않아요', hints: [] as string[] }
+export const DROPPED = {
+  detail: '연결되자마자 서버가 끊어요',
+  hints: ['서버의 SSH 설정이나 로그인할 때 도는 스크립트가 연결을 끊고 있을 수 있어요'],
+  todo: ['서버의 SSH 로그를 확인해 주세요']
+}
 export const CHANGED_DURING_FACTS = '서버 정보를 읽는 동안 서버의 지문이 달라져서 연결을 막았어요'
 export const CHANGED_DURING_LOGIN = '로그인하는 동안 서버의 지문이 달라져서 연결을 막았어요'
 

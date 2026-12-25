@@ -38,11 +38,11 @@ function statusFor(server: Server): ServerStatus {
     return { kind: 'key-changed', since: now }
   }
   if (failure === 'auth') {
-    return { kind: 'auth-failed', since: now, reason: 'auth', message: AUTH_FAILURE[server.auth.kind].detail }
+    return { kind: 'auth-failed', since: now, reason: 'auth', detail: AUTH_FAILURE[server.auth.kind].detail, hints: [] }
   }
   if (failure) {
     const reason = failure === 'port' ? 'timeout' : failure
-    return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE }
+    return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE, detail: '', hints: [] }
   }
   return { kind: 'connected' }
 }
@@ -115,7 +115,7 @@ export const servers: InfraDeskApi['servers'] = {
       : tailscaleOff
         ? { kind: 'tailscale-off', since: Date.now() }
         : offline
-          ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE }
+          ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE, detail: '', hints: [] }
           : { kind: 'checking' }
     state.servers.push(server)
     state.statuses = { ...state.statuses, [server.id]: first }

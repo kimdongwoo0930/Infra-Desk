@@ -30,7 +30,8 @@ const store: DataBridge = {
     statuses: call(INVOKE.serversStatuses),
     onStatuses: (cb) => listen(EVENTS.statusesChanged, cb),
     infos: call(INVOKE.serversInfos),
-    onInfos: (cb) => listen(EVENTS.infosChanged, cb)
+    onInfos: (cb) => listen(EVENTS.infosChanged, cb),
+    recheck: call(INVOKE.serversRecheck)
   },
   check: {
     start: call(INVOKE.checkStart),

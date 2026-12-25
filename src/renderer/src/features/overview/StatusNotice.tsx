@@ -86,7 +86,9 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
   const reason = {
     dns: `주소 ${server.host}를 찾을 수 없어요. 주소가 바뀌었거나 DNS·Tailscale 이름이 맞지 않을 수 있어요`,
     timeout: `${server.port}번 포트에 ${seconds}초 동안 연결하지 못했어요. 서버가 꺼졌거나, 방화벽이나 네트워크가 막혔을 수 있어요`,
-    refused: `${server.port}번 포트가 연결을 거부했어요. SSH 서버가 꺼졌거나 다른 포트를 쓰고 있을 수 있어요`
+    refused: `${server.port}번 포트가 연결을 거부했어요. SSH 서버가 꺼졌거나 다른 포트를 쓰고 있을 수 있어요`,
+    offline: status.detail,
+    dropped: status.detail
   }[status.reason]
 
   return (
@@ -158,7 +160,7 @@ export function AuthFailedNotice({ server, status, checking }: { server: Server;
             )
           })}
         </ol>
-        <code className="ml-auto min-w-0 text-code break-all text-ink-muted">{status.message}</code>
+        <code className="ml-auto min-w-0 text-code break-all text-ink-muted">{status.detail}</code>
       </div>
       <p className="mt-2 text-small text-ink-muted">
         인증 실패는 다시 시도해도 같은 결과라 자동으로 다시 확인하지 않아요. 고친 뒤 [다시 확인]을 눌러주세요

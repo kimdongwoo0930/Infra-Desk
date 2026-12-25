@@ -65,7 +65,7 @@ const later: Partial<Record<DevScenario, () => void>> = {
     setStatus('discord-bot', down.status)
   },
   'auth-failed': () =>
-    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', message: AUTH_FAILURE.key.detail }),
+    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', detail: AUTH_FAILURE.key.detail, hints: [] }),
   'host-key': () => setStatus('api-gateway', { kind: 'key-changed', since: Date.now() })
 }
 

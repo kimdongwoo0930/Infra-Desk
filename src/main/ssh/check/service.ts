@@ -171,6 +171,7 @@ export function createCheckService(deps: CheckDeps) {
           if (auth.kind !== 'key') return
           const result = await data.secrets.rememberPassphrase(auth.keyId, answer.value, answer.remember)
           if (!result.ok) noEncryption('키 암호를')
+          pool.passphraseReady(auth.keyId)
         } else if (answer.remember) {
           if (current.server) {
             const result = await data.secrets.rememberPassword(current.server.id, answer.value)

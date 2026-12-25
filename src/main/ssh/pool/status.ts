@@ -22,7 +22,15 @@ export function statusOf(check: ConnectionCheck, run: Pick<RunningCheck, 'blocke
   const step = check.steps.find((s) => s.state === 'failed')
   if (!step) return undefined
   if (step.reason === 'tailscale-off') return { kind: 'tailscale-off', since }
+  if (step.reason === 'agent-silent') return { kind: 'input-needed', need: 'agent' }
   const down = run.down()
-  if (!down && step.id === 'auth') return { kind: 'auth-failed', since, reason: 'auth', message: step.detail ?? '' }
-  return { kind: 'unreachable', since, reason: down ?? (step.id === 'dns' ? 'dns' : 'refused') }
+  const why = {
+    detail: step.detail ?? '',
+    hints: step.hints ?? [],
+    ...(step.todo && { todo: step.todo }),
+    ...(step.reason === 'password-rejected' && { passwordRejected: true })
+  }
+  // 서버에 닿아 로그인을 시작한 뒤의 실패는 저절로 다시 하지 않는다. 서버 정보 단계는 로그인한 뒤다
+  if (!down && (step.id === 'auth' || step.id === 'facts')) return { kind: 'auth-failed', since, reason: 'auth', ...why }
+  return { kind: 'unreachable', since, reason: down ?? (step.id === 'dns' ? 'dns' : 'timeout'), ...why }
 }

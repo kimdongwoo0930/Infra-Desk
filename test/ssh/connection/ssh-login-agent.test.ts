@@ -1,14 +1,14 @@
 // ssh-agent 로그인. 임시 소켓에 따로 띄운 ssh-agent와 가짜 agent만 쓴다. 사용자의 agent는 건드리지 않는다
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, rmSync } from 'node:fs'
-import { createServer, type Socket } from 'node:net'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { defaultAgentSocket } from '../../../src/main/ssh/connection/agent'
 import { loginFailure } from '../../../src/main/ssh/check/reasons'
 import { handles } from '../../helpers/net'
+import { fakeAgent } from '../../helpers/fake-agent'
 import { authStep, begin, DENIED, LOGGED, loginServer, states } from '../../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
@@ -28,32 +28,6 @@ async function realAgent(t: TestContext, keys: KeyFile[]): Promise<string> {
   for (let i = 0; i < 100 && !existsSync(socket); i++) await sleep(20)
   for (const key of keys) execFileSync('ssh-add', ['-q', key.path], { env: { PATH: process.env['PATH'], SSH_AUTH_SOCK: socket }, stdio: 'ignore' })
   return socket
-}
-
-const u32 = (n: number): Buffer => Buffer.from([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255])
-const str = (data: Buffer | string): Buffer => Buffer.concat([u32(Buffer.from(data).length), Buffer.from(data)])
-const frame = (body: Buffer): Buffer => Buffer.concat([u32(body.length), body])
-
-/** mode: 답 없음, 키는 주고 서명은 거절, 서명은 답 없음 */
-async function fakeAgent(t: TestContext, mode: 'mute' | 'refuse' | 'stall-sign', key?: KeyFile) {
-  const path = join(tempDir(), 'f.sock')
-  const sockets = new Set<Socket>()
-  const server = createServer((socket) => {
-    sockets.add(socket)
-    socket.on('error', () => {}).on('close', () => sockets.delete(socket))
-    socket.on('data', (data) => {
-      if (mode === 'mute') return
-      if (data[4] === 11) return void socket.write(frame(Buffer.concat([Buffer.from([12]), u32(1), str(key!.blob), str('fake')])))
-      if (data[4] === 13 && mode === 'refuse') socket.write(frame(Buffer.from([5])))
-    })
-  })
-  await new Promise<void>((resolve) => server.listen(path, resolve))
-  t.after(() => {
-    for (const socket of sockets) socket.destroy()
-    server.close()
-    rmSync(path, { force: true })
-  })
-  return { path, sockets }
 }
 
 test('기본 ssh-agent 소켓', () => {

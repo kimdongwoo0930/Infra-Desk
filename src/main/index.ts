@@ -18,6 +18,7 @@ import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
 import { platform } from './system/platform'
+import { watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { copyMaxChars } from '../shared/config/limits'
 import { trafficLightPosition, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
@@ -175,6 +176,7 @@ void app.whenReady().then(() => {
   createWindow()
   // 창이 먼저 뜨고 그 뒤에 자동 연결을 시작한다
   services.pool.start()
+  watchPower(services.pool.sleep, services.pool.wake)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

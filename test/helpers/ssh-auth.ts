@@ -34,6 +34,8 @@ export interface Policy {
   changePassword?: boolean
   /** 첫 로그인 요청을 받으면 (배너를 보내고 늦게 답하는 등). true면 기본 처리를 하지 않는다 */
   onNone?: (context: ssh2.AuthContext, connection: ssh2.Connection) => boolean
+  /** none이 아닌 로그인 요청. true면 기본 처리를 하지 않는다 */
+  onAuth?: (context: ssh2.AuthContext, connection: ssh2.Connection) => boolean
   /** 키를 내밀면 답하지 않고 이 이유 번호로 끊는다 */
   disconnectOnKey?: number
   /** 키를 받겠다는 답(PK_OK)을 이만큼 한꺼번에 보내고, 서명에도 이만큼까지 PK_OK로 답한다 */
@@ -85,6 +87,7 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
         if (policy.onNone?.(context, connection)) return
         return policy.none ? context.accept() : no()
       }
+      if (policy.onAuth?.(context, connection)) return
       if (context.method === 'password') {
         if (policy.changePassword) return void context.requestChange('바꾸세요', () => {})
         return context.password === policy.password ? yes() : no()
