@@ -4,6 +4,7 @@ import { TailscaleOpen } from '../features/add-server/TailscaleOpen'
 import { Band } from './Band'
 import { useData } from '../stores/data'
 import { tailscaleBandNames } from '../config/lists'
+import { shortName } from '../stores/notices'
 
 export function TailscaleBand() {
   const servers = useData((s) => s.servers)
@@ -12,7 +13,7 @@ export function TailscaleBand() {
   const off = servers.filter((s) => statuses[s.id]?.kind === 'tailscale-off')
   if (off.length === 0) return null
 
-  const names = off.slice(0, tailscaleBandNames).map((s) => s.name).join(', ')
+  const names = off.slice(0, tailscaleBandNames).map((s) => shortName(s.name)).join(', ')
   const rest = off.length > tailscaleBandNames ? ` 외 ${off.length - tailscaleBandNames}대` : ''
   const detail = `Tailscale로 연결하는 서버 ${off.length}대(${names}${rest})를 확인할 수 없어요`
 
