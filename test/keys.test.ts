@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { before, test } from 'node:test'
 import { ensureSshDir, moveFile, setMode, type MoveOps } from '../src/main/keys/fixKey'
 import { inspectKey, KEY_FILE_MAX } from '../src/main/keys/inspectKey'
-import { usePlatform } from '../src/main/platform'
+import { usePlatform } from '../src/main/system/platform'
 import { tempDir } from './temp'
 
 // 연습용 키는 임시 폴더에 ssh-keygen으로 만든다

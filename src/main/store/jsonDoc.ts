@@ -16,7 +16,7 @@ import {
 import { open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { Problem } from '../../shared/models/app'
-import { platform } from '../platform'
+import { platform } from '../system/platform'
 import { Queue } from './queue'
 
 export type { Problem }

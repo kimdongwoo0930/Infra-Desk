@@ -5,9 +5,9 @@ import {
   DEV_GALLERY_LABEL,
   DEV_SCENARIO_CHANNEL,
   DEV_SCENARIOS
-} from '../shared/dev'
-import { MOCK } from './env'
-import { sendToWindows } from './send'
+} from '../../shared/dev'
+import { MOCK } from '../system/env'
+import { sendToWindows } from '../send'
 
 export function devMenu(): MenuItemConstructorOptions {
   return {

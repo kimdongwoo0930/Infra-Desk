@@ -1,6 +1,6 @@
 // OS 키체인(safeStorage)으로 암호화. 처음 쓸 때까지는 키체인을 건드리지 않는다
 import { safeStorage } from 'electron'
-import { platform } from './platform'
+import { platform } from './system/platform'
 import type { Cipher } from './store/secrets'
 
 export const safeStorageCipher: Cipher = {

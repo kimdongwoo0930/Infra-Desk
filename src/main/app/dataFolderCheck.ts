@@ -1,8 +1,8 @@
 // 창을 만들기 전의 확인. Electron을 가져오지 않는다
 import { randomBytes } from 'node:crypto'
 import { closeSync, fsyncSync, openSync, realpathSync, statSync, unlinkSync, writeSync } from 'node:fs'
-import { platform } from './platform'
-import { ensureDir, errorCode, reasonOf } from './store/jsonDoc'
+import { platform } from '../system/platform'
+import { ensureDir, errorCode, reasonOf } from '../store/jsonDoc'
 
 /**
  * 데이터 폴더를 만들고 실제로 써 본다. 못 쓰면 이유를 돌려준다.

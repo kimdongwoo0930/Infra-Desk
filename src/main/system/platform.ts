@@ -1,6 +1,6 @@
 // OS를 묻는 곳은 여기 하나다. 테스트에서는 usePlatform으로 바꿔 끼운다
 import { posix, win32 } from 'node:path'
-import type { Os } from '../shared/os'
+import type { Os } from '../../shared/os'
 
 export interface Platform {
   os: Os

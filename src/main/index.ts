@@ -11,14 +11,14 @@ import {
   type IpcMainInvokeEvent
 } from 'electron'
 import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge'
-import { installAppMenu } from './appMenu'
-import { APP_INDEX, isAppUrl } from './appPath'
-import { registerAppScheme, serveApp } from './appProtocol'
+import { installAppMenu } from './app/appMenu'
+import { APP_INDEX, isAppUrl } from './app/appPath'
+import { registerAppScheme, serveApp } from './app/appProtocol'
 import { createStore } from './dataIpc'
-import { watchParent } from './devParent'
-import { MOCK, normalDataDir, userDataDir, useTestCipher } from './env'
-import { platform } from './platform'
-import { probeDir, sameFolder } from './startCheck'
+import { watchParent } from './dev/devParent'
+import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
+import { platform } from './system/platform'
+import { probeDir, sameFolder } from './app/dataFolderCheck'
 
 /** 켤 수 없는 이유를 창으로 알리고 끝낸다 */
 function refuseToStart(why: string): never {

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { protocol } from 'electron'
-import { CSP_NONCE_PLACEHOLDER } from '../shared/csp'
+import { CSP_NONCE_PLACEHOLDER } from '../../shared/csp'
 import { APP_SCHEME, assetPath } from './appPath'
 
 const TYPES: Record<string, string> = {

@@ -2,7 +2,7 @@
 import { constants } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { platform } from '../platform'
+import { platform } from '../system/platform'
 import { errorCode } from '../store/jsonDoc'
 
 /** 검사한 파일과 바꾸는 파일이 같은지 */

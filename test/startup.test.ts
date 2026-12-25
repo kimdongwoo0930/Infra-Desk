@@ -5,8 +5,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSyn
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { APP_INDEX, assetPath, isAppUrl } from '../src/main/appPath'
-import { probeDir, sameFolder } from '../src/main/startCheck'
+import { APP_INDEX, assetPath, isAppUrl } from '../src/main/app/appPath'
+import { probeDir, sameFolder } from '../src/main/app/dataFolderCheck'
 import { devServer } from '../src/shared/devServer'
 import { tempDir } from './temp'
 
@@ -83,7 +83,7 @@ test('개발 서버는 평소, 예시, 따로 정한 폴더가 모두 다른 포
 test('부모(개발 서버)가 사라지면 알리고, 살아 있는 동안에는 알리지 않는다', async () => {
   const dir = tempDir()
   const out = join(dir, 'out')
-  const watcher = new URL('../src/main/devParent.ts', import.meta.url).href
+  const watcher = new URL('../src/main/dev/devParent.ts', import.meta.url).href
   // 부모 → 자식. 자식은 부모를 지켜보다가 사라지면 파일에 적고 끝난다
   const child = `import { writeFileSync } from 'node:fs'
     import { watchParent } from ${JSON.stringify(watcher)}
