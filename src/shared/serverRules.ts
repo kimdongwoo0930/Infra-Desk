@@ -40,19 +40,29 @@ function checkWord(value: string, code: string, empty: string, max: number): Fai
   return null
 }
 
+const addressOf = ({ host, port }: { host: string; port: number }): string =>
+  `${host.trim().toLowerCase().replace(/\.$/, '')} ${port}`
+
+export const sameAddress = (a: { host: string; port: number }, b: { host: string; port: number }): boolean =>
+  addressOf(a) === addressOf(b)
+
+/** 접속에 쓰는 주소·사용자·포트 */
+export function checkTarget({ host, user, port }: Pick<ServerDraft, 'host' | 'user' | 'port'>): Failure | null {
+  const word =
+    checkWord(host, 'invalid-host', '주소를 넣어주세요', HOST_MAX) ?? checkWord(user, 'invalid-user', '사용자를 넣어주세요', USER_MAX)
+  if (word) return word
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
+  return null
+}
+
 export function checkDraft(data: ServerData, draft: ServerDraft, hasKey: (id: string) => boolean): Failure | null {
   const name = draft.name.trim()
   if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
   if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
   if (isControl.test(name)) return fail('invalid-name', '쓸 수 없는 글자가 있어요')
   if (data.servers.some((s) => sameName(s.name, name))) return fail('duplicate-name', '같은 이름의 서버가 있어요')
-  const word =
-    checkWord(draft.host, 'invalid-host', '주소를 넣어주세요', HOST_MAX) ??
-    checkWord(draft.user, 'invalid-user', '사용자를 넣어주세요', USER_MAX)
-  if (word) return word
-  if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
-    return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
-  }
+  const target = checkTarget(draft)
+  if (target) return target
   if (!data.groups.some((g) => g.id === draft.groupId)) return fail('invalid-group', '그룹을 골라주세요')
   const { auth } = draft
   // 안 보낸 것(나중에 물어봄)은 괜찮고, 빈 칸을 저장하는 것은 막는다

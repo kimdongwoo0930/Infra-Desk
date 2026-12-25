@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { DataUsage } from '../../shared/models/app'
 import type { KeyInput, KeyInspection, SshKey } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
-import { NAME_MAX, type Server, type ServerDraft, type ServerGroup } from '../../shared/models/server'
+import { NAME_MAX, type HostKey, type Server, type ServerDraft, type ServerGroup } from '../../shared/models/server'
 import type { Settings } from '../../shared/models/settings'
 import * as rules from '../../shared/serverRules'
 import { fail, sameName, type Failure, type ServerData } from '../../shared/serverRules'
@@ -107,7 +107,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       key.passphrase === 'keychain' && !secrets.has(`key:${key.id}`) ? { ...key, passphrase: 'session' } : key
     )
 
-  async function saveServer(draft: ServerDraft): Promise<Result<Server>> {
+  async function saveServer(draft: ServerDraft, hostKey?: Server['hostKey']): Promise<Result<Server>> {
     const invalid = rules.checkDraft(servers.data, draft, (id) => keys.data.keys.some((k) => k.id === id))
     if (invalid) return invalid
 
@@ -132,7 +132,8 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       id,
       name: rest.name.trim(),
       order: rules.serversOf(next, rest.groupId).length,
-      viaTailscale: rest.source === 'tailscale' || rules.isTailscaleName(rest.host)
+      viaTailscale: rest.source === 'tailscale' || rules.isTailscaleName(rest.host),
+      ...(hostKey && { hostKey: { ...hostKey } })
     }
     next.servers.push(server)
 
@@ -265,7 +266,25 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
     servers: {
       list: listServers,
-      save: (draft: ServerDraft) => change(() => saveServer(draft)),
+      get: (id: string): Server | undefined => listServers().find((s) => s.id === id),
+      /** 같은 주소·포트로 저장한 서버의 지문. 여럿이면 가장 최근에 신뢰한 것 */
+      hostKeyAt: (host: string, port: number): Server['hostKey'] =>
+        listServers()
+          .filter((s) => s.hostKey && rules.sameAddress(s, { host, port }))
+          .map((s) => s.hostKey!)
+          .sort((a, b) => b.trustedAt - a.trustedAt)[0],
+      /** hostKey는 main이 확인한 것만. 화면에서 온 값을 넘기지 않는다 */
+      save: (draft: ServerDraft, hostKey?: Server['hostKey']) => change(() => saveServer(draft, hostKey)),
+      /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true */
+      setHostKey: (id: string, hostKey: HostKey): Promise<Result<boolean>> =>
+        change(async () => {
+          const next = structuredClone(servers.data)
+          const server = next.servers.find((s) => s.id === id)
+          if (!server || server.hostKey?.fingerprint === hostKey.fingerprint) return { ok: true, value: false }
+          server.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint, trustedAt: Date.now() }
+          await servers.save(next)
+          return { ok: true, value: true }
+        }),
       move: (id: string, groupId: string, order: number) =>
         changeServers((data) => rules.moveServer(data, id, groupId, order)),
       remove: (id: string): Promise<Result<void>> =>
@@ -318,6 +337,35 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         return { ok: true, value: inspection }
       },
       add: (input: KeyInput) => change(() => addKey(input))
+    },
+
+    /** main 안에서만 쓴다. 값을 화면으로 돌려주는 길은 없다 */
+    secrets: {
+      available: (): Promise<boolean> => secrets.available(),
+      serverPassword: (id: string): Promise<string | undefined> => secrets.get(`server:${id}`),
+      /** 이번 실행에 기억한 것이 저장한 것보다 새것이다 */
+      passphrase: async (keyId: string): Promise<string | undefined> =>
+        sessionPassphrases.get(keyId) ?? secrets.get(`key:${keyId}`),
+      rememberPassword: (id: string, value: string): Promise<Result<void>> =>
+        change(async () => {
+          // 그사이 삭제한 서버의 비밀번호는 남기지 않는다
+          if (servers.data.servers.some((s) => s.id === id && s.auth.kind === 'password')) {
+            await secrets.set(`server:${id}`, value)
+          }
+          return done
+        }),
+      /** save가 아니면 앱이 켜진 동안만 */
+      rememberPassphrase: (keyId: string, value: string, save: boolean): Promise<Result<void>> =>
+        change(async () => {
+          if (!keys.data.keys.some((k) => k.id === keyId)) return done
+          sessionPassphrases.set(keyId, value)
+          if (!save) return done
+          await secrets.set(`key:${keyId}`, value)
+          await keys.save({
+            keys: keys.data.keys.map((k) => (k.id === keyId ? { ...k, passphrase: 'keychain' as const } : k))
+          })
+          return done
+        })
     },
 
     usage(): DataUsage {

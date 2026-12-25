@@ -1,0 +1,334 @@
+// 진행 중인 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다. Electron을 가져오지 않는다.
+// 저장한 서버의 확인은 main이 가진 값만 쓰고, 지문과 비밀번호는 여기 기록에서 꺼내 저장한다
+import { randomUUID } from 'node:crypto'
+import type { Problem } from '../shared/models/app'
+import type { ConnectionCheck } from '../shared/models/check'
+import type { Result } from '../shared/models/result'
+import type { HostKey, Server, ServerDraft } from '../shared/models/server'
+import type { ServerStatus } from '../shared/models/status'
+import * as rules from '../shared/serverRules'
+import { fail, type Failure } from '../shared/serverRules'
+import { loginUrlIn } from './ssh/banner'
+import { startCheck, type RunningCheck } from './ssh/runner'
+import { checkSteps, type CheckStepOptions, type Secrets } from './ssh/steps'
+import type { DataService } from './store/dataService'
+
+export interface CheckDeps {
+  data: DataService
+  os: CheckStepOptions['os']
+  home: () => string
+  agentSocket: () => string | undefined
+  openExternal: (url: string) => Promise<void>
+  /** 그 창에만 보낸다 */
+  send: (owner: number, check: ConnectionCheck) => void
+  statusesChanged: (all: Record<string, ServerStatus>) => void
+  /** 지문을 저장해서 서버 목록이 바뀜 */
+  dataChanged: () => void
+  report: (problem: Problem) => void
+  /** 진행 중(묻는 중 포함)인 확인의 수 */
+  maxActive?: number
+  /** 끝난 확인을 저장에 쓰려고 두는 시간 */
+  keptMs?: number
+}
+
+const MAX_ACTIVE = 32
+const MAX_FINISHED = 64
+const KEPT_MS = 10 * 60_000
+
+interface Entry {
+  owner: number
+  /** 한 서버에 하나씩 */
+  slot: string
+  /** 저장한 서버의 확인이면 시작할 때의 서버 */
+  server?: Server
+  draft: ConnectionCheck['draft']
+  /** 추가 중에 적은 비밀번호. 확인이 끝나면 버린다 */
+  password?: string
+  /** 추가 중에 물어서 받았고 저장하기로 한 비밀번호. 저장할 때 쓴다 */
+  remembered?: string
+  run: RunningCheck
+  latest?: ConnectionCheck
+  finished: boolean
+  /** 버린 확인. 늦게 오는 알림은 상태를 바꾸지 않는다 */
+  dead: boolean
+  /** 확인을 시작하기 전의 상태. 그만두면 되돌린다 */
+  before?: ServerStatus
+  timer?: NodeJS.Timeout
+}
+
+const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어요. 다시 확인해 주세요')
+
+/** 확인 결과로 목록에 보일 상태. undefined면 말할 것이 없다 */
+function statusOf({ latest, run }: Entry): ServerStatus | undefined {
+  if (!latest) return undefined
+  if (latest.result === 'needs-trust') return { kind: 'trust-needed' }
+  if (latest.result === 'ok') return { kind: 'verified' }
+  if (latest.result !== 'failed') return undefined
+  const since = Date.now()
+  if (run.blocked()) return { kind: 'key-changed', since }
+  const step = latest.steps.find((s) => s.state === 'failed')
+  if (!step) return undefined
+  if (step.reason === 'tailscale-off') return { kind: 'tailscale-off', since }
+  const down = run.down()
+  if (!down && step.id === 'auth') return { kind: 'auth-failed', since, reason: 'auth', message: step.detail ?? '' }
+  return { kind: 'unreachable', since, reason: down ?? (step.id === 'dns' ? 'dns' : 'refused') }
+}
+
+/** 로그인에 쓰는 것이 같은지. 비밀번호의 저장 여부는 보지 않는다 */
+const sameLogin = (a: ConnectionCheck['draft'], b: ConnectionCheck['draft'] | ServerDraft): boolean =>
+  rules.sameAddress(a, b) &&
+  a.user === b.user &&
+  a.auth.kind === b.auth.kind &&
+  (a.auth.kind !== 'key' || (b.auth.kind === 'key' && a.auth.keyId === b.auth.keyId)) &&
+  (a.auth.kind !== 'agent' || (b.auth.kind === 'agent' && a.auth.identityAgent === b.auth.identityAgent))
+
+const draftOf = ({ name, groupId, host, port, user, auth, source }: Server): ConnectionCheck['draft'] => ({
+  name,
+  groupId,
+  host,
+  port,
+  user,
+  auth,
+  source
+})
+
+export function createCheckService(deps: CheckDeps) {
+  const { data, maxActive = MAX_ACTIVE, keptMs = KEPT_MS } = deps
+  const entries = new Map<string, Entry>()
+  /** 저장한 서버의 마지막 확인 결과. 메모리에만 */
+  let statuses: Record<string, ServerStatus> = {}
+
+  function setStatus(id: string, status: ServerStatus | undefined): void {
+    if (!status && !statuses[id]) return
+    const { [id]: _old, ...rest } = statuses
+    statuses = status ? { ...rest, [id]: status } : rest
+    deps.statusesChanged(structuredClone(statuses))
+  }
+
+  const mine = (owner: number, id: string): Entry | undefined => {
+    const entry = entries.get(id)
+    return entry?.owner === owner ? entry : undefined
+  }
+
+  /** 확인을 끝내고 잊는다 */
+  function drop(id: string, entry: Entry): void {
+    if (entry.server && !entry.finished) {
+      setStatus(entry.server.id, entry.latest?.result === 'needs-trust' ? { kind: 'trust-needed' } : entry.before)
+    }
+    entry.dead = true
+    entry.password = entry.remembered = undefined
+    clearTimeout(entry.timer)
+    entries.delete(id)
+    entry.run.cancel()
+  }
+
+  const dropWhere = (match: (entry: Entry) => boolean): void => {
+    for (const [id, entry] of [...entries]) if (match(entry)) drop(id, entry)
+  }
+
+  function onChange(id: string, entry: Entry, check: ConnectionCheck): void {
+    if (!entry.dead) {
+      entry.latest = check
+      const { server } = entry
+      if (server) {
+        // 지문이 통과한 때 바로 저장한다. 그 뒤 로그인이 실패해도
+        if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) persist(server.id, check.hostKey)
+        const status = check.result === 'running' || check.result === 'needs-secret' ? { kind: 'checking' as const } : statusOf(entry)
+        setStatus(server.id, status ?? entry.before)
+      }
+      if (check.result === 'ok' || check.result === 'failed') finish(id, entry)
+    }
+    deps.send(entry.owner, check)
+  }
+
+  function finish(id: string, entry: Entry): void {
+    entry.finished = true
+    entry.password = undefined
+    entry.timer = setTimeout(() => drop(id, entry), keptMs)
+    entry.timer.unref()
+    const done = [...entries].filter(([, e]) => e.finished)
+    for (const [old, e] of done.slice(0, Math.max(0, done.length - MAX_FINISHED))) drop(old, e)
+  }
+
+  function persist(serverId: string, hostKey: HostKey): void {
+    void data.servers.setHostKey(serverId, hostKey).then((result) => {
+      if (result.ok && result.value) deps.dataChanged()
+    })
+  }
+
+  const noEncryption = (what: string): void =>
+    deps.report({ title: `${what} 저장하지 못했어요`, body: '로그인은 됐어요. 이 컴퓨터에서 암호화를 쓸 수 없거나 파일에 쓰지 못했어요' })
+
+  function secretsFor(entry: () => Entry): Secrets {
+    return {
+      // 저장한 비밀번호는 저장한 서버의 확인에서만. 주소와 사용자는 main의 것이다
+      password: async () => {
+        const { server, password } = entry()
+        return server ? data.secrets.serverPassword(server.id) : password
+      },
+      passphrase: async ({ keyId }) => (keyId ? data.secrets.passphrase(keyId) : undefined),
+      async accepted(answer) {
+        const current = entry()
+        const { auth } = current.draft
+        if (answer.secret === 'passphrase') {
+          if (auth.kind !== 'key') return
+          const result = await data.secrets.rememberPassphrase(auth.keyId, answer.value, answer.remember)
+          if (!result.ok) noEncryption('키 암호를')
+        } else if (answer.remember) {
+          if (current.server) {
+            const result = await data.secrets.rememberPassword(current.server.id, answer.value)
+            if (result.ok) deps.dataChanged()
+            else noEncryption('비밀번호를')
+          } else if (await data.secrets.available()) {
+            current.remembered = answer.value
+          } else noEncryption('비밀번호를')
+        }
+      }
+    }
+  }
+
+  interface Begin {
+    owner: number
+    draft: ConnectionCheck['draft']
+    server?: Server
+    password?: string
+    replacing?: HostKey
+  }
+
+  function begin({ owner, draft, server, password, replacing }: Begin): Result<string> {
+    const slot = server ? `server ${server.id}` : `draft ${draft.host.toLowerCase()} ${draft.port} ${draft.user}`
+    // 같은 서버의 확인을 바꿔 넣는다. 상태는 처음 시작하기 전의 것으로 되돌아간다
+    dropWhere((e) => e.slot === slot)
+    if ([...entries.values()].filter((e) => !e.finished).length >= maxActive) {
+      return fail('too-many-checks', '확인 중인 서버가 너무 많아요. 끝난 뒤에 다시 해 주세요')
+    }
+    const id = randomUUID()
+    const entry: Entry = {
+      owner,
+      slot,
+      server,
+      draft,
+      password,
+      finished: false,
+      dead: false,
+      before: server && statuses[server.id],
+      run: undefined as unknown as RunningCheck
+    }
+    entries.set(id, entry)
+    const steps = checkSteps({
+      os: deps.os,
+      home: deps.home,
+      agentSocket: deps.agentSocket,
+      key: (keyId) => data.keys.list().find((k) => k.id === keyId),
+      secrets: secretsFor(() => entry)
+    })
+    entry.run = startCheck({
+      id,
+      draft,
+      steps,
+      replacing,
+      timeoutSec: data.settings.get().servers.checkTimeoutSec,
+      trusted: server ? server.hostKey : data.servers.hostKeyAt(draft.host, draft.port),
+      onChange: (check) => onChange(id, entry, check)
+    })
+    if (server) setStatus(server.id, { kind: 'checking' })
+    return { ok: true, value: id }
+  }
+
+  return {
+    /** 추가 중인 서버 */
+    start(owner: number, { password, ...draft }: ServerDraft): Result<string> {
+      const { auth } = draft
+      // 키 파일 경로와 따로 정한 agent는 ssh config에서 가져오기가 생길 때까지 받지 않는다
+      if (auth.kind === 'key-path' || (auth.kind === 'agent' && auth.identityAgent !== undefined)) {
+        return fail('unsupported-auth', '이 인증 방식은 아직 확인할 수 없어요')
+      }
+      const invalid = rules.checkTarget(draft)
+      if (invalid) return invalid
+      if (auth.kind === 'key' && !data.keys.list().some((k) => k.id === auth.keyId)) return fail('invalid-key', '키를 골라주세요')
+      return begin({ owner, draft, password: password || undefined })
+    },
+
+    startSaved(owner: number, serverId: string): Result<string> {
+      const server = data.servers.get(serverId)
+      return server ? begin({ owner, draft: draftOf(server), server }) : fail('not-found', '서버가 없어요')
+    },
+
+    trust(owner: number, id: string): void {
+      void mine(owner, id)?.run.trust()
+    },
+
+    answer(owner: number, id: string, value: string, remember: boolean): void {
+      void mine(owner, id)?.run.answer(value, remember)
+    },
+
+    /** 화면이 보낸 주소는 받지 않는다. 확인에 실린 주소를 다시 보고 연다 */
+    async openLogin(owner: number, id: string): Promise<void> {
+      const entry = mine(owner, id)
+      if (!entry || entry.finished) return
+      const url = entry.latest?.steps.find((s) => s.state === 'running')?.loginUrl
+      if (url && loginUrlIn(url) === url) await deps.openExternal(url)
+    },
+
+    /** 저장한 서버의 지문이 바뀌어 막힌 뒤, 보여준 새 지문만 신뢰하고 다시 확인한다 */
+    trustChangedKey(owner: number, id: string, fingerprint: string): Result<string> {
+      const entry = mine(owner, id)
+      if (!entry) return EXPIRED()
+      const reason = entry.run.blocked()
+      const received = entry.latest?.steps.find((s) => s.changedKey)?.changedKey?.received
+      if (!entry.server || !entry.finished || (reason !== 'changed-app' && reason !== 'changed-known') || received?.fingerprint !== fingerprint) {
+        return fail('not-allowed', '이 키는 여기서 신뢰할 수 없어요')
+      }
+      const server = data.servers.get(entry.server.id)
+      if (!server) return fail('not-found', '서버가 없어요')
+      return begin({ owner, draft: draftOf(server), server, replacing: received })
+    },
+
+    cancel(owner: number, id: string): void {
+      const entry = mine(owner, id)
+      if (entry) drop(id, entry)
+    },
+
+    /** 창을 닫거나 새로 고침 */
+    cancelOwner: (owner: number): void => dropWhere((e) => e.owner === owner),
+    cancelAll: (): void => dropWhere(() => true),
+
+    /** 서버 목록이 바뀐 뒤에 부른다. 지워지거나 접속 정보가 바뀐 서버의 확인은 그만둔다 */
+    serversChanged(): void {
+      const servers = new Map(data.servers.list().map((s) => [s.id, s]))
+      dropWhere((e) => {
+        if (!e.server) return false
+        const now = servers.get(e.server.id)
+        return !now || !sameLogin(e.draft, draftOf(now))
+      })
+      for (const id of Object.keys(statuses)) if (!servers.has(id)) setStatus(id, undefined)
+    },
+
+    /** checkId가 있으면 main의 기록으로 지문과 상태를 붙인다 */
+    async save(owner: number, draft: ServerDraft, checkId?: string): Promise<Result<Server>> {
+      if (checkId === undefined) return data.servers.save(draft)
+      const entry = mine(owner, checkId)
+      // 저장한 서버의 확인으로 새 서버를 만들지 않는다
+      if (!entry || entry.server) return EXPIRED()
+      const sameAddress = rules.sameAddress(entry.draft, draft)
+      if (sameAddress && entry.run.blocked()) return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+      const { latest } = entry
+      const passed = latest?.steps.some((s) => s.id === 'host-key' && s.state === 'ok')
+      const hostKey = sameAddress && passed && latest?.hostKey ? { ...latest.hostKey, trustedAt: Date.now() } : undefined
+      const same = sameLogin(entry.draft, draft)
+      const password =
+        draft.password ?? (same && draft.auth.kind === 'password' ? entry.remembered : undefined)
+      const status = same ? statusOf(entry) : undefined
+      const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey)
+      if (result.ok) {
+        drop(checkId, entry)
+        setStatus(result.value.id, status)
+      }
+      return result
+    },
+
+    statuses: (): Record<string, ServerStatus> => structuredClone(statuses)
+  }
+}
+
+export type CheckService = ReturnType<typeof createCheckService>
