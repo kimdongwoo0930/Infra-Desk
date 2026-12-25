@@ -20,7 +20,7 @@ import type {
   TailscaleState,
   Unsubscribe,
   UpdateCheck
-} from './models'
+} from '../models'
 
 // 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
 export interface InfraDeskApi {

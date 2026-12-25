@@ -1,6 +1,6 @@
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import type { SshConfigHost, TailscaleDevice, TailscaleState } from '../../../shared/models'
-import { sameName } from '../../../shared/serverRules'
+import { sameName } from '../../../shared/rules/serverRules'
 import { channel, delay, fail, ok, state } from './store'
 import { MISSING_KEY } from './rules'
 import { DAY } from './timing'

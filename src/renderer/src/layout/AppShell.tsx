@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_SETTINGS } from '../../../shared/models'
-import type { MenuCommand } from '../../../shared/menu'
+import type { MenuCommand } from '../../../shared/bridge/menu'
 import { api, features } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { EmptyState } from '../components/ui/EmptyState'

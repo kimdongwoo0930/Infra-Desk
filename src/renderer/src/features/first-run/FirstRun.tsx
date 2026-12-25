@@ -1,7 +1,7 @@
 // 테마를 아직 고르지 않았을 때 앱 대신 나오는 화면
 import { Check } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
-import type { ThemeName } from '../../../../shared/bridge'
+import type { ThemeName } from '../../../../shared/bridge/bridge'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { ToastStack } from '../../components/ui/Toast'

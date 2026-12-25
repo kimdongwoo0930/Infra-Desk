@@ -9,7 +9,7 @@ import { expandPath, samePath, tildify } from '../src/main/system/paths'
 import { platformOf, usePlatform } from '../src/main/system/platform'
 import { ensureDir, replaceFile } from '../src/main/store/jsonDoc'
 import { serverDoc } from '../src/main/store/serverData'
-import { osTextFor } from '../src/shared/os'
+import { osTextFor } from '../src/shared/config/os'
 import { tempDir } from './temp'
 
 const under = async <T>(restore: () => void, run: () => T | Promise<T>): Promise<T> => {

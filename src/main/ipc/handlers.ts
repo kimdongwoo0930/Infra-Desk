@@ -1,8 +1,8 @@
 // 채널마다 하는 일. 받은 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
-import { INVOKE, type InvokeChannel } from '../../shared/bridge'
+import { INVOKE, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import type { Result } from '../../shared/models/result'
-import { fail } from '../../shared/serverRules'
+import { fail } from '../../shared/rules/serverRules'
 import type { CheckService } from '../ssh/check/service'
 import { isFingerprint } from '../ssh/trust/hostKey'
 import type { DataService } from '../store/dataService'

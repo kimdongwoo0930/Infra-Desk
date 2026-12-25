@@ -1,5 +1,5 @@
 // 연결 확인 5단계 흉내. 문구는 AddHostKey, AddFail 화면
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import type { CheckStep, CheckStepId, ConnectionCheck, Unsubscribe } from '../../../shared/models'
 import { isTailscaleHost } from './importFrom'
 import { CHANGED_KEY_HOST, failureFor, MISSING_KEY, needsTrust } from './rules'

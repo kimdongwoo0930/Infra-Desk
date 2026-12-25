@@ -1,6 +1,6 @@
 // 설정의 검사와 형식 변환. main과 가짜 구현이 같이 쓴다
-import type { DeepPartial } from './models/result'
-import { DEFAULT_SETTINGS, type Settings } from './models/settings'
+import type { DeepPartial } from '../models/result'
+import { DEFAULT_SETTINGS, type Settings } from '../models/settings'
 
 /** 숫자 설정의 범위 (정수만) */
 export const SETTING_RANGES = {

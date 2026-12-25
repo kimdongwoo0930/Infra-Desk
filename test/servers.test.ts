@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import type { Problem } from '../src/main/store/jsonDoc'
 import { serverDoc } from '../src/main/store/serverData'
 import type { ServerDraft } from '../src/shared/models/server'
-import * as rules from '../src/shared/serverRules'
+import * as rules from '../src/shared/rules/serverRules'
 import { tempDir } from './temp'
 
 function open(dir: string) {

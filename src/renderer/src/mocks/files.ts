@@ -1,4 +1,4 @@
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import type { FileEntry } from '../../../shared/models'
 import { delay, fail, ok, state } from './store'
 import { DAY } from './timing'

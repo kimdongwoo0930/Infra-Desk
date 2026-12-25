@@ -1,5 +1,5 @@
 // 테마 카드 안의 작은 화면. data-theme으로 지금 테마와 상관없이 자기 테마의 토큰을 쓴다
-import type { ThemeName } from '../../../../shared/bridge'
+import type { ThemeName } from '../../../../shared/bridge/bridge'
 import { cx } from '../../components/ui/cx'
 
 const ROWS = [

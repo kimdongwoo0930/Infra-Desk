@@ -1,6 +1,6 @@
 // 5초(설정값)마다 연결된 서버의 값을 바꾼다. 왼쪽 목록과 개요가 같은 값을 읽는다
-import type { InfraDeskApi } from '../../../shared/api'
-import { keepLastHour, recordDue } from '../../../shared/monitoring'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
+import { keepLastHour, recordDue } from '../../../shared/rules/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
 import { toPoint } from './seed'

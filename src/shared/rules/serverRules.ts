@@ -1,6 +1,6 @@
 // 서버와 그룹의 검사와 순서 규칙. main과 가짜 구현이 같이 쓴다. 받은 객체를 직접 고친다
-import type { Result } from './models/result'
-import { NAME_MAX, type Server, type ServerDraft, type ServerGroup } from './models/server'
+import type { Result } from '../models/result'
+import { NAME_MAX, type Server, type ServerDraft, type ServerGroup } from '../models/server'
 
 export interface ServerData {
   groups: ServerGroup[]

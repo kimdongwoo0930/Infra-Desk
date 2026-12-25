@@ -1,7 +1,7 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
 import { join } from 'node:path'
 import type { ConnectionCheck } from '../../../shared/models/check'
-import { isTailscaleName } from '../../../shared/serverRules'
+import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { loadKey } from '../../keys/inspectKey'
 import { abandon } from '../connection/abort'
 import { LoginAgent } from '../connection/agent'

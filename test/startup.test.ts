@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { APP_INDEX, assetPath, isAppUrl } from '../src/main/app/appPath'
 import { probeDir, sameFolder } from '../src/main/app/dataFolderCheck'
-import { devServer } from '../src/shared/devServer'
+import { devServer } from '../src/shared/config/devServer'
 import { tempDir } from './temp'
 
 test('app:// 주소는 화면 폴더 안의 파일만 가리킨다', () => {

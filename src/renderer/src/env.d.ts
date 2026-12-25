@@ -1,5 +1,5 @@
-import type { PreloadBridge } from '../../shared/bridge'
-import type { DevBridge } from '../../shared/dev'
+import type { PreloadBridge } from '../../shared/bridge/bridge'
+import type { DevBridge } from '../../shared/config/dev'
 
 declare global {
   interface Window {

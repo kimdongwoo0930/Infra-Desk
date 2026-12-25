@@ -1,6 +1,6 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron'
-import { IPC } from '../../shared/bridge'
-import type { MenuCommand } from '../../shared/menu'
+import { IPC } from '../../shared/bridge/bridge'
+import type { MenuCommand } from '../../shared/bridge/menu'
 import { devMenu } from '../dev/devMenu'
 import { sendToWindows } from '../ipc/send'
 

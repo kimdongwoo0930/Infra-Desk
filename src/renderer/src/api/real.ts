@@ -1,9 +1,9 @@
 // 저장은 main이 한다. 아직 만들지 않은 것은 지어낸 값 없이 "없음"으로 답한다
 import { version } from '../../../../package.json'
-import type { InfraDeskApi } from '../../../shared/api'
-import { REAL_FEATURES, type Features } from '../../../shared/features'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
+import { REAL_FEATURES, type Features } from '../../../shared/config/features'
 import type { ConnectionCheck, Server, ServerStatus, ServerSummary } from '../../../shared/models'
-import { fail } from '../../../shared/serverRules'
+import { fail } from '../../../shared/rules/serverRules'
 
 export const features: Features = REAL_FEATURES
 

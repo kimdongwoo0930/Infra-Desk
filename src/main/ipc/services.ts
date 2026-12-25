@@ -1,7 +1,7 @@
 // 저장소와 연결 확인 서비스를 만들고 화면에 연다
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainInvokeEvent } from 'electron'
-import { EVENTS, type InvokeChannel } from '../../shared/bridge'
+import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import { createCheckService } from '../ssh/check/service'
 import { homeDir, useTestCipher } from '../system/env'

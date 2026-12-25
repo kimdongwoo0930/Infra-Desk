@@ -1,5 +1,5 @@
 // 개발 메뉴의 상태 전환. api/index.ts가 개발 실행에서만 부른다
-import type { DevScenario } from '../../../shared/dev'
+import type { DevScenario } from '../../../shared/config/dev'
 import { abortChecks, AUTH_FAILURE } from './check'
 import { tailscaleChannel } from './importFrom'
 import { firstRead } from './servers'

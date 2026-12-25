@@ -1,4 +1,4 @@
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { delay, emitAll, ok, state } from './store'
 
 export const data: InfraDeskApi['data'] = {

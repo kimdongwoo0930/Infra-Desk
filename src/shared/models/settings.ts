@@ -1,4 +1,4 @@
-import type { ThemeName } from '../bridge'
+import type { ThemeName } from '../bridge/bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {

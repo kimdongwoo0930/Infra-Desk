@@ -1,9 +1,9 @@
 // settings.json. 창을 만들기 전에 읽는다
 import { readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ThemeName } from '../../shared/bridge'
+import type { ThemeName } from '../../shared/bridge/bridge'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/models/settings'
-import { applyPatch, parseSettings, salvageSettings } from '../../shared/settings'
+import { applyPatch, parseSettings, salvageSettings } from '../../shared/rules/settings'
 import { isRecord, JsonDoc, type Raw, type Report, type WriteText } from './jsonDoc'
 
 const VERSION = DEFAULT_SETTINGS.version

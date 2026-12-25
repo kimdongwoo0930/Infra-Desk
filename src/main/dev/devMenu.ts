@@ -5,7 +5,7 @@ import {
   DEV_GALLERY_LABEL,
   DEV_SCENARIO_CHANNEL,
   DEV_SCENARIOS
-} from '../../shared/dev'
+} from '../../shared/config/dev'
 import { MOCK } from '../system/env'
 import { sendToWindows } from '../ipc/send'
 

@@ -1,6 +1,6 @@
 // 설정만 다시 켜도 남는다
 import { DEFAULT_SETTINGS, type DeepPartial, type Settings } from '../../../shared/models'
-import { applyPatch, parseSettings, salvageSettings } from '../../../shared/settings'
+import { applyPatch, parseSettings, salvageSettings } from '../../../shared/rules/settings'
 import { channel } from './store'
 
 const STORAGE_KEY = 'infradesk.settings'

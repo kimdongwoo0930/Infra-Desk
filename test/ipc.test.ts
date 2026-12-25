@@ -6,7 +6,7 @@ import { createCheckService } from '../src/main/ssh/check/service'
 import { createHandlers } from '../src/main/ipc/handlers'
 import { createData } from '../src/main/store/dataService'
 import { testCipher } from '../src/main/store/testCipher'
-import { INVOKE } from '../src/shared/bridge'
+import { INVOKE } from '../src/shared/bridge/bridge'
 import { tempDir } from './temp'
 
 function setup() {

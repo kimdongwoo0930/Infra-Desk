@@ -1,13 +1,13 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
-import type { DataUsage, Problem } from './models/app'
-import type { ConnectionCheck } from './models/check'
-import type { KeyInput, KeyInspection, SshKey } from './models/keys'
-import type { DeepPartial, Result, Unsubscribe } from './models/result'
-import type { Server, ServerDraft, ServerGroup } from './models/server'
-import type { Settings } from './models/settings'
-import type { ServerStatus } from './models/status'
+import type { DataUsage, Problem } from '../models/app'
+import type { ConnectionCheck } from '../models/check'
+import type { KeyInput, KeyInspection, SshKey } from '../models/keys'
+import type { DeepPartial, Result, Unsubscribe } from '../models/result'
+import type { Server, ServerDraft, ServerGroup } from '../models/server'
+import type { Settings } from '../models/settings'
+import type { ServerStatus } from '../models/status'
 import type { MenuCommand } from './menu'
-import type { Os } from './os'
+import type { Os } from '../config/os'
 
 export type ThemeName = 'dark' | 'light'
 

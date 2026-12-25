@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadBridge } from '../shared/bridge'
-import { MENU_COMMANDS, type MenuCommand } from '../shared/menu'
-import type { Os } from '../shared/os'
+import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadBridge } from '../shared/bridge/bridge'
+import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
+import type { Os } from '../shared/config/os'
 import { exposeDevBridge } from './dev'
 
 // 채널 이름은 여기서 정한다. 화면이 채널을 골라 부르는 함수는 내놓지 않는다

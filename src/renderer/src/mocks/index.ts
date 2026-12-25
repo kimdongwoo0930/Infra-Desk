@@ -1,5 +1,5 @@
 // InfraDeskApi의 가짜 구현. 이 폴더는 src/api/index.ts에서만 가져온다
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { appInfo } from './appInfo'
 import { check } from './check'
 import { data } from './data'

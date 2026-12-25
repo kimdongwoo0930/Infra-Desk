@@ -1,7 +1,7 @@
 // servers.json: 서버와 그룹
 import { join } from 'node:path'
 import type { Server, ServerAuth, ServerGroup } from '../../shared/models/server'
-import { isTailscaleName, type ServerData } from '../../shared/serverRules'
+import { isTailscaleName, type ServerData } from '../../shared/rules/serverRules'
 import { isRecord, JsonDoc, type Raw, type WriteText } from './jsonDoc'
 import { list, text, whole } from './parse'
 

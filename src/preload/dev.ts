@@ -4,7 +4,7 @@ import {
   DEV_SCENARIO_CHANNEL,
   type DevBridge,
   type DevScenario
-} from '../shared/dev'
+} from '../shared/config/dev'
 
 export function exposeDevBridge(): void {
   const bridge: DevBridge = {

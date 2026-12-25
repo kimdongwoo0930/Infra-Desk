@@ -1,4 +1,4 @@
-import type { InfraDeskApi } from '../../../shared/api'
+import type { InfraDeskApi } from '../../../shared/bridge/api'
 import type { Server, ServerStatus } from '../../../shared/models'
 import {
   checkDraft,
@@ -9,7 +9,7 @@ import {
   renameGroup,
   serversOf,
   setCollapsed
-} from '../../../shared/serverRules'
+} from '../../../shared/rules/serverRules'
 import { AUTH_FAILURE } from './check'
 import { isOfflineDevice, isTailscaleHost, tailscaleChannel } from './importFrom'
 import { keyIdForPath } from './keys'

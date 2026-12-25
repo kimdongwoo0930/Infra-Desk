@@ -3,8 +3,8 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
-import { CSP_NONCE_PLACEHOLDER } from './src/shared/csp'
-import { DEV_HOST, devServer } from './src/shared/devServer'
+import { CSP_NONCE_PLACEHOLDER } from './src/shared/config/csp'
+import { DEV_HOST, devServer } from './src/shared/config/devServer'
 
 // 개발 서버는 React 새로 고침용 인라인 스크립트, 스타일 주입, HMR 웹소켓이 필요해서 그때만 푼다
 function csp(devPort: number): Plugin {
