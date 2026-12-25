@@ -1,0 +1,104 @@
+// 해석한 설정 → 화면에 보일 서버 하나: 인증 고르기와 추가할 수 없는 이유
+import { statSync } from 'node:fs'
+import { checkTarget } from '../../../shared/rules/serverRules'
+import { notServerHosts } from '../../config/importFrom'
+import { tildify } from '../../system/paths'
+import { configPath, expandTokens, type Env } from './expand'
+import type { Resolved } from './resolve'
+import type { Blocked, ImportAuth, ImportHost } from './types'
+
+export interface ChooseContext {
+  home: string
+  env: Env
+  localUser: string
+}
+
+const DEFAULT_KEYS = ['id_ed25519', 'id_ecdsa', 'id_rsa']
+
+/** 있는지만 본다. 내용은 읽지 않는다 */
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+interface KeyFile {
+  /** 보여주고 저장하는 모양 */
+  path: string
+  exists: boolean
+  public: boolean
+}
+
+/** IdentityAgent → 쓸 수 있는지와 소켓. socket이 없으면 이 PC의 기본 agent */
+function agentOf(value: string | undefined, tokens: Record<string, string>, { home, env }: ChooseContext): { use: boolean; socket?: string } {
+  if (value === undefined || value === 'SSH_AUTH_SOCK') return { use: true }
+  if (value.toLowerCase() === 'none') return { use: false }
+  const variable = /^\$([A-Za-z_]\w*)$/.exec(value)
+  const expanded = variable ? (env[variable[1]!] ?? null) : expandTokens(value, tokens, env)
+  // Windows의 파이프(\\.\pipe\…)는 그대로 절대 경로다
+  const socket = expanded ? configPath(expanded, home) : null
+  // 못 쓰는 값이면 다른 agent에게 묻지 않는다
+  return socket ? { use: true, socket } : { use: false }
+}
+
+function chooseAuth(found: Resolved, tokens: Record<string, string>, context: ChooseContext): { auth: ImportAuth; keyMissing: boolean } {
+  const plain = (auth: ImportAuth, keyMissing = false) => ({ auth, keyMissing })
+  const first = found.preferredAuthentications?.split(',')[0]?.trim().toLowerCase()
+  if (found.pubkeyAuthentication?.toLowerCase() === 'no' || found.pubkeyAuthentication?.toLowerCase() === 'false' || first === 'password' || first === 'keyboard-interactive') {
+    return plain({ kind: 'password' })
+  }
+  const fileOf = (path: string, shown: string): KeyFile => ({ path: tildify(path, context.home), exists: isFile(path), public: shown.endsWith('.pub') })
+  const none = found.identityFiles.some((f) => f.toLowerCase() === 'none')
+  const files = found.identityFiles
+    .filter((f) => f.toLowerCase() !== 'none')
+    .map((written): KeyFile => {
+      const expanded = expandTokens(written, tokens, context.env)
+      const path = expanded === null ? null : configPath(expanded, context.home)
+      return path === null ? { path: written, exists: false, public: written.endsWith('.pub') } : fileOf(path, path)
+    })
+  const agent = agentOf(found.identityAgent, tokens, context)
+  const named = found.identityAgent !== undefined && agent.use
+  const withAgent = (publicKey?: string, missing = false) =>
+    plain({ kind: 'agent', ...(agent.socket && { identityAgent: agent.socket }), ...(publicKey && { publicKey }) }, missing)
+
+  // 1. 공개키를 적었거나, 비밀 키 파일은 없고 agent를 따로 정했다
+  if (files[0]?.public && agent.use) return withAgent(files[0].path, !files[0].exists)
+  const privates = files.filter((f) => !f.public)
+  const existing = privates.find((f) => f.exists)
+  if (!existing && named) {
+    const publicKey = files.map((f) => (f.public ? f.path : `${f.path}.pub`)).find((p) => isFile(configPath(p, context.home) ?? ''))
+    return withAgent(publicKey)
+  }
+  // 2. 키 파일
+  if (existing) return plain({ kind: 'key', path: existing.path })
+  if (privates[0]) return plain({ kind: 'key', path: privates[0].path }, true)
+  // 3, 4. 아무것도 적지 않았으면 기본 키, 그다음 기본 agent
+  if (!none) {
+    const path = DEFAULT_KEYS.map((name) => `${context.home}/.ssh/${name}`).find(isFile)
+    if (path) return plain({ kind: 'key', path: tildify(path, context.home) })
+  }
+  return agent.use ? withAgent() : plain({ kind: 'password' })
+}
+
+function blockedBy(host: string, port: number, user: string, alias: string, found: Resolved): Blocked | undefined {
+  if (user.toLowerCase() === 'git' || notServerHosts.includes(host.replace(/\.$/, ''))) {
+    return { reason: 'not-a-server', message: '서버가 아니라서 뺐어요' }
+  }
+  if (found.hostName === null) return { reason: 'invalid', message: 'HostName에 쓸 수 없는 표시가 있어요' }
+  const wrong = /[\p{Cc}]/u.test(alias) ? '이름에 쓸 수 없는 글자가 있어요' : checkTarget({ host, user, port })?.message
+  if (wrong) return { reason: 'invalid', message: Number.isNaN(port) ? '포트가 숫자가 아니에요' : wrong }
+  if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') return { reason: 'jump', message: '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요' }
+  return undefined
+}
+
+export function toHost(alias: string, found: Resolved, context: ChooseContext): ImportHost {
+  // OpenSSH처럼 소문자로
+  const host = (found.hostName || alias).toLowerCase()
+  const user = found.user ?? context.localUser
+  const port = found.port === undefined ? 22 : /^\d+$/.test(found.port) ? Number(found.port) : NaN
+  const tokens = { d: context.home, h: host, n: alias, r: user, u: context.localUser }
+  const blocked = blockedBy(host, port, user, alias, found)
+  return { alias, host, port, user, ...chooseAuth(found, tokens, context), ...(blocked && { blocked }) }
+}

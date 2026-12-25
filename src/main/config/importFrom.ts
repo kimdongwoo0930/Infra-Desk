@@ -1,0 +1,32 @@
+// 가져오기(~/.ssh/config)의 상한과 "서버가 아닌 곳"
+
+/** 설정 파일 하나의 크기(바이트). 넘으면 읽지 않는다. 줄이면 큰 config를 가져올 수 없다 */
+export const configFileMaxBytes = 1024 * 1024
+/** Include까지 합쳐 읽는 파일 수. 넘는 파일은 읽지 않고 알린다 */
+export const configFilesMax = 64
+/** Include까지 합친 크기(바이트). 늘리면 main이 더 오래 붙잡힐 수 있다 */
+export const configTotalMaxBytes = 4 * 1024 * 1024
+/** Include가 Include를 부르는 깊이. OpenSSH의 값과 같다 */
+export const includeDepthMax = 16
+/** 이름 하나를 해석하며 Include를 펼치는 횟수. 서로 여러 번 부르는 파일에서 멈춘다 */
+export const includeVisitsMax = 256
+/** 목록에 담는 서버 이름의 수. 늘리면 해석하는 시간이 늘어난다 */
+export const hostsMax = 1000
+/** 이름을 이만큼 해석할 때마다 다른 일에 차례를 준다. 늘리면 화면의 응답이 더 오래 밀린다 */
+export const hostsPerTurn = 20
+
+/** git으로만 접속하는 곳. 서버로 추가하지 않는다 */
+export const notServerHosts: readonly string[] = [
+  'github.com',
+  'ssh.github.com',
+  'gitlab.com',
+  'altssh.gitlab.com',
+  'bitbucket.org',
+  'altssh.bitbucket.org',
+  'ssh.dev.azure.com',
+  'vs-ssh.visualstudio.com',
+  'source.developers.google.com',
+  'codeberg.org',
+  'git.sr.ht',
+  'hf.co'
+]

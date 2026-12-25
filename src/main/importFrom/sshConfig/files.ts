@@ -1,0 +1,117 @@
+// 설정 파일을 안전하게 읽고 Include의 무늬를 편다. 내용은 기록하지 않는다
+import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, statSync, type Stats } from 'node:fs'
+import { errorCode } from '../../store/jsonDoc'
+import { platform } from '../../system/platform'
+import { configFileMaxBytes, configFilesMax, configTotalMaxBytes } from '../../config/importFrom'
+import { parseLines, type Line } from './lines'
+import { matchPattern } from './match'
+import type { FileProblem, UnreadFile } from './types'
+
+export const PROBLEM_TEXT: Record<FileProblem, string> = {
+  denied: '파일을 읽을 권한이 없어요',
+  unsafe: '다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요',
+  'not-file': '파일이 아니라서 읽지 않았어요',
+  'too-large': '파일이 너무 커서 읽지 않았어요',
+  unreadable: '파일을 읽지 못했어요'
+}
+
+export type Loaded = Line[] | FileProblem | 'missing'
+
+/** OpenSSH처럼: 주인이 나나 root이고 그룹과 모두가 쓸 수 없어야 한다. Windows는 보지 않는다 */
+const safe = (stats: Stats, uid: number | undefined): boolean =>
+  !platform().hasFileModes || uid === undefined || ((stats.uid === 0 || stats.uid === uid) && (stats.mode & 0o022) === 0)
+
+const problemOf = (error: unknown): FileProblem | 'missing' => {
+  const code = errorCode(error)
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
+  return code === 'EACCES' || code === 'EPERM' ? 'denied' : 'unreadable'
+}
+
+/** 같은 파일은 한 번만 읽는다. 읽지 못한 Include는 unread에 남는다 */
+export function fileReader(uid: number | undefined) {
+  const cache = new Map<string, Loaded>()
+  const unread: UnreadFile[] = []
+  let count = 0
+  let total = 0
+
+  function read(path: string): Loaded {
+    let fd: number | undefined
+    try {
+      // 링크는 따라간다. FIFO는 여는 것부터 멈추니 먼저 종류를 본다
+      if (!statSync(path).isFile()) return 'not-file'
+      fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+      const stats = fstatSync(fd)
+      if (!stats.isFile()) return 'not-file'
+      if (!safe(stats, uid)) return 'unsafe'
+      if (stats.size > configFileMaxBytes || count >= configFilesMax) return 'too-large'
+      // 크기를 믿지 않고 상한보다 한 바이트 더 읽어 본다
+      const buffer = Buffer.alloc(Math.min(configFileMaxBytes, configTotalMaxBytes - total) + 1)
+      let length = 0
+      for (let got = -1; got !== 0 && length < buffer.length; length += got) got = readSync(fd, buffer, length, buffer.length - length, null)
+      if (length === buffer.length) return 'too-large'
+      count++
+      total += length
+      return parseLines(buffer.toString('utf8', 0, length))
+    } catch (error) {
+      return problemOf(error)
+    } finally {
+      if (fd !== undefined) closeSync(fd)
+    }
+  }
+
+  return {
+    unread,
+    load(path: string): Loaded {
+      let found = cache.get(path)
+      if (found === undefined) {
+        found = read(path)
+        cache.set(path, found)
+        // 없는 파일은 OpenSSH처럼 조용히 넘어간다
+        if (typeof found === 'string' && found !== 'missing') unread.push({ path, reason: found, message: PROBLEM_TEXT[found] })
+      }
+      return found
+    }
+  }
+}
+
+const hasWildcard = (part: string): boolean => /[*?[]/.test(part)
+
+/** `[abc]`, `[a-z]`, `[!a]`까지. `*`와 `?`만 있으면 matchPattern과 같다 */
+function matchName(name: string, pattern: string): boolean {
+  if (!pattern.includes('[')) return matchPattern(name, pattern)
+  const source = pattern.replace(/\[([!^]?)([^\]]+)\]|([*?])|([\s\S])/g, (_all, not: string, set: string, wild: string, char: string) =>
+    set ? `[${not ? '^' : ''}${set.replace(/\\/g, '\\\\')}]` : wild ? (wild === '*' ? '.*' : '.') : char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  )
+  try {
+    return new RegExp(`^${source}$`, 's').test(name)
+  } catch {
+    return false
+  }
+}
+
+/** 절대 경로의 무늬에 맞는 경로. glob(3)처럼 이름순이고 `*`는 점으로 시작하는 이름을 빼놓는다. 무늬가 없으면 그대로 */
+export function globPaths(pattern: string): string[] {
+  const { path } = platform()
+  if (!hasWildcard(pattern)) return [pattern]
+  const root = path.parse(pattern).root
+  let found = [root]
+  for (const part of pattern.slice(root.length).split(path.sep).filter(Boolean)) {
+    if (!hasWildcard(part)) {
+      found = found.map((dir) => path.join(dir, part))
+      continue
+    }
+    found = found.flatMap((dir) => {
+      try {
+        return readdirSync(dir)
+          .filter((name) => (part.startsWith('.') || !name.startsWith('.')) && matchName(name, part))
+          .sort()
+          .map((name) => path.join(dir, name))
+      } catch {
+        return []
+      }
+    })
+    // 더 펼쳐도 읽지 않는다
+    found = found.slice(0, configFilesMax + 1)
+  }
+  return found
+}
