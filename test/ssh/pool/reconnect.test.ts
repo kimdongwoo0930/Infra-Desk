@@ -361,7 +361,8 @@ test('삭제, 접속 정보 변경, 앱 끄기 뒤에는 예약이 없다', asyn
 
 test('agent가 답하지 않으면 "입력 필요"(agent)이고 저절로 다시 묻지 않는다. 확인에서도 같다', { skip: process.platform === 'win32' }, async (t) => {
   const key = makeKey()
-  for (const mode of ['mute', 'stall-sign'] as const) {
+  // 두 경우는 서로 상관없다. 시간 제한(가장 짧게 3초)을 두 번씩 기다리니 같이 돌린다
+  const run = async (mode: 'mute' | 'stall-sign'): Promise<void> => {
     const ssh = await loginServer(t, HOST, { publicKeys: [key] })
     const agent = await fakeAgent(t, mode, key)
     const s = setup(t, [ssh.port], { agentSocket: () => agent.path })
@@ -377,6 +378,7 @@ test('agent가 답하지 않으면 "입력 필요"(agent)이고 저절로 다시
     await until(() => s.events.some((c) => c.id === id && c.result === 'failed'), '확인')
     assert.deepEqual(s.status(saved.id), { kind: 'input-needed', need: 'agent' })
   }
+  await Promise.all([run('mute'), run('stall-sign')])
 })
 
 test('키 암호를 넣으면 같은 키를 기다리던 서버를 이어서 연결한다. 다른 키는 그대로', async (t) => {
@@ -687,7 +689,19 @@ async function pressedWhileDeferred(t: TestContext, moved: boolean) {
   await blink((v) => (online = v))
   await blink((v) => (online = v))
   assert.equal((s.status(saved.id) as Down).reason, 'offline')
-  const ssh = await server(t, { onAuth: (context) => (setTimeout(() => context.accept(), 1500), true) }, HOST, port)
+  const ssh = await server(
+    t,
+    {
+      // 그사이 끊긴 연결은 받지 않는다. 받으면 연습 서버(ssh2)의 1분짜리 타이머가 남아 시험이 늦게 끝난다
+      onAuth: (context, connection) => {
+        const accept = setTimeout(() => context.accept(), 1500)
+        connection.once('close', () => clearTimeout(accept))
+        return true
+      }
+    },
+    HOST,
+    port
+  )
   s.pool.recheck(saved.id)
   await until(() => ssh.attempts.some((a) => a.password !== undefined), '로그인')
   if (moved) network = 'cafe'
