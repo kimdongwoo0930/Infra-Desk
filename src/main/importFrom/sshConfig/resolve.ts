@@ -73,6 +73,9 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
         if (!never && /^[^a-z0-9]*(host|match)/.test(unknown)) out.unreadableBlock = true
         // 새 블록의 시작일 수 있다. 뒤의 설정을 이 서버에 붙이지 않는다
         active = false
+      } else if (keyword === 'host' && broken) {
+        if (!never) out.unreadableBlock = true
+        active = false
       } else if (keyword === 'host') {
         clock.check()
         active = !never && matchList(alias, args.filter((name) => name.length <= patternMaxChars), () => clock.check())
