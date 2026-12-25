@@ -7,7 +7,7 @@ import { loadKey } from '../../keys/inspectKey'
 import { abandon } from '../connection/abort'
 import { LoginAgent } from '../connection/agent'
 import { readBanner } from '../connection/banner'
-import { openVerified, type VerifiedConnection } from '../connection/client'
+import { openVerified, type Keepalive, type VerifiedConnection } from '../connection/client'
 import { connectPort, type Dial } from '../connection/connect'
 import { runCommand } from '../../commands/run'
 import { describeFacts, FACTS_COMMAND, parseFacts } from '../../commands/facts'
@@ -45,7 +45,7 @@ import {
 } from './reasons'
 import type { Answer, Step, StepContext, StepResult, Steps } from './runner'
 import { secondMs } from '../../../shared/config/time'
-import { bannersMaxPerCheck } from '../../config/ssh'
+import { bannersMaxPerCheck, keepaliveCountMax, keepaliveIntervalMs } from '../../config/ssh'
 
 type Draft = ConnectionCheck['draft']
 
@@ -72,6 +72,7 @@ export interface CheckStepOptions {
   lookup?: Lookup
   dial?: Dial
   staggerMs?: number
+  keepalive?: Keepalive
 }
 
 const dnsStep =
@@ -145,12 +146,14 @@ async function connectVerified(
     if (opened.state !== 'ok') return opened
   }
   const socket = found.connection!.release()
+  found.released = found.connection
   delete found.connection
   if (socket.destroyed) return { state: 'failed', ...handshakeFailure('closed', seconds), down: 'refused' }
 
   let seen: { key: ServerKey; judgment: Judgment } | undefined
   const result = await openVerified({
     socket,
+    keepalive: options.keepalive ?? { intervalMs: keepaliveIntervalMs, countMax: keepaliveCountMax },
     username: draft.user,
     signal,
     algorithms: algorithmsFor(expected.length > 0 ? [...new Set(expected.map((k) => keyNameOfLabel(k.type)))] : known.filter((e) => !e.revoked).map((e) => e.name)),
@@ -370,6 +373,10 @@ const factsStep: Step = async ({ found, seconds, signal }) => {
     return { state: 'failed', blocked: 'changed-while-trusting', detail: CHANGED_DURING_FACTS, hints, todo }
   }
   const facts = result?.ok ? parseFacts(result.stdout) : undefined
+  if (facts) {
+    const { hostname, os, arch, uptime } = facts
+    found.info = { hostname, os, arch, ...(uptime !== undefined && { bootedAt: Date.now() - uptime * secondMs }) }
+  }
   return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
 }
 

@@ -97,7 +97,7 @@ function Head({
 }) {
   const group = useData((s) => s.groups.find((g) => g.id === server.groupId)?.name ?? '')
   const tone =
-    status === 'connected' || status === 'verified'
+    status === 'connected'
       ? 'success'
       : status === 'auth-failed' || status === 'trust-needed' || status === 'input-needed'
         ? 'warning'
@@ -138,7 +138,7 @@ function Head({
           {statusText[status]}
         </Badge>
         <div className="ml-auto">
-          <OffReason reason={features.serverStatus ? terminalOffReason(status) : '아직 할 수 없어요'}>
+          <OffReason reason={terminalOffReason(status)}>
             <Button
               // 켤 수 없는 동안에는 연결 확인 상자의 버튼이 주 버튼이다
               variant={features.serverStatus ? 'primary' : 'secondary'}

@@ -173,6 +173,8 @@ void app.whenReady().then(() => {
   installAppMenu()
   serveApp(RENDERER_DIR)
   createWindow()
+  // 창이 먼저 뜨고 그 뒤에 자동 연결을 시작한다
+  services.pool.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -185,6 +187,7 @@ app.on('window-all-closed', () => {
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
+  services.pool.closeAll()
   services.checks.cancelAll()
   if (!services.data.busy) return
   event.preventDefault()

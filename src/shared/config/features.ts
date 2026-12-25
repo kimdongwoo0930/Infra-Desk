@@ -10,6 +10,8 @@ export interface Features {
   tailscale: boolean
   /** 서버의 파일 보기 */
   files: boolean
+  /** 터미널 */
+  terminal: boolean
 }
 
 export const REAL_FEATURES: Features = {
@@ -17,7 +19,8 @@ export const REAL_FEATURES: Features = {
   serverStatus: false,
   sshConfig: false,
   tailscale: false,
-  files: false
+  files: false,
+  terminal: false
 }
 
 export const ALL_FEATURES: Features = {
@@ -25,5 +28,6 @@ export const ALL_FEATURES: Features = {
   serverStatus: true,
   sshConfig: true,
   tailscale: true,
-  files: true
+  files: true,
+  terminal: true
 }

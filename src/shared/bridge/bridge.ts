@@ -5,7 +5,7 @@ import type { KeyInput, KeyInspection, SshKey } from '../models/keys'
 import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
-import type { ServerStatus } from '../models/status'
+import type { ServerInfo, ServerStatus } from '../models/status'
 import type { MenuCommand } from './menu'
 import type { Os } from '../config/os'
 
@@ -28,6 +28,7 @@ export const INVOKE = {
   serversMove: 'servers:move',
   serversRemove: 'servers:remove',
   serversStatuses: 'servers:statuses',
+  serversInfos: 'servers:infos',
   checkStart: 'check:start',
   checkStartSaved: 'check:start-saved',
   checkTrust: 'check:trust',
@@ -60,7 +61,8 @@ export const EVENTS = {
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
   checkChanged: 'check:changed',
-  statusesChanged: 'servers:statuses-changed'
+  statusesChanged: 'servers:statuses-changed',
+  infosChanged: 'servers:infos-changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -78,9 +80,12 @@ export interface DataBridge {
     save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
     remove(id: string): Promise<Result<void>>
-    /** 저장한 서버의 마지막 확인 결과. 메모리에만 있다 */
+    /** 저장한 서버의 지금 상태. 메모리에만 있다 */
     statuses(): Promise<Record<string, ServerStatus>>
     onStatuses(cb: (all: Record<string, ServerStatus>) => void): Unsubscribe
+    /** 연결할 때 읽은 서버 정보. 메모리에만 있다 */
+    infos(): Promise<Record<string, ServerInfo>>
+    onInfos(cb: (all: Record<string, ServerInfo>) => void): Unsubscribe
   }
   /** 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다 */
   check: {

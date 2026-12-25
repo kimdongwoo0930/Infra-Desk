@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { ServerTab, ServerTabs, View } from '../../../shared/models'
 import { api } from '../api'
 import { rememberFocus } from '../lib/focus'
+import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from './data'
 
 export type AddMethod = 'manual' | 'ssh' | 'tailscale'
@@ -73,7 +74,7 @@ export function selectServer(serverId: string, tabId?: string): void {
 }
 
 export const canOpenTerminal = (serverId: string): boolean =>
-  useData.getState().statuses[serverId]?.kind === 'connected'
+  terminalOffReason(statusOf(useData.getState().statuses, serverId)) === undefined
 
 export function openTab(serverId: string, kind: NewTabKind): void {
   const state = useUi.getState()

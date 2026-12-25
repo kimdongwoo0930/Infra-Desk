@@ -299,7 +299,7 @@ function ServerRow({
       label: '터미널 열기',
       icon: <Terminal />,
       shortcut: '⌘T',
-      disabled: status !== 'connected',
+      disabled: terminalOffReason(status) !== undefined,
       note: terminalOffReason(status),
       onSelect: () => openTab(server.id, 'terminal')
     },
@@ -360,7 +360,7 @@ function ServerRow({
             <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
               {server.name}
             </span>
-            {fresh && (status === 'connected' || status === 'verified' || status === 'checking' || status === 'input-needed' || status === 'unknown') && (
+            {fresh && (status === 'connected' || status === 'checking' || status === 'input-needed' || status === 'unknown') && (
               <Badge tone="accent">새로 추가</Badge>
             )}
           </span>

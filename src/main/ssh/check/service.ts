@@ -5,14 +5,16 @@ import type { Problem } from '../../../shared/models/app'
 import type { ConnectionCheck } from '../../../shared/models/check'
 import type { Result } from '../../../shared/models/result'
 import type { HostKey, Server, ServerDraft } from '../../../shared/models/server'
-import type { ServerStatus } from '../../../shared/models/status'
 import * as rules from '../../../shared/rules/serverRules'
+import type { Passed, Pool } from '../pool/pool'
+import { statusOf } from '../pool/status'
 import { fail, type Failure } from '../../../shared/rules/serverRules'
 import { loginUrlIn } from '../connection/banner'
+import { draftOf, sameLogin } from './draft'
 import { startCheck, type RunningCheck } from './runner'
 import { checkSteps, type CheckStepOptions, type Secrets } from './steps'
 import type { DataService } from '../../store/dataService'
-import { checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
+import { addedKeepMs, checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
 
 export interface CheckDeps {
   data: DataService
@@ -22,7 +24,8 @@ export interface CheckDeps {
   openExternal: (url: string) => Promise<void>
   /** 그 창에만 보낸다 */
   send: (owner: number, check: ConnectionCheck) => void
-  statusesChanged: (all: Record<string, ServerStatus>) => void
+  /** 서버의 상태와 연결을 두는 곳 */
+  pool: Pool
   /** 지문을 저장해서 서버 목록이 바뀜 */
   dataChanged: () => void
   report: (problem: Problem) => void
@@ -30,6 +33,8 @@ export interface CheckDeps {
   maxActive?: number
   /** 끝난 확인을 저장에 쓰려고 두는 시간 */
   keptMs?: number
+  /** 추가 중에 통과한 연결을 두는 시간 */
+  addedMs?: number
 }
 
 interface Entry {
@@ -50,62 +55,16 @@ interface Entry {
   finished: boolean
   /** 버린 확인. 늦게 오는 알림은 상태를 바꾸지 않는다 */
   dead: boolean
-  /** 확인을 시작하기 전의 상태. 그만두면 되돌린다 */
-  before?: ServerStatus
+  /** 추가 중에 통과한 연결. 저장할 때까지 잠깐 든다 */
+  passed?: Passed & { timer: NodeJS.Timeout }
   timer?: NodeJS.Timeout
 }
 
 const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어요. 다시 확인해 주세요')
 
-/** 확인 결과로 목록에 보일 상태. undefined면 말할 것이 없다 */
-function statusOf({ latest, run }: Entry): ServerStatus | undefined {
-  if (!latest) return undefined
-  if (latest.result === 'needs-trust') return { kind: 'trust-needed' }
-  if (latest.result === 'ok') return { kind: 'verified' }
-  // 내가 할 일이 있는 동안
-  if (latest.result === 'needs-secret' || latest.steps.some((s) => s.loginUrl)) return { kind: 'input-needed' }
-  if (latest.result === 'running') return { kind: 'checking' }
-  if (latest.result !== 'failed') return undefined
-  const since = Date.now()
-  if (run.blocked()) return { kind: 'key-changed', since }
-  const step = latest.steps.find((s) => s.state === 'failed')
-  if (!step) return undefined
-  if (step.reason === 'tailscale-off') return { kind: 'tailscale-off', since }
-  const down = run.down()
-  if (!down && step.id === 'auth') return { kind: 'auth-failed', since, reason: 'auth', message: step.detail ?? '' }
-  return { kind: 'unreachable', since, reason: down ?? (step.id === 'dns' ? 'dns' : 'refused') }
-}
-
-/** 로그인에 쓰는 것이 같은지. 비밀번호의 저장 여부는 보지 않는다 */
-const sameLogin = (a: ConnectionCheck['draft'], b: ConnectionCheck['draft'] | ServerDraft): boolean =>
-  rules.sameAddress(a, b) &&
-  a.user === b.user &&
-  a.auth.kind === b.auth.kind &&
-  (a.auth.kind !== 'key' || (b.auth.kind === 'key' && a.auth.keyId === b.auth.keyId)) &&
-  (a.auth.kind !== 'agent' || (b.auth.kind === 'agent' && a.auth.identityAgent === b.auth.identityAgent))
-
-const draftOf = ({ name, groupId, host, port, user, auth, source }: Server): ConnectionCheck['draft'] => ({
-  name,
-  groupId,
-  host,
-  port,
-  user,
-  auth,
-  source
-})
-
 export function createCheckService(deps: CheckDeps) {
-  const { data, maxActive = checksMaxActive, keptMs = checkKeepMs } = deps
+  const { data, pool, maxActive = checksMaxActive, keptMs = checkKeepMs, addedMs = addedKeepMs } = deps
   const entries = new Map<string, Entry>()
-  /** 저장한 서버의 마지막 확인 결과. 메모리에만 */
-  let statuses: Record<string, ServerStatus> = {}
-
-  function setStatus(id: string, status: ServerStatus | undefined): void {
-    if (!status && !statuses[id]) return
-    const { [id]: _old, ...rest } = statuses
-    statuses = status ? { ...rest, [id]: status } : rest
-    notify(() => deps.statusesChanged(structuredClone(statuses)))
-  }
 
   /** 화면에 알리기. 창이 닫히는 중이라 실패해도 정리와 다음 항목은 이어서 한다 */
   function notify(send: () => void): void {
@@ -121,16 +80,40 @@ export function createCheckService(deps: CheckDeps) {
     return entry?.owner === owner ? entry : undefined
   }
 
+  /** 저장을 기다리며 들고 있던 연결을 꺼낸다. 꺼낸 쪽이 넘기거나 닫는다 */
+  function takePassed(entry: Entry): Passed | undefined {
+    const { passed } = entry
+    entry.passed = undefined
+    clearTimeout(passed?.timer)
+    return passed
+  }
+
+  const closePassed = (entry: Entry): void => takePassed(entry)?.connection.close()
+
+  /** 추가 중인 서버의 통과한 연결 */
+  function keepPassed(entry: Entry, { connection, info }: Passed): boolean {
+    if (!pool.enabled || entry.dead) return false
+    closePassed(entry)
+    const timer = setTimeout(() => closePassed(entry), addedMs)
+    timer.unref()
+    entry.passed = { connection, info, timer }
+    connection.onClose(() => {
+      if (entry.passed?.connection === connection) closePassed(entry)
+    })
+    return true
+  }
+
   /** 확인을 끝내고 잊는다 */
   function drop(id: string, entry: Entry): void {
-    const { server, finished, latest, before } = entry
+    const { server, finished, latest } = entry
     // 비밀값과 연결부터 정리하고, 상태는 마지막에 알린다
     entry.dead = true
     entry.password = entry.remembered = undefined
     clearTimeout(entry.timer)
     entries.delete(id)
     entry.run.cancel()
-    if (server && !finished) setStatus(server.id, latest?.result === 'needs-trust' ? { kind: 'trust-needed' } : before)
+    closePassed(entry)
+    if (server && !finished) pool.checkCancelled(server.id, latest?.result === 'needs-trust' ? { kind: 'trust-needed' } : undefined)
   }
 
   const dropWhere = (match: (entry: Entry) => boolean): void => {
@@ -145,11 +128,14 @@ export function createCheckService(deps: CheckDeps) {
       const { server } = entry
       if (server) {
         // 지문이 통과한 때 바로 저장한다. 그 뒤 로그인이 실패해도
-        if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) persist(server.id, check.hostKey)
+        if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) pool.hostKeyPassed(server.id, check.hostKey)
       }
-      if (check.result === 'ok' || check.result === 'failed') finish(id, entry)
+      const ended = check.result === 'ok' || check.result === 'failed'
+      if (ended) finish(id, entry)
       if (server) {
-        setStatus(server.id, statusOf(entry) ?? entry.before)
+        const status = statusOf(check, entry.run)
+        if (ended) pool.checkFinished(server.id, status)
+        else pool.checkProgress(server.id, status)
       }
     }
     notify(() => deps.send(entry.owner, check))
@@ -164,12 +150,6 @@ export function createCheckService(deps: CheckDeps) {
     entry.timer.unref()
     const done = [...entries].filter(([, e]) => e.finished)
     for (const [old, e] of done.slice(0, Math.max(0, done.length - checksMaxFinished))) drop(old, e)
-  }
-
-  function persist(serverId: string, hostKey: HostKey): void {
-    void data.servers.setHostKey(serverId, hostKey).then((result) => {
-      if (result.ok && result.value) notify(deps.dataChanged)
-    })
   }
 
   const noEncryption = (what: string): void =>
@@ -230,7 +210,6 @@ export function createCheckService(deps: CheckDeps) {
       askPassword,
       finished: false,
       dead: false,
-      before: server && statuses[server.id],
       run: undefined as unknown as RunningCheck
     }
     entries.set(id, entry)
@@ -247,12 +226,14 @@ export function createCheckService(deps: CheckDeps) {
       steps,
       replacing,
       adding: !server,
+      handOver: (connection, info) =>
+        server ? !entry.dead && pool.adopt(server.id, { connection, info }) : keepPassed(entry, { connection, info }),
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
       // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버들의 것과 비교한다
       trusted: () => (server && data.servers.get(server.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port),
       onChange: (check) => onChange(id, entry, check)
     })
-    if (server) setStatus(server.id, { kind: 'checking' })
+    if (server) pool.checkStarted(server.id)
     return { ok: true, value: id }
   }
 
@@ -323,12 +304,16 @@ export function createCheckService(deps: CheckDeps) {
         const now = servers.get(e.server.id)
         return !now || !sameLogin(e.draft, draftOf(now))
       })
-      for (const id of Object.keys(statuses)) if (!servers.has(id)) setStatus(id, undefined)
+      pool.serversChanged()
     },
 
-    /** checkId가 있으면 main의 기록으로 지문과 상태를 붙인다 */
+    /** checkId가 있으면 main의 기록으로 지문과 상태, 연결을 붙인다 */
     async save(owner: number, draft: ServerDraft, checkId?: string): Promise<Result<Server>> {
-      if (checkId === undefined) return data.servers.save(draft)
+      if (checkId === undefined) {
+        const result = await data.servers.save(draft)
+        if (result.ok) pool.saved(result.value.id, undefined)
+        return result
+      }
       const entry = mine(owner, checkId)
       // 저장한 서버의 확인으로 새 서버를 만들지 않는다
       if (!entry || entry.server) return EXPIRED()
@@ -341,16 +326,24 @@ export function createCheckService(deps: CheckDeps) {
       const password =
         draft.password ?? (same && draft.auth.kind === 'password' ? entry.remembered : undefined)
       // 저장하면 확인은 그만둔다. 진행 중의 상태는 옮기지 않는다
-      const status = same && latest?.result !== 'running' && latest?.result !== 'needs-secret' ? statusOf(entry) : undefined
-      const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey)
-      if (result.ok) {
-        drop(checkId, entry)
-        setStatus(result.value.id, status)
+      const status = same && latest && latest.result !== 'running' && latest.result !== 'needs-secret' ? statusOf(latest, entry.run) : undefined
+      // 저장하는 사이에 시간이 지나거나 창이 닫혀도 이 연결은 여기서 정한다
+      const kept = takePassed(entry)
+      let handed = false
+      try {
+        const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey)
+        if (result.ok) {
+          drop(checkId, entry)
+          // 확인한 것과 로그인에 쓰는 것과 지문이 같은 서버에만 붙인다
+          const fits = same && hostKey !== undefined && result.value.hostKey?.fingerprint === hostKey.fingerprint
+          handed = fits
+          pool.saved(result.value.id, status, fits ? kept : undefined)
+        }
+        return result
+      } finally {
+        if (!handed) kept?.connection.close()
       }
-      return result
-    },
-
-    statuses: (): Record<string, ServerStatus> => structuredClone(statuses)
+    }
   }
 }
 

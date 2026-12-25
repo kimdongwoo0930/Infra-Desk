@@ -1,10 +1,10 @@
+import { features } from '../api'
 import type { Server, ServerStatus } from '../../../shared/models'
 
 export type StatusKind = ServerStatus['kind']
 
 export const statusText: Record<StatusKind, string> = {
   connected: '연결됨',
-  verified: '확인됨',
   'trust-needed': '지문 확인 필요',
   'input-needed': '입력 필요',
   'key-changed': '지문 바뀜',
@@ -16,7 +16,7 @@ export const statusText: Record<StatusKind, string> = {
 }
 
 /** 상단 바에 보이는 순서 */
-const ORDER: StatusKind[] = ['connected', 'verified', 'unreachable', 'key-changed', 'trust-needed', 'input-needed', 'auth-failed', 'tailscale-off', 'checking', 'unknown']
+const ORDER: StatusKind[] = ['connected', 'unreachable', 'key-changed', 'trust-needed', 'input-needed', 'auth-failed', 'tailscale-off', 'checking', 'unknown']
 
 /** 아직 상태를 못 받은 서버는 확인 중 */
 export const statusOf = (statuses: Record<string, ServerStatus>, id: string): StatusKind =>
@@ -35,5 +35,5 @@ export function countStatuses(
 
 /** [터미널 열기]가 꺼진 이유. 켤 수 있으면 undefined */
 export const terminalOffReason = (status: ServerStatus['kind']): string | undefined =>
-  status === 'connected' ? undefined : status === 'unknown' || status === 'verified' ? '아직 할 수 없어요' : '연결 후에 열려요'
+  !features.terminal || status === 'unknown' ? '아직 할 수 없어요' : status === 'connected' ? undefined : '연결 후에 열려요'
 

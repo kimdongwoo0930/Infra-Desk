@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createCheckService } from '../../src/main/ssh/check/service'
+import { createPool } from '../../src/main/ssh/pool/pool'
 import { createHandlers } from '../../src/main/ipc/handlers'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
@@ -13,20 +14,29 @@ function setup() {
   const dir = tempDir()
   let changes = 0
   const data = createData({ dir, home: tempDir(), cipher: testCipher, report: () => {} })
+  const pool = createPool({
+    data,
+    stepOptions: { os: 'mac', home: () => tempDir(), agentSocket: () => undefined },
+    enabled: false,
+    statusesChanged: () => {},
+    infosChanged: () => {},
+    dataChanged: () => {}
+  })
   const checks = createCheckService({
     data,
+    pool,
     os: 'mac',
     home: () => tempDir(),
     agentSocket: () => undefined,
     openExternal: async () => {},
     send: () => {},
-    statusesChanged: () => {},
     dataChanged: () => {},
     report: () => {}
   })
   const handlers = createHandlers({
     data,
     checks,
+    pool,
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',

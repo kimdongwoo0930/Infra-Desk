@@ -4,6 +4,7 @@ import type { Problem } from '../../shared/models/app'
 import type { Result } from '../../shared/models/result'
 import { fail } from '../../shared/rules/serverRules'
 import type { CheckService } from '../ssh/check/service'
+import type { Pool } from '../ssh/pool/pool'
 import { isFingerprint } from '../ssh/trust/hostKey'
 import type { DataService } from '../store/dataService'
 import { whole } from '../store/parse'
@@ -13,6 +14,7 @@ import { secretMaxChars } from '../../shared/config/limits'
 export interface HandlerDeps {
   data: DataService
   checks: CheckService
+  pool: Pool
   /** 파일 고르는 창. 취소하면 null */
   pickKeyFile: () => Promise<string | null>
   takeProblems: () => Problem[]
@@ -28,7 +30,7 @@ export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -60,7 +62,8 @@ export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDa
       const draft = parseDraft(value)
       return draft && (checkId === undefined || isId(checkId)) ? changed(checks.save(owner, draft, checkId)) : invalid()
     },
-    [INVOKE.serversStatuses]: () => checks.statuses(),
+    [INVOKE.serversStatuses]: () => pool.statuses(),
+    [INVOKE.serversInfos]: () => pool.infos(),
 
     [INVOKE.checkStart]: (value) => {
       const draft = parseDraft(value)

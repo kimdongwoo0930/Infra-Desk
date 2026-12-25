@@ -1,6 +1,7 @@
 // 서버 상태가 바뀌는 것을 지켜본다. 마지막으로 정해졌던 상태를 기억하고, 바뀌면 알린다
 import { createElement } from 'react'
 import { Lock, Unplug } from 'lucide-react'
+import { features } from '../api'
 import type { Server, ServerStatus } from '../../../shared/models'
 import { clock } from '../lib/format'
 import { statusText } from '../lib/status'
@@ -130,12 +131,13 @@ useData.subscribe((data, before) => {
       withdraw(id)
       if (status.kind === 'connected') leaveBundles(id)
     }
-    // 알림은 연결 상태의 것과 지문 바뀜만. 다른 확인 결과는 확인한 화면이 말한다
-    if (status.kind !== 'connected' && status.kind !== 'unreachable' && status.kind !== 'auth-failed' && status.kind !== 'key-changed') {
-      // 확인을 통과한 뒤에 또 바뀌면 다시 알린다
-      if (status.kind === 'verified') noted.delete(id)
+    // 상태를 아직 읽지 않으면 "연결됨"은 확인을 통과했다는 말일 뿐이다. 알리지 않고, 그 뒤에 또 바뀌면 처음처럼 본다
+    if (status.kind === 'connected' && !features.serverStatus) {
+      noted.delete(id)
       continue
     }
+    // 알림은 연결 상태의 것과 지문 바뀜만. 다른 확인 결과는 확인한 화면이 말한다
+    if (status.kind !== 'connected' && status.kind !== 'unreachable' && status.kind !== 'auth-failed' && status.kind !== 'key-changed') continue
     if (noted.get(id) === status.kind) continue
     const server = data.servers.find((s) => s.id === id)
     // 목록을 아직 못 받았으면 다음에

@@ -48,7 +48,7 @@ test('공개 키만 베낀 서버(서명 틀림)에도 제공자를 부르지 �
  */
 function scripted(t: TestContext) {
   const sent: unknown[] = []
-  const protocol = { _handlers: { USERAUTH_FAILURE: (..._args: unknown[]) => {} } }
+  const protocol = { _handlers: { USERAUTH_FAILURE: (..._args: unknown[]) => {}, DISCONNECT: (..._args: unknown[]) => {} } }
   let config!: Record<string, any>
   let client!: ssh2.Client
   t.mock.method(ssh2.Client.prototype, 'connect', function (this: ssh2.Client, given: Record<string, any>) {

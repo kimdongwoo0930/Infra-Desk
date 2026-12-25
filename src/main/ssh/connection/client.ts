@@ -18,6 +18,14 @@ export interface VerifiedOptions {
   /** true를 돌려줄 때만 이어 간다 */
   hostVerifier: (key: Buffer) => boolean
   signal: AbortSignal
+  /** 살피는 신호. 로그인에 성공한 뒤부터 보낸다 */
+  keepalive?: Keepalive
+}
+
+export interface Keepalive {
+  intervalMs: number
+  /** 답이 없는 신호를 이만큼 보냈으면 다음 차례에 끊는다 */
+  countMax: number
 }
 
 /** 지문을 통과했고 서버의 서명까지 확인된 연결 */
@@ -28,6 +36,8 @@ export interface VerifiedConnection {
   channel(command: string): Promise<ClientChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
+  /** 연결이 끊기면(우리가 닫아도) 한 번 부른다. 이미 끊겼으면 곧 부른다 */
+  onClose(listener: () => void): void
   close(): void
 }
 
@@ -52,7 +62,7 @@ export type Handshake = { ok: true; connection: VerifiedConnection } | { ok: fal
 /** 접속을 받지 않겠다고 SSH 서버가 인사말 대신 보내는 말 */
 const REFUSAL = /MaxStartups|Not allowed at this time|Too many/i
 
-export function openVerified({ socket, username, algorithms, hostVerifier, signal }: VerifiedOptions): Promise<Handshake> {
+export function openVerified({ socket, username, algorithms, hostVerifier, signal, keepalive }: VerifiedOptions): Promise<Handshake> {
   if (typeof hostVerifier !== 'function') throw new TypeError('hostVerifier가 필요해요')
   return new Promise((resolve) => {
     const client = new ssh2.Client()
@@ -75,9 +85,19 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       waiting = undefined
       resolve?.(reply)
     }
+    let listeners: (() => void)[] = []
+    let authenticated = false
     const drop = (serverEnded = false): void => {
+      const first = !lost
       lost ??= { type: 'closed', serverEnded }
       tell(lost)
+      if (!first) return
+      for (const listener of listeners.splice(0)) queueMicrotask(listener)
+      // 로그인한 연결은 오래 쥐고 있는 것이라, 끊긴 것을 알면 남은 것도 닫는다
+      if (authenticated) {
+        client.destroy()
+        socket.destroy()
+      }
     }
     const allowed = (): boolean => !rejected && Boolean(accepted) && handshaken && !lost && !socket.destroyed
     const wire: Wire = {
@@ -95,7 +115,6 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       reply: () => new Promise((resolve) => (lost ? resolve(lost) : (waiting = resolve)))
     }
     let loggedIn = false
-    let authenticated = false
     const connection: VerifiedConnection = {
       login(plan) {
         if (loggedIn) return Promise.resolve({ ok: false, code: 'closed' })
@@ -119,6 +138,10 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           }
         }),
       keyChanged: () => rejected,
+      onClose(listener) {
+        if (lost) queueMicrotask(listener)
+        else listeners.push(listener)
+      },
       close: () => close()
     }
     const close = (): void => {
@@ -182,6 +205,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         sock: socket,
         username,
         readyTimeout: 0, // 시간은 진행기가 잰다
+        // ssh2는 로그인에 성공한 뒤부터 센다. 답이 없으면 error를 내고 끊는다
+        ...(keepalive && { keepaliveInterval: keepalive.intervalMs, keepaliveCountMax: keepalive.countMax }),
         algorithms: { serverHostKey: algorithms, kex: [...kexAlgorithms], compress: [...sshCompression] },
         // 처음에 통과한 키만. 키를 다시 바꿀 때(rekey)도 같은 키여야 한다
         hostVerifier: (key: Buffer): boolean => {
@@ -218,6 +243,13 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       // agent의 키를 차례로 쓰는 동안에는 authHandler에 오지 않는다
       const handlers = (client as unknown as { _protocol: { _handlers: Record<string, (...args: never[]) => void> } })._protocol._handlers
       const original = handlers['USERAUTH_FAILURE']!.bind(handlers) as (p: unknown, methods: string[], partial: boolean) => void
+      // 서버가 끊겠다고 하면 ssh2는 우리 쪽만 닫고 상대가 닫기를 기다린다. 상대가 열어 두면 아무 알림도 없고
+      // 살피는 신호도 조용히 멈춰서, 여기서 끊긴 것으로 친다
+      const disconnect = handlers['DISCONNECT']!.bind(handlers) as (...args: unknown[]) => void
+      handlers['DISCONNECT'] = ((...args: unknown[]) => {
+        disconnect(...args)
+        if (authenticated) drop()
+      }) as never
       handlers['USERAUTH_FAILURE'] = ((protocol: unknown, methods: string[], partial: boolean) => {
         failure = { type: 'failure', methods: [...methods], partial }
         // 추가 인증은 하지 않는다. ssh2가 다음 것을 보내기 전에 끝낸다

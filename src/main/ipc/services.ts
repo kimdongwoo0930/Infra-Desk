@@ -4,7 +4,9 @@ import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainIn
 import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import { createCheckService } from '../ssh/check/service'
-import { homeDir, useTestCipher } from '../system/env'
+import { createPool } from '../ssh/pool/pool'
+import { REAL_FEATURES } from '../../shared/config/features'
+import { homeDir, MOCK, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
 import { tildify } from '../system/paths'
 import { platform } from '../system/platform'
@@ -30,14 +32,27 @@ export function createServices(onSettings: () => void) {
     report
   })
 
-  const checks = createCheckService({
-    data,
+  const stepOptions = {
     os: platform().os,
     home: homeDir,
-    agentSocket: () => defaultAgentSocket(platform().os, process.env),
+    agentSocket: () => defaultAgentSocket(platform().os, process.env)
+  }
+  const pool = createPool({
+    data,
+    stepOptions,
+    // 상태 읽기가 꺼져 있으면 자동 연결도 통과한 연결을 쥐는 것도 하지 않는다. 예시 데이터는 main의 서버를 쓰지 않는다
+    enabled: REAL_FEATURES.serverStatus && !MOCK,
+    statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
+    infosChanged: (all) => sendToWindows(EVENTS.infosChanged, all),
+    dataChanged: () => sendToWindows(EVENTS.dataChanged)
+  })
+
+  const checks = createCheckService({
+    data,
+    pool,
+    ...stepOptions,
     openExternal: (url) => shell.openExternal(url),
     send: (owner, check) => sendTo(webContents.fromId(owner), EVENTS.checkChanged, check),
-    statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     report
   })
@@ -45,6 +60,7 @@ export function createServices(onSettings: () => void) {
   const handlers = createHandlers({
     data,
     checks,
+    pool,
     async pickKeyFile() {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       const options: Electron.OpenDialogOptions = {
@@ -74,5 +90,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, listen }
+  return { data, checks, pool, listen }
 }

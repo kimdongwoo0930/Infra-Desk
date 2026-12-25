@@ -9,6 +9,7 @@ import { createCheckService, type CheckDeps } from '../../../src/main/ssh/check/
 import { createHandlers } from '../../../src/main/ipc/handlers'
 import { differsFrom, forgetKnownKey, handshakeFailure, NOT_CHECKED, seeSavedServers } from '../../../src/main/ssh/check/reasons'
 import { forgetCommand } from '../../../src/main/ssh/check/steps'
+import { createPool } from '../../../src/main/ssh/pool/pool'
 import { createData } from '../../../src/main/store/dataService'
 import type { Cipher } from '../../../src/main/store/secrets'
 import { testCipher } from '../../../src/main/store/testCipher'
@@ -27,7 +28,7 @@ const OTHER = makeKey()
 const WIN = 1
 const passwordAuth = { kind: 'password', saved: false } as const
 
-function setup(t: TestContext, extra: Partial<CheckDeps> & { cipher?: Cipher; knownHosts?: string; home?: string } = {}) {
+function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (all: Record<string, ServerStatus>) => void; cipher?: Cipher; knownHosts?: string; home?: string } = {}) {
   const dir = tempDir()
   const home = extra.home ?? makeHome(extra.knownHosts)
   const problems: Problem[] = []
@@ -36,14 +37,21 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { cipher?: Cipher; kn
   const opened: string[] = []
   let dataChanges = 0
   const data = createData({ dir, home, cipher: extra.cipher ?? testCipher, report: (p) => problems.push(p) })
+  const stepOptions = { os: 'mac' as const, home: () => home, agentSocket: () => undefined }
+  const pool = createPool({
+    data,
+    stepOptions,
+    enabled: false,
+    statusesChanged: extra.statusesChanged ?? ((all) => pushed.push(all)),
+    infosChanged: () => {},
+    dataChanged: () => dataChanges++
+  })
   const checks = createCheckService({
     data,
-    os: 'mac',
-    home: () => home,
-    agentSocket: () => undefined,
+    pool,
+    ...stepOptions,
     openExternal: async (url) => void opened.push(url),
     send: (owner, check) => events.push({ owner, check }),
-    statusesChanged: (all) => pushed.push(all),
     dataChanged: () => dataChanges++,
     report: (p) => problems.push(p),
     ...extra
@@ -51,6 +59,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { cipher?: Cipher; kn
   const handlers = createHandlers({
     data,
     checks,
+    pool,
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',
@@ -75,7 +84,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { cipher?: Cipher; kn
   const invoke = (channel: string, ...args: unknown[]) => handlers(WIN)[channel as keyof ReturnType<typeof handlers>](...args) as Promise<any>
   const onDisk = (): Server[] => JSON.parse(readFileSync(join(dir, 'servers.json'), 'utf8')).servers
   const files = (): string => readdirSync(dir).map((name) => readFileSync(join(dir, name), 'utf8')).join('\n')
-  return { dir, home, data, checks, handlers, invoke, events, pushed, problems, opened, until, last, value, onDisk, files, dataChanges: () => dataChanges }
+  return { dir, home, data, checks, pool, handlers, invoke, events, pushed, problems, opened, until, last, value, onDisk, files, dataChanges: () => dataChanges }
 }
 
 const draft = (port: number, auth: DraftAuth = passwordAuth, more: Partial<ServerDraft> = {}): ServerDraft => ({
@@ -112,7 +121,7 @@ test('추가: 묻기 → 신뢰 → 로그인 → 정보 → 저장하면 main�
   const saved = s.value<Server>(await s.invoke(INVOKE.serversSave, input, id))
   assert.equal(saved.hostKey?.fingerprint, HOST.fingerprint)
   assert.equal(s.onDisk()[0]!.hostKey?.fingerprint, HOST.fingerprint)
-  assert.deepEqual(s.checks.statuses(), { [saved.id]: { kind: 'verified' } })
+  assert.deepEqual(s.pool.statuses(), { [saved.id]: { kind: 'connected' } })
   // 저장에 쓴 확인은 없어진다
   assert.equal((await s.invoke(INVOKE.serversSave, { ...input, name: 'again' }, id)).code, 'check-expired')
 
@@ -214,7 +223,7 @@ test('확인 도중 서버 삭제, 창 닫기, 앱 끄기: 열린 소켓과 타�
     } else {
       await s.until(running, 'cancelled')
       assert.equal(s.last(asking)!.result, 'running', '추가 중인 확인은 그대로')
-      assert.deepEqual(s.checks.statuses(), {})
+      assert.deepEqual(s.pool.statuses(), {})
       s.checks.cancel(WIN, asking)
     }
     await quiet(t, ssh)
@@ -228,13 +237,13 @@ test('저장한 서버의 지문은 통과한 때 저장한다. 로그인에 실
   const id = s.value(s.checks.startSaved(WIN, saved.id))
   await s.until(id, 'needs-trust')
   assert.equal(s.onDisk()[0]!.hostKey, undefined, '신뢰하기 전에는 저장하지 않는다')
-  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'trust-needed' })
+  assert.deepEqual(s.pool.statuses()[saved.id], { kind: 'trust-needed' })
   s.checks.trust(WIN, id)
   const done = await s.until(id, 'failed')
   await s.data.idle()
   assert.equal(done.steps[3]!.state, 'failed')
   assert.equal(s.onDisk()[0]!.hostKey?.fingerprint, HOST.fingerprint)
-  const status = s.checks.statuses()[saved.id]!
+  const status = s.pool.statuses()[saved.id]!
   assert.equal(status.kind, 'auth-failed')
   assert.ok(s.dataChanges() > 0)
   await quiet(t, ssh)
@@ -247,17 +256,17 @@ test('지문을 묻다 그만두면 "지문 확인 필요", 다른 때 그만두
   const id = s.value(s.checks.startSaved(WIN, saved.id))
   await s.until(id, 'needs-trust')
   s.checks.cancel(WIN, id)
-  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'trust-needed' })
+  assert.deepEqual(s.pool.statuses()[saved.id], { kind: 'trust-needed' })
   const next = s.value(s.checks.startSaved(WIN, saved.id))
-  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'checking' })
+  assert.deepEqual(s.pool.statuses()[saved.id], { kind: 'checking' })
   s.checks.cancel(WIN, next)
-  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'trust-needed' })
+  assert.deepEqual(s.pool.statuses()[saved.id], { kind: 'trust-needed' })
   await ssh.stop()
   const down = s.value(s.checks.startSaved(WIN, saved.id))
   await s.until(down, 'failed')
-  const status = s.checks.statuses()[saved.id] as Extract<ServerStatus, { kind: 'unreachable' }>
+  const status = s.pool.statuses()[saved.id] as Extract<ServerStatus, { kind: 'unreachable' }>
   assert.deepEqual([status.kind, status.reason, s.onDisk()[0]!.hostKey], ['unreachable', 'refused', undefined])
-  assert.deepEqual(s.pushed.at(-1), s.checks.statuses())
+  assert.deepEqual(s.pushed.at(-1), s.pool.statuses())
   await quiet(t, ssh)
 })
 
@@ -275,7 +284,7 @@ test('추가 중: 주소가 같을 때만 지문을 붙이고, 바뀐 키로 막
   const unseen = s.value(s.checks.start(WIN, { ...input, name: 'unseen' }))
   await s.until(unseen, 'needs-trust')
   const early = s.value(await s.checks.save(WIN, { ...input, name: 'unseen' }, unseen))
-  assert.deepEqual([early.hostKey, s.checks.statuses()[early.id]], [undefined, { kind: 'trust-needed' }])
+  assert.deepEqual([early.hostKey, s.pool.statuses()[early.id]], [undefined, { kind: 'trust-needed' }])
   await s.data.servers.remove(early.id)
   s.checks.serversChanged()
   const elsewhere = s.value(await s.checks.save(WIN, { ...input, name: 'moved', port: ssh.port + 1 }, await pass(input)))
@@ -284,7 +293,7 @@ test('추가 중: 주소가 같을 때만 지문을 붙이고, 바뀐 키로 막
   const wrong = { ...input, name: 'wrong', password: 'nope' }
   const kept = s.value(await s.checks.save(WIN, wrong, await pass(wrong)))
   assert.equal(kept.hostKey?.fingerprint, HOST.fingerprint)
-  assert.equal(s.checks.statuses()[kept.id]!.kind, 'auth-failed')
+  assert.equal(s.pool.statuses()[kept.id]!.kind, 'auth-failed')
 
   // 같은 주소로 저장한 서버의 지문을 믿는다: 키가 바뀌면 막고 저장도 거절
   await ssh.stop()
@@ -312,7 +321,7 @@ test('바뀐 키 신뢰: 저장한 서버의 changed-app, changed-known에서 �
     const ssh = await server(t, OTHER, {}, first.port)
     const id = s.value(s.checks.startSaved(WIN, saved.id))
     await s.until(id, 'failed')
-    assert.equal(s.checks.statuses()[saved.id]!.kind, 'key-changed', source)
+    assert.equal(s.pool.statuses()[saved.id]!.kind, 'key-changed', source)
     const before = s.onDisk()[0]!.hostKey?.fingerprint
     const wrong = s.checks.trustChangedKey(WIN, id, HOST.fingerprint)
     assert.equal(!wrong.ok && wrong.code, 'not-allowed')
@@ -320,7 +329,7 @@ test('바뀐 키 신뢰: 저장한 서버의 changed-app, changed-known에서 �
     const done = await s.until(next, 'ok')
     await s.data.idle()
     assert.deepEqual([done.hostKeySource, before, s.onDisk()[0]!.hostKey?.fingerprint], ['user', source === 'app' ? HOST.fingerprint : undefined, OTHER.fingerprint])
-    assert.equal(s.checks.statuses()[saved.id]!.kind, 'verified')
+    assert.equal(s.pool.statuses()[saved.id]!.kind, 'connected')
     await quiet(t, ssh)
   }
 })
@@ -442,7 +451,7 @@ test('키 암호: 기억만 하거나 저장한다', async (t) => {
     // 새로 켠 것처럼 메모리 없이 시작한다
     const fresh = createData({ dir: s.dir, home: tempDir(), cipher: testCipher, report: () => {} })
     const events: ConnectionCheck[] = []
-    const checks = createCheckService({ data: fresh, os: 'mac', home: () => makeHome(`[127.0.0.1]:${ssh.port} ${HOST.line}\n`), agentSocket: () => undefined, openExternal: async () => {}, send: (_o, c) => events.push(c), statusesChanged: () => {}, dataChanged: () => {}, report: () => {} })
+    const checks = createCheckService({ data: fresh, pool: createPool({ data: fresh, stepOptions: { os: 'mac', home: () => '/nonexistent', agentSocket: () => undefined }, enabled: false, statusesChanged: () => {}, infosChanged: () => {}, dataChanged: () => {} }), os: 'mac', home: () => makeHome(`[127.0.0.1]:${ssh.port} ${HOST.line}\n`), agentSocket: () => undefined, openExternal: async () => {}, send: (_o, c) => events.push(c), dataChanged: () => {}, report: () => {} })
     const run = async (): Promise<ConnectionCheck> => {
       const id = (checks.start(WIN, draft(ssh.port, { kind: 'key', keyId: added.id })) as { value: string }).value
       for (let i = 0; i < 300 && !events.some((e) => e.id === id && e.result !== 'running'); i++) await sleep(10)
@@ -550,7 +559,7 @@ test('화면에 알리다 오류가 나도 여러 확인을 모두 끊고 비운
   assert.deepEqual(servers.map((practice) => practice.sockets.size), [0, 0, 0])
   // 비워졌으면 번호로 더는 다룰 수 없다
   for (const id of ids) assert.equal(s.checks.trustChangedKey(WIN, id, 'x').ok, false)
-  assert.deepEqual(Object.values(s.checks.statuses()).map((status) => status.kind), ['trust-needed', 'trust-needed', 'trust-needed'])
+  assert.deepEqual(Object.values(s.pool.statuses()).map((status) => status.kind), ['trust-needed', 'trust-needed', 'trust-needed'])
 })
 
 test('저장한 서버에 지문이 없으면 같은 주소·포트의 다른 서버가 신뢰한 키와 비교한다', async (t) => {
@@ -575,7 +584,7 @@ test('저장한 서버에 지문이 없으면 같은 주소·포트의 다른 �
   const id = s.value(s.checks.startSaved(WIN, other.id))
   const blocked = await s.until(id, 'failed', 'needs-trust')
   assert.deepEqual([blocked.result, blocked.steps.find((v) => v.id === 'host-key')?.blocked], ['failed', 'changed-app'])
-  assert.deepEqual([changed.attempts.length, s.checks.statuses()[other.id]!.kind], [0, 'key-changed'])
+  assert.deepEqual([changed.attempts.length, s.pool.statuses()[other.id]!.kind], [0, 'key-changed'])
 
   // 확인 창에서 신뢰하면 그 서버만 바뀐다
   await s.until(s.value(s.checks.trustChangedKey(WIN, id, OTHER.fingerprint)), 'ok')
@@ -610,16 +619,16 @@ test('비밀번호를 기다리는 동안 "입력 필요", 그만두면 확인 �
   await s.until(id, 'needs-trust')
   s.checks.trust(WIN, id)
   await s.until(id, 'needs-secret')
-  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'input-needed' })
+  assert.deepEqual(s.pool.statuses()[saved.id], { kind: 'input-needed', need: 'password' })
   s.checks.cancel(WIN, id)
-  assert.equal(s.checks.statuses()[saved.id], undefined)
+  assert.equal(s.pool.statuses()[saved.id], undefined)
 
   const adding = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'web-2' })))
   await s.until(adding, 'needs-trust', 'needs-secret')
   s.checks.trust(WIN, adding)
   await s.until(adding, 'needs-secret')
   const second = s.value(await s.checks.save(WIN, draft(ssh.port, passwordAuth, { name: 'web-2' }), adding))
-  assert.equal(s.checks.statuses()[second.id], undefined)
+  assert.equal(s.pool.statuses()[second.id], undefined)
   await quiet(t, ssh)
 })
 
@@ -759,6 +768,6 @@ test('비밀번호를 보낸 뒤 서버가 끊으면 다시 넣게 하고 "인�
   s.checks.trust(WIN, id)
   const step = (await s.until(id, 'failed')).steps[3]!
   assert.deepEqual([step.reason, step.fix, step.down], ['password-rejected', 'user', undefined])
-  assert.equal(s.checks.statuses()[saved.id]!.kind, 'auth-failed')
+  assert.equal(s.pool.statuses()[saved.id]!.kind, 'auth-failed')
   assert.equal(sent, 1)
 })

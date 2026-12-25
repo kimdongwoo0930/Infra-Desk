@@ -6,6 +6,7 @@ import { timeoutReason } from '../connection/abort'
 import type { VerifiedConnection } from '../connection/client'
 import type { OpenConnection } from '../connection/connect'
 import type { Result } from '../../../shared/models/result'
+import type { ServerInfo } from '../../../shared/models/status'
 import type { LoadedKey } from '../../keys/inspectKey'
 import type { BlockReason, TrustedKey, TrustSource } from '../trust/judge'
 import type { Address } from '../connection/lookup'
@@ -19,10 +20,14 @@ const ORDER: CheckStepId[] = ['dns', 'port', 'host-key', 'auth', 'facts']
 export interface Found {
   addresses: Address[]
   connection?: OpenConnection
+  /** SSH 연결에 소켓을 내준 포트 연결. 그 SSH 연결을 넘길 때는 이것도 닫지 않는다 */
+  released?: OpenConnection
   /** 지문을 통과한 SSH 연결 */
   ssh?: VerifiedConnection
   /** 물은 키 암호로 푼 키. 인증 단계가 가져가면 지운다 */
   unlocked?: Result<LoadedKey>
+  /** 서버 정보. 읽지 못했으면 없다 */
+  info?: ServerInfo
 }
 
 export interface StepContext {
@@ -107,6 +112,11 @@ export interface CheckOptions {
   trusted?: TrustedKey | TrustedKey[] | (() => TrustedKey | TrustedKey[] | undefined)
   replacing?: HostKey
   adding?: boolean
+  /**
+   * 모든 단계를 통과했을 때 로그인한 연결을 받는다. true면 받은 쪽의 것이라 닫지 않는다.
+   * 없거나 false거나 오류를 내면 닫는다
+   */
+  handOver?: (connection: VerifiedConnection, info: ServerInfo | undefined) => boolean
 }
 
 export interface RunningCheck {
@@ -140,7 +150,7 @@ function settle(work: Promise<StepResult>, signal: AbortSignal, seconds: number)
   })
 }
 
-export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted, replacing, adding }: CheckOptions): RunningCheck {
+export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted, replacing, adding, handOver }: CheckOptions): RunningCheck {
   const { password: _password, ...draft } = input as ServerDraft
   const check: ConnectionCheck = { id, draft, steps: ORDER.map((step) => ({ id: step, state: 'waiting' })), result: 'running' }
   const found: Found = { addresses: [] }
@@ -244,14 +254,31 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     return result.state === 'ok'
   }
 
-  /** 연 것을 모두 닫는다 */
+  /** 통과한 연결을 받겠다는 곳에 건넨다. 가져갔으면 그 연결 */
+  const offer = (): VerifiedConnection | undefined => {
+    const { ssh } = found
+    const passed = !cancelled && check.steps.every((s) => s.state === 'ok')
+    if (!passed || !ssh || !handOver) return undefined
+    try {
+      return handOver(ssh, found.info) ? ssh : undefined
+    } catch {
+      // 받다가 실패했으면 아래에서 닫는다
+      return undefined
+    }
+  }
+
+  /** 연 것을 모두 닫는다. 넘겨준 연결만 남긴다 */
   const release = (): void => {
+    const kept = offer()
     const open = closers
     closers = []
     answer = undefined
-    for (const closer of open) close(closer)
+    const spared = kept ? [kept.close, found.released?.close] : []
+    for (const closer of open) if (!spared.includes(closer)) close(closer)
     delete found.connection
+    delete found.released
     delete found.ssh
+    delete found.info
   }
 
   const finish = (): void => {

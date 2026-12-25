@@ -156,11 +156,12 @@ export interface BeginOptions extends Partial<CheckStepOptions> {
   timeoutSec?: number
   trusted?: CheckOptions['trusted']
   user?: string
+  handOver?: CheckOptions['handOver']
 }
 
 /** 서버의 키가 known_hosts에 있는 임시 홈에서 진행기를 돌린다 */
 export function begin(port: number, hostKey: KeyFile, auth: DraftAuth, options: BeginOptions = {}) {
-  const { timeoutSec = 5, trusted, user = USER, ...steps } = options
+  const { timeoutSec = 5, trusted, user = USER, handOver, ...steps } = options
   const home = steps.home?.() ?? makeHome(`[127.0.0.1]:${port} ${hostKey.line}\n`)
   const draft: ServerDraft = { name: 'p', groupId: 'g', host: '127.0.0.1', port, user, auth, source: 'manual', password: PASSWORD }
   const seen: ConnectionCheck[] = []
@@ -169,6 +170,7 @@ export function begin(port: number, hostKey: KeyFile, auth: DraftAuth, options: 
     steps: checkSteps({ os: 'mac', ...NO_LOGIN, ...steps, home: () => home }),
     timeoutSec,
     trusted,
+    handOver,
     onChange: (c) => seen.push(c)
   })
   return { ...running, seen }

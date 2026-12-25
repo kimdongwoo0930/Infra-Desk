@@ -18,7 +18,7 @@ export function ServerTabStrip({ serverId }: { serverId: string }) {
   const has = (kind: ServerTab['kind']): boolean => current.tabs.some((t) => t.kind === kind)
 
   const entries: MenuEntry[] = [
-    { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: status !== 'connected', note: terminalOffReason(status), onSelect: () => openTab(serverId, 'terminal') },
+    { type: 'item', label: '터미널', icon: <Terminal />, shortcut: '⌘T', disabled: terminalOffReason(status) !== undefined, note: terminalOffReason(status), onSelect: () => openTab(serverId, 'terminal') },
     { type: 'item', label: '모니터링', icon: <TrendingUp />, shortcut: has('monitoring') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'monitoring') },
     { type: 'item', label: '컨테이너', icon: <Box />, shortcut: has('containers') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'containers') },
     { type: 'item', label: '에이전트', icon: <Sparkles />, note: '나중에', disabled: true, onSelect: () => {} },

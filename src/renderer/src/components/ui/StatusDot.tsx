@@ -5,7 +5,6 @@ const looks: Record<ServerStatus['kind'], string> = {
   // 아직 읽는 기능이 없는 상태는 채운 회색
   unknown: 'bg-line-control',
   connected: 'bg-success',
-  verified: 'bg-success',
   'trust-needed': 'bg-warning',
   'input-needed': 'bg-warning',
   'key-changed': 'bg-danger',
