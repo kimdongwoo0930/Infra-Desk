@@ -69,6 +69,34 @@ test('기기: 이름, IP, OS, 켜짐, 마지막 때, ssh, 이유만. 사람의 �
   assert.doesNotMatch(JSON.stringify(found), /example\.com|Someone/)
 })
 
+test('기기의 ID, 전체 이름, 주인. ID는 정한 글자만 받고 자른다', () => {
+  const status = {
+    BackendState: 'Running',
+    CurrentTailnet: { MagicDNSSuffix: 'tail1.ts.net' },
+    Self: device('mbp', '100.64.0.2', 'macOS', { ID: 'nSelf1CNTRL' }),
+    Peer: {
+      a: device('web', '100.88.3.17', 'linux', { ID: 'n'.repeat(200) }),
+      b: device('box', '100.88.3.18', 'linux', { ID: 'no good', DNSName: 'box.other.ts.net.' }),
+      c: device('pc', '100.88.3.19', 'linux', { ID: 7, DNSName: '' })
+    }
+  }
+  const found = parseStatus(JSON.stringify(status), 'me')!
+  assert.ok(found.state === 'on')
+  assert.deepEqual(
+    Object.fromEntries(found.devices.map((d) => [d.ip, [d.id, d.dns, d.owner]])),
+    {
+      '100.64.0.2': ['nSelf1CNTRL', 'mbp.tail1.ts.net', 'mine'],
+      '100.88.3.17': ['n'.repeat(64), 'web.tail1.ts.net', 'mine'],
+      '100.88.3.18': ['', 'box.other.ts.net', 'shared'],
+      '100.88.3.19': ['', '', 'unknown']
+    }
+  )
+  // 내 tailnet을 모르면 남의 것인지도 모른다
+  const nameless = parseStatus(JSON.stringify({ ...status, CurrentTailnet: {} }), 'me')!
+  assert.ok(nameless.state === 'on')
+  assert.equal(nameless.devices.find((d) => d.ip === '100.88.3.18')!.owner, 'unknown')
+})
+
 test('상태를 가른다. 모양이 다른 것은 모르는 것', () => {
   const of = (value: unknown) => parseStatus(JSON.stringify(value), 'me')
   assert.deepEqual(of({ BackendState: 'Stopped' }), { state: 'off' })

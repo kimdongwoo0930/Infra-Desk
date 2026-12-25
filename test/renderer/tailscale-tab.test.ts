@@ -13,6 +13,9 @@ import { tempDir } from '../helpers/temp'
 const device = (name: string, ip: string, more: Partial<TailscaleImportDevice> = {}): TailscaleImportDevice => ({
   name,
   ip,
+  id: `id-${name}`,
+  dns: `${name}.tail1.ts.net`,
+  owner: 'mine',
   addresses: [ip, `${name}.tail1.ts.net`, name],
   os: 'Linux',
   online: true,
@@ -23,7 +26,7 @@ const device = (name: string, ip: string, more: Partial<TailscaleImportDevice> =
 
 const on = (...devices: TailscaleImportDevice[]): TailscaleList => ({ state: 'on', tailnet: 'tail1.ts.net', suggestedUser: 'me', devices })
 
-const empty: TailscaleInputs = { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {} }
+const empty: TailscaleInputs = { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, seen: null }
 const read = (form: TailscaleInputs, next: TailscaleList): TailscaleInputs => ({ ...form, ...afterRead(form, next, []) })
 
 test('처음에는 켜져 있고 추가할 수 있는 것을 고른다. 이미 추가됨은 IP와 MagicDNS 이름, 포트 22', () => {
@@ -50,7 +53,7 @@ test('다시 읽어도 고친 것은 그대로. 없어진 기기만 빠지고 �
     passwords: { '100.1.1.2': 'secret' },
     auths: { '100.1.1.2': 'password' }
   }
-  const next = read(form, on(device('0new', '100.1.1.9'), device('renamed', '100.1.1.2', { online: false }), device('a', '100.1.1.1')))
+  const next = read(form, on(device('0new', '100.1.1.9'), device('b', '100.1.1.2', { name: 'renamed', online: false }), device('a', '100.1.1.1')))
   assert.deepEqual(next.selected, ['100.1.1.2'])
   assert.deepEqual([next.users, next.passwords, next.auths], [{ '100.1.1.2': 'root' }, { '100.1.1.2': 'secret' }, { '100.1.1.2': 'password' }])
   assert.ok(next.list?.state === 'on')
@@ -66,6 +69,50 @@ test('한 번 못 읽으면 앞의 목록을 두고, 꺼졌다 켜져도 입력�
   assert.deepEqual([off.list?.state, off.stale], ['off', false])
   const back = read(off, list)
   assert.deepEqual([back.list?.state, back.users, back.selected], ['on', { '100.1.1.1': 'root' }, []])
+})
+
+/** 두 기기에 고른 것과 적은 것이 있는 화면 */
+function filled(): TailscaleInputs {
+  const form = read(empty, on(device('web', '100.1.1.1'), device('db', '100.1.1.2')))
+  const both = <T,>(value: T) => ({ '100.1.1.1': value, '100.1.1.2': value })
+  return { ...form, picked: true, users: both('root'), auths: both('password'), passwords: both('pw-fake'), errors: both({ user: 'x' }) }
+}
+const kept = (form: TailscaleInputs) => [form.selected, ...[form.users, form.auths, form.passwords, form.errors].map((record) => Object.keys(record))]
+const only = (...ips: string[]) => [ips, ips, ips, ips, ips]
+
+test('같은 IP라도 ID나 전체 이름이 다르면 그 기기의 선택과 입력을 버린다. 다른 기기의 것은 남는다', () => {
+  const db = device('db', '100.1.1.2')
+  for (const changed of [{ id: 'id-other' }, { id: '' }, { dns: 'evil.tail1.ts.net' }, { dns: '' }]) {
+    const next = read(filled(), on(device('web', '100.1.1.1', changed), db))
+    assert.deepEqual(kept(next), only('100.1.1.2'), JSON.stringify(changed))
+  }
+  // 꺼졌다 켜진 사이에 바뀐 것, 못 읽은 것이 낀 것도 안다
+  for (const between of [{ state: 'off' }, { state: 'logged-out', approval: false }, { state: 'unreadable' }] as TailscaleList[]) {
+    const next = read(read(filled(), between), on(device('web', '100.1.1.1', { id: 'id-other' }), db))
+    assert.deepEqual(kept(next), only('100.1.1.2'), between.state)
+    assert.deepEqual(kept(read(read(filled(), between), on(device('web', '100.1.1.1'), db))), only('100.1.1.1', '100.1.1.2'), between.state)
+  }
+})
+
+test('tailnet이 바뀌면 모두 버리고 처음처럼 고른다. 꺼진 사이에 바뀌어도', () => {
+  const devices = [device('web', '100.1.1.1'), device('db', '100.1.1.2')]
+  const other: TailscaleList = { state: 'on', tailnet: 'tail2.ts.net', suggestedUser: 'me', devices }
+  for (const before of [filled(), read(filled(), { state: 'off' }), read(read(filled(), { state: 'unreadable' }), { state: 'off' })]) {
+    const next = read({ ...before, selected: [] }, other)
+    assert.deepEqual(kept(next), [['100.1.1.1', '100.1.1.2'], [], [], [], []])
+    assert.equal(next.picked, false)
+  }
+})
+
+test('남이 나눠 준 기기와 주인을 모르는 기기는 처음에 고르지 않는다. 나중에 나타나도', () => {
+  const mine = device('web', '100.1.1.1')
+  const shared = device('box', '100.1.1.2', { owner: 'shared' })
+  const unknown = device('pc', '100.1.1.3', { owner: 'unknown', dns: '' })
+  const first = read(empty, on(mine))
+  assert.deepEqual(read(empty, on(mine, shared, unknown)).selected, ['100.1.1.1'])
+  assert.deepEqual(read(first, on(mine, shared, unknown)).selected, ['100.1.1.1'])
+  // 사용자가 고른 것은 남는다
+  assert.deepEqual(read({ ...read(first, on(mine, shared)), picked: true, selected: ['100.1.1.2'] }, on(mine, shared)).selected, ['100.1.1.2'])
 })
 
 test('보이는 동안에만 읽고, 그만두면 프로그램을 더 부르지 않는다. 꺼짐 → 켜짐을 알림으로 바로 읽는다', { skip: process.platform === 'win32' }, async () => {
