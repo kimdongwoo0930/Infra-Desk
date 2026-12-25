@@ -9,7 +9,7 @@ import { ensureSshDir, moveFile, setMode, type MoveOps } from '../../src/main/ke
 import { keyFileMaxBytes } from '../../src/main/config/keys'
 import { inspectKey } from '../../src/main/keys/inspectKey'
 import { usePlatform } from '../../src/main/system/platform'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 // 연습용 키는 임시 폴더에 ssh-keygen으로 만든다
 const home = tempDir()
@@ -68,7 +68,7 @@ for (const [name, , type, format] of KINDS) {
     const key = await get(name)
     assert.deepEqual(
       [key.type, key.format, key.encrypted, key.fingerprint, key.path, key.mode, key.tooOpen],
-      [type, format, false, fingerprint(name), `~/${name}`, '600', false]
+      [type, format, false, fingerprint(name), `~/${name}`, unixModes ? '600' : null, false]
     )
   })
 
@@ -102,7 +102,8 @@ test('공개 키, 엉뚱한 파일, 깨진 키, 큰 파일, 폴더, 파이프, �
   writeFileSync(join(home, 'pkcs8'), '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n')
   writeFileSync(join(home, 'big'), Buffer.alloc(keyFileMaxBytes + 1, 'a'))
   mkdirSync(join(home, 'folder'))
-  execFileSync('mkfifo', [join(home, 'pipe')])
+  // Windows에는 mkfifo가 없음
+  if (unixModes) execFileSync('mkfifo', [join(home, 'pipe')])
   assert.equal(await code('~/ed.pub'), 'public-key')
   assert.equal(await code('~/note.txt'), 'not-a-key')
   assert.equal(await code('~/broken'), 'not-a-key')
@@ -110,7 +111,7 @@ test('공개 키, 엉뚱한 파일, 깨진 키, 큰 파일, 폴더, 파이프, �
   assert.equal(await code('~/pkcs8'), 'unsupported')
   assert.equal(await code('~/big'), 'too-big')
   assert.equal(await code('~/folder'), 'not-a-file')
-  assert.equal(await code('~/pipe'), 'not-a-file')
+  if (unixModes) assert.equal(await code('~/pipe'), 'not-a-file')
   assert.equal(await code('~/nothing'), 'not-found')
   assert.equal(await code('relative/path'), 'not-found')
   assert.equal(await code('~/a\0b'), 'not-found')
@@ -121,13 +122,13 @@ test('권한이 열려 있고 다운로드 폴더에 있는 것, 링크를 알�
   writeFileSync(join(home, 'Downloads/dl.key'), readFileSync(join(home, 'ed')))
   chmodSync(join(home, 'Downloads/dl.key'), 0o644)
   const risky = await get('Downloads/dl.key')
-  assert.deepEqual([risky.mode, risky.tooOpen, risky.inDownloads, risky.link], ['644', true, true, false])
+  assert.deepEqual([risky.mode, risky.tooOpen, risky.inDownloads, risky.link], [unixModes ? '644' : null, unixModes, true, false])
   symlinkSync(join(home, 'Downloads/dl.key'), join(home, 'link'))
   const linked = await get('link')
   assert.deepEqual([linked.link, linked.path], [true, '~/link'])
 })
 
-test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰지 않는다', async () => {
+test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰지 않는다', { skip: !unixModes && 'Windows에는 유닉스 파일 권한이 없음' }, async () => {
   const other = tempDir()
   writeFileSync(join(other, 'target'), 'x', { mode: 0o644 })
   symlinkSync(join(other, 'target'), join(other, 'link'))

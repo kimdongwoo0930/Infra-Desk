@@ -1,0 +1,31 @@
+# main에 올릴 때와 PR: 두 OS에서 타입 검사와 전체 시험
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      # 한 OS가 실패해도 다른 OS는 끝까지
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

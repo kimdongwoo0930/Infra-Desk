@@ -9,7 +9,7 @@ import type { Problem, WriteText } from '../../src/main/store/jsonDoc'
 import type { Cipher } from '../../src/main/store/secrets'
 import { testCipher } from '../../src/main/store/testCipher'
 import type { ServerDraft } from '../../src/shared/models/server'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 const PASSWORD = 'hunter2-비밀번호-평문'
 const PASSPHRASE = 'open sesame 평문 암호'
@@ -77,7 +77,7 @@ test('저장한 서버·그룹·키가 다시 열어도 그대로이고, 평문�
   assert.equal(after.groups.list()[1]!.collapsed, true)
   assert.deepEqual(after.keys.list(), [key])
   assert.deepEqual([after.usage().passwordCount, after.usage().passphraseCount], [1, 1])
-  assert.equal(statSync(join(dir, 'secrets.json')).mode & 0o777, 0o600)
+  if (unixModes) assert.equal(statSync(join(dir, 'secrets.json')).mode & 0o777, 0o600)
   assertNoPlainText(dir)
 })
 
@@ -113,8 +113,8 @@ test('~/.ssh로 옮기고 600으로 고친다. 같은 이름이 있으면 건드
   const data = open()
   const input = { path: '~/Downloads/new', name: 'n', savePassphrase: false, fixMode: true, moveToSsh: true }
   assert.equal(value(await data.keys.add(input)).path, '~/.ssh/new')
-  assert.equal(statSync(join(home, '.ssh')).mode & 0o777, 0o700)
-  assert.equal(statSync(join(home, '.ssh/new')).mode & 0o777, 0o600)
+  if (unixModes) assert.equal(statSync(join(home, '.ssh')).mode & 0o777, 0o700)
+  if (unixModes) assert.equal(statSync(join(home, '.ssh/new')).mode & 0o777, 0o600)
   assert.equal(existsSync(join(home, 'Downloads/new')), false)
 
   keygen('Downloads/other')
@@ -123,7 +123,7 @@ test('~/.ssh로 옮기고 600으로 고친다. 같은 이름이 있으면 건드
   const result = await data.keys.add({ ...input, path: '~/Downloads/other', name: 'o' })
   assert.equal((result as { code: string }).code, 'move-exists')
   assert.equal(readFileSync(join(home, '.ssh/other'), 'utf8'), 'keep')
-  assert.equal(statSync(join(home, 'Downloads/other')).mode & 0o777, 0o644)
+  if (unixModes) assert.equal(statSync(join(home, 'Downloads/other')).mode & 0o777, 0o644)
 })
 
 test('파일이 없어진 키도 목록에 남는다', async () => {
@@ -131,7 +131,7 @@ test('파일이 없어진 키도 목록에 남는다', async () => {
   keygen('gone')
   const data = open()
   value(await data.keys.add({ path: '~/gone', name: 'g', savePassphrase: false, fixMode: false, moveToSsh: false }))
-  execFileSync('rm', [join(home, 'gone')])
+  rmSync(join(home, 'gone'))
   assert.equal(open().keys.list().length, 1)
 })
 
@@ -298,7 +298,7 @@ test('다른 방식으로 암호화한 secrets.json은 풀지도 덮지도 않�
   assert.equal(opened, 0)
 })
 
-test('옮기기가 중간에 실패하면 새로 만든 것을 지우고 원래대로', async () => {
+test('옮기기가 중간에 실패하면 새로 만든 것을 지우고 원래대로', { skip: !unixModes && 'Windows에는 폴더를 못 쓰게 하는 chmod가 없음' }, async () => {
   const { home, open, keygen } = setup()
   keygen('Downloads/k')
   chmodSync(join(home, 'Downloads/k'), 0o644)
@@ -309,7 +309,7 @@ test('옮기기가 중간에 실패하면 새로 만든 것을 지우고 원래�
   chmodSync(join(home, 'Downloads'), 0o700)
   assert.equal((result as { code: string }).code, 'move-failed')
   assert.equal(existsSync(join(home, '.ssh')), false)
-  assert.equal(statSync(join(home, 'Downloads/k')).mode & 0o777, 0o644)
+  if (unixModes) assert.equal(statSync(join(home, 'Downloads/k')).mode & 0o777, 0o644)
   // 고친 뒤 다시 하면 된다
   assert.equal(value(await data.keys.add(input)).path, '~/.ssh/k')
 })
@@ -369,7 +369,7 @@ test('쓰지 못하면 실패로 돌려주고 알리며, 값과 키 파일이 �
   assert.equal(problems.length, 4)
   assert.match(problems[0]!.body, /공간/)
   assert.deepEqual(data.servers.list(), [])
-  assert.equal(statSync(join(home, 'Downloads/k')).mode & 0o777, 0o644)
+  if (unixModes) assert.equal(statSync(join(home, 'Downloads/k')).mode & 0o777, 0o644)
   assert.equal(existsSync(join(home, '.ssh/k')), false)
   assert.deepEqual(readdirSync(dir), [])
 })
@@ -432,6 +432,7 @@ test('저장하는 중(비밀값 암호화)에 그만두면 옮긴 파일, 권�
   data.keys.cancelAdd(1)
   release()
   assert.equal(((await adding) as { code: string }).code, 'cancelled')
-  assert.deepEqual([existsSync(path), existsSync(join(s.home, '.ssh', 'k')), statSync(path).mode & 0o777], [true, false, 0o644])
+  assert.deepEqual([existsSync(path), existsSync(join(s.home, '.ssh', 'k'))], [true, false])
+  if (unixModes) assert.equal(statSync(path).mode & 0o777, 0o644)
   assert.deepEqual([data.keys.list().length, data.usage().passphraseCount], [0, 0])
 })

@@ -10,7 +10,7 @@ import { platformOf, usePlatform } from '../../src/main/system/platform'
 import { ensureDir, replaceFile } from '../../src/main/store/jsonDoc'
 import { serverDoc } from '../../src/main/store/serverData'
 import { osTextFor } from '../../src/shared/config/os'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 const under = async <T>(restore: () => void, run: () => T | Promise<T>): Promise<T> => {
   try {
@@ -42,7 +42,7 @@ test('맥 경로', () =>
     assert.equal(samePath('/no/A', '/no/a'), false)
   }))
 
-test('Windows에서는 권한을 바꾸지 않는다', () => {
+test('Windows에서는 권한을 바꾸지 않는다', { skip: !unixModes && 'Windows에는 유닉스 파일 권한이 없음' }, () => {
   const dir = tempDir()
   chmodSync(dir, 0o755)
   return under(usePlatform('win32', { path: posix }), () => {

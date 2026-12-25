@@ -9,3 +9,6 @@ export function tempDir(): string {
   after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
+
+/** 700·600 같은 권한을 보는 단언은 이때만. Windows에는 유닉스 파일 권한이 없음 */
+export const unixModes = process.platform !== 'win32'

@@ -8,7 +8,7 @@ import type { CommandEntry } from '../../src/main/log/record'
 import type { Problem } from '../../src/shared/models/app'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { password, server, setup } from '../helpers/pool'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 const entry = (more: Partial<CommandEntry> = {}): CommandEntry => ({
   server: { id: 'id-1', name: '맥미니' },
@@ -47,15 +47,15 @@ test('한 줄에 하나씩 적고, 폴더는 700 파일은 600. 넓혀 놓은 �
     { v: 1, at: s.clock.now.toISOString(), server: { id: 'id-1', name: '맥미니' }, by: 'app', risk: 'read', label: '서버 정보 읽기', command: 'uname -a', result: 'ok', exit: 0, ms: 12 },
     { v: 1, at: s.clock.now.toISOString(), server: { name: '10.0.0.1' }, by: 'user', risk: 'change', label: '서버 정보 읽기', command: 'uname -a', result: 'timeout', ms: 12 }
   ])
-  assert.equal(mode(s.dir), 0o700)
-  assert.equal(mode(s.file()), 0o600)
+  if (unixModes) assert.equal(mode(s.dir), 0o700)
+  if (unixModes) assert.equal(mode(s.file()), 0o600)
 
   chmodSync(s.dir, 0o755)
   chmodSync(s.file(), 0o644)
   s.log.record(entry())
   assert.equal(await s.log.count(), 3)
-  assert.equal(mode(s.dir), 0o700)
-  assert.equal(mode(s.file()), 0o600)
+  if (unixModes) assert.equal(mode(s.dir), 0o700)
+  if (unixModes) assert.equal(mode(s.file()), 0o600)
 })
 
 test('동시에 여러 명령이 끝나도 줄이 섞이지 않고, 쓰다 만 줄에는 이어 붙이지 않는다', async (t) => {
@@ -105,7 +105,7 @@ test('logs가 다른 폴더를 가리키는 링크면 그 안을 건드리지 �
   s.log.record(entry())
   assert.equal(await s.log.count(), 0)
   assert.deepEqual(readdirSync(other), ['commands-2020-01-01.jsonl'])
-  assert.equal(mode(other), 0o755)
+  if (unixModes) assert.equal(mode(other), 0o755)
   assert.equal(s.problems.length, 1)
 })
 

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { ensureDir, isRecord, JsonDoc, type DocSpec, type Problem } from '../../src/main/store/jsonDoc'
 import { Queue } from '../../src/main/store/queue'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 interface Data {
   items: string[]
@@ -31,8 +31,8 @@ test('폴더는 700, 파일은 600', async () => {
   ensureDir(dir)
   const { doc } = open(join(dir, 'a.json'))
   await doc.save({ items: ['x'] })
-  assert.equal(statSync(dir).mode & 0o777, 0o700)
-  assert.equal(statSync(join(dir, 'a.json')).mode & 0o777, 0o600)
+  if (unixModes) assert.equal(statSync(dir).mode & 0o777, 0o700)
+  if (unixModes) assert.equal(statSync(join(dir, 'a.json')).mode & 0o777, 0o600)
   assert.deepEqual(open(join(dir, 'a.json')).doc.data, { items: ['x'] })
 })
 
@@ -97,7 +97,7 @@ test('옛 형식은 백업을 남기고 바꾼다', () => {
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).version, 2)
 })
 
-test('읽을 수 없는 파일은 저장을 막는다', { skip: process.getuid?.() === 0 }, async () => {
+test('읽을 수 없는 파일은 저장을 막는다', { skip: !unixModes ? 'Windows에는 읽기 권한을 빼는 chmod가 없음' : process.getuid?.() === 0 }, async () => {
   const path = join(tempDir(), 'a.json')
   writeFileSync(path, '{"version":1,"items":["keep"]}')
   chmodSync(path, 0o000)

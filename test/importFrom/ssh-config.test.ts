@@ -301,7 +301,7 @@ function sshG(file: string, name: string): Record<string, string[]> {
   return found
 }
 
-test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: !hasSsh }, () => {
+test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: process.platform === 'win32' ? 'Windows에는 id 명령이 없음' : !hasSsh }, () => {
   const dir = tempDir()
   const included = join(dir, 'included')
   writeFileSync(included, 'Port 2400\nIdentityFile /k/included\nHost inc\n  HostName inc.example\n', { mode: 0o600 })

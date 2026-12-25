@@ -1,0 +1,66 @@
+# 설치 파일 만들기. 손으로 누르거나 release.yml이 부른다
+name: build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mac
+            script: dist:mac
+            installer: dist/*.dmg
+          - os: windows-latest
+            name: windows
+            script: dist:win
+            installer: dist/*.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - run: npm run ${{ matrix.script }}
+      - name: 만든 것 확인
+        run: node scripts/dist/verify.mjs dist
+      - name: SHA256
+        run: node scripts/dist/sha256.mjs dist ${{ matrix.name }}
+      # 켜 보기가 실패해도 설치 파일은 받아 볼 수 있게 먼저 올린다
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.name }}
+          path: |
+            ${{ matrix.installer }}
+            dist/SHA256-${{ matrix.name }}.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: 화면 크기 키우기
+        if: matrix.name == 'windows'
+        shell: powershell
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: 설치해서 켜 보기
+        run: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts dist smoke-shots
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-${{ matrix.name }}
+          path: smoke-shots/
+          if-no-files-found: warn
+          retention-days: 14

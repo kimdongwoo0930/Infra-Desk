@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { APP_INDEX, assetPath, isAppUrl } from '../../src/main/app/appPath'
 import { dataFolderName, probeDir, sameFolder } from '../../src/main/app/dataFolderCheck'
 import { devServer } from '../../src/shared/config/devServer'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 
 test('app:// 주소는 화면 폴더 안의 파일만 가리킨다', () => {
   const root = '/app/out/renderer'
@@ -49,6 +49,8 @@ test('데이터 폴더에 쓸 수 없으면 이유를 말하고, 쓸 수 있으�
   writeFileSync(join(root, 'file'), 'x')
   assert.match(probeDir(join(root, 'file'))!, /파일|같은 이름/)
   assert.match(probeDir(join(root, 'file', 'under'))!, /파일/)
+  // Windows에는 폴더를 못 쓰게 하는 chmod가 없음
+  if (!unixModes) return
   mkdirSync(join(root, 'closed'), { mode: 0o500 })
   chmodSync(join(root, 'closed'), 0o500)
   assert.match(probeDir(join(root, 'closed', 'data'))!, /권한/)
