@@ -35,7 +35,7 @@ function statusFor(server: Server): ServerStatus {
   const failure = failureFor(server.host, server.port)
   const now = Date.now()
   if (server.host === CHANGED_KEY_HOST) {
-    return { kind: 'auth-failed', since: now, reason: 'host-key', message: '호스트 키가 전과 달라서 연결을 막았어요' }
+    return { kind: 'key-changed', since: now }
   }
   if (failure === 'auth') {
     return { kind: 'auth-failed', since: now, reason: 'auth', message: AUTH_FAILURE[server.auth.kind].detail }

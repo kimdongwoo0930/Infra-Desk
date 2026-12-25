@@ -360,7 +360,7 @@ function ServerRow({
             <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
               {server.name}
             </span>
-            {fresh && (status === 'connected' || status === 'checking' || status === 'unknown') && (
+            {fresh && (status === 'connected' || status === 'verified' || status === 'checking' || status === 'unknown') && (
               <Badge tone="accent">새로 추가</Badge>
             )}
           </span>

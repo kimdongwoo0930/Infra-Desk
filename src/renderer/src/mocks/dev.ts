@@ -66,13 +66,7 @@ const later: Partial<Record<DevScenario, () => void>> = {
   },
   'auth-failed': () =>
     setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', message: AUTH_FAILURE.key.detail }),
-  'host-key': () =>
-    setStatus('api-gateway', {
-      kind: 'auth-failed',
-      since: Date.now(),
-      reason: 'host-key',
-      message: '호스트 키가 전과 달라서 연결을 막았어요'
-    })
+  'host-key': () => setStatus('api-gateway', { kind: 'key-changed', since: Date.now() })
 }
 
 /** 꺼진 Tailscale을 켠 것처럼: 확인 중을 거쳐 연결됨. 그동안 읽은 값은 남는다 */

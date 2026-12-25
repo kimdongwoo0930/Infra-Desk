@@ -17,6 +17,7 @@ const blocked = {
   unreachable: { icon: <FolderOpen />, text: '서버가 응답하지 않아서 파일을 볼 수 없어요' },
   'auth-failed': { icon: <Lock />, text: '로그인하지 못해서 파일을 볼 수 없어요' },
   'tailscale-off': { icon: <FolderOpen />, text: 'Tailscale이 꺼져서 파일을 볼 수 없어요' },
+  'key-changed': { icon: <Lock />, text: '호스트 키가 달라서 연결을 막아 파일을 볼 수 없어요' },
   unknown: { icon: <FolderOpen />, text: '파일 보기는 아직 할 수 없어요' }
 }
 
@@ -43,7 +44,11 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
       </div>
       {!features.files || (status !== 'connected' && status !== 'checking') ? (
         <div className="flex flex-1 items-center justify-center">
-          <EmptyState {...reason(blocked[status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' ? status : 'unknown'])} />
+          <EmptyState {...reason(blocked[
+              features.files && (status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' || status === 'key-changed')
+                ? status
+                : 'unknown'
+            ])} />
         </div>
       ) : (
         <>

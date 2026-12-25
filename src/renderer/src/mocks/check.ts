@@ -28,7 +28,7 @@ export const AUTH_FAILURE: Record<CheckDraft['auth']['kind'], { detail: string; 
   },
   agent: {
     detail: 'Permission denied (publickey)',
-    hints: ['ssh-agent나 1Password에 키가 등록돼 있는지 (ssh-add -l)', '그 공개 키가 서버의 authorized_keys에 있는지']
+    hints: ['ssh-agent에 키가 등록돼 있는지 (ssh-add -l)', '그 공개 키가 서버의 authorized_keys에 있는지']
   },
   password: {
     detail: 'Permission denied (password)',
@@ -52,12 +52,13 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         return { state: 'failed', reason: 'tailscale-off', detail: 'Tailscale이 꺼져 있어요', hints: ['Tailscale을 켜고 다시 확인해 주세요'] }
       }
       return failure === 'dns'
-        ? { state: 'failed', detail: '주소를 찾을 수 없어요', hints: ['주소에 오타가 없는지', 'Tailscale 이름이면 Tailscale이 켜져 있는지'] }
+        ? { state: 'failed', down: true, detail: '주소를 찾을 수 없어요', hints: ['주소에 오타가 없는지', 'Tailscale 이름이면 Tailscale이 켜져 있는지'] }
         : { state: 'ok', detail: `${host} · 바로 찾음` }
     case 'port':
       return failure === 'port' || failure === 'refused'
         ? {
             state: 'failed',
+            down: true,
             detail:
               failure === 'refused'
                 ? `${port}번 포트가 연결을 거부했어요`
@@ -75,6 +76,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         return {
           state: 'failed',
           detail: '전에 신뢰한 키와 달라서 연결을 막았어요',
+          blocked: 'changed-app',
           changedKey: {
             trusted: {
               type: 'ED25519',

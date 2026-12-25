@@ -187,7 +187,7 @@ useData.subscribe((data, before) => {
     // "확인 중"은 끊긴 것으로 보지 않는다
     disconnectTerminals((id) => {
       const kind = data.statuses[id]?.kind
-      return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off'
+      return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off' || kind === 'key-changed'
     })
   }
 })

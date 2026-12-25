@@ -15,10 +15,7 @@ const noted = new Map<string, Mark>()
 const bundles = new Map<string, Set<string>>()
 let bundleCount = 0
 
-/** 호스트 키가 바뀐 것은 인증 실패였어도 다른 일로 친다 */
-type Mark = ServerStatus['kind'] | 'host-key'
-const markOf = (status: ServerStatus): Mark =>
-  status.kind === 'auth-failed' && status.reason === 'host-key' ? 'host-key' : status.kind
+type Mark = ServerStatus['kind']
 
 /** 그 서버가 돌아왔거나 없어졌으면 묶은 알림에서 뺀다 */
 function leaveBundles(id: string): void {
@@ -34,7 +31,7 @@ export const settledStatus = (id: string): ServerStatus | undefined => settled.g
 
 interface Change {
   server: Server
-  status: Extract<ServerStatus, { kind: 'connected' | 'unreachable' | 'auth-failed' }>
+  status: Extract<ServerStatus, { kind: 'connected' | 'unreachable' | 'auth-failed' | 'key-changed' }>
 }
 
 const AUTH_CHECK = {
@@ -57,16 +54,15 @@ function tell({ server, status }: Change): void {
       title: `${name} 서버가 응답하지 않아요`,
       body: `${clock(status.since)}부터 · 다시 연결되면 알려드릴게요`
     })
+  } else if (status.kind === 'key-changed') {
+    notify({ tag, tone: 'warning', icon: createElement(Lock), title: `${name} 서버의 호스트 키가 바뀌어서 연결을 막았어요` })
   } else {
     notify({
       tag,
       tone: 'warning',
       icon: createElement(Lock),
-      title:
-        status.reason === 'host-key'
-          ? `${name} 서버의 호스트 키가 바뀌어서 연결을 막았어요`
-          : `${name} 서버에 로그인하지 못했어요`,
-      body: status.reason === 'host-key' ? undefined : `서버는 켜져 있어요 · ${AUTH_CHECK[server.auth.kind]} 확인해 주세요`
+      title: `${name} 서버에 로그인하지 못했어요`,
+      body: `서버는 켜져 있어요 · ${AUTH_CHECK[server.auth.kind]} 확인해 주세요`
     })
   }
 }
@@ -115,20 +111,24 @@ useData.subscribe((data, before) => {
     if (status.kind === 'checking' || status.kind === 'unknown') continue
     const previous = settled.get(id)
     settled.set(id, status)
-    if (previous && markOf(previous) !== markOf(status)) {
+    if (previous && previous.kind !== status.kind) {
       withdraw(id)
       if (status.kind === 'connected') leaveBundles(id)
     }
-    // 알림은 연결 상태의 것만. 확인 결과는 확인한 화면이 말한다
-    if (status.kind !== 'connected' && status.kind !== 'unreachable' && status.kind !== 'auth-failed') continue
-    if (noted.get(id) === markOf(status)) continue
+    // 알림은 연결 상태의 것과 지문 바뀜만. 다른 확인 결과는 확인한 화면이 말한다
+    if (status.kind !== 'connected' && status.kind !== 'unreachable' && status.kind !== 'auth-failed' && status.kind !== 'key-changed') {
+      // 확인을 통과한 뒤에 또 바뀌면 다시 알린다
+      if (status.kind === 'verified') noted.delete(id)
+      continue
+    }
+    if (noted.get(id) === status.kind) continue
     const server = data.servers.find((s) => s.id === id)
     // 목록을 아직 못 받았으면 다음에
     if (!server) continue
     const first = !noted.has(id)
-    noted.set(id, markOf(status))
-    // 앱을 켠 뒤 첫 결과는 알리지 않는다
-    if (first) continue
+    noted.set(id, status.kind)
+    // 앱을 켠 뒤 첫 결과는 알리지 않는다. 바뀐 지문은 처음이어도 알린다
+    if (first && status.kind !== 'key-changed') continue
     if (pending.length === 0) window.setTimeout(flush, BUNDLE_MS)
     pending = [...pending.filter((c) => c.server.id !== id), { server, status }]
   }

@@ -1,5 +1,5 @@
 import { features } from '../api'
-import { countStatuses } from '../lib/status'
+import { countStatuses, statusText } from '../lib/status'
 import { useData } from '../stores/data'
 import { useUi } from '../stores/ui'
 
@@ -12,14 +12,17 @@ export function StatusBar() {
   const tabs = useUi((s) => s.tabs)
   const inSettings = useUi((s) => s.view.kind === 'settings')
 
-  const connected = countStatuses(servers, statuses).find((c) => c.kind === 'connected')?.count ?? 0
+  const counts = countStatuses(servers, statuses)
+  // 확인됨은 연결됨이 아니다
+  const connected = counts.find((c) => c.kind === 'connected')?.count ?? 0
+  const results = counts.filter((c) => c.kind !== 'unknown').map((c) => `${statusText[c.kind]} ${c.count}`)
   const terminals = Object.values(tabs)
     .flatMap((t) => t.tabs)
     .filter((t) => t.kind === 'terminal' && !t.disconnected).length
   // 처음 불러오는 동안은 없다고 하지 않는다
   const checking = !loaded || servers.some((s) => (statuses[s.id]?.kind ?? 'checking') === 'checking')
   const parts = !features.serverStatus
-    ? [`서버 ${servers.length}대`, ...(servers.length > 0 ? ['연결 확인 전'] : [])]
+    ? [`서버 ${servers.length}대`, ...(results.length > 0 ? results : servers.length > 0 ? ['연결 확인 전'] : [])]
     : [connected > 0 ? `서버 ${connected}대 연결` : checking ? '서버 확인 중' : '연결된 서버 없음']
   if (terminals > 0) parts.push(`터미널 ${terminals}`)
 
