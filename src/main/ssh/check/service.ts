@@ -1,17 +1,17 @@
 // 진행 중인 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다. Electron을 가져오지 않는다.
 // 저장한 서버의 확인은 main이 가진 값만 쓰고, 지문과 비밀번호는 여기 기록에서 꺼내 저장한다
 import { randomUUID } from 'node:crypto'
-import type { Problem } from '../shared/models/app'
-import type { ConnectionCheck } from '../shared/models/check'
-import type { Result } from '../shared/models/result'
-import type { HostKey, Server, ServerDraft } from '../shared/models/server'
-import type { ServerStatus } from '../shared/models/status'
-import * as rules from '../shared/serverRules'
-import { fail, type Failure } from '../shared/serverRules'
-import { loginUrlIn } from './ssh/banner'
-import { startCheck, type RunningCheck } from './ssh/runner'
-import { checkSteps, type CheckStepOptions, type Secrets } from './ssh/steps'
-import type { DataService } from './store/dataService'
+import type { Problem } from '../../../shared/models/app'
+import type { ConnectionCheck } from '../../../shared/models/check'
+import type { Result } from '../../../shared/models/result'
+import type { HostKey, Server, ServerDraft } from '../../../shared/models/server'
+import type { ServerStatus } from '../../../shared/models/status'
+import * as rules from '../../../shared/serverRules'
+import { fail, type Failure } from '../../../shared/serverRules'
+import { loginUrlIn } from '../connection/banner'
+import { startCheck, type RunningCheck } from './runner'
+import { checkSteps, type CheckStepOptions, type Secrets } from './steps'
+import type { DataService } from '../../store/dataService'
 
 export interface CheckDeps {
   data: DataService

@@ -1,20 +1,20 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
 import { join } from 'node:path'
-import type { ConnectionCheck } from '../../shared/models/check'
-import { isTailscaleName } from '../../shared/serverRules'
-import { loadKey } from '../keys/inspectKey'
-import { abandon } from './abort'
-import { LoginAgent } from './agent'
-import { readBanner } from './banner'
-import { openVerified, type VerifiedConnection } from './client'
-import { connectPort, type Dial } from './connect'
-import { runCommand } from './command'
-import { describeFacts, FACTS_COMMAND, parseFacts } from './facts'
-import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from './hostKey'
-import { judge, type Judgment } from './judge'
-import { readKnownHosts } from './knownHosts'
-import type { Credential, LoginResult, ProvideMethod } from './login'
-import { resolveHost, type Lookup } from './lookup'
+import type { ConnectionCheck } from '../../../shared/models/check'
+import { isTailscaleName } from '../../../shared/serverRules'
+import { loadKey } from '../../keys/inspectKey'
+import { abandon } from '../connection/abort'
+import { LoginAgent } from '../connection/agent'
+import { readBanner } from '../connection/banner'
+import { openVerified, type VerifiedConnection } from '../connection/client'
+import { connectPort, type Dial } from '../connection/connect'
+import { runCommand } from '../../commands/run'
+import { describeFacts, FACTS_COMMAND, parseFacts } from '../../commands/facts'
+import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from '../trust/hostKey'
+import { judge, type Judgment } from '../trust/judge'
+import { readKnownHosts } from '../trust/knownHosts'
+import type { Credential, LoginResult, ProvideMethod } from '../connection/login'
+import { resolveHost, type Lookup } from '../connection/lookup'
 import {
   AGENT_FAILURE,
   BLOCKED,
@@ -52,7 +52,7 @@ export interface Secrets {
 
 export interface CheckStepOptions {
   os: PortTarget['os']
-  /** 홈 폴더. 앱에서는 env.ts의 homeDir (테스트 홈을 따른다) */
+  /** 홈 폴더. 앱에서는 system/env.ts의 homeDir (테스트 홈을 따른다) */
   home: () => string
   /** 로그인 정보. 서버가 그 방식을 받겠다고 한 뒤에만 부른다 */
   secrets: Secrets

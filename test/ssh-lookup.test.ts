@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { resolveHost, type Lookup } from '../src/main/ssh/lookup'
-import { addressKind, dnsFailure, portFailure } from '../src/main/ssh/reasons'
+import { resolveHost, type Lookup } from '../src/main/ssh/connection/lookup'
+import { addressKind, dnsFailure, portFailure } from '../src/main/ssh/check/reasons'
 import { after, errorOf, live, v4, v6 } from './net'
 
 test('IP는 찾지 않고 그대로, 이름은 찾은 주소를 모두 돌려준다', async () => {

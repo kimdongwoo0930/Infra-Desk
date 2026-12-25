@@ -2,7 +2,7 @@
 import { lookup as systemDnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { abandon, isTimeout } from './abort'
-import { CANCELLED, dnsFailure, INVALID_HOST, type DnsReason, type Failure } from './reasons'
+import { CANCELLED, dnsFailure, INVALID_HOST, type DnsReason, type Failure } from '../check/reasons'
 
 export interface Address {
   address: string

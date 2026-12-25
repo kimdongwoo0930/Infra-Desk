@@ -6,9 +6,9 @@ import { createServer, type AddressInfo, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { timeoutReason } from '../src/main/ssh/abort'
-import { openVerified, type VerifiedOptions } from '../src/main/ssh/client'
-import { algorithmsFor } from '../src/main/ssh/hostKey'
+import { timeoutReason } from '../src/main/ssh/connection/abort'
+import { openVerified, type VerifiedOptions } from '../src/main/ssh/connection/client'
+import { algorithmsFor } from '../src/main/ssh/trust/hostKey'
 import { fakeSsh, MSG, sshBlob } from './fakeSsh'
 import { after, handles, live } from './net'
 import { makeKey, sshServer } from './ssh-practice'
@@ -61,15 +61,15 @@ test('거절하면 서버가 뒤이어 보낸 답까지 있어도 통과하지 �
   }
 })
 
-test('hostVerifier 없이는 만들 수 없고, ssh2 연결을 만드는 곳은 client.ts 하나다', () => {
+test('hostVerifier 없이는 만들 수 없고, ssh2 연결을 만드는 곳은 ssh/connection/client.ts 하나다', () => {
   const socket = {} as Socket
   // @ts-expect-error hostVerifier가 없으면 타입 검사에서 걸린다
   assert.throws(() => openVerified({ socket, username: 'u', algorithms: [], signal: live() }), TypeError)
   const root = join(import.meta.dirname, '../src')
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))
   const using = files.filter((f) => /new ssh2\.Client|new Client\(/.test(readFileSync(join(root, f), 'utf8')))
-  assert.deepEqual(using.map((f) => f.replaceAll('\\', '/')), ['main/ssh/client.ts'])
-  const client = readFileSync(join(root, 'main/ssh/client.ts'), 'utf8')
+  assert.deepEqual(using.map((f) => f.replaceAll('\\', '/')), ['main/ssh/connection/client.ts'])
+  const client = readFileSync(join(root, 'main/ssh/connection/client.ts'), 'utf8')
   // 로그인 정보는 연결 설정에 넣지 않는다
   assert.doesNotMatch(client, /^\s+(password|privateKey|passphrase|agent|tryKeyboard|debug)\s*[:,]/m)
 })

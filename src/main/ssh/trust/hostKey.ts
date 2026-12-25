@@ -1,6 +1,6 @@
 // 서버가 준 공개 키에서 종류와 지문을 만든다. 지문은 ssh-keygen -lf와 같은 값이다
 import { createHash } from 'node:crypto'
-import type { HostKey } from '../../shared/models/server'
+import type { HostKey } from '../../../shared/models/server'
 
 export interface ServerKey extends HostKey {
   /** 키 덩어리에 적힌 이름 (ssh-ed25519, ssh-rsa …) */

@@ -5,8 +5,8 @@ import type { AddressInfo, Socket } from 'node:net'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import ssh2 from 'ssh2'
-import { checkSteps, type CheckStepOptions } from '../src/main/ssh/steps'
-import type { Steps } from '../src/main/ssh/runner'
+import { checkSteps, type CheckStepOptions } from '../src/main/ssh/check/steps'
+import type { Steps } from '../src/main/ssh/check/runner'
 import { tempDir } from './temp'
 
 export interface KeyFile {

@@ -1,9 +1,9 @@
 // 연결 확인 테스트가 같이 쓰는 것. 이 컴퓨터(127.0.0.1, ::1) 밖으로는 아무것도 보내지 않는다
 import { createServer, Socket, type AddressInfo, type Server } from 'node:net'
 import type { TestContext } from 'node:test'
-import { timeoutReason } from '../src/main/ssh/abort'
-import type { Dial } from '../src/main/ssh/connect'
-import type { Address } from '../src/main/ssh/lookup'
+import { timeoutReason } from '../src/main/ssh/connection/abort'
+import type { Dial } from '../src/main/ssh/connection/connect'
+import type { Address } from '../src/main/ssh/connection/lookup'
 
 export const BANNER = 'SSH-2.0-practice\r\n'
 export const v4 = (address: string): Address => ({ address, family: 4 })

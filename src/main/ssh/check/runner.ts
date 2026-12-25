@@ -1,14 +1,14 @@
 // 연결 확인의 단계를 차례로 돌린다. 어떻게 끝나든, 지문을 묻느라 멈춰도 연 연결과 타이머를 남기지 않는다
 import { randomUUID } from 'node:crypto'
-import type { CheckStep, CheckStepId, ConnectionCheck, SecretKind } from '../../shared/models/check'
-import type { HostKey, ServerDraft } from '../../shared/models/server'
-import { timeoutReason } from './abort'
-import type { VerifiedConnection } from './client'
-import type { OpenConnection } from './connect'
-import type { Result } from '../../shared/models/result'
-import type { LoadedKey } from '../keys/inspectKey'
-import type { BlockReason, TrustedKey, TrustSource } from './judge'
-import type { Address } from './lookup'
+import type { CheckStep, CheckStepId, ConnectionCheck, SecretKind } from '../../../shared/models/check'
+import type { HostKey, ServerDraft } from '../../../shared/models/server'
+import { timeoutReason } from '../connection/abort'
+import type { VerifiedConnection } from '../connection/client'
+import type { OpenConnection } from '../connection/connect'
+import type { Result } from '../../../shared/models/result'
+import type { LoadedKey } from '../../keys/inspectKey'
+import type { BlockReason, TrustedKey, TrustSource } from '../trust/judge'
+import type { Address } from '../connection/lookup'
 import { UNLOCKING } from './reasons'
 
 /** 화면이 보여주는 순서 */

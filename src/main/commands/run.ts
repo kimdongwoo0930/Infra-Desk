@@ -1,8 +1,8 @@
 // 서버로 명령을 보내는 곳은 여기 하나다. 로그인한 연결의 channel()을 부르는 곳도 여기뿐이다.
 // 명령 기록과 접속 풀은 나중에 이 함수에 붙인다
 import type { ClientChannel } from 'ssh2'
-import type { VerifiedConnection } from './client'
-import { isTimeout } from './abort'
+import type { VerifiedConnection } from '../ssh/connection/client'
+import { isTimeout } from '../ssh/connection/abort'
 
 /** 누가 시켰는지 */
 export type Requester = 'user' | 'app'

@@ -4,7 +4,7 @@ import { Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ssh2 from 'ssh2'
-import { openVerified, type Handshake } from '../src/main/ssh/client'
+import { openVerified, type Handshake } from '../src/main/ssh/connection/client'
 import { fakeSsh, MSG } from './fakeSsh'
 import { after, live } from './net'
 import { begin, PASSWORD, secrets, states } from './ssh-auth'
@@ -33,7 +33,7 @@ test('공개 키만 베낀 서버(서명 틀림)에도 제공자를 부르지 �
   const real = makeKey()
   const { publicKey } = (await import('node:crypto')).generateKeyPairSync('ed25519')
   const server = await fakeSsh(t, { hostKey: publicKey, burst: true })
-  const { fingerprintOf } = await import('../src/main/ssh/hostKey')
+  const { fingerprintOf } = await import('../src/main/ssh/trust/hostKey')
   const vault = secrets({ password: PASSWORD })
   const trusted = { type: 'ED25519', fingerprint: fingerprintOf(server.blob), trustedAt: 1 }
   const check = await begin(server.port, real, password, { trusted, secrets: vault.source }).done

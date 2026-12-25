@@ -1,6 +1,6 @@
 // 연결 확인이 실패한 이유를 사용자가 읽을 글과 안내로 바꾼다. 글은 여기에만 둔다
-import type { Os } from '../../shared/os'
-import { isTailscaleName } from '../../shared/serverRules'
+import type { Os } from '../../../shared/os'
+import { isTailscaleName } from '../../../shared/serverRules'
 
 export type DnsReason = 'not-found' | 'dns-unavailable' | 'timeout' | 'invalid' | 'cancelled' | 'unknown'
 export type PortReason = 'refused' | 'timeout' | 'unreachable' | 'cancelled' | 'unknown'

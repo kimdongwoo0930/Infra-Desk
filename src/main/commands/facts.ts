@@ -1,5 +1,5 @@
 // 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
-import type { Command } from './command'
+import type { Command } from './run'
 
 const BEGIN = '@@infradesk:begin'
 const END = '@@infradesk:end'
@@ -21,6 +21,7 @@ const SCRIPT = [
   `echo ${END}`
 ].join('; ')
 
+/** OS, 아키텍처, hostname, 업타임을 읽는다. 결과는 parseFacts가 읽는다 */
 export const FACTS_COMMAND: Command = { text: `/bin/sh -c '${SCRIPT}'`, requester: 'app', risk: 'read' }
 
 export interface Facts {

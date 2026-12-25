@@ -5,7 +5,7 @@
 import type { Socket } from 'node:net'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { isTimeout } from './abort'
-import type { HostKeyAlgorithm } from './hostKey'
+import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
 
 export interface VerifiedOptions {
@@ -23,7 +23,7 @@ export interface VerifiedOptions {
 export interface VerifiedConnection {
   /** 한 번만 */
   login(plan: LoginPlan): Promise<LoginResult>
-  /** 로그인한 뒤에만. 부르는 곳은 command.ts 하나다 */
+  /** 로그인한 뒤에만. 부르는 곳은 commands/run.ts 하나다 */
   channel(command: string): Promise<ClientChannel>
   close(): void
 }

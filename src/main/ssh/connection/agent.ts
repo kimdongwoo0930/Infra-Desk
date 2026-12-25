@@ -1,7 +1,7 @@
 // ssh-agent. 이 PC의 기본 것만 쓴다. 서버로 넘기는 기능(forward)은 켜지 않는다
 import type { Socket } from 'node:net'
 import ssh2 from 'ssh2'
-import type { Os } from '../../shared/os'
+import type { Os } from '../../../shared/os'
 import { sha2Only } from './sha2'
 
 export const WINDOWS_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
