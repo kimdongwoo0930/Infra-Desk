@@ -24,7 +24,7 @@ const SCRIPT = [
 ].join('; ')
 
 /** OS, 아키텍처, hostname, 업타임을 읽는다. 결과는 parseFacts가 읽는다 */
-export const FACTS_COMMAND: Command = { text: `/bin/sh -c '${SCRIPT}'`, requester: 'app', risk: 'read' }
+export const FACTS_COMMAND: Command = { label: '서버 정보 읽기', text: `/bin/sh -c '${SCRIPT}'`, requester: 'app', risk: 'read' }
 
 export interface Facts {
   hostname: string

@@ -10,6 +10,7 @@ import { readBanner } from '../connection/banner'
 import { openVerified, type Keepalive, type VerifiedConnection } from '../connection/client'
 import { connectPort, type Dial } from '../connection/connect'
 import { runCommand } from '../../commands/run'
+import type { Recorder } from '../../log/record'
 import { describeFacts, FACTS_COMMAND, parseFacts } from '../../commands/facts'
 import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from '../trust/hostKey'
 import { judge, type Judgment } from '../trust/judge'
@@ -73,6 +74,8 @@ export interface CheckStepOptions {
   dial?: Dial
   staggerMs?: number
   keepalive?: Keepalive
+  /** 서버에서 실행한 명령을 적는 곳 */
+  log: Recorder
 }
 
 const dnsStep =
@@ -377,25 +380,28 @@ const authStep =
   }
 
 /** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */
-const factsStep: Step = async ({ found, seconds, signal }) => {
-  const result = found.ssh && (await runCommand(found.ssh, FACTS_COMMAND, { signal, timeoutMs: seconds * secondMs }))
-  // 다른 키를 내밀어 끊긴 것은 "읽지 못함"이 아니다
-  if (found.ssh?.keyChanged()) {
-    const { hints, todo } = BLOCKED['changed-while-trusting']
-    return { state: 'failed', blocked: 'changed-while-trusting', detail: CHANGED_DURING_FACTS, hints, todo }
+const factsStep =
+  (log: Recorder): Step =>
+  async ({ draft, serverId, found, seconds, signal }) => {
+    const server = { ...(serverId && { id: serverId }), name: draft.name.trim() || draft.host }
+    const result = found.ssh && (await runCommand({ connection: found.ssh, server, log }, FACTS_COMMAND, { signal, timeoutMs: seconds * secondMs }))
+    // 다른 키를 내밀어 끊긴 것은 "읽지 못함"이 아니다
+    if (found.ssh?.keyChanged()) {
+      const { hints, todo } = BLOCKED['changed-while-trusting']
+      return { state: 'failed', blocked: 'changed-while-trusting', detail: CHANGED_DURING_FACTS, hints, todo }
+    }
+    const facts = result?.ok ? parseFacts(result.stdout) : undefined
+    if (facts) {
+      const { hostname, os, arch, uptime } = facts
+      found.info = { hostname, os, arch, ...(uptime !== undefined && { bootedAt: Date.now() - uptime * secondMs }) }
+    }
+    return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
   }
-  const facts = result?.ok ? parseFacts(result.stdout) : undefined
-  if (facts) {
-    const { hostname, os, arch, uptime } = facts
-    found.info = { hostname, os, arch, ...(uptime !== undefined && { bootedAt: Date.now() - uptime * secondMs }) }
-  }
-  return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
-}
 
 export const checkSteps = (options: CheckStepOptions): Steps => ({
   dns: dnsStep(options),
   port: portStep(options),
   'host-key': hostKeyStep(options),
   auth: authStep(options),
-  facts: factsStep
+  facts: factsStep(options.log)
 })

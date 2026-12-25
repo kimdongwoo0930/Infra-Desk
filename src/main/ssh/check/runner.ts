@@ -32,6 +32,8 @@ export interface Found {
 
 export interface StepContext {
   draft: ConnectionCheck['draft']
+  /** 저장한 서버면 그 id */
+  serverId?: string
   /** 이 단계의 시간 제한 */
   seconds: number
   /** 시간이 지나거나 취소되면 */
@@ -112,6 +114,7 @@ export interface CheckOptions {
   trusted?: TrustedKey | TrustedKey[] | (() => TrustedKey | TrustedKey[] | undefined)
   replacing?: HostKey
   adding?: boolean
+  serverId?: string
   /**
    * 모든 단계를 통과했을 때 로그인한 연결을 받는다. true면 받은 쪽의 것이라 닫지 않는다.
    * 없거나 false거나 오류를 내면 닫는다
@@ -150,7 +153,7 @@ function settle(work: Promise<StepResult>, signal: AbortSignal, seconds: number)
   })
 }
 
-export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted, replacing, adding, handOver }: CheckOptions): RunningCheck {
+export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted, replacing, adding, serverId, handOver }: CheckOptions): RunningCheck {
   const { password: _password, ...draft } = input as ServerDraft
   const check: ConnectionCheck = { id, draft, steps: ORDER.map((step) => ({ id: step, state: 'waiting' })), result: 'running' }
   const found: Found = { addresses: [] }
@@ -207,6 +210,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     try {
       context = {
         draft,
+        serverId,
         seconds: timeoutSec,
         signal: controller.signal,
         found,

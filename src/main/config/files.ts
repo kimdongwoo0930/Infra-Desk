@@ -8,3 +8,9 @@ export const legacySettingsMaxChars = 64 * 1024
 export const renameRetryFirstMs = 20
 /** 데이터 폴더에 쓸 수 있는지 볼 때 써 보는 크기(byte). 늘리면 빈 공간이 그만큼 필요하다 */
 export const writeProbeBytes = 8192
+/** 명령 기록의 하루 파일 크기(byte). 넘으면 그날은 더 적지 않는다 */
+export const commandLogDayMaxBytes = 5 * 1024 * 1024
+/** 명령 기록을 셀 때 한 번에 읽는 크기(byte). 늘리면 큰 파일을 셀 때 화면 요청이 더 기다린다 */
+export const commandLogReadBytes = 64 * 1024
+/** 켜 둔 채 날짜가 바뀌었는지 보는 간격(ms) */
+export const commandLogCleanupCheckMs = 60 * 60_000

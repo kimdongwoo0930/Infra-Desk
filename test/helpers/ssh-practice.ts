@@ -72,7 +72,8 @@ export async function sshServer(t: TestContext, keys: KeyFile[], options: { port
 }
 
 /** 로그인 정보가 하나도 없는 설정. 사용자의 agent와 키를 쓰지 않는다 */
-export const NO_LOGIN: Pick<CheckStepOptions, 'secrets' | 'key' | 'agentSocket'> = {
+export const NO_LOGIN: Pick<CheckStepOptions, 'secrets' | 'key' | 'agentSocket' | 'log'> = {
+  log: { record: () => {} },
   secrets: { password: async () => undefined, passphrase: async () => undefined },
   key: () => undefined,
   agentSocket: () => undefined

@@ -12,6 +12,7 @@ import { fail, type Failure } from '../../../shared/rules/serverRules'
 import { loginUrlIn } from '../connection/banner'
 import { draftOf, sameLogin } from './draft'
 import { startCheck, type RunningCheck } from './runner'
+import type { Recorder } from '../../log/record'
 import { checkSteps, type CheckStepOptions, type Secrets } from './steps'
 import type { DataService } from '../../store/dataService'
 import { addedKeepMs, checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
@@ -21,6 +22,7 @@ export interface CheckDeps {
   os: CheckStepOptions['os']
   home: () => string
   agentSocket: () => string | undefined
+  log: Recorder
   openExternal: (url: string) => Promise<void>
   /** 그 창에만 보낸다 */
   send: (owner: number, check: ConnectionCheck) => void
@@ -218,6 +220,7 @@ export function createCheckService(deps: CheckDeps) {
       os: deps.os,
       home: deps.home,
       agentSocket: deps.agentSocket,
+      log: deps.log,
       key: (keyId) => data.keys.list().find((k) => k.id === keyId),
       secrets: secretsFor(() => entry)
     })
@@ -227,6 +230,7 @@ export function createCheckService(deps: CheckDeps) {
       steps,
       replacing,
       adding: !server,
+      serverId: server?.id,
       handOver: (connection, info) =>
         server ? !entry.dead && pool.adopt(server.id, { connection, info }) : keepPassed(entry, { connection, info }),
       timeoutSec: data.settings.get().servers.checkTimeoutSec,

@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type ssh2 from 'ssh2'
 import { createCheckService, type CheckDeps } from '../../src/main/ssh/check/service'
 import { createPool, type PoolOptions } from '../../src/main/ssh/pool/pool'
+import type { CommandEntry } from '../../src/main/log/record'
 import { createData, type DataService } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import type { ConnectionCheck } from '../../src/shared/models/check'
@@ -88,8 +89,9 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
   const data = options.wrap?.(real) ?? real
   const events: ConnectionCheck[] = []
   const opened: string[] = []
+  const recorded: CommandEntry[] = []
   const history: Record<string, ServerStatus>[] = []
-  const stepOptions = { os: 'mac' as const, home: () => home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive }
+  const stepOptions = { log: { record: (entry: CommandEntry) => void recorded.push(entry) }, os: 'mac' as const, home: () => home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive }
   const pool = createPool({
     data,
     stepOptions,
@@ -147,7 +149,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     assert.ok(result.ok, JSON.stringify(result))
     return result.value
   }
-  return { home, data, pool, checks, events, opened, history, draft, save, status, is, checkDone, start, recheck }
+  return { home, data, pool, checks, events, opened, history, recorded, draft, save, status, is, checkDone, start, recheck }
 }
 
 /** 서버 쪽에 남은 연결과 이쪽의 타이머가 없다 */

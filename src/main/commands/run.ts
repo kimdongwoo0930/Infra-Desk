@@ -1,8 +1,9 @@
 // 서버로 명령을 보내는 곳은 여기 하나다. 로그인한 연결의 channel()을 부르는 곳도 여기뿐이다.
-// 명령 기록과 접속 풀은 나중에 이 함수에 붙인다
+// 보낸 명령은 모두 기록한다. 어느 서버인지와 기록할 곳을 주지 않으면 부를 수 없다
 import type { ClientChannel } from 'ssh2'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { isTimeout } from '../ssh/connection/abort'
+import type { LogTarget, Recorder } from '../log/record'
 import { commandOutputMaxBytes, commandTimeoutMs } from '../config/ssh'
 
 /** 누가 시켰는지 */
@@ -12,6 +13,8 @@ export type Risk = 'read' | 'change' | 'danger'
 
 /** text는 코드에 적힌 글이어야 한다. 사용자나 서버가 준 값을 끼워 넣지 않는다 */
 export interface Command {
+  /** 기록에 남는 짧은 이름 */
+  label: string
   text: string
   requester: Requester
   risk: Risk
@@ -29,11 +32,19 @@ export interface CommandLimits {
   maxBytes?: number
 }
 
+/** 명령을 보낼 곳과 그것을 적을 곳 */
+export interface Target {
+  connection: Pick<VerifiedConnection, 'channel'>
+  server: LogTarget
+  log: Recorder
+}
+
 export function runCommand(
-  connection: Pick<VerifiedConnection, 'channel'>,
-  { text }: Command,
+  { connection, server, log }: Target,
+  { text, label, requester, risk }: Command,
   { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits
 ): Promise<CommandResult> {
+  const began = performance.now()
   return new Promise((resolve) => {
     let channel: ClientChannel | undefined
     let done = false
@@ -51,6 +62,17 @@ export function runCommand(
       } catch {
         // 이미 끊긴 연결
       }
+      // 출력은 적지 않는다
+      log.record({
+        server,
+        requester,
+        risk,
+        label,
+        command: text,
+        result: result.ok ? 'ok' : result.code,
+        ...(result.ok && { exit: result.exit }),
+        ms: Math.round(performance.now() - began)
+      })
       resolve(result)
     }
     const onAbort = (): void => finish({ ok: false, code: isTimeout(signal) ? 'timeout' : 'cancelled' })
@@ -74,7 +96,8 @@ export function runCommand(
           .on('data', (data: Buffer) => count(data) && out.push(data))
           .on('exit', (code: number | null) => (exit = code))
           .on('error', () => {})
-          .on('close', () => finish({ ok: true, stdout: Buffer.concat(out).toString('utf8'), exit }))
+          // 답이 빠르면 'exit'는 여기 붙기 전에 지나간다. ssh2는 'close'에도 종료 코드를 준다
+          .on('close', (code?: number | null) => finish({ ok: true, stdout: Buffer.concat(out).toString('utf8'), exit: code ?? exit }))
         // 읽어야 창이 막히지 않는다
         opened.stderr.on('data', count)
         // 입력을 기다리는 강제 명령이 있다

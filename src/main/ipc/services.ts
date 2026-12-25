@@ -5,6 +5,7 @@ import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
+import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
 import { homeDir, MOCK, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
@@ -33,7 +34,16 @@ export function createServices(onSettings: () => void) {
     report
   })
 
+  // 화면의 스위치와 상관없이 켠다
+  const commandLog = createCommandLog({
+    dir: join(app.getPath('userData'), 'logs'),
+    keepDays: () => data.settings.get().data.keepLogDays,
+    report
+  })
+  commandLog.start()
+
   const stepOptions = {
+    log: commandLog,
     os: platform().os,
     home: homeDir,
     agentSocket: () => defaultAgentSocket(platform().os, process.env)
@@ -63,6 +73,7 @@ export function createServices(onSettings: () => void) {
     data,
     checks,
     pool,
+    log: commandLog,
     async pickKeyFile() {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       const options: Electron.OpenDialogOptions = {
@@ -92,5 +103,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, listen }
+  return { data, checks, pool, commandLog, listen }
 }

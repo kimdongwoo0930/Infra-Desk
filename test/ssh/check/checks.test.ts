@@ -37,7 +37,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (
   const opened: string[] = []
   let dataChanges = 0
   const data = createData({ dir, home, cipher: extra.cipher ?? testCipher, report: (p) => problems.push(p) })
-  const stepOptions = { os: 'mac' as const, home: () => home, agentSocket: () => undefined }
+  const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => home, agentSocket: () => undefined }
   const pool = createPool({
     data,
     stepOptions,
@@ -60,6 +60,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (
     data,
     checks,
     pool,
+    log: { count: async () => 0 },
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',
@@ -451,7 +452,7 @@ test('키 암호: 기억만 하거나 저장한다', async (t) => {
     // 새로 켠 것처럼 메모리 없이 시작한다
     const fresh = createData({ dir: s.dir, home: tempDir(), cipher: testCipher, report: () => {} })
     const events: ConnectionCheck[] = []
-    const checks = createCheckService({ data: fresh, pool: createPool({ data: fresh, stepOptions: { os: 'mac', home: () => '/nonexistent', agentSocket: () => undefined }, enabled: false, statusesChanged: () => {}, infosChanged: () => {}, dataChanged: () => {} }), os: 'mac', home: () => makeHome(`[127.0.0.1]:${ssh.port} ${HOST.line}\n`), agentSocket: () => undefined, openExternal: async () => {}, send: (_o, c) => events.push(c), dataChanged: () => {}, report: () => {} })
+    const checks = createCheckService({ data: fresh, pool: createPool({ data: fresh, stepOptions: { log: { record: () => {} }, os: 'mac', home: () => '/nonexistent', agentSocket: () => undefined }, enabled: false, statusesChanged: () => {}, infosChanged: () => {}, dataChanged: () => {} }), os: 'mac', home: () => makeHome(`[127.0.0.1]:${ssh.port} ${HOST.line}\n`), agentSocket: () => undefined, log: { record: () => {} }, openExternal: async () => {}, send: (_o, c) => events.push(c), dataChanged: () => {}, report: () => {} })
     const run = async (): Promise<ConnectionCheck> => {
       const id = (checks.start(WIN, draft(ssh.port, { kind: 'key', keyId: added.id })) as { value: string }).value
       for (let i = 0; i < 300 && !events.some((e) => e.id === id && e.result !== 'running'); i++) await sleep(10)

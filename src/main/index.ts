@@ -191,7 +191,8 @@ app.on('window-all-closed', () => {
 app.on('will-quit', (event) => {
   services.pool.closeAll()
   services.checks.cancelAll()
-  if (!services.data.busy) return
+  // 그만둔 명령의 기록까지 위에서 줄에 섰다
+  if (!services.data.busy && !services.commandLog.busy) return
   event.preventDefault()
-  void services.data.idle().finally(() => app.quit())
+  void Promise.all([services.data.idle(), services.commandLog.idle()]).finally(() => app.quit())
 })

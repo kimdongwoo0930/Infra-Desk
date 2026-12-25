@@ -16,7 +16,7 @@ function setup() {
   const data = createData({ dir, home: tempDir(), cipher: testCipher, report: () => {} })
   const pool = createPool({
     data,
-    stepOptions: { os: 'mac', home: () => tempDir(), agentSocket: () => undefined },
+    stepOptions: { log: { record: () => {} }, os: 'mac', home: () => tempDir(), agentSocket: () => undefined },
     enabled: false,
     statusesChanged: () => {},
     infosChanged: () => {},
@@ -29,6 +29,7 @@ function setup() {
     home: () => tempDir(),
     agentSocket: () => undefined,
     openExternal: async () => {},
+    log: { record: () => {} },
     send: () => {},
     dataChanged: () => {},
     report: () => {}
@@ -37,6 +38,7 @@ function setup() {
     data,
     checks,
     pool,
+    log: { count: async () => 0 },
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',

@@ -35,6 +35,7 @@ export function autoConnect({ server, data, stepOptions, handOver, hostKeyPassed
   })
   const running = startCheck({
     draft: draftOf(server),
+    serverId: server.id,
     steps,
     handOver,
     timeoutSec: data.settings.get().servers.checkTimeoutSec,

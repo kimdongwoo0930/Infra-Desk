@@ -1,6 +1,7 @@
 // 채널마다 하는 일. 받은 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
+import type { CommandLog } from '../log/commandLog'
 import type { Result } from '../../shared/models/result'
 import { fail } from '../../shared/rules/serverRules'
 import type { CheckService } from '../ssh/check/service'
@@ -15,6 +16,7 @@ export interface HandlerDeps {
   data: DataService
   checks: CheckService
   pool: Pool
+  log: Pick<CommandLog, 'count'>
   /** 파일 고르는 창. 취소하면 null */
   pickKeyFile: () => Promise<string | null>
   takeProblems: () => Problem[]
@@ -30,7 +32,7 @@ export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pool, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, log, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -105,7 +107,7 @@ export function createHandlers({ data, checks, pool, pickKeyFile, takeProblems, 
     [INVOKE.keysCancelAdd]: () => data.keys.cancelAdd(owner),
     [INVOKE.keysPickFile]: () => pickKeyFile(),
 
-    [INVOKE.dataUsage]: () => data.usage(),
+    [INVOKE.dataUsage]: async () => ({ ...data.usage(), commandCount: await log.count() }),
     // 일부만 지워도 화면이 다시 세어야 한다
     [INVOKE.dataClearSecrets]: async () => {
       const result = await data.clearSecrets()

@@ -428,6 +428,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         })
     },
 
+    /** 명령 기록의 수는 여기서 모른다 (log/commandLog.ts) */
     usage(): DataUsage {
       const { passwords, passphrases } = secretCounts()
       return {
