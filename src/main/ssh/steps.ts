@@ -169,7 +169,14 @@ function credentials(options: CheckStepOptions, context: StepContext) {
   const give = (stop: StepResult): undefined => void (state.stop = stop)
   const fail = (text: { detail: string; hints: string[] }): undefined => give({ state: 'failed', ...text })
   const ask = (secret: Answer['secret'], detail = SECRET_ASK[secret], verify?: (value: string) => Promise<boolean>): undefined =>
-    give({ state: 'needs-secret', secret, detail, verify, wrong: SECRET_WRONG[secret] })
+    give({
+      state: 'needs-secret',
+      secret,
+      detail,
+      verify,
+      wrong: SECRET_WRONG[secret],
+      ...(detail !== SECRET_ASK[secret] && { retry: true })
+    })
 
   async function password(): Promise<Credential | undefined> {
     const typed = answer?.secret === 'password' ? answer : undefined

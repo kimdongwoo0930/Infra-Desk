@@ -65,7 +65,9 @@ export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDa
       const draft = parseDraft(value)
       return draft ? checks.start(owner, draft) : invalid()
     },
-    [INVOKE.checkStartSaved]: (serverId) => (isId(serverId) ? checks.startSaved(owner, serverId) : invalid()),
+    [INVOKE.checkStartSaved]: (serverId, askPassword) =>
+      // true가 아니면 저장한 비밀번호를 쓴다
+      isId(serverId) ? checks.startSaved(owner, serverId, askPassword === true) : invalid(),
     [INVOKE.checkTrust]: (id) => (isId(id) ? checks.trust(owner, id) : invalid()),
     [INVOKE.checkAnswer]: (id, value, remember) =>
       isId(id) && isText(value, SECRET_MAX) && typeof remember === 'boolean' ? checks.answer(owner, id, value, remember) : invalid(),

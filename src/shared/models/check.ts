@@ -6,6 +6,9 @@ export type CheckStepState = 'waiting' | 'running' | 'needs-trust' | 'needs-secr
 /** 물어야 하는 것. 답은 화면 → main으로만 간다 */
 export type SecretKind = 'password' | 'passphrase'
 
+/** 지문 때문에 막은 이유 */
+export type BlockReason = 'changed-app' | 'changed-known' | 'revoked' | 'stored-broken' | 'changed-while-trusting'
+
 export interface CheckStep {
   id: CheckStepId
   state: CheckStepState
@@ -13,8 +16,14 @@ export interface CheckStep {
   hints?: string[]
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
   reason?: 'tailscale-off' | 'key-missing'
+  /** 지문 때문에 막음 */
+  blocked?: BlockReason
+  /** 서버에 닿지 못한 실패. 로그인이 거절된 것과 다르다 */
+  down?: boolean
   /** needs-secret일 때 */
   secret?: SecretKind
+  /** 앞에 넣은(저장한) 것이 틀려서 다시 묻는다 */
+  retry?: boolean
   /** Tailscale SSH가 브라우저 확인을 기다리는 중. https://login.tailscale.com/ 주소만 */
   loginUrl?: string
   /** 전에 신뢰한 키와 다름(trustedAt이 없으면 known_hosts의 키나 방금 보여준 키). 이때는 신뢰할 수도 저장할 수도 없다 */

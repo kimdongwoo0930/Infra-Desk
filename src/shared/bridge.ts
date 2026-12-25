@@ -84,7 +84,7 @@ export interface DataBridge {
   /** 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다 */
   check: {
     start(draft: ServerDraft): Promise<Result<string>>
-    startSaved(serverId: string): Promise<Result<string>>
+    startSaved(serverId: string, askPassword: boolean): Promise<Result<string>>
     trust(checkId: string): Promise<void>
     answer(checkId: string, value: string, remember: boolean): Promise<void>
     openLogin(checkId: string): Promise<void>

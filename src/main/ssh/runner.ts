@@ -72,6 +72,8 @@ export type StepResult =
       verify?: (value: string) => Promise<boolean>
       /** 틀렸을 때 보일 글 */
       wrong: string
+      /** 저장했거나 적은 것이 틀려서 묻는다 */
+      retry?: boolean
     }
   /** 사용자에게 지문을 묻고 멈춘다. trust() 뒤에 같은 단계를 다시 돌린다 */
   | { state: 'needs-trust'; detail: string; hostKey: HostKey }
@@ -166,6 +168,9 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     delete step.hints
     delete step.changedKey
     delete step.secret
+    delete step.retry
+    delete step.blocked
+    delete step.down
     emit()
     // 알림을 받은 쪽이 바로 취소했을 수 있다
     if (cancelled) return false
@@ -210,8 +215,9 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     }
     Object.assign(step, fields)
     if (result.state === 'needs-secret') asked = { verify, wrong: wrong! }
-    if (why) blocked = why
+    if (why) blocked = step.blocked = why
     down = unreachable
+    if (unreachable) step.down = true
     if (hostKey) check.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint }
     if (source) check.hostKeySource = source
     return result.state === 'ok'
@@ -240,6 +246,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
       if (step.state !== 'ok' && step.state !== 'failed') {
         step.state = 'skipped'
         delete step.secret
+        delete step.retry
         if (cancelled) {
           delete step.detail
           delete step.hints
@@ -307,6 +314,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         }
         if (!right) {
           step.detail = wrong
+          step.retry = true
           return pause('needs-secret')
         }
         answer = { secret, value, remember }

@@ -53,8 +53,8 @@ export interface InfraDeskApi {
   check: {
     /** 추가 중인 서버. 값은 checkId */
     start(draft: ServerDraft): Promise<Result<string>>
-    /** 저장한 서버. 주소와 로그인 방식은 main의 것을 쓴다 */
-    startSaved(serverId: string): Promise<Result<string>>
+    /** 저장한 서버. 주소와 로그인 방식은 main의 것을 쓴다. askPassword면 저장한 비밀번호를 쓰지 않고 묻는다 */
+    startSaved(serverId: string, askPassword?: boolean): Promise<Result<string>>
     watch(checkId: string, cb: (c: ConnectionCheck) => void): Unsubscribe
     trustHostKey(checkId: string): Promise<void>
     /** needs-secret의 답 */

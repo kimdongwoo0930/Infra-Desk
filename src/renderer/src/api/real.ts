@@ -64,7 +64,7 @@ export const api: InfraDeskApi = {
   keys: store.keys,
   check: {
     start: (draft) => store.check.start(draft),
-    startSaved: (serverId) => store.check.startSaved(serverId),
+    startSaved: (serverId, askPassword = false) => store.check.startSaved(serverId, askPassword),
     watch(checkId, cb) {
       const set = checkWatchers.get(checkId) ?? new Set()
       checkWatchers.set(checkId, set.add(cb))

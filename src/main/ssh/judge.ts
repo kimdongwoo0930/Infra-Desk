@@ -1,5 +1,6 @@
 // 받은 호스트 키를 믿을지 정한다. 순서: 앱이 신뢰한 지문 → known_hosts → 사용자에게 묻기
 // 연결이나 화면과 떨어진 순수 함수다. 애매하면 통과가 아니라 막는다
+import type { BlockReason } from '../../shared/models/check'
 import type { HostKey } from '../../shared/models/server'
 import { describeHostKey, fingerprintOf, isFingerprint, isRequested, keyNameOf, type ServerKey } from './hostKey'
 import type { KnownEntry } from './knownHosts'
@@ -26,7 +27,7 @@ export type TrustSource = 'app' | 'known_hosts' | 'user'
 /** 앱에 저장한 지문. trustedAt은 known_hosts에서 온 것에는 없다 */
 export type TrustedKey = HostKey & { trustedAt?: number }
 
-export type BlockReason = 'changed-app' | 'changed-known' | 'revoked' | 'stored-broken' | 'changed-while-trusting'
+export type { BlockReason }
 
 export type Judgment =
   | { action: 'pass'; source: TrustSource }

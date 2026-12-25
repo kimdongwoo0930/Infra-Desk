@@ -44,6 +44,8 @@ interface Entry {
   draft: ConnectionCheck['draft']
   /** 추가 중에 적은 비밀번호. 확인이 끝나면 버린다 */
   password?: string
+  /** 저장한 비밀번호를 쓰지 않고 묻는다 */
+  askPassword?: boolean
   /** 추가 중에 물어서 받았고 저장하기로 한 비밀번호. 저장할 때 쓴다 */
   remembered?: string
   run: RunningCheck
@@ -163,7 +165,8 @@ export function createCheckService(deps: CheckDeps) {
     return {
       // 저장한 비밀번호는 저장한 서버의 확인에서만. 주소와 사용자는 main의 것이다
       password: async () => {
-        const { server, password } = entry()
+        const { server, password, askPassword } = entry()
+        if (askPassword) return undefined
         return server ? data.secrets.serverPassword(server.id) : password
       },
       passphrase: async ({ keyId }) => (keyId ? data.secrets.passphrase(keyId) : undefined),
@@ -193,9 +196,10 @@ export function createCheckService(deps: CheckDeps) {
     server?: Server
     password?: string
     replacing?: HostKey
+    askPassword?: boolean
   }
 
-  function begin({ owner, draft, server, password, replacing }: Begin): Result<string> {
+  function begin({ owner, draft, server, password, replacing, askPassword }: Begin): Result<string> {
     const slot = server ? `server ${server.id}` : `draft ${draft.host.toLowerCase()} ${draft.port} ${draft.user}`
     // 같은 서버의 확인을 바꿔 넣는다. 상태는 처음 시작하기 전의 것으로 되돌아간다
     dropWhere((e) => e.slot === slot)
@@ -209,6 +213,7 @@ export function createCheckService(deps: CheckDeps) {
       server,
       draft,
       password,
+      askPassword,
       finished: false,
       dead: false,
       before: server && statuses[server.id],
@@ -249,9 +254,10 @@ export function createCheckService(deps: CheckDeps) {
       return begin({ owner, draft, password: password || undefined })
     },
 
-    startSaved(owner: number, serverId: string): Result<string> {
+    /** askPassword면 저장한 비밀번호를 쓰지 않고 묻는다. 로그인에 성공하면 새 것으로 바꿔 저장한다 */
+    startSaved(owner: number, serverId: string, askPassword = false): Result<string> {
       const server = data.servers.get(serverId)
-      return server ? begin({ owner, draft: draftOf(server), server }) : fail('not-found', '서버가 없어요')
+      return server ? begin({ owner, draft: draftOf(server), server, askPassword }) : fail('not-found', '서버가 없어요')
     },
 
     trust(owner: number, id: string): void {
@@ -281,7 +287,7 @@ export function createCheckService(deps: CheckDeps) {
       }
       const server = data.servers.get(entry.server.id)
       if (!server) return fail('not-found', '서버가 없어요')
-      return begin({ owner, draft: draftOf(server), server, replacing: received })
+      return begin({ owner, draft: draftOf(server), server, replacing: received, askPassword: entry.askPassword })
     },
 
     cancel(owner: number, id: string): void {

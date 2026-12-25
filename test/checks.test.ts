@@ -389,6 +389,31 @@ test('물어서 받은 비밀번호: 로그인에 성공하고 저장을 골랐�
   await quiet(t, ssh)
 })
 
+test('비밀번호 다시 묻기: 저장한 것을 쓰지 않고 묻고, 로그인에 성공하면 바꿔 저장한다', async (t) => {
+  const ssh = await server(t)
+  const s = setup(t, { knownHosts: `[127.0.0.1]:${ssh.port} ${HOST.line}\n` })
+  const saved = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { password: 'old-wrong' })))
+  const rejected = s.value(s.checks.startSaved(WIN, saved.id))
+  const failed = await s.until(rejected, 'failed')
+  assert.deepEqual([failed.steps[3]!.state, failed.steps[3]!.down], ['failed', undefined])
+
+  const again = s.value(await s.invoke(INVOKE.checkStartSaved, saved.id, true)) as string
+  const asking = await s.until(again, 'needs-secret')
+  assert.equal(asking.steps[3]!.secret, 'password')
+  s.checks.answer(WIN, again, 'still-wrong', true)
+  await s.until(again, 'failed')
+  await s.data.idle()
+  assert.equal(await s.data.secrets.serverPassword(saved.id), 'old-wrong', '틀린 것은 저장하지 않는다')
+
+  const third = s.value(s.checks.startSaved(WIN, saved.id, true))
+  await s.until(third, 'needs-secret')
+  s.checks.answer(WIN, third, PASSWORD, true)
+  await s.until(third, 'ok')
+  await s.data.idle()
+  assert.equal(await s.data.secrets.serverPassword(saved.id), PASSWORD)
+  await quiet(t, ssh)
+})
+
 test('암호화를 못 쓰면 저장하지 않고 알린다', async (t) => {
   const ssh = await server(t)
   const none: Cipher = { ...testCipher, available: async () => false }
