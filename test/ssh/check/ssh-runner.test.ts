@@ -141,3 +141,30 @@ test('진행기: 포트가 거부되면 뒤는 건너뛴다. -로 시작하는 �
   const user = await startCheck({ draft: { ...draft, user: '-oX' }, steps: network(), timeoutSec: 5 }).done
   assert.equal(states(user), 'failed skipped skipped skipped skipped')
 })
+
+test('진행기: 물어서 받은 답은 단계가 끝난 뒤 context에 남지 않는다', async () => {
+  let kept: { answer?: unknown } | undefined
+  let given: unknown
+  const ok = async () => ({ state: 'ok' as const })
+  const run = startCheck({
+    draft,
+    timeoutSec: 5,
+    steps: {
+      dns: ok,
+      port: ok,
+      'host-key': ok,
+      // 연결이 남기는 함수처럼 context를 붙든다
+      auth: async (context) => {
+        if (!context.answer) return { state: 'needs-secret', secret: 'password', wrong: '' }
+        kept = context
+        given = context.answer.value
+        return { state: 'ok' }
+      },
+      facts: ok
+    }
+  })
+  await run.done
+  await run.answer('typed', false)
+  assert.equal(given, 'typed')
+  assert.equal(kept!.answer, undefined)
+})

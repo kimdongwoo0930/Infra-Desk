@@ -182,8 +182,9 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     if (cancelled) return false
     const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * secondMs)
     let result: StepResult
+    let context: StepContext | undefined
     try {
-      const context: StepContext = {
+      context = {
         draft,
         seconds: timeoutSec,
         signal: controller.signal,
@@ -208,6 +209,8 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
       result = { state: 'failed', detail: '확인하다가 문제가 생겼어요' }
     } finally {
       clearTimeout(timer)
+      // 연결이 남기는 함수가 context를 붙들어도 답은 따라가지 않는다
+      if (context) context.answer = undefined
     }
     delete step.loginUrl
     if (cancelled) return false

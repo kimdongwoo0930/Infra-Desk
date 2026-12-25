@@ -39,7 +39,7 @@ interface Entry {
   /** 저장한 서버의 확인이면 시작할 때의 서버 */
   server?: Server
   draft: ConnectionCheck['draft']
-  /** 추가 중에 적은 비밀번호. 확인이 끝나면 버린다 */
+  /** 추가 중에 적은 비밀번호. 로그인 단계가 끝나면 버린다 */
   password?: string
   /** 저장한 비밀번호를 쓰지 않고 묻는다 */
   askPassword?: boolean
@@ -137,6 +137,8 @@ export function createCheckService(deps: CheckDeps) {
   function onChange(id: string, entry: Entry, check: ConnectionCheck): void {
     if (!entry.dead) {
       entry.latest = check
+      // 적은 비밀번호는 로그인 단계까지만. 지문을 묻고 이어 갈 때는 아직 그 앞이다
+      if (check.steps.some((s) => s.id === 'auth' && (s.state === 'ok' || s.state === 'failed'))) entry.password = undefined
       const { server } = entry
       if (server) {
         // 지문이 통과한 때 바로 저장한다. 그 뒤 로그인이 실패해도

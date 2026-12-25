@@ -99,10 +99,13 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         if (loggedIn) return Promise.resolve({ ok: false, code: 'closed' })
         loggedIn = true
         onBanner = plan.onBanner
-        return runLogin(wire, plan).then((result) => {
-          authenticated = result.ok
-          return result
-        })
+        return runLogin(wire, plan)
+          .then((result) => {
+            authenticated = result.ok
+            return result
+          })
+          // 이 함수가 붙든 것(물어서 받은 답까지)을 연결이 열려 있는 동안 남기지 않는다
+          .finally(() => (onBanner = undefined))
       },
       channel: (command) =>
         new Promise((resolve, reject) => {
