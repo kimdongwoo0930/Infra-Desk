@@ -94,6 +94,31 @@ test('IgnoreUnknown에 맞는 줄은 그 줄만 건너뛴다. 앞에 나온 것�
   assert.deepEqual(await blockedOf(['IgnoreUnknown !foo-bar,foo-*', ...host, '  Foo-Bar 1']), [bad('a')])
 })
 
+test('깨진 Host·Match 줄은 어느 블록의 시작인지 몰라, 그 설정을 읽는 모든 서버를 막는다', { skip }, async () => {
+  const unknownBlock = (alias: string) => [alias, 'invalid', 'config에 읽지 못한 Host·Match 줄이 있어요. 그 줄을 고쳐 주세요']
+  const before = ['Host a', '  HostName 10.0.0.1', 'Host b', '  HostName 10.0.0.2']
+  // ssh -G: Bad configuration option. 뒤의 ProxyJump는 모든 서버의 것이었을 수 있다
+  for (const line of ['Host\u00a0*', 'Match\u00a0all', '\u00a0Host *', '"Host *']) {
+    const found = await blockedOf([...before, line, '  ProxyJump c'])
+    assert.deepEqual(found, [unknownBlock('a'), unknownBlock('b')], line)
+  }
+  // ssh -G: Bad configuration option. Include한 파일 안에 있어도 같다
+  const inside = async (include: string[]) => {
+    const home = tempDir()
+    mkdirSync(join(home, '.ssh'), { mode: 0o700 })
+    writeFileSync(join(home, '.ssh', 'x.conf'), 'Host\u00a0*\n  ProxyJump c\n', { mode: 0o600 })
+    writeFileSync(join(home, '.ssh', 'config'), [...include, ...before].join('\n'), { mode: 0o600 })
+    const result = await readSshConfig({ home, env: {}, localUser: 'me' })
+    assert.ok(result.ok)
+    return result.value.hosts.map((h) => [h.alias, h.blocked?.reason, h.blocked?.message])
+  }
+  assert.deepEqual(await inside(['Include x.conf']), [unknownBlock('a'), unknownBlock('b')])
+  // 맞지 않는 블록 안의 Include는 켜지지 않는다
+  assert.deepEqual(await inside(['Host zzz', '  Include x.conf']), [unknownBlock('zzz'), fine('a'), fine('b')])
+  // ssh -G: 건너뛴다
+  assert.deepEqual(await blockedOf(['IgnoreUnknown host*', ...before, 'Host\u00a0*']), [fine('a'), fine('b')])
+})
+
 test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상한 안에 끝난다', { skip }, async () => {
   const from = performance.now()
   assert.equal(expandTokens('%h'.repeat(250_000), { h: 'b'.repeat(4000) }), null)

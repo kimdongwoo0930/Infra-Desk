@@ -215,11 +215,11 @@ test('서명이 틀린 가짜 서버는 신뢰해도, known_hosts에 있어도 �
   const { publicKey } = generateKeyPairSync('ed25519')
   const server = await fakeSsh(t, { hostKey: publicKey, burst: true })
   const fingerprint = describeHostKey(server.blob)!.fingerprint
+  // 지문을 묻지도 않는다
   const run = begin(server.port)
-  const asking = await run.done
-  assert.equal(asking.hostKey?.fingerprint, fingerprint)
-  const check = await run.trust()!
-  assert.deepEqual([states(check), hostStep(check).detail], [BLOCKED, '서버가 이 키의 주인인지 확인되지 않아 연결을 막았어요'])
+  const check = await run.done
+  assert.deepEqual([states(check), hostStep(check).detail, check.hostKey], [BLOCKED, '서버가 이 키의 주인인지 확인되지 않아 연결을 막았어요', undefined])
+  assert.equal(run.trust(), undefined)
   const trusted = await begin(server.port, { trusted: { type: 'ED25519', fingerprint } }).done
   assert.deepEqual([states(trusted), trusted.hostKey], [BLOCKED, undefined])
   await quiet(t, server)
@@ -231,7 +231,8 @@ test('지문이 통과하기 전에는 서버가 사용자 이름도 로그인 �
   const run = begin(server.port)
   await run.done
   await sleep(50)
-  assert.deepEqual(server.received.filter((m) => m !== MSG.DISCONNECT), [MSG.KEXINIT, MSG.KEXDH_INIT])
+  // 서명까지 보고 끊는다. 로그인 서비스를 달라고만 했고 로그인 요청은 없다
+  assert.deepEqual(server.received.filter((m) => m !== MSG.DISCONNECT), [MSG.KEXINIT, MSG.KEXDH_INIT, MSG.NEWKEYS, MSG.SERVICE_REQUEST])
   // 통과한 뒤에도 로그인 요청은 다음 조각의 일이다
   assert.equal(states(await run.trust()!), PASSED)
   await quiet(t, server)
