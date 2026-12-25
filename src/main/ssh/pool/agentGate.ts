@@ -46,13 +46,17 @@ export function createAgentGate({ max, windowMs, line }: { max: number; windowMs
     let refused = false
     let ended = false
     let spent = false
+    /** 내준 서명의 끝을 아직 듣지 못했다 */
+    let signing = false
 
     const grant = (): ((result: SignOutcome) => void) => {
       granted = true
       outcome = undefined
+      signing = true
       recent(serverId).push(Date.now())
       const asked = socket!
       return (result) => {
+        signing = false
         outcome = result
         // 거절은 시도가 끝나기를 기다리지 않고 바로 막는다
         if (result === 'failed') blocked.add(asked)
@@ -77,7 +81,8 @@ export function createAgentGate({ max, windowMs, line }: { max: number; windowMs
       ask(written) {
         const path = agentIdentity(written)
         socket = path
-        if (ended || stopped(path)) return Promise.resolve(false)
+        // 앞의 부탁이 기다리거나 서명하는 중이면 거절한다. 또 줄을 서면 앞의 자리를 놓치고, 승인 창이 겹친다
+        if (ended || leave || signing || stopped(path)) return Promise.resolve(false)
         if (held.has(path)) return Promise.resolve(grant())
         return new Promise((resolve) => {
           /** 비어 있으면 take 안에서 바로 받는다 */
@@ -87,7 +92,8 @@ export function createAgentGate({ max, windowMs, line }: { max: number; windowMs
             given = true
             leave = undefined
             if (parked) hooks.resumed()
-            if (stopped(path)) {
+            // 끝난 시도에 온 차례는 바로 돌려준다. 들고 있으면 아무도 풀지 않는다
+            if (ended || stopped(path)) {
               release()
               return resolve(false)
             }

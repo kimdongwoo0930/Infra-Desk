@@ -98,6 +98,11 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
       done(new Error('refused'))
       return false
     }
+    // 앞의 부탁이 끝나기 전에 서버가 실패를 보내면 ssh2가 다음 키를 부탁한다. 승인 창이 겹치니 받지 않는다
+    if (this.queued || this.signing) {
+      done(new Error('busy'))
+      return false
+    }
     // 키마다 한 번. 서버가 거듭 시키면 agent에 그만큼 서명을 부탁하게 된다
     const id = key.getPublicSSH().toString('base64')
     if (this.signed.has(id)) {
