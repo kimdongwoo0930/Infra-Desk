@@ -2,8 +2,6 @@
 // 연결 확인은 여기서 돌려서 다른 화면으로 가도 계속된다. 비밀번호는 메모리에만 둔다
 import { create } from 'zustand'
 import type {
-  CheckStep,
-  CheckStepId,
   ConnectionCheck,
   DraftAuth,
   HostKey,
@@ -19,6 +17,8 @@ import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
+import { seedServerCheck } from '../check/store'
+import { failureText } from '../check/text'
 
 /** 여러 대를 확인할 때 동시에 하는 수 */
 const CONCURRENT = 3
@@ -39,6 +39,8 @@ export interface Manual {
   checking: boolean
   check: ConnectionCheck | null
   saving: boolean
+  /** 확인한 화면에서 저장이 거절된 까닭. 고칠 칸이 따로 없는 것 */
+  saveError: { code: string; message: string } | null
   /** 입력으로 돌아갈 때 포커스를 둘 칸 */
   focus: Field | null
 }
@@ -113,6 +115,7 @@ const emptyManual = (): Manual => ({
   checking: false,
   check: null,
   saving: false,
+  saveError: null,
   focus: null
 })
 
@@ -233,7 +236,7 @@ function dropCheck(): void {
 /** 입력으로 돌아간다. 적던 값은 그대로 */
 export function editInput(focus: Field | null = null): void {
   dropCheck()
-  patchManual({ checking: false, check: null, focus: focus ?? 'name' })
+  patchManual({ checking: false, check: null, saveError: null, focus: focus ?? 'name' })
 }
 
 export async function startCheck(): Promise<void> {
@@ -245,7 +248,7 @@ export async function startCheck(): Promise<void> {
   }
   dropCheck()
   const run = manualRun
-  patchManual({ errors: {}, checking: true, check: null, focus: null })
+  patchManual({ errors: {}, checking: true, check: null, saveError: null, focus: null })
   const draft = manualDraft()
   checkedDraft = draft
   const started = await api.check.start(draft)
@@ -259,7 +262,7 @@ export async function startCheck(): Promise<void> {
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
     patchManual({ check })
-    if (check.steps.some((s) => s.changedKey)) blocked.add(addressKey(draft.host, draft.port))
+    if (check.steps.some((s) => s.blocked)) blocked.add(addressKey(draft.host, draft.port))
     if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
       asked = true
       askTrust('trust:manual', draft.name)
@@ -298,16 +301,21 @@ export async function saveManual(checkId?: string): Promise<void> {
   }
   const passed = Boolean(checkId) && manual.check?.result === 'ok'
   const draft = (checkId && checkedDraft) || manualDraft()
-  patchManual({ saving: true })
+  patchManual({ saving: true, saveError: null })
+  // 저장한 뒤에는 확인 화면을 지우므로 먼저 챙긴다
+  const finishedCheck = checkId ? manual.check : null
   const result = await api.servers.save(withGroup(draft), checkId)
   if (!result.ok) {
-    const field = ERROR_FIELDS[result.code] ?? 'name'
+    const field = ERROR_FIELDS[result.code]
+    // 고칠 칸이 없는 거절(오래된 확인 등)은 확인 화면에서 말한다
+    if (!field && checkId) return patchManual({ saving: false, saveError: { code: result.code, message: result.message } })
     dropCheck()
-    patchManual({ saving: false, checking: false, check: null, errors: { [field]: result.message }, focus: field })
+    patchManual({ saving: false, checking: false, check: null, errors: { [field ?? 'name']: result.message }, focus: field ?? 'name' })
     return
   }
   const onScreen = viewing('manual')
   dropCheck()
+  if (finishedCheck) seedServerCheck(result.value.id, finishedCheck)
   useAdd.setState((s) => ({ manual: emptyManual(), groupIds: { ...s.groupIds, manual: null } }))
   await added(result.value, onScreen, passed ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : '연결은 확인하지 않았어요')
 }
@@ -337,32 +345,7 @@ const askTrust = (tag: string, name: string): void =>
 
 // ── 여러 대 ────────────────────────────────────────────────
 
-const STEP_NAMES: Record<CheckStepId, string> = {
-  dns: '주소 찾기',
-  port: '포트 연결',
-  'host-key': '호스트 키',
-  auth: '인증',
-  facts: '서버 정보'
-}
 export const STEP_MARKS = ['①', '②', '③', '④', '⑤']
-
-const AUTH_PLAIN: Record<DraftAuth['kind'], string> = {
-  key: '서버가 이 키를 받아주지 않아요',
-  'key-path': '서버가 이 키를 받아주지 않아요',
-  agent: '서버가 ssh-agent의 키를 받아주지 않아요',
-  password: '비밀번호가 맞지 않아요',
-  'tailscale-ssh': 'Tailscale SSH가 접속을 거절했어요'
-}
-
-/** 실패한 단계를 쉬운 말로. 서버가 준 말은 아래에 작게 */
-export function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail: string } {
-  const detail = step.detail ?? ''
-  if (step.changedKey) return { title: '전에 신뢰한 키와 다름', detail }
-  if (step.id !== 'auth') return { title: `${STEP_NAMES[step.id]} 실패`, detail }
-  const [head, ...rest] = detail.split(' · ')
-  if (step.reason === 'key-missing') return { title: head, detail: rest.join(' · ') }
-  return { title: AUTH_PLAIN[auth.kind], detail: detail === AUTH_PLAIN[auth.kind] ? '' : detail }
-}
 
 const watchers = new Map<string, Unsubscribe>()
 let batchId = 0
@@ -428,10 +411,16 @@ function report(method: ImportMethod): void {
   })
 }
 
-function unwatch(checkId: string | undefined): void {
+/** 더 듣지 않는다. 저장할 때 지문을 붙이게 main의 확인은 둔다 */
+function ignore(checkId: string | undefined): void {
   if (!checkId) return
   watchers.get(checkId)?.()
   watchers.delete(checkId)
+}
+
+function unwatch(checkId: string | undefined): void {
+  if (!checkId) return
+  ignore(checkId)
   void api.check.cancel(checkId)
 }
 
@@ -463,7 +452,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
         saving = true
         void saveItem(method, id, item.name, checkId, '통과 · 저장했어요')
       } else if (check.result === 'failed' && step) {
-        const changed = Boolean(step.changedKey)
+        const changed = Boolean(step.blocked)
         if (changed) blocked.add(addressKey(item.draft.host, item.draft.port))
         const text = failureText(step, item.draft.auth)
         patchItem(method, id, item.name, {
@@ -472,7 +461,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
           detail: text.detail,
           savable: !changed
         })
-        unwatch(checkId)
+        ignore(checkId)
       } else if (check.result === 'cancelled') {
         patchItem(method, id, item.name, { state: 'failed', title: '확인을 취소했어요', detail: '', savable: false })
       }
@@ -534,7 +523,9 @@ export function trustItem(method: ImportMethod, name: string): void {
 
 export function retryItem(method: ImportMethod, name: string): void {
   const batch = batchOf(method)
-  if (batch) patchItem(method, batch.id, name, { state: 'waiting', step: 0, title: '', detail: '' })
+  if (!batch) return
+  unwatch(batch.items.find((i) => i.name === name)?.checkId)
+  patchItem(method, batch.id, name, { checkId: undefined, state: 'waiting', step: 0, title: '', detail: '' })
 }
 
 export function saveAnyway(method: ImportMethod, name: string): void {
@@ -542,7 +533,8 @@ export function saveAnyway(method: ImportMethod, name: string): void {
   if (!batch) return
   // 두 번 눌러도 한 번만 저장되게 바로 상태를 바꾼다
   patchItem(method, batch.id, name, { state: 'running', savable: false })
-  void saveItem(method, batch.id, name, undefined, '확인 없이 저장했어요')
+  const checkId = batch.items.find((i) => i.name === name)?.checkId
+  void saveItem(method, batch.id, name, checkId, '확인 없이 저장했어요')
 }
 
 // ── 탭 열고 닫기 ───────────────────────────────────────────

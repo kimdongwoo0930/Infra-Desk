@@ -134,9 +134,6 @@ export function BatchResult({ method }: { method: ImportMethod }) {
             <dt className="text-small text-ink-muted">지문</dt>
             <dd className="min-w-0 text-code break-all select-text">{target.hostKey?.fingerprint}</dd>
           </dl>
-          <p className="text-small text-ink-muted">
-            신뢰하면 <code className="text-code">~/.ssh/known_hosts</code>에도 적어요.
-          </p>
           <div className="mt-1 flex justify-end gap-2">
             <Button ref={cancel} onClick={() => setTrusting(null)}>
               취소

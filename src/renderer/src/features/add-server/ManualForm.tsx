@@ -21,7 +21,7 @@ import { useGrab } from './useGrab'
 import { isBlocked, patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
 
 const AUTH_HINTS = {
-  agent: '이 PC의 ssh-agent나 1Password에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
+  agent: '이 PC의 ssh-agent에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
   'tailscale-ssh': '키 없이 Tailscale이 인증해요. check 모드면 처음 연결할 때 브라우저에서 한 번 더 로그인해요'
 }
 
