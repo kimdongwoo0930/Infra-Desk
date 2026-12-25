@@ -70,7 +70,8 @@ test('hostVerifier 없이는 만들 수 없고, ssh2 연결을 만드는 곳은 
   const using = files.filter((f) => /new ssh2\.Client|new Client\(/.test(readFileSync(join(root, f), 'utf8')))
   assert.deepEqual(using.map((f) => f.replaceAll('\\', '/')), ['main/ssh/client.ts'])
   const client = readFileSync(join(root, 'main/ssh/client.ts'), 'utf8')
-  assert.doesNotMatch(client, /password|privateKey|passphrase|agent|tryKeyboard/)
+  // 로그인 정보는 연결 설정에 넣지 않는다
+  assert.doesNotMatch(client, /^\s+(password|privateKey|passphrase|agent|tryKeyboard|debug)\s*[:,]/m)
 })
 
 test('키를 다시 바꿀 때도 처음 통과한 키만 받는다', async (t) => {

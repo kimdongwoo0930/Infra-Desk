@@ -1,10 +1,12 @@
 // ssh2 연결을 만드는 곳은 여기 하나다. hostVerifier 없이는 만들 수 없다:
 // ssh2는 hostVerifier를 빼면 아무 서버나 믿는다 (lib/protocol/kex.js)
-// 로그인 정보는 받는 자리가 없다. 서버가 키의 주인임이 확인된 데까지만 한다
+// 연결 설정에는 로그인 정보를 넣지 않는다. 서버가 키의 주인임이 확인된 연결만 login()을 갖고,
+// 로그인 정보는 login.ts가 authHandler의 next로만 보낸다
 import type { Socket } from 'node:net'
 import ssh2 from 'ssh2'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from './hostKey'
+import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
 
 export interface VerifiedOptions {
   /** 이미 연결된 소켓. 여기서부터는 이 함수가 닫는다 */
@@ -17,8 +19,10 @@ export interface VerifiedOptions {
   signal: AbortSignal
 }
 
-/** 지문을 통과했고 서버의 서명까지 확인된 연결. 로그인은 다음 조각에서 붙인다 */
+/** 지문을 통과했고 서버의 서명까지 확인된 연결 */
 export interface VerifiedConnection {
+  /** 한 번만 */
+  login(plan: LoginPlan): Promise<LoginResult>
   close(): void
 }
 
@@ -63,11 +67,51 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     let rejected = false
     let handshaken = false
     let done = false
+    /** 로그인: authHandler가 건넨 next, 답을 기다리는 곳, 끊긴 이유 */
+    let next: ((auth: unknown) => void) | undefined
+    let waiting: ((reply: Reply) => void) | undefined
+    let lost: { type: 'closed'; serverEnded: boolean } | undefined
+    let failure: Reply | undefined
+    let onBanner: ((text: string) => void) | undefined
     // SSH 서버인지 가르려고 인사말이 왔는지만 본다. 받은 글은 화면에 옮기지 않는다
     let head = ''
     let greeted = false
 
+    const tell = (reply: Reply): void => {
+      const resolve = waiting
+      waiting = undefined
+      resolve?.(reply)
+    }
+    const drop = (serverEnded = false): void => {
+      lost ??= { type: 'closed', serverEnded }
+      tell(lost)
+    }
+    const allowed = (): boolean => !rejected && Boolean(accepted) && handshaken && !lost && !socket.destroyed
+    const wire: Wire = {
+      username,
+      allowed,
+      send(auth) {
+        try {
+          if (allowed()) next?.(auth)
+          else drop()
+        } catch {
+          drop()
+        }
+      },
+      reply: () => new Promise((resolve) => (lost ? resolve(lost) : (waiting = resolve)))
+    }
+    let loggedIn = false
+    const connection: VerifiedConnection = {
+      login(plan) {
+        if (loggedIn) return Promise.resolve({ ok: false, code: 'closed' })
+        loggedIn = true
+        onBanner = plan.onBanner
+        return runLogin(wire, plan)
+      },
+      close: () => close()
+    }
     const close = (): void => {
+      drop()
       client.destroy()
       socket.destroy()
     }
@@ -81,6 +125,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     }
     const fail = (code: HandshakeFailure): void => finish({ ok: false, code })
     const ended = (): void => {
+      if (done) return drop()
       if (rejected) fail('rejected')
       else if (greeted) fail('closed')
       else fail(head && !REFUSAL.test(head) ? 'not-ssh' : 'closed-early')
@@ -101,7 +146,11 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       .on('handshake', () => {
         handshaken = true
       })
-      .on('error', (error: Error & { level?: string }) => {
+      .on('error', (error: Error & { level?: string; code?: unknown }) => {
+        // 서명하지 못한 것은 연결의 문제가 아니다. ssh2가 다음 것을 시도한다
+        if (error.level === 'agent' || error.level === 'client-authentication') return
+        // code가 2(protocol error)인 것은 서버가 로그인 도중에 끊으며 보낸 것. OpenSSH는 시도가 너무 많으면 이렇게 끊는다
+        if (done) return drop(error.code === 2)
         // 글은 ssh2가 스스로 만든 것(handshake)만 본다. 서버가 끊으며 보낸 글도 message로 온다
         const ours = error.level === 'handshake' ? error.message : ''
         if (rejected) fail('rejected')
@@ -111,6 +160,9 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       })
       .on('end', ended)
       .on('close', ended)
+      .on('ready', () => tell({ type: 'success' }))
+      .on('change password', () => tell({ type: 'password-change' }))
+      .on('banner', (text: string) => onBanner?.(text))
 
     if (signal.aborted) return onAbort()
     signal.addEventListener('abort', onAbort, { once: true })
@@ -138,12 +190,29 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         // 처음 불리는 때는 SERVICE_ACCEPT를 받은 뒤라 서버의 서명이 확인돼 있다.
         // next를 부르지 않으면 아무 로그인 요청도 나가지 않는다.
         // ssh2는 거절한 뒤에도 같이 온 데이터를 마저 처리할 수 있어 여기서 다시 확인한다
-        authHandler: () => {
-          if (rejected || !accepted || !handshaken) fail('rejected')
-          else finish({ ok: true, connection: { close } })
+        authHandler: (_left: unknown, _partial: unknown, callback: (auth: unknown) => void) => {
+          if (rejected || !accepted || !handshaken) {
+            fail('rejected')
+            drop()
+            return undefined
+          }
+          next = callback
+          if (!done) finish({ ok: true, connection })
+          else tell(failure ?? { type: 'unusable' })
+          failure = undefined
           return undefined
         }
-      })
+      } as ssh2.ConnectConfig)
+      // 서버가 받는 방식과 "더 필요하다"(partialSuccess)는 여기서만 늘 알 수 있다.
+      // agent의 키를 차례로 쓰는 동안에는 authHandler에 오지 않는다
+      const handlers = (client as unknown as { _protocol: { _handlers: Record<string, (...args: never[]) => void> } })._protocol._handlers
+      const original = handlers['USERAUTH_FAILURE']!.bind(handlers) as (p: unknown, methods: string[], partial: boolean) => void
+      handlers['USERAUTH_FAILURE'] = ((protocol: unknown, methods: string[], partial: boolean) => {
+        failure = { type: 'failure', methods: [...methods], partial }
+        // 추가 인증은 하지 않는다. ssh2가 다음 것을 보내기 전에 끝낸다
+        if (partial) return tell(failure)
+        original(protocol, methods, partial)
+      }) as never
     } catch {
       fail('unknown')
     }
