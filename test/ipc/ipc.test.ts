@@ -36,6 +36,8 @@ function setup() {
     report: () => {}
   })
   const handlers = createHandlers({
+    readTailscale: async () => ({ state: 'not-installed' }),
+    tailscale: { kind: () => 'none', open: async () => ({ ok: true, value: undefined }) },
     data,
     checks,
     pool,

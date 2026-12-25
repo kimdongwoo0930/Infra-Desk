@@ -40,6 +40,8 @@ async function world(t: TestContext, keys: KeyFile[], options: SetupOptions = {}
       { mode: 0o600 }
     )
   const handlers = createHandlers({
+    readTailscale: async () => ({ state: 'not-installed' }),
+    tailscale: { kind: () => 'none', open: async () => ({ ok: true, value: undefined }) },
     data: s.data,
     checks: s.checks,
     pool: s.pool,
@@ -288,6 +290,8 @@ test('읽는 중에 새로 고친 창은 앞의 읽기를 물려받지 않는다
     timedOut: false
   }
   const handlers = createHandlers({
+    readTailscale: async () => ({ state: 'not-installed' }),
+    tailscale: { kind: () => 'none', open: async () => ({ ok: true, value: undefined }) },
     data: s.data,
     checks: s.checks,
     pool: s.pool,

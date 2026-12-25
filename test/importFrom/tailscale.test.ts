@@ -54,13 +54,18 @@ test('기기: 이름, IP, OS, 켜짐, 마지막 때, ssh, 이유만. 사람의 �
       ['long'.repeat(16), '100.90.1.17', 'Android', false, 'mobile'],
       ['pc', '100.70.5.9', 'Windows', false, 'windows'],
       ['phone', '100.90.1.11', 'iOS', true, 'mobile'],
-      ['web.other.ts.net', '100.90.1.13', 'Linux', true, undefined],
-      ['web.tail1.ts.net', '100.88.3.17', 'Linux', true, undefined]
+      // 남의 tailnet의 기기는 전체 이름. 내 web은 짧은 이름 그대로
+      ['web', '100.88.3.17', 'Linux', true, undefined],
+      ['web.other.ts.net', '100.90.1.13', 'Linux', true, undefined]
     ]
   )
   const pc = found.devices.find((d) => d.name === 'pc')!
   assert.deepEqual([pc.lastSeenAt, pc.ssh, pc.mobile], [Date.parse('2026-12-22T01:00:00Z'), false, false])
   assert.equal(found.devices.find((d) => d.ip === '100.88.3.17')!.ssh, true)
+  assert.deepEqual(
+    ['100.88.3.17', '100.90.1.13'].map((ip) => found.devices.find((d) => d.ip === ip)!.addresses),
+    [['100.88.3.17', 'web.tail1.ts.net', 'web'], ['100.90.1.13', 'web.other.ts.net']]
+  )
   assert.doesNotMatch(JSON.stringify(found), /example\.com|Someone/)
 })
 
