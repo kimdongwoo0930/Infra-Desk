@@ -203,3 +203,57 @@ test('연결 확인도 같은 이유를 말하고 비밀번호를 묻거나 보�
   assert.equal(s.status(id)?.kind, 'tailscale-off')
   assert.deepEqual([state.lookups, ssh.connections.length], [0, 0])
 })
+
+test('켜졌는데 서버의 간격 때문에 기다리는 동안은 곧 확인한다고 알린다. 다시 끄면 거둔다', async (t) => {
+  const ssh = await server(t)
+  const front = await proxy(t, ssh.port)
+  let network = 'tail'
+  const { s, id, state, kind } = await tail(t, front.port, { networkKey: () => network, addressMinMs: 800, probeMs: 100 })
+  const returning = () => {
+    const status = s.status(id)
+    return status?.kind === 'tailscale-off' && status.returning === true
+  }
+  const off = async () => {
+    state.on = false
+    front.freeze()
+    network = 'home'
+  }
+  state.on = false
+  s.pool.start()
+  await s.is(id, 'tailscale-off')
+  state.on = true
+  await s.is(id, 'connected')
+  // 곧바로 다시 끈다
+  await sleep(100)
+  await off()
+  await until(() => kind() === 'tailscale-off', `꺼짐, 지금 ${kind()}`)
+  assert.equal(returning(), false)
+  state.on = true
+  network = 'tail'
+  await until(returning, '곧 확인')
+  state.on = false
+  await until(() => !returning(), '다시 끔')
+  assert.equal(kind(), 'tailscale-off')
+  state.on = true
+  await until(() => kind() === 'connected', '간격이 지나면 연결', 3000)
+})
+
+test('살핀 지 얼마 안 돼 주소가 바뀌었다 돌아와도, 차례가 되면 쥔 연결을 살핀다', async (t) => {
+  const ssh = await server(t)
+  const front = await proxy(t, ssh.port)
+  let network = 'tail'
+  const { s, id, state, kind } = await tail(t, front.port, { networkKey: () => network, addressMinMs: 500, probeMs: 100 })
+  s.pool.start()
+  await s.is(id, 'connected')
+  // 한 번 살핀다. 살아 있는 연결은 끊지 않는다
+  network = 'home'
+  await sleep(100)
+  assert.deepEqual([kind(), ssh.connections.length], ['connected', 1])
+  // 간격 안에 켰다가 곧바로 끈다. 주소는 살핀 때와 같아진다
+  network = 'tail'
+  await sleep(60)
+  network = 'home'
+  state.on = false
+  front.freeze()
+  await until(() => kind() === 'tailscale-off', `꺼짐, 지금 ${kind()}`, 3000)
+})
