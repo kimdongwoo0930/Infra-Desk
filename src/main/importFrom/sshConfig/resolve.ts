@@ -22,8 +22,10 @@ export interface Resolved {
   proxyKind?: 'proxyjump' | 'proxycommand'
   pubkeyAuthentication?: string
   preferredAuthentications?: string
+  /** 어느 곳에 접속할지 정하는 HostName 줄을 읽지 못했다 */
+  unreadableHost?: boolean
   /** 어느 키를 쓸지 정하는 줄을 읽지 못했다 */
-  unreadable?: boolean
+  unreadableKey?: boolean
 }
 
 export interface ResolveContext {
@@ -82,7 +84,8 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
       } else if (!active) {
         continue
       } else if (broken) {
-        out.unreadable = true
+        if (keyword === 'hostname') out.unreadableHost = true
+        else out.unreadableKey = true
       } else if (keyword === 'hostname') {
         if (out.hostName === undefined) out.hostName = expandTokens(value, { h: alias })
       } else if (keyword === 'identityfile') {

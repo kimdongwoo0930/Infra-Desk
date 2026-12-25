@@ -119,19 +119,22 @@ const isHidden = (value: string): boolean => value !== printable(value)
 
 function blockedBy(host: string, port: number, user: string, alias: string, found: Resolved): Blocked | undefined {
   if (user.toLowerCase() === 'git' || notServerHosts.includes(host.replace(/\.$/, ''))) {
-    return { reason: 'not-a-server', message: '서버가 아니라서 뺐어요' }
+    return { reason: 'not-a-server', message: 'Git 전용' }
   }
-  if (found.hostName === null) return { reason: 'invalid', message: 'HostName에 쓸 수 없는 표시가 있어요' }
-  const wrong = isHidden(alias)
-    ? '이름에 쓸 수 없는 글자가 있어요'
-    : isHidden(user)
-      ? '사용자에 쓸 수 없는 글자가 있어요'
-      : isHidden(host)
-        ? '주소에 쓸 수 없는 글자가 있어요'
-        : checkTarget({ host, user, port })?.message
-  if (wrong) return { reason: 'invalid', message: Number.isNaN(port) ? '포트가 숫자가 아니에요' : wrong }
-  if (found.unreadable) return { reason: 'invalid', message: 'IdentityFile·IdentityAgent·IdentitiesOnly 줄을 읽지 못했어요' }
-  if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') return { reason: 'jump', message: '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요' }
+  const invalid = (message: string): Blocked => ({ reason: 'invalid', message })
+  // 못 읽은 HostName 대신 Host 이름을 주소로 쓰면 다른 곳에 접속할 수 있다
+  if (found.unreadableHost) return invalid('HostName 줄을 읽지 못했어요. config의 그 줄을 고쳐 주세요')
+  if (found.hostName === null) return invalid('HostName에 쓸 수 없는 표시가 있어요. config의 HostName 줄을 고쳐 주세요')
+  if (isHidden(alias)) return invalid('이름에 쓸 수 없는 글자가 있어요. config의 Host 줄을 고쳐 주세요')
+  const wrong = isHidden(user) ? 'invalid-user' : isHidden(host) ? 'invalid-host' : checkTarget({ host, user, port })?.code
+  if (Number.isNaN(port)) return invalid('포트가 숫자가 아니에요. config의 Port 줄을 고쳐 주세요')
+  if (wrong === 'invalid-user') return invalid('사용자에 쓸 수 없는 글자가 있어요. config의 User 줄을 고쳐 주세요')
+  if (wrong === 'invalid-host') return invalid('주소에 쓸 수 없는 글자가 있어요. config의 HostName 줄을 고쳐 주세요')
+  if (wrong) return invalid('포트는 1~65535 사이여야 해요. config의 Port 줄을 고쳐 주세요')
+  if (found.unreadableKey) return invalid('IdentityFile·IdentityAgent·IdentitiesOnly 줄을 읽지 못했어요. config의 그 줄을 고쳐 주세요')
+  if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') {
+    return { reason: 'jump', message: found.proxyKind === 'proxycommand' ? '다른 프로그램을 거쳐 접속' : '다른 서버를 거쳐 접속' }
+  }
   return undefined
 }
 

@@ -16,6 +16,7 @@ import { batchCheckConcurrency } from '../../config/lists'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
+import { blockedLabel, RowNote } from './blockedLabel'
 import { GroupSelect } from './GroupSelect'
 import { importRows, selectionAfter, type ImportRow } from './importRows'
 import { useGrab } from './useGrab'
@@ -205,7 +206,7 @@ export function SshConfig() {
                   {children}
                 </div>
               )
-              const note = state === 'blocked' ? host.blocked!.message : state === 'added' ? '이미 추가됨' : null
+              const note = state === 'blocked' ? blockedLabel(host.blocked!) : state === 'added' ? '이미 추가됨' : null
               return {
                 // 못 쓰는 이름은 빼고 나면 겹칠 수 있다
                 id: `${index} ${host.alias}`,
@@ -224,7 +225,7 @@ export function SshConfig() {
                       <span title={host.alias} className="max-w-40 truncate font-semibold">
                         {host.alias}
                       </span>
-                      {note && <span className="max-w-44 text-small">{note}</span>}
+                      {note && <RowNote>{note}</RowNote>}
                       {usable && name !== host.alias && (
                         <span title={name} className="max-w-44 text-small break-all text-ink-muted">
                           {name}{/[036]$/.test(name) ? '으로' : '로'} 저장해요

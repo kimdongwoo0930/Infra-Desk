@@ -30,9 +30,10 @@ function sshList(): SshConfigList {
       host('mac-mini', '192.168.0.12', 'dongwoo', { kind: 'password' }),
       host('build-box', '192.168.0.44', 'ci', key('~/.ssh/locked_ed25519')),
       host('ts-box', '100.71.8.2', 'login', { kind: 'agent' }),
-      host('inner-db', '10.0.0.5', 'ubuntu', key('~/.ssh/oci_a1'), blocked('jump', '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요')),
-      host('typo', 'typo.example', 'me', { kind: 'agent' }, { port: NaN, ...blocked('invalid', '포트가 숫자가 아니에요') }),
-      host('github.com', 'github.com', 'git', key('~/.ssh/id_ed25519'), blocked('not-a-server', '서버가 아니라서 뺐어요'))
+      host('inner-db', '10.0.0.5', 'ubuntu', key('~/.ssh/oci_a1'), blocked('jump', '다른 서버를 거쳐 접속')),
+      host('orb', 'orb', 'dongwoo', key('~/.orbstack/ssh/id_ed25519'), blocked('jump', '다른 프로그램을 거쳐 접속')),
+      host('typo', 'typo.example', 'me', { kind: 'agent' }, { port: NaN, ...blocked('invalid', '포트가 숫자가 아니에요. config의 Port 줄을 고쳐 주세요') }),
+      host('github.com', 'github.com', 'git', key('~/.ssh/id_ed25519'), blocked('not-a-server', 'Git 전용'))
     ],
     skippedMatches: ['exec'],
     unread: [

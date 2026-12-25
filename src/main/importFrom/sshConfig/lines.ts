@@ -52,8 +52,8 @@ function broken(keyword: string): Line | null {
   if (keyword === 'host' || keyword === 'match') return { keyword: 'host', args: [] }
   // 다른 서버를 거치는 것으로 본다
   if (keyword === 'proxyjump' || keyword === 'proxycommand') return { keyword, args: ['unreadable'] }
-  // 어느 키를 쓸지 정하는 줄. 없는 셈 치면 다른 키로 넓어진다
-  if (keyword === 'identityfile' || keyword === 'identityagent' || keyword === 'identitiesonly') return { keyword, args: [''], broken: true }
+  // 어느 곳에 접속할지, 어느 키를 쓸지 정하는 줄. 없는 셈 치면 다른 곳이나 다른 키로 넓어진다
+  if (keyword === 'hostname' || keyword === 'identityfile' || keyword === 'identityagent' || keyword === 'identitiesonly') return { keyword, args: [''], broken: true }
   return null
 }
 

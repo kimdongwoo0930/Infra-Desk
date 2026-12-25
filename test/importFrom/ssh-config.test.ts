@@ -196,7 +196,11 @@ test('추가할 수 없는 것은 이유를 붙여 남긴다', async () => {
     hosts.map((h) => `${h.alias} ${h.blocked?.reason ?? 'ok'}`),
     ['jump jump', 'cmd jump', 'off ok', 'off2 ok', 'github.com not-a-server', 'gh not-a-server', 'repo not-a-server', 'port invalid', 'word invalid', 'dash invalid', 'ctl invalid', 'user invalid']
   )
-  assert.equal(hosts.find((h) => h.alias === 'word')!.blocked!.message, '포트가 숫자가 아니에요')
+  assert.equal(hosts.find((h) => h.alias === 'word')!.blocked!.message, '포트가 숫자가 아니에요. config의 Port 줄을 고쳐 주세요')
+  assert.deepEqual(
+    ['jump', 'cmd', 'github.com', 'port'].map((alias) => hosts.find((h) => h.alias === alias)!.blocked!.message),
+    ['다른 서버를 거쳐 접속', '다른 프로그램을 거쳐 접속', 'Git 전용', '포트는 1~65535 사이여야 해요. config의 Port 줄을 고쳐 주세요']
+  )
 })
 
 test('파일: 없음, 권한 없음, 다른 사용자가 고칠 수 있음, 폴더, FIFO, 너무 큼', posix, async () => {
