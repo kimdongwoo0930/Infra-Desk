@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { ensureDir, isRecord, JsonDoc, type DocSpec, type Problem } from '../../src/main/store/jsonDoc'
@@ -128,4 +129,23 @@ test('Queue는 실패한 일 뒤에도 순서대로 하고, idle은 다 끝날 �
   await queue.idle()
   assert.deepEqual(done, [1, 2, 3])
   assert.equal(queue.busy, false)
+})
+
+test('백업을 쓰다 실패하고 지우기까지 실패해도 원래 까닭을 말한다', () => {
+  const path = join(tempDir(), 'a.json')
+  writeFileSync(path, '{"version":1,"items":["a"]}')
+  const { writeFileSync: write, unlinkSync: unlink } = fs
+  const fail = (code: string) => () => {
+    throw Object.assign(new Error(code), { code })
+  }
+  Object.assign(fs, { writeFileSync: fail('ENOSPC'), unlinkSync: fail('EBUSY') })
+  syncBuiltinESMExports()
+  try {
+    const { doc, problems } = open(path, { version: 2, migrations: { 1: (old) => old } })
+    assert.equal(doc.state, 'blocked')
+    assert.match(problems[0]!.body, /공간/)
+  } finally {
+    Object.assign(fs, { writeFileSync: write, unlinkSync: unlink })
+    syncBuiltinESMExports()
+  }
 })

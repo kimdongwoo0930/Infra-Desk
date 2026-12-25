@@ -8,7 +8,7 @@ import { configPath } from '../../src/main/importFrom/sshConfig/expand'
 import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
 import { inspectKey, loadKey } from '../../src/main/keys/inspectKey'
 import { readPublicKey } from '../../src/main/keys/publicKey'
-import { agentPipe, checkAgentSocket } from '../../src/main/ssh/connection/agentSocket'
+import { agentIdentity, agentPipe, checkAgentSocket } from '../../src/main/ssh/connection/agentSocket'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import { expandPath } from '../../src/main/system/paths'
@@ -105,6 +105,22 @@ test('agent 파이프는 이 PC의 것만', () =>
     assert.equal(agentPipe('//./pipe/op'), '\\\\.\\pipe\\op')
     assert.equal(agentPipe('\\\\evil\\pipe\\op'), null)
     assert.equal(checkAgentSocket('\\\\evil\\pipe\\op', 'C:\\Users\\me').ok, false)
+    assert.deepEqual(calls, [])
+  }))
+
+test('파이프 이름의 제어·안 보이는·방향 바꾸는 글자와 `.` `..`는 거절한다', () =>
+  trapped('win32', async () => {
+    for (const name of ['a\x1b[31mb', 'a\0b', 'a\nb', 'a\u200bb', 'a\u202eb', 'a\u2028b', '.', '..', '.. ', ' ']) {
+      assert.equal(agentPipe(`//./pipe/${name}`), null, JSON.stringify(name))
+    }
+    for (const name of ['op', 'openssh-ssh-agent', 'a.b', '..a', '한글 이름']) assert.ok(agentPipe(`//./pipe/${name}`), name)
+  }))
+
+test('같은 파이프를 다르게 적어도 같은 agent이고, 파일을 보지 않는다', () =>
+  trapped('win32', async (calls) => {
+    const written = ['\\\\.\\pipe\\evil', '\\\\.\\PIPE\\EVIL', '//./pipe/evil', '\\\\.\\pipe\\evil ', '\\\\.\\pipe\\Evil. .']
+    assert.equal(new Set(written.map(agentIdentity)).size, 1, written.map(agentIdentity).join())
+    assert.notEqual(agentIdentity('\\\\.\\pipe\\other'), agentIdentity(written[0]!))
     assert.deepEqual(calls, [])
   }))
 
