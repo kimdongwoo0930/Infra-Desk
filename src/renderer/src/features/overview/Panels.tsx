@@ -186,7 +186,7 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
     [
       '호스트 키',
       keyChanged
-        ? '전과 달라서 막았어요'
+        ? '연결을 막았어요'
         : trusted
           ? `${trusted.type} · ${sameDay(trusted.trustedAt, Date.now()) ? '오늘' : monthDay(trusted.trustedAt)} 신뢰함`
         : '아직 확인하지 않음'

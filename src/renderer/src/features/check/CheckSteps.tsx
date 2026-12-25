@@ -259,8 +259,17 @@ function Login({ checkId, message, onCancel }: { checkId: string; message?: stri
     <div className={ASK_BOX}>
       <p className="text-body">{message}</p>
       <p className="text-small text-ink-muted">Tailscale이 한 번 더 확인해요. 로그인을 마치면 이어서 진행해요.</p>
+      <p id={`${checkId}-login-warning`} className="text-small text-warning">
+        기기를 추가하라는 화면이 나오면 승인하지 마세요
+      </p>
       <div className="flex gap-2">
-        <Button variant="primary" icon={<ExternalLink />} data-focus="login" onClick={() => void api.check.openLogin(checkId)}>
+        <Button
+          variant="primary"
+          icon={<ExternalLink />}
+          data-focus="login"
+          aria-describedby={`${checkId}-login-warning`}
+          onClick={() => void api.check.openLogin(checkId)}
+        >
           브라우저에서 로그인
         </Button>
         <Button onClick={onCancel}>취소</Button>

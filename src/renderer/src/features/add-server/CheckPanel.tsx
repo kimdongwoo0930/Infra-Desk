@@ -1,4 +1,5 @@
 // 서버 추가의 연결 확인. 입력 자리를 대신한다
+import { useEffect, useRef } from 'react'
 import { useData } from '../../stores/data'
 import { Button } from '../../components/ui/Button'
 import type { CheckStep, CheckStepId, DraftAuth } from '../../../../shared/models'
@@ -27,6 +28,12 @@ export function CheckPanel() {
   const result = check?.result ?? 'running'
   const failed = check?.steps.find((s) => s.state === 'failed')
   const blocked = Boolean(failed?.blocked)
+  const again = useRef<HTMLButtonElement>(null)
+
+  // 저장이 거절되면 [확인 없이 저장]이 사라질 수 있어서 포커스를 [다시 확인]으로
+  useEffect(() => {
+    if (saveError) again.current?.focus()
+  }, [saveError])
 
   const back = (): void => editInput(failed ? fixField(failed.id, draft.auth.kind) : null)
   const groupName = groups.find((g) => g.id === groupOf(draft.groupId))?.name
@@ -69,7 +76,7 @@ export function CheckPanel() {
                   확인 없이 저장
                 </Button>
               )}
-              <Button variant="primary" onClick={() => void startCheck()}>
+              <Button ref={again} variant="primary" onClick={() => void startCheck()}>
                 다시 확인
               </Button>
             </>
