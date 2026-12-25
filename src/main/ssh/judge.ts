@@ -47,6 +47,8 @@ export function judge(key: ServerKey, { trusted, known, confirmed }: Evidence): 
   if (confirmed && confirmed.fingerprint !== key.fingerprint) {
     return { action: 'block', reason: 'changed-while-trusting', trusted: { ...confirmed } }
   }
+  // 취소한 키는 앱이 전에 신뢰했어도 막는다
+  if (known.some((e) => e.revoked && e.blob.equals(key.blob))) return { action: 'block', reason: 'revoked' }
   if (trusted) {
     if (!isFingerprint(trusted.fingerprint)) return { action: 'block', reason: 'stored-broken' }
     return trusted.fingerprint === key.fingerprint

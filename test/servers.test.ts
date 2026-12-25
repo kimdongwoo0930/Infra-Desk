@@ -95,10 +95,10 @@ test('틀린 모양의 servers.json은 옮기고 알린다', () => {
 })
 
 test('Tailscale 주소는 100.64.0.0/10과 .ts.net만', () => {
-  for (const host of ['100.64.0.0', '100.100.1.2', '100.127.255.255', 'box.tail1.ts.net', 'Box.Tail1.TS.NET.']) {
+  for (const host of ['100.64.0.0', '100.100.1.2', '100.127.255.255', 'box.tail1.ts.net', 'fd7a:115c:a1e0::1', '[FD7A:115C:A1E0:ab12::2]', '::ffff:100.64.0.1', 'Box.Tail1.TS.NET.']) {
     assert.equal(rules.isTailscaleName(host), true, host)
   }
-  for (const host of ['100.63.255.255', '100.128.0.0', '100.1.2.3', '100.64.0.999', '100.64.example.com', 'ts.net.example.com']) {
+  for (const host of ['100.63.255.255', 'fd7a:115c:a1e1::1', 'fd00::1', 'fd7a:115c:a1e0.example.com', '100.128.0.0', '100.1.2.3', '100.64.0.999', '100.64.example.com', 'ts.net.example.com']) {
     assert.equal(rules.isTailscaleName(host), false, host)
   }
 })

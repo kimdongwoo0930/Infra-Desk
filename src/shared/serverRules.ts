@@ -17,11 +17,14 @@ export const sameName = (a: string, b: string): boolean => a.trim().toLowerCase(
 const HOST_MAX = 253
 const USER_MAX = 64
 
-/** Tailscale의 MagicDNS 이름이거나 Tailscale이 나눠 주는 주소(100.64.0.0/10)인지. 다른 100.x는 바깥 주소다 */
+/** Tailscale의 MagicDNS 이름이거나 Tailscale이 나눠 주는 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)인지. 다른 100.x는 바깥 주소다 */
 export function isTailscaleName(host: string): boolean {
   const name = host.toLowerCase().replace(/\.$/, '')
   if (name.endsWith('.ts.net')) return true
-  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name)?.slice(1).map(Number)
+  // IPv6는 [ ]로 감싸거나 IPv4를 담은 모양(::ffff:)으로도 온다
+  const ip = name.replace(/^\[(.*)\]$/, '$1').replace(/^::ffff:(?=\d)/, '')
+  if (/^fd7a:115c:a1e0:/.test(ip)) return true
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip)?.slice(1).map(Number)
   return !!parts && parts.every((n) => n <= 255) && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127
 }
 

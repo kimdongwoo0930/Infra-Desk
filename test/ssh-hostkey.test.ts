@@ -156,7 +156,9 @@ test('판정표: 신뢰한 지문(앱) → known_hosts → 묻기', () => {
   const cases: [string, Evidence, string][] = [
     ['아무것도 없음', { known: [] }, 'ask'],
     ['앱과 같음', { trusted: stored(mine), known: [] }, 'pass app'],
-    ['앱과 같으면 known_hosts는 보지 않음', { trusted: stored(mine), known: [differs] }, 'pass app'],
+    ['앱과 같으면 known_hosts의 다른 키는 보지 않음', { trusted: stored(mine), known: [differs] }, 'pass app'],
+    ['앱과 같아도 취소된 키는 막음', { trusted: stored(mine), known: [revoked] }, 'block revoked'],
+    ['앱과 같고 다른 키의 취소', { trusted: stored(mine), known: [entry(another, true)] }, 'pass app'],
     ['앱과 다름', { trusted: stored(another), known: [] }, 'block changed-app'],
     ['앱과 다르면 known_hosts에 같아도 막음', { trusted: stored(another), known: [same] }, 'block changed-app'],
     ['앱과 종류만 다름', { trusted: stored(rsa), known: [same] }, 'block changed-app'],

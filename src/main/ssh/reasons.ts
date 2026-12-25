@@ -17,8 +17,8 @@ export type AddressKind = 'local' | 'lan' | 'tailscale' | 'public'
 /** address는 IP, host는 사용자가 적은 것 */
 export function addressKind(host: string, address: string): AddressKind {
   const ip = address.toLowerCase().replace(/^::ffff:(?=\d)/, '')
-  // Tailscale의 IPv6 주소는 fd7a:115c:a1e0::/48. 아래의 사설 대역(fc00::/7)보다 먼저 본다
-  if (isTailscaleName(host) || isTailscaleName(ip) || ip.startsWith('fd7a:115c:a1e0:')) return 'tailscale'
+  // 아래의 사설 대역(fc00::/7)보다 먼저 본다
+  if (isTailscaleName(host) || isTailscaleName(ip)) return 'tailscale'
   if (ip === '::1' || ip.startsWith('127.')) return 'local'
   if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return 'lan'
   if (/^(fe[89ab]|f[cd])[0-9a-f]{0,2}:/.test(ip)) return 'lan'
