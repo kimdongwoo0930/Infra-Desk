@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createData } from '../../src/main/store/dataService'
 import type { Problem, WriteText } from '../../src/main/store/jsonDoc'
 import type { Cipher } from '../../src/main/store/secrets'
@@ -392,5 +393,18 @@ test('오래 푸는 키를 추가하는 동안 다른 저장은 기다리지 않
   assert.equal(settled, false)
   data.keys.cancelAdd(1)
   assert.equal(((await adding) as { code: string }).code, 'cancelled')
+  assert.deepEqual(data.keys.list(), [])
+})
+
+test('암호를 푸는 사이에 같은 파일에 덮어쓰면 저장하지 않는다', async () => {
+  const s = setup()
+  const path = join(s.home, 'slow')
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-a', '100', '-f', path, '-N', PASSPHRASE])
+  s.keygen('other')
+  const data = s.open()
+  const adding = data.keys.add({ path: '~/slow', name: 'slow', passphrase: PASSPHRASE, savePassphrase: false, fixMode: false, moveToSsh: false }, 1)
+  await sleep(150)
+  writeFileSync(path, readFileSync(join(s.home, 'other')))
+  assert.equal(((await adding) as { code: string }).code, 'key-changed')
   assert.deepEqual(data.keys.list(), [])
 })

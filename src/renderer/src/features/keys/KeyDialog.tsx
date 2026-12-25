@@ -13,6 +13,7 @@ import { osText } from '../../lib/osText'
 import { afterPointer } from '../../lib/pointer'
 import { useData } from '../../stores/data'
 import { nameMaxChars } from '../../../../shared/config/limits'
+import { busyTextDelayMs } from '../../config/notices'
 
 type Errors = Partial<Record<'path' | 'passphrase' | 'name', string>>
 
@@ -52,6 +53,8 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const shown = useRef('')
   const twin = useData((s) => s.keys.find((k) => found?.fingerprint && k.fingerprint === found.fingerprint))
   const adding = useRef(false)
+  /** 암호를 푸는 데 오래 걸리는 중 */
+  const [unlocking, setUnlocking] = useState(false)
   // 추가하는 중에 창을 닫으면 main에서 푸는 것도 그만둔다
   useEffect(
     () => () => {
@@ -135,6 +138,8 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         next.name = '같은 이름의 키가 있어요'
       }
       if (next.passphrase || next.name) return fail(next)
+      // 금방 끝나면 띄우지 않는다
+      const slow = checked.encrypted ? window.setTimeout(() => setUnlocking(true), busyTextDelayMs) : undefined
       const result = await api.keys.add({
         path: path.trim(),
         name: finalName,
@@ -142,6 +147,9 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         savePassphrase,
         fixMode,
         moveToSsh
+      }).finally(() => {
+        window.clearTimeout(slow)
+        setUnlocking(false)
       })
       if (!result.ok) return fail({ [ERROR_FIELDS[result.code] ?? 'path']: result.message })
       onAdded(result.value)
@@ -157,6 +165,9 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
       title="키 추가"
       actions={
         <>
+          <span role="status" className="mr-auto self-center text-small text-ink-muted">
+            {unlocking && '키 암호를 확인하는 중이에요'}
+          </span>
           <Button onClick={onClose}>취소</Button>
           <Button type="submit" form="key-form" variant="primary">
             키 추가

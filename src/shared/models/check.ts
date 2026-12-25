@@ -17,6 +17,8 @@ export interface CheckStep {
   hints?: string[]
   /** 실패했을 때 할 일. 원인과 섞지 않는다 */
   todo?: string[]
+  /** todo 안에서 터미널에 복사해 칠 부분 */
+  command?: string
   /** 통과했지만 알아야 하는 것. 접힌 결과에도 남긴다 */
   notes?: string[]
   /** [입력 고치기]가 갈 칸. 없으면 단계를 보고 고른다 */

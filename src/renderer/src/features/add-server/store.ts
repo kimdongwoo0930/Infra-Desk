@@ -2,6 +2,7 @@
 // 연결 확인은 여기서 돌려서 다른 화면으로 가도 계속된다. 비밀번호는 메모리에만 둔다
 import { create } from 'zustand'
 import type {
+  BlockReason,
   ConnectionCheck,
   DraftAuth,
   HostKey,
@@ -153,8 +154,9 @@ const viewing = (method: AddMethod): boolean =>
   useUi.getState().view.kind === 'add-server' && useAdd.getState().method === method
 
 /** 전에 신뢰한 키와 다른 것을 본 주소. 탭을 닫아도 앱이 켜진 동안 기억한다 */
-const blocked = new Set<string>()
+const blocked = new Map<string, BlockReason>()
 const addressKey = (host: string, port: number): string => `${host.trim().toLowerCase()}:${port}`
+export const blockedReason = (host: string, port: string): BlockReason | undefined => blocked.get(addressKey(host, Number(port.trim())))
 export const isBlocked = (host: string, port: string): boolean => blocked.has(addressKey(host, Number(port.trim())))
 
 /** 넣을 그룹이 그사이 없어졌으면 기본 그룹으로 */
@@ -260,7 +262,10 @@ export async function startCheck(): Promise<void> {
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
     patchManual({ check })
-    if (check.steps.some((s) => s.blocked)) blocked.add(addressKey(draft.host, draft.port))
+    const reason = check.steps.find((s) => s.blocked)?.blocked
+    if (reason) blocked.set(addressKey(draft.host, draft.port), reason)
+    // 다시 확인해 지문이 통과했으면 막을 까닭이 없어졌다
+    else if (check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) blocked.delete(addressKey(draft.host, draft.port))
     if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
       asked = true
       askTrust('trust:manual', draft.name)
@@ -451,7 +456,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
         void saveItem(method, id, item.name, checkId, '통과 · 저장했어요')
       } else if (check.result === 'failed' && step) {
         const changed = Boolean(step.blocked)
-        if (changed) blocked.add(addressKey(item.draft.host, item.draft.port))
+        if (step.blocked) blocked.set(addressKey(item.draft.host, item.draft.port), step.blocked)
         const text = failureText(step)
         patchItem(method, id, item.name, {
           state: 'failed',

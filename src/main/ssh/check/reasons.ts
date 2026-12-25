@@ -160,7 +160,7 @@ export function handshakeFailure(code: string, seconds: number): Text & { fix?: 
         todo: [LATER]
       }
     case 'silent':
-      return { detail: `${seconds}초 동안 서버가 아무 응답도 하지 않았어요`, hints: [port, '서버가 너무 바쁘지 않은지'] }
+      return { detail: `${seconds}초 동안 서버가 아무 응답도 하지 않았어요`, hints: [port, '서버가 너무 바쁘지 않은지'], fix: 'port' }
     case 'stalled':
       return { detail: `${seconds}초 안에 서버와 암호 연결을 맺지 못했어요`, hints: ['네트워크가 느릴 수 있어요'], todo: ['설정에서 연결 확인 시간 제한을 늘려 주세요'] }
     case 'no-common':
@@ -199,6 +199,15 @@ export const BLOCKED = {
     todo: ['처음부터 다시 확인해 주세요']
   }
 }
+
+/** 서버 추가에서 known_hosts의 키와 달라 막혔을 때. command가 없으면 복사해 칠 만한 주소가 아니다 */
+export const forgetKnownKey = (command: string | undefined): string =>
+  command
+    ? `서버를 다시 설치한 게 맞다면 터미널에서 ${command} 로 옛 키를 지운 뒤 다시 확인해 주세요`
+    : '서버를 다시 설치한 게 맞다면 ~/.ssh/known_hosts에서 이 서버의 옛 키를 지운 뒤 다시 확인해 주세요'
+
+/** 서버 추가에서 앱이 신뢰한 키와 달라 막혔을 때 */
+export const seeSavedServer = (name: string): string => `저장된 서버 '${name}'의 개요에서 [바뀐 키 보기]로 확인해 주세요`
 
 export const FACTS_UNREAD = '서버 정보는 읽지 못했어요'
 
@@ -295,11 +304,12 @@ export function loginFailure(code: string, methods: string[], { kind, seconds }:
     case 'denied':
       return { ...denied(kind), fix: 'user' }
     case 'not-accepted': {
-      if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: denied(kind).hints, todo: others(methods) }
+      if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: denied(kind).hints, todo: others(methods), fix: 'method' }
       const what = kind === 'password' ? '비밀번호' : '키'
       const hints = others(methods)
       return {
         detail: `이 서버는 ${what} 로그인을 받지 않아요`,
+        fix: 'method',
         hints: [],
         todo: hints.length > 0 ? hints : ['서버의 SSH 설정(sshd_config)에서 허용한 로그인 방식을 확인해 주세요']
       }

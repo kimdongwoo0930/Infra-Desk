@@ -144,7 +144,7 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
                 )}
                 {step.todo?.map((line) => (
                   <p key={line} className="mt-2 text-body break-words text-ink-secondary">
-                    {line}
+                    <Todo line={line} command={step.command} />
                   </p>
                 ))}
               </div>
@@ -153,6 +153,19 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
         })}
       </ol>
     </section>
+  )
+}
+
+/** 터미널에 칠 부분은 골라서 복사할 수 있게 */
+function Todo({ line, command }: { line: string; command?: string }) {
+  const at = command ? line.indexOf(command) : -1
+  if (!command || at < 0) return line
+  return (
+    <>
+      {line.slice(0, at)}
+      <code className="text-code break-all select-text">{command}</code>
+      {line.slice(at + command.length)}
+    </>
   )
 }
 

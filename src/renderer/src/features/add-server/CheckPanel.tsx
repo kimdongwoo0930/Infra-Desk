@@ -70,9 +70,9 @@ export function CheckPanel() {
             <p className="mr-auto text-small text-ink-muted">확인 없이 저장하면 목록에 "{savedAs(failed)}"{savedAs(failed) === '인증 실패' ? '로' : '으로'} 들어가요</p>
           )}
           <Button onClick={back}>입력 고치기</Button>
-          {!blocked && check && (
+          {check && (
             <>
-              {saveError?.code !== 'check-expired' && saveError?.code !== 'host-key-changed' && (
+              {!blocked && saveError?.code !== 'check-expired' && saveError?.code !== 'host-key-changed' && (
                 <Button aria-disabled={saving} onClick={() => void saveManual(check.id)}>
                   확인 없이 저장
                 </Button>

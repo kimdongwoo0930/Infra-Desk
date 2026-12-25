@@ -1,12 +1,14 @@
 // main의 확인 서비스. 진짜 저장소(시험용 암호화)와 127.0.0.1의 연습 서버
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createCheckService, type CheckDeps } from '../../../src/main/ssh/check/service'
 import { createHandlers } from '../../../src/main/ipc/handlers'
-import { NOT_CHECKED } from '../../../src/main/ssh/check/reasons'
+import { forgetKnownKey, handshakeFailure, NOT_CHECKED, seeSavedServer } from '../../../src/main/ssh/check/reasons'
+import { forgetCommand } from '../../../src/main/ssh/check/steps'
 import { createData } from '../../../src/main/store/dataService'
 import type { Cipher } from '../../../src/main/store/secrets'
 import { testCipher } from '../../../src/main/store/testCipher'
@@ -73,7 +75,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { cipher?: Cipher; kn
   const invoke = (channel: string, ...args: unknown[]) => handlers(WIN)[channel as keyof ReturnType<typeof handlers>](...args) as Promise<any>
   const onDisk = (): Server[] => JSON.parse(readFileSync(join(dir, 'servers.json'), 'utf8')).servers
   const files = (): string => readdirSync(dir).map((name) => readFileSync(join(dir, name), 'utf8')).join('\n')
-  return { dir, data, checks, handlers, invoke, events, pushed, problems, opened, until, last, value, onDisk, files, dataChanges: () => dataChanges }
+  return { dir, home, data, checks, handlers, invoke, events, pushed, problems, opened, until, last, value, onDisk, files, dataChanges: () => dataChanges }
 }
 
 const draft = (port: number, auth: DraftAuth = passwordAuth, more: Partial<ServerDraft> = {}): ServerDraft => ({
@@ -639,5 +641,58 @@ test('[입력 고치기]가 갈 칸: 비밀번호가 거절되면 사용자', as
   await s.until(id, 'needs-trust')
   s.checks.trust(WIN, id)
   assert.equal((await s.until(id, 'failed')).steps[3]!.fix, 'user')
+  await quiet(t, ssh)
+})
+
+test('추가 중에 known_hosts와 달라 막히면 지우는 명령을 알려주고, 그대로 치면 풀린다', async (t) => {
+  const ssh = await server(t)
+  const name = `[127.0.0.1]:${ssh.port}`
+  const s = setup(t, { knownHosts: `${name} ${OTHER.line}\n` })
+  const id = s.value(s.checks.start(WIN, draft(ssh.port)))
+  const step = (await s.until(id, 'failed')).steps[2]!
+  assert.equal(step.blocked, 'changed-known')
+  assert.equal(step.command, `ssh-keygen -R '${name}'`)
+  assert.deepEqual(step.todo, [forgetKnownKey(step.command)])
+
+  // 저장한 서버의 확인에는 개요의 [바뀐 키 보기]가 있어 적지 않는다
+  const saved = s.value(await s.data.servers.save(draft(ssh.port)))
+  const again = s.value(s.checks.startSaved(WIN, saved.id))
+  assert.equal((await s.until(again, 'failed')).steps[2]!.todo, undefined)
+
+  execFileSync('ssh-keygen', ['-R', name, '-f', join(s.home, '.ssh', 'known_hosts')], { stdio: 'ignore' })
+  const next = s.value(s.checks.start(WIN, draft(ssh.port)))
+  await s.until(next, 'needs-trust')
+  await quiet(t, ssh)
+})
+
+test('추가 중에 앱이 신뢰한 키와 달라 막히면 그 키를 가진 서버의 이름을 알려준다', async (t) => {
+  const s = setup(t)
+  const first = await server(t)
+  const port = first.port
+  const saved = s.value(await s.data.servers.save(draft(port, passwordAuth, { name: '옛 서버' })))
+  await s.data.servers.setHostKey(saved.id, { type: 'ED25519', fingerprint: HOST.fingerprint })
+  await first.stop()
+  const changed = await server(t, OTHER, {}, port)
+  const id = s.value(s.checks.start(WIN, draft(port, passwordAuth, { name: 'new' })))
+  const step = (await s.until(id, 'failed')).steps[2]!
+  assert.deepEqual([step.blocked, step.todo, step.command], ['changed-app', [seeSavedServer('옛 서버')], undefined])
+  await quiet(t, changed)
+})
+
+test('지우는 명령은 주소에 쓰는 글자만 있을 때 만든다', () => {
+  assert.equal(forgetCommand('Box.Example.com', 22, 'mac'), 'ssh-keygen -R box.example.com')
+  assert.equal(forgetCommand('box', 2222, 'mac'), "ssh-keygen -R '[box]:2222'")
+  assert.equal(forgetCommand('box', 2222, 'windows'), 'ssh-keygen -R "[box]:2222"')
+  for (const bad of ["a';rm", 'a$(id)', 'a`id`', 'a;b', 'a|b', 'a&b']) assert.equal(forgetCommand(bad, 22, 'mac'), undefined, bad)
+})
+
+test('[입력 고치기]가 갈 칸: 받지 않는 방식은 인증 방식', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t, HOST, { methods: ['publickey'] })
+  const id = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { password: PASSWORD })))
+  await s.until(id, 'needs-trust')
+  s.checks.trust(WIN, id)
+  assert.equal((await s.until(id, 'failed')).steps[3]!.fix, 'method')
+  assert.equal(handshakeFailure('silent', 1).fix, 'port')
   await quiet(t, ssh)
 })

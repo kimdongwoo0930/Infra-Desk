@@ -244,6 +244,7 @@ export function createCheckService(deps: CheckDeps) {
       draft,
       steps,
       replacing,
+      adding: server ? undefined : { trustedBy: data.servers.trustedNameAt(draft.host, draft.port) },
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
       // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버의 것과 비교한다
       trusted: server?.hostKey ?? data.servers.hostKeyAt(draft.host, draft.port),

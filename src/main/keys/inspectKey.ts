@@ -1,6 +1,6 @@
 // 키 파일을 검사한다. 내용은 검사하는 동안 메모리에만 두고 저장하거나 기록하지 않는다
 import { createHash, createPrivateKey } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open, realpath, stat } from 'node:fs/promises'
 import ssh2 from 'ssh2'
 import type { KeyInspection } from '../../shared/models/keys'
@@ -18,6 +18,13 @@ export interface Inspected extends KeyInspection {
   /** 검사한 파일. 바꾸기 전에 같은지 본다 */
   dev: number
   ino: number
+  /** 읽은 파일의 모습(자리, 크기, 바뀐 때). 저장할 때 그대로인지 본다 */
+  stamp: string
+}
+
+/** 링크를 따라간 파일의 모습. 내용을 덮어쓰면 크기나 바뀐 때가 달라진다 */
+export function fileStamp({ dev, ino, size, mtimeNs, ctimeNs }: BigIntStats): string {
+  return [dev, ino, size, mtimeNs, ctimeNs].join(':')
 }
 
 type Format = KeyInspection['format']
@@ -199,19 +206,21 @@ async function readContents(data: Buffer, passphrase?: string, signal?: AbortSig
 }
 
 /** 보통 파일만, 크기를 정해 두고 읽는다. 링크는 따라가서 읽는다 */
-async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: number; link: boolean; dev: number; ino: number }>> {
+async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: number; link: boolean; dev: number; ino: number; stamp: string }>> {
   try {
     const link = (await lstat(path)).isSymbolicLink()
     // 파이프 같은 것은 열기 전에 거른다
     if (!(await stat(path)).isFile()) return fail('not-a-file', '파일이 아니에요')
     const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
     try {
+      // 읽기 전의 모습을 적는다. 읽는 사이에 바뀌어도 나중의 비교에서 걸린다
+      const stamp = fileStamp(await handle.stat({ bigint: true }))
       const info = await handle.stat()
       if (!info.isFile()) return fail('not-a-file', '파일이 아니에요')
       if (info.size > keyFileMaxBytes) return fail('too-big', '키 파일이라기에는 너무 커요')
       const data = Buffer.alloc(info.size)
       await handle.read(data, 0, info.size, 0)
-      return { ok: true, value: { data, mode: info.mode & 0o777, link, dev: info.dev, ino: info.ino } }
+      return { ok: true, value: { data, mode: info.mode & 0o777, link, dev: info.dev, ino: info.ino, stamp } }
     } finally {
       await handle.close()
     }
@@ -246,7 +255,7 @@ export async function inspectKey(
   }
   const file = await readKeyFile(absolute)
   if (!file.ok) return file
-  const { data, mode, link, dev, ino } = file.value
+  const { data, mode, link, dev, ino, stamp } = file.value
   const { hasFileModes, path: paths } = platform()
   try {
     const contents = await readContents(data, passphrase, signal)
@@ -259,6 +268,7 @@ export async function inspectKey(
         absolute,
         dev,
         ino,
+        stamp,
         path: tildify(absolute, home),
         mode: hasFileModes ? mode.toString(8).padStart(3, '0') : null,
         tooOpen: hasFileModes && (mode & 0o077) !== 0,

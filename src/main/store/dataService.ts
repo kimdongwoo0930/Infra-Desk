@@ -10,7 +10,7 @@ import type { Settings } from '../../shared/models/settings'
 import * as rules from '../../shared/rules/serverRules'
 import { fail, sameName, type Failure, type ServerData } from '../../shared/rules/serverRules'
 import { ensureSshDir, moveFile, setMode, sshTarget } from '../keys/fixKey'
-import { inspectKey, type Inspected } from '../keys/inspectKey'
+import { fileStamp, inspectKey, type Inspected } from '../keys/inspectKey'
 import { expandPath, samePath, tildify } from '../system/paths'
 import { ensureDir, errorCode, reasonOf, type Report, type WriteText } from './jsonDoc'
 import { keyDoc } from './keyData'
@@ -62,6 +62,12 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     })
 
   const done: Result<void> = { ok: true, value: undefined }
+
+  /** 이 주소·포트의 지문을 가장 나중에 신뢰한 서버 */
+  const trustedAt = (host: string, port: number): Server | undefined =>
+    listServers()
+      .filter((s) => s.hostKey && rules.sameAddress(s, { host, port }))
+      .sort((a, b) => b.hostKey!.trustedAt - a.hostKey!.trustedAt)[0]
 
   /** 알리고 실패로 돌려준다. 화면이 실패를 따로 보여주지 않는 일에 쓴다 */
   const refuse = (code: string, title: string, body: string): Failure => {
@@ -211,8 +217,10 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     const taken = keyTaken(name, [found.absolute, target])
     if (taken) return taken
     // 푸는 사이에 다른 파일로 바뀌었으면 검사한 것이 아니다
-    const now = await stat(found.absolute).catch(() => undefined)
-    if (!now || now.dev !== opened.dev || now.ino !== opened.ino) {
+    const now = await stat(found.absolute, { bigint: true })
+      .then(fileStamp)
+      .catch(() => undefined)
+    if (now !== opened.stamp || found.stamp !== opened.stamp) {
       return fail('key-changed', '확인하는 사이에 키 파일이 바뀌었어요. 다시 해 주세요')
     }
     const move = input.moveToSsh
@@ -309,11 +317,9 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       list: listServers,
       get: (id: string): Server | undefined => listServers().find((s) => s.id === id),
       /** 같은 주소·포트로 저장한 서버의 지문. 여럿이면 가장 최근에 신뢰한 것 */
-      hostKeyAt: (host: string, port: number): Server['hostKey'] =>
-        listServers()
-          .filter((s) => s.hostKey && rules.sameAddress(s, { host, port }))
-          .map((s) => s.hostKey!)
-          .sort((a, b) => b.trustedAt - a.trustedAt)[0],
+      hostKeyAt: (host: string, port: number): Server['hostKey'] => trustedAt(host, port)?.hostKey,
+      /** 그 지문을 가진 서버의 이름 */
+      trustedNameAt: (host: string, port: number): string | undefined => trustedAt(host, port)?.name,
       /** hostKey는 main이 확인한 것만. 화면에서 온 값을 넘기지 않는다 */
       save: (draft: ServerDraft, hostKey?: Server['hostKey']) => change(() => saveServer(draft, hostKey)),
       /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true */
@@ -374,7 +380,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       async inspect(path: string): Promise<Result<KeyInspection>> {
         const result = await inspectKey(path, home)
         if (!result.ok) return result
-        const { absolute: _absolute, dev: _dev, ino: _ino, ...inspection } = result.value
+        const { absolute: _absolute, dev: _dev, ino: _ino, stamp: _stamp, ...inspection } = result.value
         return { ok: true, value: inspection }
       },
       /** owner는 부른 창. 같은 창의 앞선 추가는 그만둔다 */

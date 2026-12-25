@@ -1,6 +1,7 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
 import { join } from 'node:path'
-import type { CheckStep, ConnectionCheck } from '../../../shared/models/check'
+import type { Os } from '../../../shared/config/os'
+import type { BlockReason, CheckStep, ConnectionCheck } from '../../../shared/models/check'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { loadKey } from '../../keys/inspectKey'
 import { abandon } from '../connection/abort'
@@ -12,12 +13,14 @@ import { runCommand } from '../../commands/run'
 import { describeFacts, FACTS_COMMAND, parseFacts } from '../../commands/facts'
 import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from '../trust/hostKey'
 import { judge, type Judgment } from '../trust/judge'
-import { readKnownHosts } from '../trust/knownHosts'
+import { knownHostName, readKnownHosts } from '../trust/knownHosts'
 import type { Credential, LoginResult, ProvideMethod } from '../connection/login'
 import { resolveHost, type Lookup } from '../connection/lookup'
 import {
   AGENT_FAILURE,
   BLOCKED,
+  forgetKnownKey,
+  seeSavedServer,
   CHANGED_DURING_FACTS,
   CHANGED_DURING_LOGIN,
   FACTS_UNREAD,
@@ -102,6 +105,27 @@ const portStep =
     openPort(options, context)
 
 /**
+ * known_hosts에서 이 주소의 줄을 지우는 명령. 앱이 읽는 파일은 ~/.ssh/known_hosts 하나고 ssh-keygen -R도 거기를 고친다.
+ * 셸에 붙여 넣는 글이라 주소에 쓰는 글자만 있을 때 만든다
+ */
+export function forgetCommand(host: string, port: number, os: Os): string | undefined {
+  if (!/^[A-Za-z0-9._:%[\]-]+$/.test(host)) return undefined
+  const name = knownHostName(host, port)
+  // cmd.exe는 작은따옴표를 글자로 본다
+  const quote = os === 'windows' ? '"' : "'"
+  return `ssh-keygen -R ${name.startsWith('[') ? `${quote}${name}${quote}` : name}`
+}
+
+/** 서버 추가에서 막혔을 때 나갈 길 */
+function addingTodo(reason: BlockReason, os: Os, { draft, adding }: StepContext): { todo?: string[]; command?: string } {
+  if (!adding) return {}
+  if (reason === 'changed-app' && adding.trustedBy) return { todo: [seeSavedServer(adding.trustedBy)] }
+  if (reason !== 'changed-known') return {}
+  const command = forgetCommand(draft.host, draft.port, os)
+  return { todo: [forgetKnownKey(command)], ...(command && { command }) }
+}
+
+/**
  * 지문을 통과한 SSH 연결을 만든다. 소켓이 없으면 포트부터 다시 연결한다.
  * confirmed가 있으면 그 지문일 때만 통과한다
  */
@@ -146,6 +170,7 @@ async function connectVerified(
       state: 'failed',
       blocked: reason,
       ...BLOCKED[reason],
+      ...addingTodo(reason, options.os, context),
       ...(before && { changedKey: { trusted: before, received: hostKey! } })
     }
   }

@@ -1,4 +1,5 @@
 // 직접 입력
+import type { BlockReason } from '../../../../shared/models'
 import { Check, KeyRound, Lock, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { features } from '../../api'
@@ -17,7 +18,7 @@ import { closeAddServer } from '../../stores/ui'
 import { KeyDialog } from '../keys/KeyDialog'
 import { GroupSelect } from './GroupSelect'
 import { useGrab } from './useGrab'
-import { isBlocked, patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
+import { blockedReason, patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
 import { nameMaxChars } from '../../../../shared/config/limits'
 
 const AUTH_HINTS = {
@@ -28,6 +29,15 @@ const AUTH_HINTS = {
 /** 고치면 그 칸의 오류는 사라진다 */
 const edit = (field: Field, patch: Partial<Manual>): void =>
   patchManual({ ...patch, errors: { ...useAdd.getState().manual.errors, [field]: undefined } })
+
+/** 막은 주소에서 [확인 없이 저장]이 꺼진 이유 */
+const BLOCKED_NOTES: Record<BlockReason, string> = {
+  'changed-app': '전에 신뢰한 키와 달라서 막은 주소예요',
+  'changed-known': 'known_hosts의 키와 달라서 막은 주소예요',
+  revoked: 'known_hosts에서 취소한 키라서 막은 주소예요',
+  'stored-broken': '저장된 지문의 형식이 잘못돼서 막은 주소예요',
+  'changed-while-trusting': '서버의 지문이 달라져서 막은 주소예요'
+}
 
 export function ManualForm() {
   const manual = useAdd((s) => s.manual)
@@ -52,7 +62,8 @@ export function ManualForm() {
 
   const keyId = selectedKey(manual.keyId)
   const servers = useData((s) => s.servers)
-  const blocked = isBlocked(manual.host, manual.port)
+  const reason = blockedReason(manual.host, manual.port)
+  const blocked = Boolean(reason)
   const twin = servers.find(
     (s) => s.host.toLowerCase() === manual.host.trim().toLowerCase() && s.user === manual.user.trim()
   )
@@ -98,6 +109,11 @@ export function ManualForm() {
             />
           </div>
         </div>
+        {reason && (
+          <p id="blocked-note" className="text-small text-danger">
+            {BLOCKED_NOTES[reason]}. 주소나 포트를 고쳐야 확인 없이 저장할 수 있어요
+          </p>
+        )}
         <div className="w-1/2 min-w-60" data-field="user">
           <TextInput
             label="사용자"
@@ -181,7 +197,12 @@ export function ManualForm() {
         <Button variant="ghost" onClick={closeAddServer}>
           취소
         </Button>
-        <Button aria-disabled={blocked} aria-describedby={blocked ? 'blocked-note' : undefined} onClick={() => void saveManual()}>
+        <Button
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-45"
+          aria-disabled={blocked}
+          aria-describedby={blocked ? 'blocked-note' : undefined}
+          onClick={() => void saveManual()}
+        >
           확인 없이 저장
         </Button>
         <OffReason reason={features.connectionCheck ? undefined : '연결 확인은 아직 할 수 없어요'}>
@@ -190,12 +211,6 @@ export function ManualForm() {
           </Button>
         </OffReason>
       </div>
-
-      {blocked && (
-        <p id="blocked-note" className="text-right text-small text-danger">
-          전에 신뢰한 키와 달라서 막은 주소예요. 주소나 포트를 고쳐야 확인 없이 저장할 수 있어요
-        </p>
-      )}
 
       {adding && (
         <KeyDialog
