@@ -119,7 +119,7 @@ export const ITEMS: Item[] = [
   }),
 
   item('servers', '키 목록', 'keys', '키 목록', osText.keyListNote, { kind: 'block', block: 'keys' }),
-  item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '~/.ssh/known_hosts와 함께 써요. 지우면 다음 접속 때 지문을 다시 물어요', { kind: 'button', label: '목록 보기' }),
+  item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '~/.ssh/known_hosts는 읽기만 해요. 지우면 다음 접속 때 지문을 다시 확인해요', { kind: 'button', label: '목록 보기' }),
   item('servers', '연결', 'checkTimeout', '연결 확인 시간 제한', '연결 확인 단계마다 기다리는 시간이에요', count('servers.checkTimeoutSec', '초')),
   item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', '분')),
   item('servers', '연결', 'retryMax', '응답 없는 서버 다시 확인', '1분부터 시작해서 점점 늘려요. 이 시간보다 길어지지 않아요', count('servers.retryMaxMin', '분까지', '분')),
