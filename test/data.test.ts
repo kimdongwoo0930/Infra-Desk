@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createData } from '../src/main/store/dataService'
@@ -207,28 +207,40 @@ test('서버는 지웠는데 비밀번호를 못 지우면 사실대로 알리�
   assert.equal(data.usage().passwordCount, 1)
 })
 
-test('주인 없는 비밀값은 세고, 두 목록을 정상으로 읽었을 때만 켤 때 지운다', async () => {
-  const { dir, open, keygen } = setup()
-  keygen('id', PASSPHRASE)
-  const data = open()
-  value(await data.keys.add({ path: '~/id', name: 'k', passphrase: PASSPHRASE, savePassphrase: true, fixMode: false, moveToSsh: false }))
-  value(await data.servers.save(draft()))
-  const good = readFileSync(join(dir, 'servers.json'))
+test('주인 없는 비밀값은 켤 때 지우지 않는다. 옮긴 목록을 되돌리면 다시 "저장됨"', async () => {
+  const { dir, open, problems } = setup()
+  const a = value(await open().servers.save(draft()))
+  const sealed = (): string[] => Object.keys(JSON.parse(readFileSync(join(dir, 'secrets.json'), 'utf8')).entries)
+  const list = join(dir, 'servers.json')
+  const good = readFileSync(list, 'utf8')
 
-  // 목록이 깨졌으면 남기고 센다. 다시 켜서 파일이 없어도, 옮겨 둔 것이 있으면 남긴다
-  writeFileSync(join(dir, 'servers.json'), '{')
-  for (const _ of [1, 2]) {
-    const broken = open()
-    await broken.idle()
-    assert.deepEqual([broken.usage().passwordCount, broken.usage().passphraseCount], [1, 1])
+  // 더 새 형식이라 옮겨 둔 것을 사용자가 고치려고 폴더 밖으로 뺀다
+  writeFileSync(list, JSON.stringify({ ...JSON.parse(good), version: 99 }))
+  await open().idle()
+  const copy = readdirSync(dir).find((name) => name.startsWith('servers.json.'))!
+  const away = join(dir, '..', copy)
+  renameSync(join(dir, copy), away)
+  assert.equal(problems.length, 1)
+
+  // 그동안 새 목록으로 여러 번 켠다
+  value(await open().servers.save(draft({ name: 'two', auth: { kind: 'agent' }, password: undefined })))
+  for (const _ of [1, 2, 3]) {
+    const again = open()
+    await again.idle()
+    assert.equal(again.usage().passwordCount, 1)
+    assert.deepEqual(sealed(), [`server:${a.id}`])
   }
 
-  // 정상으로 읽으면 주인 없는 것만 지운다
-  for (const name of readdirSync(dir)) if (name.startsWith('servers.json.')) rmSync(join(dir, name))
-  writeFileSync(join(dir, 'servers.json'), JSON.stringify({ ...JSON.parse(good.toString()), servers: [] }))
-  const after = open()
-  await after.idle()
-  assert.deepEqual([after.usage().passwordCount, after.usage().passphraseCount], [0, 1])
+  writeFileSync(list, good)
+  const restored = open()
+  await restored.idle()
+  assert.deepEqual(restored.servers.list()[0]!.auth, { kind: 'password', saved: true })
+  // 주인이 없어도 [모두 지우기]로는 지워진다
+  rmSync(list)
+  const orphaned = open()
+  assert.equal(orphaned.usage().passwordCount, 1)
+  value(await orphaned.clearSecrets())
+  assert.deepEqual(sealed(), [])
 })
 
 test('secrets.json을 읽지 못하면 삭제와 모두 지우기를 성공이라고 하지 않는다', async () => {

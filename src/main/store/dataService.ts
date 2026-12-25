@@ -73,7 +73,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
   const LOCKED = 'secrets.json을 읽을 수 없어서 저장한 비밀값을 지울 수 없어요. 파일 문제를 고친 뒤 앱을 다시 켜 주세요'
 
-  /** 저장한 비밀값의 개수. 주인 없는 것도 센다 */
+  /** 저장한 비밀값의 개수. 주인 없는 것도 센다. 켤 때 알아서 지우지 않고 [모두 지우기]로만 지운다 */
   const secretCounts = (): { passwords: number; passphrases: number } => {
     const ids = secrets.ids()
     return {
@@ -81,24 +81,6 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       passphrases: ids.filter((id) => id.startsWith('key:')).length
     }
   }
-
-  /** 주인 없는 비밀값을 지운다. 목록을 둘 다 정상으로 읽었을 때만. 옮겨 둔 목록이 있으면 되돌릴 수 있게 둔다 */
-  function removeOrphans(): void {
-    const sound = [servers, keys].every(
-      (doc) => (doc.state === 'loaded' || doc.state === 'missing') && doc.movedCopies().length === 0
-    )
-    if (!sound) return
-    const owners = new Set<string>([
-      ...servers.data.servers.map((s) => `server:${s.id}`),
-      ...keys.data.keys.map((k) => `key:${k.id}`)
-    ])
-    const orphans = secrets
-      .ids()
-      .filter((id) => !owners.has(id) && (id.startsWith('server:') ? servers : keys).state === 'loaded')
-    // 못 지우면 다음에 켤 때 다시 한다. 개수에는 남아 있어서 [모두 지우기]로도 지울 수 있다
-    if (orphans.length > 0) void queue.run(() => secrets.remove(orphans).catch(() => {}))
-  }
-  removeOrphans()
 
   // 읽지 못한 설정 파일을 옮겼으면 기본값을 바로 적는다. 다음에 켤 때 처음 켜는 것처럼 보이지 않게
   if (settings.needsWrite) void change(async () => (await settings.persist(), done))
