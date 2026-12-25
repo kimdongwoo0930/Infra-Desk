@@ -87,4 +87,4 @@ export type TailscaleList =
   | { state: 'unreadable' }
 
 /** Tailscale을 여는 길. app: 설치된 앱을 연다, command: 열 앱이 없어 명령을 알려준다, none: 설치되지 않았다 */
-export type TailscaleOpener = 'app' | 'command' | 'none'
+export type TailscaleOpener = { kind: 'app' | 'none' } | { kind: 'command'; command: string }

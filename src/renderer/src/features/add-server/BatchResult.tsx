@@ -170,7 +170,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
             <dd className="min-w-0 text-code break-all select-text">{target.hostKey?.fingerprint}</dd>
           </dl>
           {target.sameKey && <p className="text-small text-warning">{sameKeyNote(target.sameKey)}</p>}
-          <HostKeyHelp type={target.hostKey?.type} />
+          <HostKeyHelp command={target.verifyCommand} />
           <div className="mt-1 flex justify-end gap-2">
             <Button ref={cancel} onClick={() => setTrusting(null)}>
               취소

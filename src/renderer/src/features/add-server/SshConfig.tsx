@@ -35,7 +35,7 @@ async function load(): Promise<void> {
   // "이미 추가됨"을 알려면 서버 목록이 있어야 한다
   await whenData((d) => d.loaded)
   if (mine !== request) return
-  if (!result.ok) return patchSsh({ loading: false, list: null, error: { code: result.code, message: result.message } })
+  if (!result.ok) return patchSsh({ loading: false, list: null, error: { code: result.code, message: result.message, command: 'command' in result ? result.command : undefined } })
   const list = result.value
   const { selected, picked } = useAdd.getState().ssh
   patchSsh({
@@ -66,10 +66,8 @@ const authText = (auth: ImportHost['auth']): string =>
   auth.kind === 'key' ? (auth.path ? `키 · ${shown(auth.path)}` : '정할 수 없음') : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
 
 /** 읽지 못한 이유마다 할 일이 다르다 */
-function ReadError({ code, message }: { code: string; message: string }) {
+function ReadError({ code, message, command }: { code: string; message: string; command?: string }) {
   const locked = code === 'unsafe' || code === 'denied'
-  // Windows에는 chmod가 없다
-  const command = locked && window.api.os === 'mac' ? 'chmod 600 ~/.ssh/config' : null
   return (
     <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
       <EmptyState

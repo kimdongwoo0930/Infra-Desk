@@ -3,10 +3,10 @@ import { realpathSync, statSync } from 'node:fs'
 import { platform } from './platform'
 import { pathMaxChars } from '../../shared/config/limits'
 
-/** `~/…`나 절대 경로만 받는다. Windows는 드라이브 글자나 `\\\\`로 시작해야 한다. 아니면 null */
 /** Windows의 `\\서버\공유`(`\\?\`, `\\.\`도). 있는지 보기만 해도 그 서버로 로그인 정보가 갈 수 있다 */
 export const isNetworkPath = (written: string): boolean => platform().os === 'windows' && /^[\\/]{2}/.test(written)
 
+/** `~/…`나 절대 경로만 받는다. Windows의 절대 경로는 드라이브 글자만(`C:\\…`). 아니면 null */
 export function expandPath(path: string, home: string): string | null {
   if (!path || path.length > pathMaxChars || path.includes('\0') || isNetworkPath(path)) return null
   const { os, path: paths } = platform()

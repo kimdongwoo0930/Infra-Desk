@@ -44,6 +44,8 @@ export interface CheckStep {
     /** 같은 주소의 저장된 서버 중 지문이 다른 것. 자기 지문과 비교했으면 없다 */
     servers?: string[]
   }
+  /** 지문을 묻거나 바뀌었을 때: 서버에서 지문을 직접 보는 명령 */
+  verifyCommand?: string
 }
 
 export interface ConnectionCheck {

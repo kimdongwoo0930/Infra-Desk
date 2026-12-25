@@ -44,10 +44,6 @@ export function announce(check: ConnectionCheck | null | undefined): string {
   return `${at + 1}단계 ${STEP_NAMES[step.id]} ${what}${why}`
 }
 
-/** 지문을 직접 볼 때 서버에서 여는 파일. 종류는 "ED25519", "ECDSA P-256", "RSA 3072" 모양 */
-export const hostKeyFile = (type: string | undefined): string =>
-  `/etc/ssh/ssh_host_${type?.startsWith('RSA') ? 'rsa' : type?.startsWith('ECDSA') ? 'ecdsa' : 'ed25519'}_key.pub`
-
 /** 바뀐 지문 앞의 것을 무엇이라 부를지 */
 export function trustedLabel({ blocked, changedKey }: CheckStep): string {
   if (blocked === 'changed-known') return 'known_hosts에 있던 키'

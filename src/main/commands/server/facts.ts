@@ -1,28 +1,18 @@
 // 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
-import { printable } from '../../shared/rules/text'
-import type { Command } from './run'
-import { daySec, hourSec, minuteSec } from '../../shared/config/time'
-import { factValueMaxChars } from '../config/ssh'
-
-const BEGIN = '@@infradesk:begin'
-const END = '@@infradesk:end'
+import { printable } from '../../../shared/rules/text'
+import type { Command } from '../run'
+import { daySec, hourSec, minuteSec } from '../../../shared/config/time'
+import { factValueMaxChars } from '../../config/ssh'
+import { BEGIN, END, FINISH, START } from './common/facts'
+import { FACTS as LINUX } from './linux/facts'
+import { FACTS as MAC } from './mac/facts'
 
 /**
  * 로그인 셸이 fish나 csh여도 되게 /bin/sh -c '…' 한 줄로 보낸다.
- * 따옴표 안에는 ' \ ! 와 줄바꿈을 쓰지 않는다 (fish와 csh가 다르게 읽는다)
+ * 따옴표 안에는 ' \ ! 와 줄바꿈을 쓰지 않는다 (fish와 csh가 다르게 읽는다). 조각마다 지킨다.
+ * 서버의 OS를 모를 때 보내는 것이라 리눅스와 맥의 조각을 한 번에 보낸다
  */
-const SCRIPT = [
-  'export LC_ALL=C PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin"',
-  `echo ${BEGIN}`,
-  'echo "kernel=$(uname -s)"',
-  'echo "release=$(uname -r)"',
-  'echo "arch=$(uname -m)"',
-  'echo "hostname=$(uname -n)"',
-  'if [ -r /etc/os-release ]; then grep "^PRETTY_NAME=" /etc/os-release; fi',
-  'if [ -r /proc/uptime ]; then echo "uptime=$(cat /proc/uptime)"; fi',
-  'if command -v sw_vers >/dev/null 2>&1; then echo "mac=$(sw_vers -productName) $(sw_vers -productVersion)"; echo "boot=$(sysctl -n kern.boottime)"; echo "now=$(date +%s)"; fi',
-  `echo ${END}`
-].join('; ')
+const SCRIPT = [...START, ...LINUX, ...MAC, ...FINISH].join('; ')
 
 /** OS, 아키텍처, hostname, 업타임을 읽는다. 결과는 parseFacts가 읽는다 */
 export const FACTS_COMMAND: Command = { label: '서버 정보 읽기', text: `/bin/sh -c '${SCRIPT}'`, requester: 'app', risk: 'read' }

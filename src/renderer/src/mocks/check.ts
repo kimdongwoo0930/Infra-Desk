@@ -78,6 +78,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
           state: 'failed',
           detail: '전에 신뢰한 키와 달라서 연결을 막았어요',
           blocked: 'changed-app',
+          verifyCommand: 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub',
           changedKey: {
             trusted: {
               type: 'ED25519',
@@ -89,7 +90,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         }
       }
       return needsTrust(host)
-        ? { state: 'needs-trust', detail: '처음 연결하는 서버예요. 아래 지문이 서버의 것이 맞는지 확인해 주세요.' }
+        ? { state: 'needs-trust', detail: '처음 연결하는 서버예요. 아래 지문이 서버의 것이 맞는지 확인해 주세요.', verifyCommand: 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub' }
         : { state: 'ok', detail: '신뢰한 키와 같아요' }
     case 'auth':
       if (auth.kind === 'key-path' && auth.path === MISSING_KEY) {

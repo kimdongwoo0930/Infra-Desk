@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import type { TailscaleOpener } from '../../../shared/models/importFrom'
 import type { Result } from '../../../shared/models/result'
 import { fail } from '../../../shared/rules/serverRules'
-import { tailscaleApps } from '../../config/importFrom'
+import { pc } from '../../commands/pc'
 import { platform } from '../../system/platform'
 import { runnable, tailscaleCandidates } from './read'
 
@@ -17,23 +17,15 @@ export interface OpenerOptions {
   paths?: readonly string[]
 }
 
-function appPath(env: Record<string, string | undefined>): string | null {
-  const { os, path } = platform()
-  if (os === 'mac') return tailscaleApps.mac
-  if (os === 'windows') return path.join(env['ProgramFiles'] || 'C:\\Program Files', ...tailscaleApps.windows)
-  return null
-}
-
 export function createTailscaleOpener({ openPath, env = process.env, app, paths }: OpenerOptions) {
   const target = (): string | null => {
-    const found = app === undefined ? appPath(env) : app
+    const found = app === undefined ? pc().tailscale.app(env, platform().path.join) : app
     return found !== null && existsSync(found) ? found : null
   }
   const kind = (): TailscaleOpener => {
-    if (target()) return 'app'
-    // Windows에는 `sudo tailscale up`이 없다
-    if (platform().os === 'windows') return 'none'
-    return (paths ?? tailscaleCandidates(env)).some(runnable) ? 'command' : 'none'
+    if (target()) return { kind: 'app' }
+    const command = pc().tailscale.upCommand
+    return command && (paths ?? tailscaleCandidates(env)).some(runnable) ? { kind: 'command', command } : { kind: 'none' }
   }
   return {
     kind,

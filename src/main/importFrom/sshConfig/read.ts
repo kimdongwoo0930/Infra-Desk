@@ -5,6 +5,7 @@ import { fail } from '../../../shared/rules/serverRules'
 import { aliasMaxChars, hostsMax, includeDepthMax, includeVisitsMax, readBudgetMs, readTurnMs } from '../../config/importFrom'
 import { isNetworkPath } from '../../system/paths'
 import { platform } from '../../system/platform'
+import { pc } from '../../commands/pc'
 import { toHost } from './choose'
 import { createClock, TimeUp } from './clock'
 import { configPath, expandTokens, type Env } from './expand'
@@ -92,7 +93,10 @@ async function readConfig({ home, env = process.env, localUser = userInfo().user
   const files = fileReader(uid)
   const lines = files.load(path)
   if (lines === 'missing') return fail('not-found', '~/.ssh/config 파일이 없어요')
-  if (typeof lines === 'string') return fail(lines, rootProblemText(lines))
+  if (typeof lines === 'string') {
+    const command = lines === 'unsafe' || lines === 'denied' ? pc().keys.lockSshConfig : undefined
+    return { ...fail(lines, rootProblemText(lines)), ...(command && { command }) }
+  }
 
   // 이름을 모으는 데는 절반까지만. 모은 이름을 해석할 시간을 남긴다
   const gathering = createClock(budgetMs / 2, readTurnMs, now)

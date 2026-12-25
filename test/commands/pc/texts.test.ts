@@ -1,14 +1,13 @@
 // 명령 글을 그대로 적어 둔다. 자리를 옮겨도 한 글자도 바뀌지 않아야 한다
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import { test } from 'node:test'
-import { posix } from 'node:path'
-import { FACTS_COMMAND } from '../../src/main/commands/facts'
-import { tailscaleApps } from '../../src/main/config/importFrom'
-import { tailscaleCandidates } from '../../src/main/importFrom/tailscale/read'
-import { convertCommand, lockCommand, rewriteTodo } from '../../src/main/keys/keyCommands'
-import { forgetCommand } from '../../src/main/ssh/check/steps'
-import { usePlatform } from '../../src/main/system/platform'
-import { hostKeyFile } from '../../src/renderer/src/features/check/text'
+import { convertCommand, forgetCommand, lockCommand, pc, rewriteTodo, STATUS_ARGS } from '../../../src/main/commands/pc'
+import { tailscaleCandidates } from '../../../src/main/importFrom/tailscale/read'
+import { readSshConfig } from '../../../src/main/importFrom/sshConfig/read'
+import { usePlatform } from '../../../src/main/system/platform'
+import { tempDir } from '../../helpers/temp'
 
 const on = (name: string, run: () => void): void => {
   const back = usePlatform(name, { path: posix })
@@ -18,14 +17,6 @@ const on = (name: string, run: () => void): void => {
     back()
   }
 }
-
-test('서버 정보 읽기', () => {
-  assert.equal(
-    FACTS_COMMAND.text,
-    `/bin/sh -c 'export LC_ALL=C PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin"; echo @@infradesk:begin; echo "kernel=$(uname -s)"; echo "release=$(uname -r)"; echo "arch=$(uname -m)"; echo "hostname=$(uname -n)"; if [ -r /etc/os-release ]; then grep "^PRETTY_NAME=" /etc/os-release; fi; if [ -r /proc/uptime ]; then echo "uptime=$(cat /proc/uptime)"; fi; if command -v sw_vers >/dev/null 2>&1; then echo "mac=$(sw_vers -productName) $(sw_vers -productVersion)"; echo "boot=$(sysctl -n kern.boottime)"; echo "now=$(date +%s)"; fi; echo @@infradesk:end'`
-  )
-  assert.deepEqual([FACTS_COMMAND.label, FACTS_COMMAND.requester, FACTS_COMMAND.risk], ['서버 정보 읽기', 'app', 'read'])
-})
 
 test('키 파일 명령: 맥과 리눅스', () => {
   for (const name of ['darwin', 'linux']) {
@@ -64,14 +55,34 @@ test('tailscale을 찾는 자리', () => {
   on('darwin', () => assert.deepEqual(tailscaleCandidates({}), ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale']))
   on('linux', () => assert.deepEqual(tailscaleCandidates({}), ['/usr/bin/tailscale']))
   on('win32', () => assert.deepEqual(tailscaleCandidates({ ProgramFiles: '/P' }), ['/P/Tailscale/tailscale.exe']))
-  assert.equal(tailscaleApps.mac, '/Applications/Tailscale.app')
-  assert.deepEqual(tailscaleApps.windows, ['Tailscale', 'tailscale-ipn.exe'])
+  assert.equal(pc('mac').tailscale.app({}, posix.join), '/Applications/Tailscale.app')
+  assert.equal(pc('linux').tailscale.app({}, posix.join), null)
+  assert.equal(pc('windows').tailscale.app({ ProgramFiles: '/P' }, posix.join), '/P/Tailscale/tailscale-ipn.exe')
+  assert.deepEqual(STATUS_ARGS, ['status', '--json'])
 })
 
-test('지문을 서버에서 보는 명령', () => {
-  const command = (type: string | undefined): string => `ssh-keygen -lf ${hostKeyFile(type)}`
-  assert.equal(command('ED25519'), 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
-  assert.equal(command('ECDSA P-256'), 'ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub')
-  assert.equal(command('RSA 3072'), 'ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub')
-  assert.equal(command(undefined), 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
+test('화면에 넘기는 명령: Tailscale 켜기와 ssh config 권한', () => {
+  for (const os of ['mac', 'linux'] as const) {
+    assert.equal(pc(os).tailscale.upCommand, 'sudo tailscale up')
+    assert.equal(pc(os).keys.lockSshConfig, 'chmod 600 ~/.ssh/config')
+  }
+  assert.equal(pc('windows').tailscale.upCommand, undefined)
+  assert.equal(pc('windows').keys.lockSshConfig, undefined)
+})
+
+test('ssh config를 읽지 못하면 실패에 명령을 함께 싣는다', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const home = tempDir()
+  mkdirSync(join(home, '.ssh'), { mode: 0o700 })
+  writeFileSync(join(home, '.ssh', 'config'), 'Host a\n', { mode: 0o000 })
+  const read = () => readSshConfig({ home, env: {}, localUser: 'me' })
+  const failed = await read()
+  assert.ok(!failed.ok && failed.code === 'denied')
+  assert.equal(failed.command, 'chmod 600 ~/.ssh/config')
+  const back = usePlatform('win32', { path: posix })
+  try {
+    const onWindows = await read()
+    assert.ok(!onWindows.ok && onWindows.command === undefined)
+  } finally {
+    back()
+  }
 })

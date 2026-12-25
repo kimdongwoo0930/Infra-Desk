@@ -14,8 +14,7 @@ const MAC_WORDS = /\bMac\b|macOS|맥(?!락)|⌘|⌥|⇧|키체인|Finder|chmod \
 /** 맥의 말이 있어도 되는 줄. 파일: 그 줄의 일부 → 까닭 */
 const ALLOWED: [string, string, string][] = [
   ['main/ssh/check/reasons.ts', '서버가 맥이면', '서버가 맥일 때의 안내'],
-  ['main/keys/keyCommands.ts', '`chmod 600 ${target}`', '파일 권한이 있는 OS에서만 만든다'],
-  ['features/add-server/SshConfig.tsx', "window.api.os === 'mac' ? 'chmod 600", '맥에서만'],
+  ['commands/pc/unix/keys.ts', 'chmod 600', '맥과 리눅스에서만 고른다'],
   ['shared/config/os.ts', 'mac ?', '맥의 글'],
   ['features/settings/items.ts', 'MODIFIERS', '찾기가 두 모양을 같이 보게'],
   ['features/settings/items.ts', '[⌘⌥⇧]', '찾기가 두 모양을 같이 보게'],

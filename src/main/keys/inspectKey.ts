@@ -9,7 +9,7 @@ import { fail, type Failure } from '../../shared/rules/serverRules'
 import { expandPath, inside, tildify } from '../system/paths'
 import { platform } from '../system/platform'
 import { errorCode } from '../store/jsonDoc'
-import { convertCommand, rewriteTodo } from './keyCommands'
+import { convertCommand, rewriteTodo } from '../commands/pc'
 import { unlockKey } from './unlockKey'
 import { kdfRoundsMax, keyFileMaxBytes } from '../config/keys'
 

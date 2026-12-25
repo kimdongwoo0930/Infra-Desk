@@ -105,6 +105,6 @@ export const importFrom: InfraDeskApi['importFrom'] = {
     return readTailscale()
   },
   tailscaleChanged: (cb) => tailscaleChannel.subscribe(() => cb()),
-  tailscaleOpener: async () => 'app',
+  tailscaleOpener: async () => ({ kind: 'app' }),
   openTailscale: async () => ok(undefined)
 }

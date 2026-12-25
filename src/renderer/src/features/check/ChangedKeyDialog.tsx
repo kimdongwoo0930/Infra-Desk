@@ -5,7 +5,7 @@ import type { CheckStep } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { ChangeReasons } from './ChangeReasons'
-import { changeGroups, hostKeyFile, trustedDay, trustedLabel } from './text'
+import { changeGroups, trustedDay, trustedLabel } from './text'
 
 export function ChangedKeyDialog({
   name,
@@ -62,7 +62,7 @@ export function ChangedKeyDialog({
         내가 다시 설치하거나 새로 만든 게 아니면 연결하지 마세요. 서버에 들어갈 수 있는 다른 방법으로{' '}
         {/* 낱말마다 묶어 띄어쓴 곳에서 먼저 바뀐다. 한 줄보다 긴 낱말만 가운데서 끊는다 */}
         <code className="text-code select-text">
-          {['ssh-keygen', '-lf', hostKeyFile(received.type)].map((word, i) => (
+          {step.verifyCommand?.split(' ').map((word, i) => (
             <Fragment key={word}>
               {i > 0 && ' '}
               <span className="inline-block max-w-full break-all">{word}</span>

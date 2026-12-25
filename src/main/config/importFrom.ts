@@ -50,20 +50,6 @@ export const tailscaleOutputMaxBytes = 4 * 1024 * 1024
 /** 목록에 담는 기기 수 */
 export const tailscaleDevicesMax = 500
 
-/**
- * tailscale 실행 파일을 찾는 자리. PATH는 믿지 않는다. 앞의 것부터 있는 것을 쓴다.
- * Windows는 `%ProgramFiles%` 아래의 `Tailscale\tailscale.exe`
- */
-export const tailscalePaths = {
-  mac: ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale'],
-  linux: ['/usr/bin/tailscale']
-} as const
-
-/** [Tailscale 열기]가 여는 앱. 이 자리의 것만 연다. Windows는 `%ProgramFiles%` 아래 */
-export const tailscaleApps = {
-  mac: '/Applications/Tailscale.app',
-  windows: ['Tailscale', 'tailscale-ipn.exe']
-} as const
 /** Tailscale이 켜지고 꺼졌는지 네트워크 인터페이스를 살피는 간격(ms) */
 export const tailscaleWatchMs = 2_000
 

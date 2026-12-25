@@ -80,6 +80,7 @@ export type StepResult =
       openKey?: CheckStep['openKey']
       fix?: CheckStep['fix']
       changedKey?: CheckStep['changedKey']
+      verifyCommand?: string
       reason?: CheckStep['reason']
       /** 지문 때문에 막음. 서버를 믿을 수 없으니 앞에서 통과한 지문도 저장하지 않는다 */
       blocked?: BlockReason
@@ -99,7 +100,7 @@ export type StepResult =
       retry?: boolean
     }
   /** 사용자에게 지문을 묻고 멈춘다. trust() 뒤에 같은 단계를 다시 돌린다 */
-  | { state: 'needs-trust'; detail: string; hostKey: HostKey }
+  | { state: 'needs-trust'; detail: string; hostKey: HostKey; verifyCommand: string }
 
 export type Step = (context: StepContext) => Promise<StepResult>
 
@@ -203,6 +204,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     delete step.openKey
     delete step.fix
     delete step.changedKey
+    delete step.verifyCommand
     delete step.secret
     delete step.retry
     delete step.blocked

@@ -3,7 +3,8 @@
 import { execFile } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { tailscaleOutputMaxBytes, tailscalePaths, tailscaleTimeoutMs } from '../../config/importFrom'
+import { pc, STATUS_ARGS } from '../../commands/pc'
+import { tailscaleOutputMaxBytes, tailscaleTimeoutMs } from '../../config/importFrom'
 import { platform } from '../../system/platform'
 import { parseStatus } from './parse'
 import type { TailscaleList } from '../../../shared/models/importFrom'
@@ -20,9 +21,7 @@ export interface TailscaleOptions {
 const PASSED = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'SystemRoot', 'windir', 'ProgramData', 'ProgramFiles', 'USERPROFILE', 'LOCALAPPDATA', 'TEMP', 'TMP']
 
 export function tailscaleCandidates(env: Record<string, string | undefined>): readonly string[] {
-  const { os, path } = platform()
-  if (os !== 'windows') return tailscalePaths[os]
-  return [path.join(env['ProgramFiles'] || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
+  return pc().tailscale.candidates(env, platform().path.join)
 }
 
 export function runnable(path: string): boolean {
@@ -43,7 +42,7 @@ function run(file: string, { env = process.env, localUser = userInfo().username,
   return new Promise((resolve) => {
     execFile(
       file,
-      ['status', '--json'],
+      [...STATUS_ARGS],
       { env: passed, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: tailscaleOutputMaxBytes, windowsHide: true, signal },
       (error, stdout) => {
         const failure = error as (Error & { code?: unknown; killed?: boolean }) | null

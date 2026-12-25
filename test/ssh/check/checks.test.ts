@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createCheckService, type CheckDeps } from '../../../src/main/ssh/check/service'
 import { createHandlers } from '../../../src/main/ipc/handlers'
 import { differsFrom, forgetKnownKey, handshakeFailure, NOT_CHECKED, seeSavedServers } from '../../../src/main/ssh/check/reasons'
-import { forgetCommand } from '../../../src/main/ssh/check/steps'
+import { forgetCommand } from '../../../src/main/commands/pc'
 import { createPool } from '../../../src/main/ssh/pool/pool'
 import { createData } from '../../../src/main/store/dataService'
 import type { Cipher } from '../../../src/main/store/secrets'
@@ -59,7 +59,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (
   })
   const handlers = createHandlers({
     readTailscale: async () => ({ state: 'not-installed' }),
-    tailscale: { kind: () => 'none', open: async () => ({ ok: true, value: undefined }) },
+    tailscale: { kind: () => ({ kind: 'none' as const }), open: async () => ({ ok: true, value: undefined }) },
     data,
     checks,
     pool,
@@ -120,6 +120,7 @@ test('추가: 묻기 → 신뢰 → 로그인 → 정보 → 저장하면 main�
   const input = draft(ssh.port, passwordAuth, { password: PASSWORD })
   const id = s.value(await s.invoke(INVOKE.checkStart, input)) as string
   await s.until(id, 'needs-trust')
+  assert.equal(s.last(id)!.steps[2]!.verifyCommand, 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
   assert.deepEqual(ssh.methods(), [])
   await s.invoke(INVOKE.checkTrust, id)
   const done = await s.until(id, 'ok')
@@ -307,6 +308,8 @@ test('추가 중: 주소가 같을 때만 지문을 붙이고, 바뀐 키로 막
   const blocked = s.value(s.checks.start(WIN, { ...input, name: 'new' }))
   const failed = await s.until(blocked, 'failed')
   assert.equal(failed.steps[2]!.changedKey?.trusted.fingerprint, HOST.fingerprint)
+  // 지문을 직접 보는 명령은 main이 넘긴다
+  assert.equal(failed.steps[2]!.verifyCommand, 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
   const refused = await s.checks.save(WIN, { ...input, name: 'new' }, blocked)
   assert.equal(!refused.ok && refused.code, 'host-key-changed')
   assert.deepEqual(changed.attempts, [])

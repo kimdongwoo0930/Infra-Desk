@@ -12,7 +12,7 @@ import { cx } from '../../components/ui/cx'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { dialogOpen, mayTakeFocus } from '../../lib/focus'
 import { ChangeReasons } from './ChangeReasons'
-import { changeGroups, failureText, hostKeyFile, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
+import { changeGroups, failureText, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
 import { DIFFERENT_NOTE, trustText } from './trustText'
 
 export interface CheckStepsProps {
@@ -234,7 +234,7 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
         <dd className="min-w-0 text-code break-all select-text">{check.hostKey?.fingerprint}</dd>
       </dl>
       {sameKey && <p className="text-small text-warning">{sameKeyNote(sameKey)}</p>}
-      <HostKeyHelp type={check.hostKey?.type} />
+      <HostKeyHelp command={check.steps.find((s) => s.state === 'needs-trust')?.verifyCommand} />
       <div className="flex gap-2">
         <Button variant="primary" icon={<Check />} onClick={() => onTrust(check.id)}>
           신뢰하고 계속
@@ -246,10 +246,10 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
 }
 
 /** 지문을 직접 확인하는 방법 */
-export function HostKeyHelp({ type }: { type: string | undefined }) {
+export function HostKeyHelp({ command }: { command: string | undefined }) {
   return (
     <p className="text-small text-ink-muted">
-      서버에 들어갈 수 있는 다른 방법이 있으면, 거기서 <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(type)}</code>
+      서버에 들어갈 수 있는 다른 방법이 있으면, 거기서 <code className="text-code break-all select-text">{command}</code>
       를 실행해 같은 지문인지 확인해 주세요. 확인할 방법이 없으면 적은 주소가 내 서버가 맞는지 다시 봐 주세요.
     </p>
   )

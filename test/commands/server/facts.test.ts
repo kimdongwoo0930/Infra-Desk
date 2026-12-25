@@ -7,12 +7,12 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describeFacts, FACTS_COMMAND, parseFacts } from '../../src/main/commands/facts'
-import { FACTS_UNREAD } from '../../src/main/ssh/check/reasons'
-import { closedPort, handles } from '../helpers/net'
-import { begin, LOGGED, loginServer, secrets, states, PASSWORD, type Policy } from '../helpers/ssh-auth'
-import { makeKey, type KeyFile } from '../helpers/ssh-practice'
-import { tempDir } from '../helpers/temp'
+import { describeFacts, FACTS_COMMAND, parseFacts } from '../../../src/main/commands/server/facts'
+import { FACTS_UNREAD } from '../../../src/main/ssh/check/reasons'
+import { closedPort, handles } from '../../helpers/net'
+import { begin, LOGGED, loginServer, secrets, states, PASSWORD, type Policy } from '../../helpers/ssh-auth'
+import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
+import { tempDir } from '../../helpers/temp'
 
 const HOST = makeKey()
 const password = { kind: 'password', saved: false } as const
@@ -81,7 +81,7 @@ test('명령은 고정된 글이고 읽기다. 어떤 셸에서도 그대로 돈
 })
 
 test('명령을 보내는 곳은 commands/run.ts 하나다', () => {
-  const root = join(import.meta.dirname, '../../src/main')
+  const root = join(import.meta.dirname, '../../../src/main')
   const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'))
   const using = (pattern: RegExp): string[] => files.filter((f) => pattern.test(readFileSync(join(root, f), 'utf8'))).map((f) => f.replaceAll('\\', '/'))
   assert.deepEqual(using(/client\.exec\(|client\.shell\(|client\.sftp\(/), ['ssh/connection/client.ts'])
@@ -133,7 +133,7 @@ test('끝나지 않는 명령과 아주 긴 출력', async (t) => {
 })
 
 async function floodServer(t: TestContext): Promise<number> {
-  const script = join(import.meta.dirname, '../helpers/flood-server.mjs')
+  const script = join(import.meta.dirname, '../../helpers/flood-server.mjs')
   const child = spawn(process.execPath, [script, HOST.path, PASSWORD], { stdio: ['ignore', 'pipe', 'inherit'] })
   const exited = new Promise((resolve) => child.once('exit', resolve))
   t.after(async () => {
