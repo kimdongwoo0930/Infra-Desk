@@ -8,6 +8,7 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
+import { useOnline } from '../../lib/online'
 import { useData } from '../../stores/data'
 import { portsFoldRows } from '../../config/lists'
 
@@ -166,6 +167,7 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
   const info = useData((s) => s.infos[server.id])
   const hostname = info?.hostname
   const connected = status?.kind === 'connected' ? status : undefined
+  const online = useOnline()
   const tailscaleName = server.viaTailscale && !/^[\d.]+$|:/.test(server.host)
   const address = `${server.host}:${server.port}`
   const rows: [string, ReactNode][] = [
@@ -205,7 +207,8 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
     ]
   ]
   if (hostname) rows.push(['hostname', <code title={hostname} className="block truncate text-code">{hostname}</code>])
-  if (connected) rows.push(['상태', `${clock(connected.since)}부터 연결됨`])
+  // 내 네트워크가 끊긴 동안 머리와 목록은 "확인 중"이다
+  if (connected && online) rows.push(['상태', `${clock(connected.since)}부터 연결됨`])
   if (connected && !info) rows.push(['서버 정보', <span className="whitespace-normal">서버 정보는 읽지 못했어요</span>])
   return (
     <Card title="연결 정보">

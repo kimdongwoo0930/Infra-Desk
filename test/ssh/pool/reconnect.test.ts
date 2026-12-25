@@ -617,3 +617,60 @@ test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 알림은 하�
   await clock.wait(() => !(now() as { unsteady?: true }).unsteady, '오래 붙어 있음')
   assert.deepEqual(notices(), ['unreachable', 'connected'])
 })
+
+/** 네트워크가 꺼진 것을 pool이 알 때까지 */
+const noticed = (): Promise<void> => sleep(60)
+
+test('꺼진 채 잠들었다가 켜진 채 깨어나면 방금 살폈어도 바로 연결한다', async (t) => {
+  const port = await closedPort()
+  let online = true
+  const s = setup(t, [port], { isOnline: () => online, pollMs: 20, addressMinMs: 60_000 })
+  const saved = await s.save(s.draft(port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'unreachable')
+  await blink((v) => (online = v))
+  online = false
+  await noticed()
+  s.pool.sleep()
+  await server(t, {}, HOST, port)
+  online = true
+  s.pool.wake()
+  await s.is(saved.id, 'connected')
+})
+
+test('깨어난 직후의 깜빡임 한 번은 미루지 않고, 그 뒤는 미룬다. 잠자기를 되풀이해도 깨어날 때마다 로그인은 두 번까지', async (t) => {
+  const ssh = await server(t, { onConnection: (connection) => void connection.on('ready', () => connection.end()) })
+  let online = true
+  const s = setup(t, [ssh.port], { isOnline: () => online, pollMs: 20, addressMinMs: 60_000 })
+  const saved = await s.save(s.draft(ssh.port, { password: PASSWORD }))
+  s.pool.start()
+  await until(() => (s.status(saved.id) as Down)?.reason === 'dropped', '끊김')
+  for (let round = 0; round < 3; round++) {
+    const before = ssh.logins()
+    s.pool.sleep()
+    s.pool.wake()
+    await until(() => ssh.logins() === before + 1, `깨어남 ${round}`)
+    await sleep(60)
+    await blink((v) => (online = v))
+    await until(() => ssh.logins() === before + 2, `직후의 깜빡임 ${round}`)
+    for (let i = 0; i < 3; i++) await blink((v) => (online = v))
+    assert.equal(ssh.logins(), before + 2)
+    assert.equal((s.status(saved.id) as Down).reason, 'offline')
+  }
+})
+
+test('꺼진 채 깨어난 뒤 처음 켜지면 바로 연결한다', async (t) => {
+  const port = await closedPort()
+  let online = true
+  const s = setup(t, [port], { isOnline: () => online, pollMs: 20, addressMinMs: 60_000 })
+  const saved = await s.save(s.draft(port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'unreachable')
+  await blink((v) => (online = v))
+  s.pool.sleep()
+  online = false
+  s.pool.wake()
+  await server(t, {}, HOST, port)
+  online = true
+  await s.is(saved.id, 'connected')
+})

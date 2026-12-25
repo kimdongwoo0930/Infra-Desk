@@ -113,6 +113,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let resumedAt = -Infinity
   /** 네트워크가 곧바로 또 바뀌어 미뤄 둔 다시 살피기 */
   let deferred: NodeJS.Timeout | undefined
+  /** 깨어난 뒤 첫 "네트워크가 돌아옴"은 미루지 않는다. 깨어나며 Wi-Fi가 잠깐 끊기는 일이 흔하다 */
+  let justWoke = false
   /** 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
   let graceUntil = 0
   let poll: NodeJS.Timeout | undefined
@@ -227,7 +229,9 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   function resumeSoon(): void {
     cancelDeferred()
     const wait = resumedAt + addressMinMs - performance.now()
-    if (wait <= 0) return resume()
+    const now = justWoke
+    justWoke = false
+    if (now || wait <= 0) return resume()
     deferred = setTimeout(() => {
       deferred = undefined
       checkNetwork()
@@ -456,9 +460,12 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       if (!asleep || closed) return
       asleep = false
       syncPoll()
-      const now = isOnline()
-      if (now === online && now) return resume()
-      // 꺼졌거나 돌아온 것은 아래에서 처리한다
+      justWoke = true
+      // 네트워크가 있으면 잠들기 전 상태와 상관없이 바로 살핀다. 살핀 때를 재는 시계는 잠든 동안 멈출 수 있다
+      if (isOnline()) {
+        online = true
+        return resume()
+      }
       checkNetwork()
     },
 

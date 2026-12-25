@@ -1,6 +1,6 @@
 // 저장한 서버의 지문이 바뀌었을 때의 확인 창 (시안 HostKeyChanged). Enter와 처음 포커스는 [연결하지 않기]
 import { ShieldAlert } from 'lucide-react'
-import { useRef } from 'react'
+import { Fragment, useRef } from 'react'
 import type { CheckStep } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { DialogFrame } from '../../components/ui/DialogFrame'
@@ -60,7 +60,16 @@ export function ChangedKeyDialog({
       <ChangeReasons groups={changeGroups(host, true)} className="text-body text-ink-secondary" />
       <p className="text-small text-ink-muted">
         내가 다시 설치하거나 새로 만든 게 아니면 연결하지 마세요. 서버에 들어갈 수 있는 다른 방법으로{' '}
-        <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(received.type)}</code>를 실행해 지문을 확인할 수 있어요.
+        {/* 낱말마다 묶어 띄어쓴 곳에서 먼저 바뀐다. 한 줄보다 긴 낱말만 가운데서 끊는다 */}
+        <code className="text-code select-text">
+          {['ssh-keygen', '-lf', hostKeyFile(received.type)].map((word, i) => (
+            <Fragment key={word}>
+              {i > 0 && ' '}
+              <span className="inline-block max-w-full break-all">{word}</span>
+            </Fragment>
+          ))}
+        </code>
+        를 실행해 지문을 확인할 수 있어요.
       </p>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
         <Button variant="danger" onClick={() => onTrust(received.fingerprint)}>
