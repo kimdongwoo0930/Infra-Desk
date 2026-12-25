@@ -163,7 +163,7 @@ export function unreachable(now: number): {
 /** 바뀐 키로 막힌 상태의 모습. 나머지 이유는 개발 메뉴에서 본다 */
 export const KEY_BLOCKS = {
   'changed-app': { detail: '전에 신뢰한 키와 달라서 연결을 막았어요' },
-  revoked: { detail: 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', todo: ['서버 관리자에게 새 키를 확인해 주세요'] },
+  revoked: { detail: 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', todo: ['서버의 호스트 키를 새로 만들거나, 잘못 취소했으면 ~/.ssh/known_hosts의 @revoked 줄을 지워 주세요'] },
   'stored-broken': { detail: '저장된 지문의 형식이 잘못돼서 연결을 막았어요', todo: ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요'] },
   'changed-while-trusting': {
     detail: '신뢰하는 사이에 서버의 지문이 달라져서 연결을 막았어요',

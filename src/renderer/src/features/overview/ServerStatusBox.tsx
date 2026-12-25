@@ -170,7 +170,7 @@ function Box({
           {box.groups.length > 0 && <ChangeReasons groups={box.groups} className="mt-1 text-small text-ink-secondary" />}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-          {status.kind === 'unreachable' && <NextCheck at={status.nextCheckAt} />}
+          {status.kind === 'unreachable' && <NextCheck at={status.nextCheckAt} returning={status.returning} />}
           {box.actions.map((action) => {
             const busy = checking && action.id === 'recheck'
             return (
@@ -214,7 +214,7 @@ function Box({
 }
 
 /** 다음에 저절로 확인하는 때. 예약이 없으면(네트워크 없음 등) 비운다 */
-function NextCheck({ at }: { at: number | undefined }) {
+function NextCheck({ at, returning }: { at: number | undefined; returning?: boolean }) {
   const max = useData((s) => s.settings?.servers.retryMaxMin ?? 1)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -230,7 +230,8 @@ function NextCheck({ at }: { at: number | undefined }) {
   const wait = Math.ceil((at - now) / minuteMs)
   return (
     <p className="text-right text-small text-ink-muted tabular-nums">
-      <span className="block">{steps.length > 1 ? `확인 간격을 늘리는 중 (${chain.join(' → ')})` : `${max}분마다 다시 확인해요`}</span>
+      {/* 네트워크가 막 돌아와 기다리는 것은 간격을 늘리는 중이 아니다 */}
+      {!returning && <span className="block">{steps.length > 1 ? `확인 간격을 늘리는 중 (${chain.join(' → ')})` : `${max}분마다 다시 확인해요`}</span>}
       <span className="block">{wait > 0 ? `다음 확인 ${wait}분 뒤` : '곧 다시 확인해요'}</span>
     </p>
   )

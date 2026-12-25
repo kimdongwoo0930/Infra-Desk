@@ -317,7 +317,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     for (const [id, state] of states) {
       const { settled } = state
       if (state.checking || state.held || settled?.kind !== 'unreachable' || settled.reason !== 'offline') continue
-      show(id, state, { ...settled, ...RECONNECTED, nextCheckAt: Date.now() + wait })
+      show(id, state, { ...settled, ...RECONNECTED, nextCheckAt: Date.now() + wait, returning: true })
     }
   }
 

@@ -134,7 +134,7 @@ useData.subscribe((data, before) => {
     // 목록을 아직 못 받았으면 알림의 기준은 다음에
     const verdict = server ? judge(seen.get(id) ?? {}, status) : undefined
     if (verdict) seen.set(id, verdict.seen)
-    if (status.kind === 'connected' && !status.unsteady) leaveBundles(id)
+    if (status.kind === 'connected') leaveBundles(id)
     if (!server || !verdict?.tell) {
       // 앞에 한 말이 맞지 않게 됐다. 새로 알릴 때는 그 자리의 것을 바꾼다
       if (changed && !verdict?.holds) withdraw(id)
