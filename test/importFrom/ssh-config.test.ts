@@ -199,7 +199,7 @@ test('추가할 수 없는 것은 이유를 붙여 남긴다', async () => {
   assert.equal(hosts.find((h) => h.alias === 'word')!.blocked!.message, '포트가 숫자가 아니에요. config의 Port 줄을 고쳐 주세요')
   assert.deepEqual(
     ['jump', 'cmd', 'github.com', 'port'].map((alias) => hosts.find((h) => h.alias === alias)!.blocked!.message),
-    ['다른 서버를 거쳐 접속', '다른 프로그램을 거쳐 접속', 'Git 전용', '포트는 1~65535 사이여야 해요. config의 Port 줄을 고쳐 주세요']
+    ['다른 서버를 거쳐 접속하는 서버예요', '다른 프로그램을 거쳐 접속하는 서버예요', 'Git 전용', '포트는 1~65535 사이여야 해요. config의 Port 줄을 고쳐 주세요']
   )
 })
 

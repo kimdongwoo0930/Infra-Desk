@@ -16,7 +16,8 @@ import { batchCheckConcurrency } from '../../config/lists'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
-import { blockedLabel, RowNote } from './blockedLabel'
+import { blockedLabel } from './blockedLabel'
+import { RowNote } from './RowNote'
 import { GroupSelect } from './GroupSelect'
 import { importRows, selectionAfter, type ImportRow } from './importRows'
 import { useGrab } from './useGrab'
@@ -206,7 +207,7 @@ export function SshConfig() {
                   {children}
                 </div>
               )
-              const note = state === 'blocked' ? blockedLabel(host.blocked!) : state === 'added' ? '이미 추가됨' : null
+              const note = state === 'blocked' ? blockedLabel(host.blocked!) : state === 'added' ? { label: '이미 추가됨' } : null
               return {
                 // 못 쓰는 이름은 빼고 나면 겹칠 수 있다
                 id: `${index} ${host.alias}`,
@@ -225,9 +226,9 @@ export function SshConfig() {
                       <span title={host.alias} className="max-w-40 truncate font-semibold">
                         {host.alias}
                       </span>
-                      {note && <RowNote>{note}</RowNote>}
+                      {note && <RowNote {...note} />}
                       {usable && name !== host.alias && (
-                        <span title={name} className="max-w-44 text-small break-all text-ink-muted">
+                        <span title={name} className="max-w-44 truncate text-small text-ink-muted">
                           {name}{/[036]$/.test(name) ? '으로' : '로'} 저장해요
                         </span>
                       )}
@@ -244,7 +245,7 @@ export function SshConfig() {
                       <code title={host.user} className="block max-w-24 truncate text-code">
                         {host.user}
                       </code>
-                      {host.localUser && <span className="max-w-36 text-small text-ink-muted">config에 없어서 이 컴퓨터의 사용자 이름이에요</span>}
+                      {usable && host.localUser && <RowNote tone="muted" label="기본값" tip="config에 없어서 이 컴퓨터의 사용자 이름을 써요" />}
                     </>
                   ),
                   cell(
@@ -253,7 +254,7 @@ export function SshConfig() {
                         {authText(host.auth)}
                       </span>
                       {host.keyMissing && <span className="text-small text-warning">키 파일이 없어요</span>}
-                      {host.openKey && <span className="max-w-48 text-small text-warning">키 파일을 다른 사용자도 읽을 수 있어요</span>}
+                      {host.openKey && <RowNote tone="warning" label="키 권한 확인" tip="키 파일을 다른 사용자도 읽을 수 있어요" />}
                     </>
                   )
                 ]

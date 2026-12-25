@@ -19,7 +19,8 @@ import { tailscaleReadMs } from '../../config/importFrom'
 import { useData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
-import { blockedLabel, RowNote } from './blockedLabel'
+import { blockedLabel } from './blockedLabel'
+import { RowNote } from './RowNote'
 import { GroupSelect } from './GroupSelect'
 import { afterRead, deviceRows, type DeviceRow } from './tailscaleRows'
 import { TailscaleOpen } from './TailscaleOpen'
@@ -95,6 +96,9 @@ function start(rows: DeviceRow[], suggestedUser: string): void {
   patchTailscale({ passwords: {} })
 }
 
+/** 휴대폰·태블릿과 Windows는 관리하는 서버가 될 수 없어서 접어 둔다. "이 기기"는 늘 보인다 */
+const isHidden = ({ device }: DeviceRow): boolean => device.blocked?.reason === 'mobile' || device.blocked?.reason === 'windows'
+
 /** 목록을 보일 수 없는 상태마다 할 말 */
 function Unavailable({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
   return (
@@ -108,7 +112,7 @@ export function Tailscale() {
   const form = useAdd((s) => s.tailscale)
   const keys = useData((s) => s.keys)
   const servers = useData((s) => s.servers)
-  const { list, stale, batch, selected, users, auths, passwords, errors, showMobile } = form
+  const { list, stale, batch, selected, users, auths, passwords, errors, showHidden } = form
 
   // 이 탭이 보이는 동안에만 다시 읽는다. 결과 화면에서는 읽지 않는다
   const reread = useTailscale((next) => patchTailscale(afterRead(useAdd.getState().tailscale, next, useData.getState().servers)), {
@@ -158,8 +162,8 @@ export function Tailscale() {
   }
 
   const all = deviceRows(list.devices, servers)
-  const hidden = all.filter((row) => row.device.mobile)
-  const rows = [...all.filter((row) => !row.device.mobile), ...(showMobile ? hidden : [])]
+  const hidden = all.filter(isHidden)
+  const rows = [...all.filter((row) => !isHidden(row)), ...(showHidden ? hidden : [])]
   const chosen = rows.filter((row) => row.state === 'addable' && selected.includes(row.device.ip))
   const manualAuth = rows.filter((row) => row.state === 'addable' && !row.device.ssh).map((row) => row.device.name)
 
@@ -190,18 +194,19 @@ export function Tailscale() {
           {hidden.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-small text-ink-muted">
-                휴대폰·태블릿 {hidden.length}대 {showMobile ? '보는 중' : '숨김'}
+                추가할 수 없는 기기 {hidden.length}대 {showHidden ? '보는 중' : '숨김'}
               </span>
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => patchTailscale({ showMobile: !showMobile })}
+                onClick={() => patchTailscale({ showHidden: !showHidden })}
               >
-                {showMobile ? '숨기기' : '보기'}
+                {showHidden ? '숨기기' : '보기'}
               </Button>
             </div>
           )}
         </header>
+        {!all.some((row) => row.state === 'addable') && <p className="border-t border-line px-4.5 py-2 text-small text-ink-muted">지금 추가할 수 있는 기기가 없어요</p>}
         {stale && <p className="border-t border-line px-4.5 py-2 text-small text-warning">다시 읽지 못했어요 · 조금 전의 목록이에요</p>}
         <div className="overflow-x-auto border-t border-line">
           <table aria-label="Tailscale 기기" className="w-full border-collapse text-left text-body">
@@ -225,7 +230,7 @@ export function Tailscale() {
                 const on = can && selected.includes(ip)
                 const auth = authOf(ip, auths, keys)
                 const needsPassword = on && !device.ssh && auth === 'password'
-                const note = row.state === 'blocked' ? blockedLabel(device.blocked!) : row.state === 'added' ? '이미 추가됨' : null
+                const note = row.state === 'blocked' ? blockedLabel(device.blocked!) : row.state === 'added' ? { label: '이미 추가됨' } : null
                 return (
                   <Fragment key={ip}>
                     <tr
@@ -239,9 +244,9 @@ export function Tailscale() {
                       <td className={cx(cellClass, 'h-11')}>
                         <span className="flex max-w-44 flex-col items-start gap-0.5">
                           <span className="font-semibold break-all">{name}</span>
-                          {note && <RowNote>{note}</RowNote>}
+                          {note && <RowNote {...note} />}
                           {can && row.name !== name && (
-                            <span className="text-small break-all text-ink-muted">
+                            <span title={row.name} className="max-w-full truncate text-small text-ink-muted">
                               {row.name}
                               {/[036]$/.test(row.name) ? '으로' : '로'} 저장해요
                             </span>

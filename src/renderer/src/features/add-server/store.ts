@@ -90,7 +90,8 @@ export interface Batch {
 export type ImportMethod = Exclude<AddMethod, 'manual'>
 
 export interface TailscaleForm extends TailscaleInputs {
-  showMobile: boolean
+  /** 추가할 수 없어 접어 둔 기기를 보는 중 */
+  showHidden: boolean
   batch: Batch | null
 }
 
@@ -137,7 +138,7 @@ const initial = (): AddState => ({
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
   ssh: { list: null, error: null, loading: false, selected: null, picked: false, batch: null },
-  tailscale: { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, showMobile: false, batch: null }
+  tailscale: { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, showHidden: false, batch: null }
 })
 
 export const useAdd = create<AddState>()(initial)

@@ -133,7 +133,7 @@ function blockedBy(host: string, port: number, user: string, alias: string, foun
   if (wrong) return invalid('포트는 1~65535 사이여야 해요. config의 Port 줄을 고쳐 주세요')
   if (found.unreadableKey) return invalid('IdentityFile·IdentityAgent·IdentitiesOnly 줄을 읽지 못했어요. config의 그 줄을 고쳐 주세요')
   if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') {
-    return { reason: 'jump', message: found.proxyKind === 'proxycommand' ? '다른 프로그램을 거쳐 접속' : '다른 서버를 거쳐 접속' }
+    return { reason: 'jump', message: found.proxyKind === 'proxycommand' ? '다른 프로그램을 거쳐 접속하는 서버예요' : '다른 서버를 거쳐 접속하는 서버예요' }
   }
   return undefined
 }

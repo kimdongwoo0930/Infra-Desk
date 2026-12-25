@@ -20,8 +20,8 @@ const MOBILE = new Set(['iOS', 'Android', 'tvOS'])
 
 const BLOCKED = {
   'this-device': '이 기기',
-  mobile: '휴대폰·태블릿',
-  windows: 'Windows'
+  mobile: '휴대폰과 태블릿은 추가할 수 없어요',
+  windows: 'Windows는 아직 추가할 수 없어요'
 } as const
 
 interface Found {

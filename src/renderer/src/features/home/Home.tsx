@@ -114,7 +114,7 @@ function AddStart() {
             ) : !tailscale ? (
               <Skeleton className="h-4 w-24" />
             ) : tailscale.state === 'on' ? (
-              `기기 ${devices}대`
+              devices ? `기기 ${devices}대` : <span className="text-ink-muted">추가할 수 있는 기기가 없어요</span>
             ) : (
               <span className="text-ink-muted">{TAILSCALE_STATE[tailscale.state]}</span>
             )}

@@ -27,8 +27,8 @@ function sshList(): SshConfigList {
       host('mac-mini', '192.168.0.12', 'dongwoo', { kind: 'password' }),
       host('build-box', '192.168.0.44', 'ci', key('~/.ssh/locked_ed25519')),
       host('ts-box', '100.71.8.2', 'login', { kind: 'agent' }),
-      host('inner-db', '10.0.0.5', 'ubuntu', key('~/.ssh/oci_a1'), blocked('jump', '다른 서버를 거쳐 접속')),
-      host('orb', 'orb', 'dongwoo', key('~/.orbstack/ssh/id_ed25519'), blocked('jump', '다른 프로그램을 거쳐 접속')),
+      host('inner-db', '10.0.0.5', 'ubuntu', key('~/.ssh/oci_a1'), blocked('jump', '다른 서버를 거쳐 접속하는 서버예요')),
+      host('orb', 'orb', 'dongwoo', key('~/.orbstack/ssh/id_ed25519'), blocked('jump', '다른 프로그램을 거쳐 접속하는 서버예요')),
       host('typo', 'typo.example', 'me', { kind: 'agent' }, { port: NaN, ...blocked('invalid', '포트가 숫자가 아니에요. config의 Port 줄을 고쳐 주세요') }),
       host('github.com', 'github.com', 'git', key('~/.ssh/id_ed25519'), blocked('not-a-server', 'Git 전용'))
     ],
@@ -56,7 +56,7 @@ function readTailscale(): TailscaleList {
       online,
       ssh,
       mobile: reason === 'mobile',
-      ...(reason && { blocked: { reason, message: { 'this-device': '이 기기', mobile: '휴대폰·태블릿', windows: 'Windows' }[reason] } })
+      ...(reason && { blocked: { reason, message: { 'this-device': '이 기기', mobile: '휴대폰과 태블릿은 추가할 수 없어요', windows: 'Windows는 아직 추가할 수 없어요' }[reason] } })
     }
   }
   return {
