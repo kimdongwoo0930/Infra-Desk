@@ -4,9 +4,10 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import { CSP_NONCE_PLACEHOLDER } from './src/shared/csp'
+import { DEV_HOST, devServer } from './src/shared/devServer'
 
 // 개발 서버는 React 새로 고침용 인라인 스크립트, 스타일 주입, HMR 웹소켓이 필요해서 그때만 푼다
-function csp(): Plugin {
+function csp(devPort: number): Plugin {
   return {
     name: 'infradesk-csp',
     transformIndexHtml(_html, ctx) {
@@ -20,7 +21,7 @@ function csp(): Plugin {
         `style-src 'self'${inline}${nonce}`,
         "font-src 'self'",
         "img-src 'self' data:",
-        `connect-src 'self'${dev ? ' ws://localhost:*' : ''}`,
+        `connect-src 'self'${dev ? ` ws://${DEV_HOST}:${devPort}` : ''}`,
         "base-uri 'none'",
         "form-action 'none'"
       ].join('; ')
@@ -40,25 +41,25 @@ function csp(): Plugin {
   }
 }
 
-export default defineConfig(({ command, mode }) => ({
-  main: {},
-  preload: {},
-  renderer: {
-    resolve: {
-      // `npm run dev:mock`만 예시 데이터를 쓴다. 빌드에는 언제나 진짜가 들어간다
-      alias: {
-        '@api-impl': resolve(`src/renderer/src/api/${command === 'serve' && mode === 'mock' ? 'mock' : 'real'}.ts`)
+export default defineConfig(({ command, mode }) => {
+  // `npm run dev:mock`만 예시 데이터를 쓴다. 빌드에는 언제나 진짜가 들어간다
+  const mock = command === 'serve' && mode === 'mock'
+  const { port, cacheDir } = devServer(mock, Boolean(process.env['INFRADESK_DATA_DIR']))
+  return {
+    main: {},
+    preload: {},
+    renderer: {
+      resolve: {
+        alias: { '@api-impl': resolve(`src/renderer/src/api/${mock ? 'mock' : 'real'}.ts`) }
+      },
+      cacheDir: resolve(cacheDir),
+      // 포트가 차 있으면 다른 포트로 넘어가지 않고 멈춘다. main과 CSP가 이 주소만 믿는다
+      server: { host: DEV_HOST, port, strictPort: true },
+      plugins: [react(), tailwindcss(), csp(port)],
+      build: {
+        // 작은 글꼴 파일이 data: 주소로 바뀌면 CSP(font-src 'self')에 막힌다
+        assetsInlineLimit: 0
       }
-    },
-    // 데이터 폴더를 따로 써서 켤 때는 Vite 캐시도 따로 둔다. 평소 켜 둔 개발 서버의 캐시를 다시 만들지 않게
-    // 포트도 따로 둔다. 평소의 주소(5173)를 차지하면 그 주소에 저장된 옛 설정을 못 옮긴다
-    ...(process.env['INFRADESK_DATA_DIR']
-      ? { cacheDir: resolve('node_modules/.vite-session'), server: { port: 5273 } }
-      : {}),
-    plugins: [react(), tailwindcss(), csp()],
-    build: {
-      // 작은 글꼴 파일이 data: 주소로 바뀌면 CSP(font-src 'self')에 막힌다
-      assetsInlineLimit: 0
     }
   }
-}))
+})

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { APP_INDEX, assetPath, isAppUrl } from '../src/main/appPath'
 import { probeDir, sameFolder } from '../src/main/startCheck'
+import { devServer } from '../src/shared/devServer'
 import { tempDir } from './temp'
 
 test('app:// 주소는 화면 폴더 안의 파일만 가리킨다', () => {
@@ -67,4 +71,34 @@ test('링크, 대소문자, 끝의 /가 달라도 같은 폴더로 본다', () =
   symlinkSync(normal, join(root, 'alias'))
   assert.equal(sameFolder(join(root, 'alias'), normal), true)
   assert.equal(sameFolder(other, normal), false)
+})
+
+test('개발 서버는 평소, 예시, 따로 정한 폴더가 모두 다른 포트와 캐시를 쓰고 5173은 안 쓴다', () => {
+  const all = [false, true].flatMap((session) => [false, true].map((mock) => devServer(mock, session)))
+  assert.equal(new Set(all.map((s) => s.port)).size, 4)
+  assert.equal(new Set(all.map((s) => s.cacheDir)).size, 4)
+  assert.ok(!all.some((s) => s.port === 5173))
+})
+
+test('부모(개발 서버)가 사라지면 알리고, 살아 있는 동안에는 알리지 않는다', async () => {
+  const dir = tempDir()
+  const out = join(dir, 'out')
+  const watcher = new URL('../src/main/devParent.ts', import.meta.url).href
+  // 부모 → 자식. 자식은 부모를 지켜보다가 사라지면 파일에 적고 끝난다
+  const child = `import { writeFileSync } from 'node:fs'
+    import { watchParent } from ${JSON.stringify(watcher)}
+    watchParent(() => { writeFileSync(${JSON.stringify(out)}, 'gone'); process.exit(0) }, 20)
+    console.log('ready')
+    setTimeout(() => process.exit(1), 10000)`
+  const parent = spawn(process.execPath, [
+    '-e',
+    `require('node:child_process').spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(child)}], { stdio: 'inherit' })
+     setInterval(() => {}, 1000)`
+  ])
+  await once(parent.stdout, 'data')
+  await sleep(200)
+  assert.equal(existsSync(out), false)
+  parent.kill('SIGKILL')
+  for (let i = 0; i < 100 && !existsSync(out); i++) await sleep(50)
+  assert.equal(readFileSync(out, 'utf8'), 'gone')
 })

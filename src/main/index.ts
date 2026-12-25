@@ -15,6 +15,7 @@ import { installAppMenu } from './appMenu'
 import { APP_INDEX, isAppUrl } from './appPath'
 import { registerAppScheme, serveApp } from './appProtocol'
 import { createStore } from './dataIpc'
+import { watchParent } from './devParent'
 import { MOCK, normalDataDir, userDataDir, useTestCipher } from './env'
 import { platform } from './platform'
 import { probeDir, sameFolder } from './startCheck'
@@ -60,6 +61,14 @@ const RENDERER_DIR = join(__dirname, '../renderer')
 
 /** 개발 서버로 열 때만 있다. 패키징한 앱은 보지 않는다 */
 const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
+
+// 개발 서버가 사라지면 끈다. 쓰던 파일은 아래 will-quit에서 끝까지 쓴다
+if (DEV_URL) {
+  watchParent(() => {
+    console.warn('개발 서버가 꺼져서 앱도 꺼요')
+    app.quit()
+  })
+}
 
 // 화면이 그려지기 전에 보이는 색. tokens.json의 bg와 같은 값
 const WINDOW_BACKGROUND: Record<ThemeName, string> = { dark: '#141415', light: '#F4F4F2' }
