@@ -1,20 +1,20 @@
-// main의 저장소를 만들고 화면에 연다
+// 저장소와 연결 확인 서비스를 만들고 화면에 연다
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainInvokeEvent } from 'electron'
-import { EVENTS, type InvokeChannel } from '../shared/bridge'
-import type { Problem } from '../shared/models/app'
-import { createCheckService } from './checkService'
-import { homeDir, useTestCipher } from './system/env'
-import { createHandlers } from './ipc/handlers'
-import { tildify } from './system/paths'
-import { platform } from './system/platform'
-import { safeStorageCipher } from './safeStorageCipher'
+import { EVENTS, type InvokeChannel } from '../../shared/bridge'
+import type { Problem } from '../../shared/models/app'
+import { createCheckService } from '../checkService'
+import { homeDir, useTestCipher } from '../system/env'
+import { createHandlers } from './handlers'
+import { tildify } from '../system/paths'
+import { platform } from '../system/platform'
+import { safeStorageCipher } from '../store/safeStorageCipher'
 import { sendTo, sendToWindows } from './send'
-import { defaultAgentSocket } from './ssh/agent'
-import { createData, type DataService } from './store/dataService'
-import { testCipher } from './store/testCipher'
+import { defaultAgentSocket } from '../ssh/agent'
+import { createData, type DataService } from '../store/dataService'
+import { testCipher } from '../store/testCipher'
 
-export function createStore(onSettings: () => void) {
+export function createServices(onSettings: () => void) {
   /** 화면이 아직 안 가져간 것 */
   let problems: Problem[] = []
   if (useTestCipher()) console.warn('시험용 암호화를 써요. 키체인은 쓰지 않아요')

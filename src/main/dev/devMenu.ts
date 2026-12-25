@@ -7,7 +7,7 @@ import {
   DEV_SCENARIOS
 } from '../../shared/dev'
 import { MOCK } from '../system/env'
-import { sendToWindows } from '../send'
+import { sendToWindows } from '../ipc/send'
 
 export function devMenu(): MenuItemConstructorOptions {
   return {

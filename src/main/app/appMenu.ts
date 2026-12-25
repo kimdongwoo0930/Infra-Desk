@@ -2,7 +2,7 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { IPC } from '../../shared/bridge'
 import type { MenuCommand } from '../../shared/menu'
 import { devMenu } from '../dev/devMenu'
-import { sendToWindows } from '../send'
+import { sendToWindows } from '../ipc/send'
 
 const command = (
   label: string,

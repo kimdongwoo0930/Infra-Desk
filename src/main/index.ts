@@ -14,7 +14,7 @@ import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge'
 import { installAppMenu } from './app/appMenu'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
-import { createStore } from './dataIpc'
+import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
 import { platform } from './system/platform'
@@ -54,8 +54,8 @@ app.on('second-instance', () => {
 })
 
 // 창을 만들기 전에 읽는다
-const store = createStore(() => applyTheme(savedTheme()))
-const savedTheme = (): ThemeName => store.data.settings.get().general.theme ?? 'dark'
+const services = createServices(() => applyTheme(savedTheme()))
+const savedTheme = (): ThemeName => services.data.settings.get().general.theme ?? 'dark'
 
 const RENDERER_DIR = join(__dirname, '../renderer')
 
@@ -111,7 +111,7 @@ function handleTheme(): void {
     applyTheme(next)
     // 예시 데이터는 설정을 화면이 갖고 있어서, 켤 때의 첫 색만 따로 적어 둔다
     if (MOCK && remember === true && savedTheme() !== next) {
-      void store.data.settings.update({ general: { theme: next } })
+      void services.data.settings.update({ general: { theme: next } })
     }
   })
 }
@@ -148,7 +148,7 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault())
   // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인은 볼 사람이 없다
   const { id } = contents
-  const cancelChecks = (): void => store.checks.cancelOwner(id)
+  const cancelChecks = (): void => services.checks.cancelOwner(id)
   contents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) cancelChecks()
   })
@@ -167,7 +167,7 @@ void app.whenReady().then(() => {
   applyTheme(savedTheme())
   handleTheme()
   handleCopyText()
-  store.listen(fromOurWindow)
+  services.listen(fromOurWindow)
   installAppMenu()
   serveApp(RENDERER_DIR)
   createWindow()
@@ -183,8 +183,8 @@ app.on('window-all-closed', () => {
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
-  store.checks.cancelAll()
-  if (!store.data.busy) return
+  services.checks.cancelAll()
+  if (!services.data.busy) return
   event.preventDefault()
-  void store.data.idle().finally(() => app.quit())
+  void services.data.idle().finally(() => app.quit())
 })
