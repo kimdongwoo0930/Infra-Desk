@@ -42,8 +42,22 @@ export type Unlocked =
 /** 일꾼이 돌려준 조각을 담을 빈 키. 키의 모양(prototype과 symbol)은 ssh2만 안다 */
 let sample: ssh2.ParsedKey | undefined
 
-function rebuild({ type, comment, fields }: Extract<Answer, { type: string }>): ssh2.ParsedKey {
-  sample ??= ssh2.utils.parseKey(ssh2.utils.generateKeyPairSync('ed25519').private) as ssh2.ParsedKey
+/**
+ * ssh2가 만든 ed25519 키는 250번에 한 번쯤 ssh2가 다시 읽지 못한다. 읽히는 것이 나올 때까지 만들고,
+ * 읽지 못한 것은 기억하지 않는다
+ */
+function sampleKey(): ssh2.ParsedKey | undefined {
+  for (let i = 0; !sample && i < 20; i++) {
+    const parsed = ssh2.utils.parseKey(ssh2.utils.generateKeyPairSync('ed25519').private)
+    const key = Array.isArray(parsed) ? parsed[0] : parsed
+    if (key && !(key instanceof Error)) sample = key
+  }
+  return sample
+}
+
+function rebuild({ type, comment, fields }: Extract<Answer, { type: string }>): ssh2.ParsedKey | undefined {
+  const sample = sampleKey()
+  if (!sample) return undefined
   const key = Object.create(Object.getPrototypeOf(sample)) as Record<string | symbol, unknown>
   key['type'] = type
   key['comment'] = comment
@@ -76,16 +90,13 @@ export function unlockKey(data: Buffer, passphrase: string, signal?: AbortSignal
     }
     const stop = (): void => done({ ok: false, reason: 'stopped' })
     signal?.addEventListener('abort', stop, { once: true })
+    const read = (answer: Answer): Unlocked => {
+      if ('error' in answer) return { ok: false, reason: 'error', message: answer.error }
+      const key = 'crashed' in answer ? undefined : rebuild(answer)
+      return key ? { ok: true, key } : { ok: false, reason: 'crashed' }
+    }
     worker
-      .once('message', (answer: Answer) =>
-        done(
-          'crashed' in answer
-            ? { ok: false, reason: 'crashed' }
-            : 'error' in answer
-              ? { ok: false, reason: 'error', message: answer.error }
-              : { ok: true, key: rebuild(answer) }
-        )
-      )
+      .once('message', (answer: Answer) => done(read(answer)))
       // Node는 'exit'를 알리기 전에 남은 'message'를 먼저 건넨다. 여기까지 왔으면 답이 없는 것이다
       .once('error', () => done({ ok: false, reason: 'crashed' }))
       .once('exit', () => done({ ok: false, reason: 'crashed' }))
