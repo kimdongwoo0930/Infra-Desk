@@ -11,7 +11,9 @@ import { Select } from '../../components/ui/Select'
 import { Switch } from '../../components/ui/Switch'
 import { changeSettings } from '../../stores/data'
 import { useUi } from '../../stores/ui'
+import { features } from '../../api'
 import { NOT_YET, text, type Context, type Control, type Item, type SettingKey } from './items'
+import { isOff } from './off'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
 export type ButtonAction = NonNullable<Extract<Control, { kind: 'button' }>['action']>
@@ -66,7 +68,8 @@ export function Row({
   const controlRef = useRef<HTMLDivElement>(null)
   const name = text(item.name, context)
   const description = text(item.description, context)
-  const changed = changedFrom(item.control, context.settings)
+  // 꺼진 설정은 되돌릴 수도 없다
+  const changed = isOff(item, features) ? null : changedFrom(item.control, context.settings)
 
   const revert = (): void => {
     if (!changed) return
@@ -113,6 +116,8 @@ function RowControl({
 }) {
   const { control } = item
   const { settings } = context
+  // 저장한 값은 그대로 보이고 조절만 끈다. 까닭은 분류나 묶음의 한 줄에
+  const off = isOff(item, features)
   switch (control.kind) {
     case 'theme':
       return (
@@ -132,6 +137,7 @@ function RowControl({
           <Switch
             label={name}
             checked={!control.unavailable && Boolean(read(settings, control.key))}
+            disabled={off}
             onCheckedChange={(value) => write(control.key, value)}
           />
         </OffReason>
@@ -146,6 +152,7 @@ function RowControl({
           value={Number(read(settings, control.key))}
           min={control.min}
           max={control.max}
+          disabled={off}
           unit={control.unit}
           rangeError={`${control.min}${unit}에서 ${control.max}${unit} 사이로 적어주세요`}
           onCommit={(value) => write(control.key, value)}
@@ -160,7 +167,7 @@ function RowControl({
           hideLabel
           className="w-50"
           value={String(read(settings, control.key))}
-          disabled={control.disabled}
+          disabled={off || control.disabled}
           onValueChange={(value) => write(control.key, numeric ? Number(value) : value)}
           options={control.options}
         />
@@ -170,14 +177,14 @@ function RowControl({
       // 지운 뒤에도 포커스가 남게, 지울 것이 없을 때는 모양과 동작만 끈다
       const empty = control.empty?.(context) ?? false
       return (
-        <OffReason reason={control.action ? undefined : NOT_YET}>
+        <OffReason reason={off || !control.action ? NOT_YET : undefined}>
           <Button
             size="sm"
             variant={control.variant}
             aria-label={`${name} ${control.label}`}
             aria-disabled={empty || undefined}
             className={cx(empty && 'cursor-not-allowed opacity-45')}
-            onClick={() => !empty && control.action && onAction(control.action)}
+            onClick={() => !empty && !off && control.action && onAction(control.action)}
           >
             {control.label}
           </Button>

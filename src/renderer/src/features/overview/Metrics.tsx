@@ -1,4 +1,5 @@
 // 지표 4칸. 누르면 모니터링 탭
+import { features } from '../../api'
 import { type MetricPoint, type ServerSnapshot, type ServerStatus } from '../../../../shared/models'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
@@ -85,6 +86,8 @@ function build(
   const series = (pick: (p: MetricPoint) => number) =>
     history.map((p) => ({ at: p.at, value: pick(p), interval: p.intervalMin * minuteMs }))
   const titles = ['CPU', '메모리', '디스크 (/)', status === 'unreachable' || status === 'auth-failed' ? '업타임' : '네트워크']
+  // 모니터링이 아직 없다. 빈 값이 못 읽은 것처럼 보이지 않게
+  if (!features.metrics) return titles.map((title) => ({ title, corner: '아직 할 수 없어요', value: '—' }))
   if (!snapshot) {
     return titles.map((title) => ({ title, corner: '', value: '—', points: title === '업타임' ? undefined : [] }))
   }

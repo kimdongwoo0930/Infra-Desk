@@ -8,6 +8,8 @@ export interface MenuParts {
   send: (command: MenuCommand) => void
   /** 개발 실행: 새로고침과 개발자 도구 */
   developer: boolean
+  /** 터미널이 아직 없으면 [새 터미널]은 꺼 둔다 */
+  terminal: boolean
   /** 개발 실행의 "개발" 메뉴 */
   extra?: MenuItemConstructorOptions[]
 }
@@ -15,7 +17,7 @@ export interface MenuParts {
 const separator: MenuItemConstructorOptions = { type: 'separator' }
 
 /** 맥이 아니면 메뉴 줄은 보이지 않고 단축키만 돈다. 맥에만 있는 항목은 뺀다 */
-export function menuTemplate(os: Os, { send, developer, extra = [] }: MenuParts): MenuItemConstructorOptions[] {
+export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: MenuParts): MenuItemConstructorOptions[] {
   const mac = os === 'mac'
   const onMac = (...items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] => (mac ? items : [])
   const command = (label: string, keys: string, name: MenuCommand): MenuItemConstructorOptions => ({
@@ -75,7 +77,7 @@ export function menuTemplate(os: Os, { send, developer, extra = [] }: MenuParts)
     {
       label: '탭',
       submenu: [
-        command('새 터미널', accelerator('newTerminal'), 'new-terminal'),
+        { ...command('새 터미널', accelerator('newTerminal'), 'new-terminal'), enabled: terminal },
         command('서버 편집', accelerator('editServer'), 'edit-server'),
         command('탭 닫기', accelerator('closeTab'), 'close-tab')
       ]

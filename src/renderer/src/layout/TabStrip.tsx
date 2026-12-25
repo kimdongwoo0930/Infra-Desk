@@ -5,6 +5,7 @@ import { cx } from '../components/ui/cx'
 import { IconButton } from '../components/ui/IconButton'
 import { Menu } from '../components/ui/Menu'
 import type { MenuEntry } from '../components/ui/menuEntries'
+import { NOT_YET } from '../features/settings/items'
 import { keyText } from '../lib/osText'
 import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from '../stores/data'
@@ -24,8 +25,8 @@ export function ServerTabStrip({ serverId }: { serverId: string }) {
     { type: 'item', label: '컨테이너', icon: <Box />, shortcut: has('containers') ? '열려 있음' : undefined, onSelect: () => openTab(serverId, 'containers') },
     { type: 'item', label: '에이전트', icon: <Sparkles />, note: '나중에', disabled: true, onSelect: () => {} },
     { type: 'separator' },
-    { type: 'item', label: '파일 열기…', icon: <File />, shortcut: keyText('openFile'), disabled: true, onSelect: () => {} },
-    { type: 'item', label: '탭 나눠 보기', icon: <LayoutGrid />, shortcut: keyText('splitTabs'), disabled: true, onSelect: () => {} }
+    { type: 'item', label: '파일 열기…', icon: <File />, shortcut: keyText('openFile'), disabled: true, note: NOT_YET, onSelect: () => {} },
+    { type: 'item', label: '탭 나눠 보기', icon: <LayoutGrid />, shortcut: keyText('splitTabs'), disabled: true, note: NOT_YET, onSelect: () => {} }
   ]
 
   return (

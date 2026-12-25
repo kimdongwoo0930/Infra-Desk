@@ -1,5 +1,6 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
+import type { Features } from '../../../../shared/config/features'
 import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/config/settings'
 import { keyText, osText } from '../../lib/osText'
 
@@ -64,6 +65,8 @@ export interface Item {
   /** 묶음 맨 아래 글 */
   footer?: string
   control: Control
+  /** 분류와 따로 기능이 필요한 설정(확인 창). 분류 전체의 것은 off.ts에 */
+  needs?: keyof Features
 }
 
 const secrets = (usage: DataUsage | null): number =>
@@ -159,10 +162,10 @@ export const ITEMS: Item[] = [
   item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
   item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')),
 
-  item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', 'tmux 세션도 함께 끝나요', toggle('confirm.closeTerminal')),
-  item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')),
-  item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')),
-  item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')),
+  { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', 'tmux 세션도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
+  { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'files' },
+  { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers' },
+  { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers' },
   item('confirm', '항상 묻는 확인', 'alwaysDelete', '파일 삭제', '서버에는 휴지통이 없어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysHostKey', '호스트 키가 바뀐 서버 접속', '가로채기일 수 있어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysSudo', '관리자 권한(sudo)으로 저장', undefined, always),

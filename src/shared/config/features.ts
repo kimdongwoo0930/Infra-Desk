@@ -14,6 +14,8 @@ export interface Features {
   files: boolean
   /** 터미널 */
   terminal: boolean
+  /** Docker 컨테이너 */
+  containers: boolean
 }
 
 export const REAL_FEATURES: Features = {
@@ -23,7 +25,8 @@ export const REAL_FEATURES: Features = {
   sshConfig: true,
   tailscale: true,
   files: false,
-  terminal: false
+  terminal: false,
+  containers: false
 }
 
 export const ALL_FEATURES: Features = {
@@ -33,5 +36,6 @@ export const ALL_FEATURES: Features = {
   sshConfig: true,
   tailscale: true,
   files: true,
-  terminal: true
+  terminal: true,
+  containers: true
 }

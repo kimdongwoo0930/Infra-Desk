@@ -1,7 +1,7 @@
 // 설정 화면의 오른쪽. 설정은 탭이 아니라 왼쪽 목록 자리까지 바꾸는 화면이다
 import { Plus } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { api } from '../../api'
+import { api, features } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { isComposing } from '../../components/ui/ime'
@@ -11,6 +11,7 @@ import { refreshUsage, useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
 import { ITEMS, SECTIONS, search, secretCounts, type Context, type Item } from './items'
+import { offNote } from './off'
 import { KeyDialog } from '../keys/KeyDialog'
 import { Row, type ButtonAction } from './Row'
 import { SEARCH_ID } from './SettingsSidebar'
@@ -51,11 +52,14 @@ function GroupCard({
   items,
   context,
   addKey,
+  note,
   onAction
 }: {
   title: string
   items: Item[]
   context: Context
+  /** 이 묶음이 모두 꺼진 까닭 */
+  note?: string
   /** 키 목록 묶음의 [키 추가] */
   addKey: boolean
   onAction: (action: ButtonAction) => void
@@ -74,6 +78,7 @@ function GroupCard({
           )}
         </header>
       )}
+      {note && <p className="px-4.5 pt-1 pb-1 text-small text-ink-muted">{note}</p>}
       <div className="divide-y divide-line">
         {items.map((item) =>
           item.control.kind === 'block' ? (
@@ -115,6 +120,8 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
   const searching = query.trim() !== ''
   const section = SECTIONS.find((s) => s.id === sectionId) ?? SECTIONS[0]
   const found = searching ? search(query, context) : []
+  // 분류 전체가 꺼졌으면 제목 아래에 한 번만
+  const sectionNote = searching ? undefined : offNote(ITEMS.filter((item) => item.section === section.id), features)
   const cards = searching
     ? grouped(found, (item) =>
         [SECTIONS.find((s) => s.id === item.section)!.label, item.group].filter(Boolean).join(' · ')
@@ -161,6 +168,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
           <div className="mb-1 flex flex-col gap-1">
             <h1 className="text-title">{section.label}</h1>
             <p className="text-body text-ink-muted">{section.description}</p>
+            {sectionNote && <p className="text-body text-ink-secondary">{sectionNote}</p>}
           </div>
         )}
         {searching && found.length === 0 && (
@@ -174,6 +182,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
             title={title}
             items={items}
             context={context}
+            note={sectionNote ? undefined : offNote(items, features)}
             addKey={!searching && items.some((item) => item.id === 'keys')}
             onAction={ask}
           />

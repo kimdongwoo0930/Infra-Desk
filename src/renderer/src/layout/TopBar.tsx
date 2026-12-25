@@ -12,6 +12,8 @@ import { countStatuses } from '../lib/status'
 import { cx } from '../components/ui/cx'
 import { useData } from '../stores/data'
 import { Logo } from './Logo'
+import { OffReason } from '../components/ui/OffReason'
+import { NOT_YET } from '../features/settings/items'
 import { TitleBar, titleBarStart } from './TitleBar'
 
 export interface TopBarProps {
@@ -56,17 +58,20 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
       </div>
 
       {/* 자리가 모자라면 줄어들고, 더 모자라면 아이콘만 남는다 */}
-      <label className="@container flex h-control-sm w-115 min-w-9 other-os:w-[min(28.75rem,calc(100vw-42rem))] items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
-        <Search className="size-3.5 flex-none" />
-        <input
-          type="text"
-          disabled
-          aria-label="빠른 찾기"
-          placeholder="서버, 파일, 명령어 찾기"
-          className="min-w-0 flex-1 bg-transparent text-body placeholder:text-ink-muted @max-[9rem]:hidden"
-        />
-        <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption @max-[9rem]:hidden">{keyText('quickFind')}</kbd>
-      </label>
+      <OffReason reason={NOT_YET}>
+        <label className="@container flex h-control-sm w-115 min-w-9 other-os:w-[min(28.75rem,calc(100vw-42rem))] items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
+          <Search className="size-3.5 flex-none" />
+          <input
+            type="text"
+            readOnly
+            aria-disabled
+            aria-label="빠른 찾기"
+            placeholder="서버, 파일, 명령어 찾기"
+            className="min-w-0 flex-1 bg-transparent text-body placeholder:text-ink-muted @max-[9rem]:hidden"
+          />
+          <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption @max-[9rem]:hidden">{keyText('quickFind')}</kbd>
+        </label>
+      </OffReason>
 
       <div className="min-w-11 flex-1 basis-0 other-os:min-w-[calc(var(--window-controls)+4rem)]">
         <div className="flex items-center justify-end gap-3 pr-[calc(var(--window-controls)+1rem)]">
