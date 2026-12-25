@@ -37,7 +37,8 @@ type Text = string | ((context: Context) => string)
 
 export type Control =
   | { kind: 'theme'; key: SettingKey }
-  | { kind: 'switch'; key: SettingKey }
+  /** unavailable: 아직 만들지 않았다. 저장한 값은 두고 꺼진 모양으로 보인다 */
+  | { kind: 'switch'; key: SettingKey; unavailable?: string }
   /** unit은 칸 옆 글, baseUnit은 범위와 기본값에 쓰는 단위 */
   | { kind: 'number'; key: SettingKey; min: number; max: number; unit: string; baseUnit?: string }
   | { kind: 'select'; key: SettingKey; options: { value: string; label: string }[]; disabled?: boolean }
@@ -104,7 +105,11 @@ export const ITEMS: Item[] = [
   item('general', '화면', 'theme', '테마', '처음 켤 때 고른 테마예요. 언제든 바꿀 수 있어요', { kind: 'theme', key: 'general.theme' }),
   item('general', '화면', 'leftPanel', '왼쪽 서버 목록', '⌘B로 접고 펼 수 있어요', toggle('general.leftPanel')),
   item('general', '화면', 'rightPanel', '오른쪽 파일 패널', '⌥⌘B로 접고 펼 수 있어요', toggle('general.rightPanel')),
-  item('general', '시작', 'restore', '앱을 다시 켜면 하던 화면 이어가기', '열어둔 서버, 탭, 패널을 그대로 열어요. 터미널은 끊긴 상태로 열려요 (업데이트 재시작은 예외)', toggle('general.restoreSession')),
+  item('general', '시작', 'restore', '앱을 다시 켜면 하던 화면 이어가기', '아직 할 수 없어요. 터미널이 생기면 켤 수 있어요', {
+    kind: 'switch',
+    key: 'general.restoreSession',
+    unavailable: NOT_YET
+  }),
   item('general', '업데이트', 'updateCheck', '새 버전 확인', '켤 때와 정해진 간격마다 확인해요. 자동으로 설치하지는 않아요', {
     kind: 'select',
     key: 'general.updateCheckHours',

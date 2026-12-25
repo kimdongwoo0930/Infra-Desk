@@ -30,6 +30,8 @@ function write(key: SettingKey, value: unknown): void {
 /** "바꾼 값" 옆에 적는 기본값. 기본값과 같으면 null */
 function changedFrom(control: Control, settings: Settings): { key: SettingKey; value: unknown; label: string } | null {
   if (control.kind !== 'switch' && control.kind !== 'number' && control.kind !== 'select') return null
+  // 쓰지 않는 값이라 바뀌었다고도, 되돌리라고도 하지 않는다
+  if (control.kind === 'switch' && control.unavailable) return null
   const { key } = control
   const value = read(DEFAULT_SETTINGS, key)
   if (read(settings, key) === value) return null
@@ -125,11 +127,13 @@ function RowControl({
       )
     case 'switch':
       return (
-        <Switch
-          label={name}
-          checked={Boolean(read(settings, control.key))}
-          onCheckedChange={(value) => write(control.key, value)}
-        />
+        <OffReason reason={control.unavailable}>
+          <Switch
+            label={name}
+            checked={!control.unavailable && Boolean(read(settings, control.key))}
+            onCheckedChange={(value) => write(control.key, value)}
+          />
+        </OffReason>
       )
     case 'number': {
       const unit = control.baseUnit ?? control.unit

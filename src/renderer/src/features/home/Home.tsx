@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { SshConfigHost, TailscaleState } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
+import { EmptyState } from '../../components/ui/EmptyState'
 import { OffReason } from '../../components/ui/OffReason'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -13,8 +14,14 @@ import { useData } from '../../stores/data'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 
 export function Home() {
-  const empty = useData((s) => s.loaded && s.servers.length === 0)
-  return empty ? <AddStart /> : <div aria-label="홈" />
+  const loaded = useData((s) => s.loaded)
+  const empty = useData((s) => s.servers.length === 0)
+  if (loaded && empty) return <AddStart />
+  return (
+    <div aria-label="홈" className="flex min-h-full items-center justify-center">
+      {loaded && <EmptyState title="왼쪽 목록에서 서버를 골라주세요" />}
+    </div>
+  )
 }
 
 function AddStart() {
