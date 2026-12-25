@@ -4,6 +4,7 @@ import type { ContextMenu, DropdownMenu } from 'radix-ui'
 import { cx } from './cx'
 import type { MenuEntry } from './menuEntries'
 import { popupClass, popupItemClass } from './popup'
+import { Tip } from './Tip'
 
 type Primitive = typeof DropdownMenu | typeof ContextMenu
 
@@ -41,9 +42,9 @@ export function MenuEntries({
       )
     }
     // 이유가 있는 꺼진 항목은 Radix의 disabled를 쓰지 않는다. 쓰면 화살표가 건너뛰어 이유에 닿지 못한다
-    const off = Boolean(entry.disabled && entry.note)
+    const off = Boolean((entry.disabled && entry.note) || entry.tip)
     const dim = off && 'opacity-45'
-    return (
+    const item = (
       <Menu.Item
         key={index}
         disabled={entry.disabled && !off}
@@ -63,6 +64,14 @@ export function MenuEntries({
           entry.shortcut && <span className="flex-none text-code text-ink-muted">{entry.shortcut}</span>
         )}
       </Menu.Item>
+    )
+    // 말풍선을 위아래에 띄우면 다른 항목을 가린다
+    return entry.tip ? (
+      <Tip key={index} text={entry.tip} side="left">
+        {item}
+      </Tip>
+    ) : (
+      item
     )
   })
 }

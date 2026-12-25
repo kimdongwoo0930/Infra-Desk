@@ -67,7 +67,7 @@ function GroupCard({
         <header className="flex items-center gap-2 px-4.5 pt-3.5 pb-1">
           <h2 className="min-w-0 flex-1 truncate text-body font-bold text-ink-secondary">{title}</h2>
           {addKey && (
-            <Button size="sm" icon={<Plus />} onClick={() => setAdding(true)}>
+            <Button size="sm" data-add-key icon={<Plus />} onClick={() => setAdding(true)}>
               키 추가
             </Button>
           )}

@@ -9,8 +9,10 @@ export function GroupNameInput({
   label,
   initial,
   onSubmit,
-  onClose
+  onClose,
+  emptyMessage = '그룹 이름을 넣어주세요'
 }: {
+  emptyMessage?: string
   label: string
   initial: string
   /** 실패하면 칸 아래에 보여줄 글 */
@@ -38,7 +40,7 @@ export function GroupNameInput({
     if (busy.current || done.current) return
     if (byBlur && (!name.trim() || name.trim() === initial)) return close(false)
     busy.current = true
-    const message = name.trim() ? await onSubmit(name) : '그룹 이름을 넣어주세요'
+    const message = name.trim() ? await onSubmit(name) : emptyMessage
     busy.current = false
     // 저장하는 사이에 다른 곳을 눌렀는지
     const left = byBlur || document.activeElement !== input.current

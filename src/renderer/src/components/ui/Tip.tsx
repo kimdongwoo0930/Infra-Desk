@@ -4,7 +4,15 @@ import { cloneElement, useId, type ReactElement } from 'react'
 import { tooltipDelayMs } from '../../config/notices'
 
 /** children은 포커스를 받는 것 하나 (ref와 이벤트를 넘겨받아야 한다) */
-export function Tip({ text, children }: { text: string; children: ReactElement<{ 'aria-describedby'?: string }> }) {
+export function Tip({
+  text,
+  side,
+  children
+}: {
+  text: string
+  side?: 'left'
+  children: ReactElement<{ 'aria-describedby'?: string }>
+}) {
   const id = useId()
   return (
     <Tooltip.Provider delayDuration={tooltipDelayMs}>
@@ -17,6 +25,7 @@ export function Tip({ text, children }: { text: string; children: ReactElement<{
           <Tooltip.Content
             // Radix가 화면 읽기용으로 한 벌 더 넣어 설명에 잇는다. 위의 글이 있어서 비워야 두 번 읽지 않는다
             aria-label=" "
+            side={side}
             sideOffset={4}
             collisionPadding={8}
             className="z-50 max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep text-ink shadow-pop"
