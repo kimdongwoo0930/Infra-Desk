@@ -444,7 +444,7 @@ test('네트워크가 깜빡여도 다시 살피는 것은 가장 짧은 간격�
   for (let i = 0; i < 4; i++) await blink((v) => (online = v))
   assert.equal(ssh.logins(), 3)
   const down = s.status(saved.id) as Down
-  assert.deepEqual([down.reason, down.detail], ['offline', '네트워크가 방금 다시 연결돼서 잠시 뒤에 확인해요'])
+  assert.deepEqual([down.reason, down.detail, down.returning], ['offline', '네트워크가 방금 다시 연결돼서 잠시 뒤에 확인해요', true])
   assert.ok(down.nextCheckAt! > Date.now() && down.nextCheckAt! < Date.now() + 1500)
   await until(() => ssh.logins() === 4, '미룬 것 한 번')
   await sleep(200)
@@ -567,7 +567,7 @@ test('붙어 있다가 짧은 사이에 두 번 끊기면 "연결되자마자"�
   assert.equal((s.status(saved.id) as Down).since, down.since)
 })
 
-test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 알림은 하나이고 "부터"는 처음 때. 1분을 넘기면 돌아왔다고 한다', async (t) => {
+test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 "다시 연결됐어요" 없이 "응답 없음"만이고 "부터"는 처음 때. 1분을 넘기면 돌아왔다고 한다', async (t) => {
   const ssh = await server(t)
   const clock = fakeClock(t)
   const s = setup(t, [ssh.port])
@@ -607,7 +607,9 @@ test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 알림은 하�
       await up()
     }
   }
-  assert.deepEqual(notices(), ['unreachable'])
+  // 붙은 동안 알림을 거두고 또 끊기면 다시 띄운다 (같은 자리라 화면에는 하나)
+  const flapping = notices().length
+  assert.ok(flapping >= 1 && notices().every((kind) => kind === 'unreachable'), notices().join())
   assert.equal(since.size, 1)
   // 이번에는 끊지 않는다
   if (now()!.kind !== 'connected') {
@@ -617,7 +619,8 @@ test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 알림은 하�
   assert.equal((now() as { unsteady?: true }).unsteady, true)
   clock.tick(MIN)
   await clock.wait(() => !(now() as { unsteady?: true }).unsteady, '오래 붙어 있음')
-  assert.deepEqual(notices(), ['unreachable', 'connected'])
+  assert.deepEqual(notices().slice(flapping).filter((kind) => kind === 'connected'), ['connected'])
+  assert.equal(notices().at(-1), 'connected')
 })
 
 /** 네트워크가 꺼진 것을 pool이 알 때까지 */

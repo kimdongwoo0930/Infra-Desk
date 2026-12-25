@@ -140,7 +140,7 @@ test('막은 이유마다 상태에 그 이유와 main의 글이 실린다', asy
   s.pool.start()
   for (const id of ids) await s.is(id, 'key-changed')
   assert.deepEqual(ids.map((id) => why(s.status(id))), [
-    ['revoked', 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', ['서버 관리자에게 새 키를 확인해 주세요']],
+    ['revoked', 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', ['서버의 호스트 키를 새로 만들거나, 잘못 취소했으면 ~/.ssh/known_hosts의 @revoked 줄을 지워 주세요']],
     ['changed-known', 'known_hosts에 있는 키와 달라서 연결을 막았어요', undefined],
     ['stored-broken', '저장된 지문의 형식이 잘못돼서 연결을 막았어요', ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요']]
   ])
