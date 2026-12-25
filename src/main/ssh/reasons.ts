@@ -209,6 +209,12 @@ export const SECRET_WRONG = { password: '비밀번호를 넣어 주세요', pass
 export const STORED_PASSPHRASE_WRONG = '저장한 키 암호가 맞지 않아요. 다시 넣어 주세요'
 export const LOGIN_IN_BROWSER = '브라우저에서 로그인해 주세요'
 export const KEY_CHANGED = '키 파일이 추가할 때와 달라졌어요'
+export const UNLOCKING = '키 암호를 확인하는 중이에요'
+export const UNKNOWN_LOGIN_LINK: Text = {
+  detail: '서버가 브라우저 확인을 요청했는데 주소를 알아볼 수 없어요',
+  hints: ['터미널에서 한 번 연결해 주세요']
+}
+export const CHANGED_DURING_LOGIN = '로그인하는 동안 서버의 지문이 달라져서 연결을 막았어요'
 
 export const LOGGED_IN = {
   plain: '로그인했어요',

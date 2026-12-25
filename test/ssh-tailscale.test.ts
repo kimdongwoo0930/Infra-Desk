@@ -34,6 +34,13 @@ test('배너에서 Tailscale 로그인 주소만 고른다', () => {
     ['https://login.tailscale.com\\@evil.example/', undefined],
     [`https://login.tailscale.com/${'a'.repeat(100_000)}`, undefined],
     ['x'.repeat(100_000) + URL_A, undefined],
+    // check 모드의 모양이 아닌 경로(기기 추가 등)는 열지 않는다
+    ['https://login.tailscale.com/admin/machines/new', undefined],
+    ['https://login.tailscale.com/a/', undefined],
+    ['https://login.tailscale.com/a/x/y', undefined],
+    ['https://login.tailscale.com/a/x?next=y', undefined],
+    ['https://login.tailscale.com/a/x#y', undefined],
+    ['https://login.tailscale.com/a/../admin', undefined],
     ['', undefined]
   ] as [string, string | undefined][]) {
     assert.equal(loginUrlIn(banner), expected, JSON.stringify(banner.slice(0, 80)))

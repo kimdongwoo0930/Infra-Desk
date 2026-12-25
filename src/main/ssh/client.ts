@@ -92,6 +92,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     const wire: Wire = {
       username,
       allowed,
+      keyChanged: () => rejected,
       send(auth) {
         try {
           if (allowed()) next?.(auth)
@@ -186,7 +187,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         sock: socket,
         username,
         readyTimeout: 0, // 시간은 진행기가 잰다
-        algorithms: { serverHostKey: algorithms, kex: [...KEX] },
+        // 압축은 쓰지 않는다. 서버가 압축을 내세워 ssh2 안에서 처리되지 않은 오류를 낼 수 있다
+        algorithms: { serverHostKey: algorithms, kex: [...KEX], compress: ['none'] },
         // 처음에 통과한 키만. 키를 다시 바꿀 때(rekey)도 같은 키여야 한다
         hostVerifier: (key: Buffer): boolean => {
           let trusted = false

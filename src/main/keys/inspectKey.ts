@@ -9,9 +9,16 @@ import { fail, type Failure } from '../../shared/serverRules'
 import { expandPath, inside, tildify } from '../paths'
 import { platform } from '../platform'
 import { errorCode } from '../store/jsonDoc'
+import { unlockKey } from './unlockKey'
 
 /** 개인 키는 커도 몇십 KB다 */
 export const KEY_FILE_MAX = 128 * 1024
+
+/**
+ * 암호를 푸는 횟수(ssh-keygen -a)의 상한. ssh-keygen의 기본은 16~24이고, 한 번에 10ms쯤이라
+ * 500이면 5초다. 더 크면 연결 확인의 시간 제한을 넘고, 일부러 크게 적은 파일은 끝나지 않는다
+ */
+export const KDF_ROUNDS_MAX = 500
 
 export interface Inspected extends KeyInspection {
   /** 지금 파일이 있는 절대 경로 */
@@ -65,17 +72,24 @@ const fingerprintOf = (blob: Buffer): string =>
   `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
 
 /** OpenSSH 형식은 암호가 걸려도 앞부분에 공개 키가 그대로 있다 */
-function openSshHeader(text: string): { encrypted: boolean; blob: Buffer } {
+function openSshHeader(text: string): { encrypted: boolean; rounds: number; blob: Buffer } {
   const body = /-----BEGIN OPENSSH PRIVATE KEY-----([\s\S]+?)-----END OPENSSH PRIVATE KEY-----/.exec(text)
   const data = Buffer.from((body?.[1] ?? '').replace(/\s+/g, ''), 'base64')
   const magic = 'openssh-key-v1\0'
   if (data.subarray(0, magic.length).toString('ascii') !== magic) throw new Error('magic')
   const read = reader(data.subarray(magic.length))
   const cipher = read.bytes().toString('ascii')
-  read.bytes() // kdf 이름
-  read.bytes() // kdf 값
+  const kdf = read.bytes().toString('ascii')
+  const options = read.bytes()
+  let rounds = 0
+  if (kdf === 'bcrypt') {
+    // salt, 횟수
+    const values = reader(options)
+    values.bytes()
+    rounds = values.uint32()
+  }
   if (read.uint32() < 1) throw new Error('empty')
-  return { encrypted: cipher !== 'none', blob: Buffer.from(read.bytes()) }
+  return { encrypted: cipher !== 'none', rounds, blob: Buffer.from(read.bytes()) }
 }
 
 /** PPK는 공개 키 줄이 암호와 상관없이 그대로 있다 */
@@ -112,6 +126,8 @@ interface Contents {
   encrypted: boolean
   type: string
   fingerprint: string
+  /** 암호가 없거나 풀었으면 */
+  key?: ssh2.ParsedKey
 }
 
 /** PEM으로는 열리는데 ssh2가 못 읽는 키 (곡선을 이름 없이 적은 ECDSA 등) */
@@ -124,13 +140,16 @@ function opensAsPem(data: Buffer, passphrase?: string): boolean {
   }
 }
 
+const first = (parsed: ReturnType<typeof ssh2.utils.parseKey>): ssh2.ParsedKey | Error | undefined =>
+  Array.isArray(parsed) ? parsed[0] : parsed
+
 /** passphrase를 주면 진짜로 풀어서 맞는지 확인한다 */
-function readContents(data: Buffer, passphrase?: string): Result<Contents> {
+async function readContents(data: Buffer, passphrase?: string, signal?: AbortSignal): Promise<Result<Contents>> {
   const text = data.toString('utf8')
   const format = formatOf(text)
   if (typeof format !== 'string') return format
 
-  let header: { encrypted: boolean; blob: Buffer | null }
+  let header: { encrypted: boolean; rounds?: number; blob: Buffer | null }
   try {
     header =
       format === 'openssh'
@@ -142,12 +161,28 @@ function readContents(data: Buffer, passphrase?: string): Result<Contents> {
     return fail('not-a-key', NOT_KEY)
   }
 
+  if (header.encrypted && (header.rounds ?? 0) > KDF_ROUNDS_MAX) {
+    return fail(
+      'unsupported',
+      `이 키는 암호를 푸는 횟수(${header.rounds})가 ${KDF_ROUNDS_MAX}보다 많아서 쓸 수 없어요. ssh-keygen -p -a 100 -f 파일 로 줄여 주세요`
+    )
+  }
+
   let blob = header.blob
+  let key: ssh2.ParsedKey | undefined
   if (!header.encrypted || passphrase) {
-    const parsed = ssh2.utils.parseKey(data, header.encrypted ? passphrase : undefined)
-    const key = Array.isArray(parsed) ? parsed[0] : parsed
-    if (!key || key instanceof Error) {
-      const message = key instanceof Error ? key.message : ''
+    let message = ''
+    if (header.encrypted) {
+      const unlocked = await unlockKey(data, passphrase!, signal)
+      if (unlocked.ok) key = unlocked.key
+      else if (unlocked.reason === 'stopped') return fail('timeout', '시간 안에 키 암호를 풀지 못했어요')
+      else message = unlocked.message
+    } else {
+      const parsed = first(ssh2.utils.parseKey(data))
+      if (parsed instanceof Error) message = parsed.message
+      else key = parsed
+    }
+    if (!key) {
       if (/unsupported/i.test(message)) return fail('unsupported', `지원하지 않는 방식의 키예요. ${CONVERT}`)
       if (format === 'pem' && opensAsPem(data, header.encrypted ? passphrase : undefined)) {
         return fail('unsupported', `지원하지 않는 방식의 키예요. ${CONVERT}`)
@@ -163,7 +198,7 @@ function readContents(data: Buffer, passphrase?: string): Result<Contents> {
     const type = blob ? typeOf(blob) : (/BEGIN (RSA|DSA|EC) /.exec(text)?.[1] ?? '').replace('EC', 'ECDSA')
     return {
       ok: true,
-      value: { format, encrypted: header.encrypted, type, fingerprint: blob ? fingerprintOf(blob) : '' }
+      value: { format, encrypted: header.encrypted, type, fingerprint: blob ? fingerprintOf(blob) : '', key }
     }
   } catch {
     return fail('not-a-key', NOT_KEY)
@@ -216,12 +251,13 @@ export async function inspectKey(path: string, home: string, passphrase?: string
   const { data, mode, link, dev, ino } = file.value
   const { hasFileModes, path: paths } = platform()
   try {
-    const contents = readContents(data, passphrase)
+    const contents = await readContents(data, passphrase)
     if (!contents.ok) return contents
+    const { key: _key, ...found } = contents.value
     return {
       ok: true,
       value: {
-        ...contents.value,
+        ...found,
         absolute,
         dev,
         ino,
@@ -246,20 +282,18 @@ export interface LoadedKey {
  * 로그인에 쓸 개인 키를 읽는다. 읽은 버퍼는 바로 지운다. 돌려준 키는 부른 쪽이 로그인하고 버린다.
  * 암호가 걸렸는데 안 주면 'passphrase-required'
  */
-export async function loadKey(path: string, home: string, passphrase?: string): Promise<Result<LoadedKey>> {
+export async function loadKey(path: string, home: string, passphrase?: string, signal?: AbortSignal): Promise<Result<LoadedKey>> {
   const absolute = expandPath(path.trim(), home)
   if (!absolute) return fail('not-found', '키 파일이 없어요')
   const file = await readKeyFile(absolute)
   if (!file.ok) return file
   const { data } = file.value
   try {
-    const contents = readContents(data, passphrase)
+    const contents = await readContents(data, passphrase, signal)
     if (!contents.ok) return contents
-    const { encrypted, fingerprint } = contents.value
+    const { encrypted, fingerprint, key } = contents.value
     if (encrypted && !passphrase) return fail('passphrase-required', '키 암호가 필요해요')
-    const parsed = ssh2.utils.parseKey(data, encrypted ? passphrase : undefined)
-    const key = Array.isArray(parsed) ? parsed[0] : parsed
-    if (!key || key instanceof Error) return fail('not-a-key', '읽지 못하는 키예요. 파일이 깨졌을 수 있어요')
+    if (!key) return fail('not-a-key', '읽지 못하는 키예요. 파일이 깨졌을 수 있어요')
     return { ok: true, value: { key, fingerprint: fingerprint || fingerprintOf(key.getPublicSSH()) } }
   } finally {
     data.fill(0)

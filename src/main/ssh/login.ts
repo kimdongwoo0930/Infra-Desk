@@ -9,6 +9,8 @@ export interface Wire {
   username: string
   /** 거절한 적이 없고, 지문을 통과했고, 서명까지 확인됐고, 연결이 살아 있음 */
   allowed(): boolean
+  /** 서버가 처음과 다른 호스트 키를 내밀어 거절했음 */
+  keyChanged(): boolean
   send(auth: Record<string, unknown>): void
   /** 다음 send의 답. send보다 먼저 부른다 */
   reply(): Promise<Reply>
@@ -57,13 +59,31 @@ export type LoginResult =
         | 'untrusted'
         | 'timeout'
         | 'cancelled'
+        | 'host-key-changed'
     }
 
 interface Prompt {
   echo?: boolean
 }
 
-export async function runLogin(wire: Wire, { want, provide, signal }: LoginPlan): Promise<LoginResult> {
+/** ssh2가 키 객체에 둔 개인 키를 놓는다. 연결을 열어 두는 동안 ssh2가 객체를 계속 쥐고 있다 */
+function forget(key: ssh2.ParsedKey): void {
+  for (const symbol of Object.getOwnPropertySymbols(key)) {
+    if (symbol.description === 'Private key PEM' || symbol.description === 'Decrypted Key PEM') {
+      ;(key as unknown as Record<symbol, unknown>)[symbol] = null
+    }
+  }
+  // V8은 마지막 정규식이 본 글을 붙들고 있다. ssh2가 PEM의 줄을 정규식으로 나눠서 키 내용이 남는다
+  /^/.exec('')
+}
+
+export async function runLogin(wire: Wire, plan: LoginPlan): Promise<LoginResult> {
+  const result = await login(wire, plan)
+  // 로그인하는 동안 서버가 다른 호스트 키를 내밀면 "끊겼다"가 아니다
+  return !result.ok && wire.keyChanged() ? { ok: false, code: 'host-key-changed' } : result
+}
+
+async function login(wire: Wire, { want, provide, signal }: LoginPlan): Promise<LoginResult> {
   const { username } = wire
   let extraPrompt = false
   let refusedSha1 = false
@@ -126,7 +146,10 @@ export async function runLogin(wire: Wire, { want, provide, signal }: LoginPlan)
         // 묻는 것이 하나이고 글자를 숨기는 칸일 때만, 한 번만 답한다
         if (!answered && prompts.length === 1 && prompts[0]!.echo === false && wire.allowed()) {
           answered = true
-          return finish([credential.password])
+          const { password } = credential
+          // 이 함수는 연결이 끝날 때까지 남는다
+          credential.password = ''
+          return finish([password])
         }
         extraPrompt = true
         extra('extra')
@@ -134,15 +157,36 @@ export async function runLogin(wire: Wire, { want, provide, signal }: LoginPlan)
       return end(await attempt({ type: 'keyboard-interactive', username, prompt }, asked as never), method, methods)
     }
 
+    if (credential.type === 'password') {
+      // ssh2에는 지울 수 있는 버퍼로 넘기고, 답이 오면 0으로 덮는다
+      const bytes = Buffer.from(credential.password)
+      credential.password = ''
+      try {
+        return end(await attempt({ type: 'password', username, password: bytes }), method, methods)
+      } finally {
+        bytes.fill(0)
+      }
+    }
     usingAgent = credential.type === 'agent'
     if (credential.type === 'publickey') {
       const { key } = credential
       const sign = key.sign.bind(key)
+      // 서명은 로그인마다 한 번. 서버가 거듭 시키면 그만큼 앱이 멈춘다
+      let signed = false
       key.sign = ((data: Buffer, algorithm?: string) => {
-        if (sha2Only(key.type, algorithm)) return sign(data, algorithm)
+        if (signed) return new Error('again')
+        if (sha2Only(key.type, algorithm)) {
+          signed = true
+          return sign(data, algorithm)
+        }
         refusedSha1 = true
         return new Error('sha1')
       }) as typeof key.sign
+      try {
+        return end(await attempt({ ...credential, username }), method, methods)
+      } finally {
+        forget(key)
+      }
     }
     return end(await attempt({ ...credential, username }), method, methods)
   } catch (error) {

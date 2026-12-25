@@ -5,7 +5,7 @@ import { isTailscaleName } from '../../shared/serverRules'
 import { loadKey } from '../keys/inspectKey'
 import { abandon } from './abort'
 import { LoginAgent } from './agent'
-import { loginUrlIn } from './banner'
+import { readBanner } from './banner'
 import { openVerified, type VerifiedConnection } from './client'
 import { connectPort, type Dial } from './connect'
 import { runCommand } from './command'
@@ -18,6 +18,7 @@ import { resolveHost, type Lookup } from './lookup'
 import {
   AGENT_FAILURE,
   BLOCKED,
+  CHANGED_DURING_LOGIN,
   FACTS_UNREAD,
   handshakeFailure,
   HOST_KEY_ASK,
@@ -33,6 +34,7 @@ import {
   SECRET_WRONG,
   STORED_PASSPHRASE_WRONG,
   UNKNOWN_KEY,
+  UNKNOWN_LOGIN_LINK,
   type PortTarget
 } from './reasons'
 import type { Answer, Step, StepContext, StepResult, Steps } from './runner'
@@ -168,7 +170,11 @@ function credentials(options: CheckStepOptions, context: StepContext) {
   const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer } = { keyChanged: false }
   const give = (stop: StepResult): undefined => void (state.stop = stop)
   const fail = (text: { detail: string; hints: string[] }): undefined => give({ state: 'failed', ...text })
-  const ask = (secret: Answer['secret'], detail = SECRET_ASK[secret], verify?: (value: string) => Promise<boolean>): undefined =>
+  const ask = (
+    secret: Answer['secret'],
+    detail = SECRET_ASK[secret],
+    verify?: (value: string, signal: AbortSignal) => Promise<boolean>
+  ): undefined =>
     give({
       state: 'needs-secret',
       secret,
@@ -203,17 +209,25 @@ function credentials(options: CheckStepOptions, context: StepContext) {
   async function keyFile(path: string, keyId: string | undefined, remembered: string | undefined): Promise<Credential | undefined> {
     const home = options.home()
     const typed = answer?.secret === 'passphrase' ? answer : undefined
-    let loaded = await loadKey(path, home)
-    if (!loaded.ok && loaded.code === 'passphrase-required') {
-      const verify = async (value: string): Promise<boolean> => (await loadKey(path, home, value)).ok
-      const passphrase = typed?.value ?? (await options.secrets.passphrase({ keyId, path }))
-      if (!passphrase) return ask('passphrase', SECRET_ASK.passphrase, verify)
-      loaded = await loadKey(path, home, passphrase)
-      if (!loaded.ok && loaded.code === 'wrong-passphrase') {
-        return ask('passphrase', typed ? SECRET_WRONG.passphrase : STORED_PASSPHRASE_WRONG, verify)
-      }
-      state.used = typed
+    /** 물은 암호는 한 번만 풀어 본다. 푼 결과는 로그인할 때 그대로 쓴다 */
+    const verify = async (value: string, within: AbortSignal): Promise<boolean> => {
+      const result = await loadKey(path, home, value, within)
+      if (!result.ok && result.code === 'wrong-passphrase') return false
+      context.found.unlocked = result
+      return true
     }
+    let loaded = typed && context.found.unlocked
+    delete context.found.unlocked
+    if (!loaded) {
+      loaded = await loadKey(path, home, undefined, signal)
+      if (!loaded.ok && loaded.code === 'passphrase-required') {
+        const stored = await options.secrets.passphrase({ keyId, path })
+        if (!stored) return ask('passphrase', SECRET_ASK.passphrase, verify)
+        loaded = await loadKey(path, home, stored, signal)
+        if (!loaded.ok && loaded.code === 'wrong-passphrase') return ask('passphrase', STORED_PASSPHRASE_WRONG, verify)
+      }
+    }
+    if (loaded.ok) state.used = typed
     if (!loaded.ok) {
       const missing = loaded.code === 'not-found'
       return give({
@@ -243,6 +257,9 @@ function credentials(options: CheckStepOptions, context: StepContext) {
 const viaTailscale = ({ draft, found }: StepContext): boolean =>
   draft.auth.kind === 'tailscale-ssh' || isTailscaleName(draft.host) || found.addresses.some((a) => isTailscaleName(a.address))
 
+/** 서버의 배너를 살펴보는 수 */
+const BANNERS_MAX = 20
+
 const authStep =
   (options: CheckStepOptions): Step =>
   async (context) => {
@@ -256,14 +273,22 @@ const authStep =
     const ssh: VerifiedConnection = found.ssh!
     const { state, provide } = credentials(options, context)
     let result: LoginResult
+    let banners = 0
+    let told = false
+    let unknownLink = false
     try {
       result = await ssh.login({
         want: kind === 'password' ? 'password' : kind === 'tailscale-ssh' ? 'none' : 'publickey',
         provide,
         signal,
+        // 서버가 마음껏 보낼 수 있다. 앞의 몇 개만 보고, 화면에는 처음 주소 하나를 한 번만 알린다
         onBanner: (text) => {
-          const url = viaTailscale(context) ? loginUrlIn(text) : undefined
-          if (url) context.wait({ detail: LOGIN_IN_BROWSER, loginUrl: url })
+          if (told || ++banners > BANNERS_MAX || !viaTailscale(context)) return
+          const { link, url } = readBanner(text)
+          if (url) {
+            told = true
+            context.wait({ detail: LOGIN_IN_BROWSER, loginUrl: url })
+          } else if (link) unknownLink = true
         }
       })
     } finally {
@@ -282,10 +307,15 @@ const authStep =
       const how = result.method !== 'none' ? LOGGED_IN.plain : kind === 'tailscale-ssh' ? LOGGED_IN.tailscale : LOGGED_IN.nothing
       return { state: 'ok', detail: `${how}${changed}` }
     }
+    if (result.code === 'host-key-changed') {
+      return { state: 'failed', blocked: 'changed-while-trusting', ...BLOCKED['changed-while-trusting'], detail: CHANGED_DURING_LOGIN }
+    }
+    if (unknownLink && !told) return { state: 'failed', ...UNKNOWN_LOGIN_LINK }
     const methods = 'methods' in result ? result.methods : []
     let text = loginFailure(result.code, methods, { kind, seconds })
     if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, { kind, seconds })
-    else if (state.agent?.signing) text = AGENT_FAILURE.silent
+    // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
+    else if (state.agent?.signing && result.code === 'timeout') text = AGENT_FAILURE.silent
     else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
     const down = result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
     return { state: 'failed', ...text, hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints, ...(down && { down }) }

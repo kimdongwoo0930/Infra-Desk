@@ -5,8 +5,11 @@ import type { HostKey, ServerDraft } from '../../shared/models/server'
 import { timeoutReason } from './abort'
 import type { VerifiedConnection } from './client'
 import type { OpenConnection } from './connect'
+import type { Result } from '../../shared/models/result'
+import type { LoadedKey } from '../keys/inspectKey'
 import type { BlockReason, TrustedKey, TrustSource } from './judge'
 import type { Address } from './lookup'
+import { UNLOCKING } from './reasons'
 
 /** 화면이 보여주는 순서 */
 const ORDER: CheckStepId[] = ['dns', 'port', 'host-key', 'auth', 'facts']
@@ -17,6 +20,8 @@ export interface Found {
   connection?: OpenConnection
   /** 지문을 통과한 SSH 연결 */
   ssh?: VerifiedConnection
+  /** 물은 키 암호로 푼 키. 인증 단계가 가져가면 지운다 */
+  unlocked?: Result<LoadedKey>
 }
 
 export interface StepContext {
@@ -69,7 +74,7 @@ export type StepResult =
       detail: string
       secret: SecretKind
       /** 서버에 가지 않고 이 PC에서 맞는지 본다 */
-      verify?: (value: string) => Promise<boolean>
+      verify?: (value: string, signal: AbortSignal) => Promise<boolean>
       /** 틀렸을 때 보일 글 */
       wrong: string
       /** 저장했거나 적은 것이 틀려서 묻는다 */
@@ -136,7 +141,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
   let confirmed: HostKey | undefined
   // 답은 단계에만 건네고 check에는 넣지 않는다
   let answer: Answer | undefined
-  let asked: { verify?: (value: string) => Promise<boolean>; wrong: string } | undefined
+  let asked: { verify?: (value: string, signal: AbortSignal) => Promise<boolean>; wrong: string } | undefined
   let blocked: BlockReason | undefined
   let down: Down | undefined
   let current: AbortController | undefined
@@ -208,7 +213,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     const { hostKey, source, verify, wrong, blocked: why, down: unreachable, ...fields } = result as StepResult & {
       hostKey?: HostKey
       source?: TrustSource
-      verify?: (value: string) => Promise<boolean>
+      verify?: (value: string, signal: AbortSignal) => Promise<boolean>
       wrong?: string
       blocked?: BlockReason
       down?: Down
@@ -235,6 +240,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
 
   const finish = (): void => {
     phase = 'finished'
+    delete found.unlocked
     const passed = check.steps.every((s): boolean => s.state === 'ok')
     check.result = cancelled ? 'cancelled' : passed ? 'ok' : 'failed'
     // 지문을 통과하지 못했으면 저장할 값이 없다
@@ -266,7 +272,10 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
           step.detail = '아직 확인할 수 없어요'
           break
         }
-        if (!(await runStep(step, impl))) break
+        const passed = await runStep(step, impl)
+        // 물어서 받은 답은 로그인 단계까지만
+        if (step.id === 'auth') answer = undefined
+        if (!passed) break
       }
     } finally {
       release()
@@ -307,7 +316,19 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         await Promise.resolve()
         let right = value.length > 0
         // 틀린 키 암호는 연결하지 않고 바로 다시 묻는다
-        if (right && verify) right = await verify(value).catch(() => false)
+        if (right && verify) {
+          const controller = (current = new AbortController())
+          const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * 1000)
+          Object.assign(step, { state: 'running', detail: UNLOCKING })
+          delete step.secret
+          delete step.retry
+          check.result = 'running'
+          emit()
+          right = await verify(value, controller.signal).catch(() => false)
+          clearTimeout(timer)
+          step.state = 'needs-secret'
+          step.secret = secret
+        }
         if (cancelled) {
           finish()
           return structuredClone(check)

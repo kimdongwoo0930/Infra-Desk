@@ -17,6 +17,8 @@ export const USER = 'practice-user'
 export interface Attempt {
   method: string
   password?: string
+  /** 서명이 붙은 키 로그인 */
+  signed?: boolean
 }
 
 export interface Policy {
@@ -34,6 +36,12 @@ export interface Policy {
   onNone?: (context: ssh2.AuthContext, connection: ssh2.Connection) => boolean
   /** 키를 내밀면 답하지 않고 이 이유 번호로 끊는다 */
   disconnectOnKey?: number
+  /** 키를 받겠다는 답(PK_OK)을 이만큼 한꺼번에 보내고, 서명에도 이만큼까지 PK_OK로 답한다 */
+  pkOk?: number
+  /** 서버가 내세울 압축 방식 */
+  compress?: string[]
+  /** 연결마다 */
+  onConnection?: (connection: ssh2.Connection) => void
   /** 로그인한 뒤의 명령. 없으면 채널을 받지 않는다 */
   exec?: (command: string, channel: ssh2.ServerChannel) => void
 }
@@ -54,7 +62,8 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
   const sockets = new Set<Socket>()
   const attempts: Attempt[] = []
   const users = new Set<string>()
-  const server = new ssh2.Server({ hostKeys: [hostKey.private] }, (connection) => {
+  const server = new ssh2.Server({ hostKeys: [hostKey.private], ...(policy.compress && { algorithms: { compress: policy.compress as never } }) }, (connection) => {
+    policy.onConnection?.(connection)
     let round = 0
     const { exec } = policy
     if (exec) {
@@ -64,7 +73,11 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
     }
     connection.on('error', () => {}).on('authentication', (context) => {
       users.add(context.username)
-      attempts.push({ method: context.method, ...(context.method === 'password' && { password: context.password }) })
+      attempts.push({
+        method: context.method,
+        ...(context.method === 'password' && { password: context.password }),
+        ...(context.method === 'publickey' && context.signature && { signed: true })
+      })
       const methods = (policy.methods ?? ['publickey', 'password']) as ssh2.AuthenticationType[]
       const no = (): void => context.reject(methods)
       const yes = (): void => (policy.partial ? context.reject(methods, true) : context.accept())
@@ -84,7 +97,29 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
         }
         const known = policy.publicKeys?.find((k) => k.blob.length === context.key.data.length && timingSafeEqual(k.blob, context.key.data))
         if (!known) return no()
-        if (!context.signature) return context.accept() // 이 키를 받겠다
+        if (!context.signature) {
+          const { _protocol, _sock } = connection as unknown as {
+            _protocol: { authPKOK(algo: string, key: Buffer): void; _authsQueue: string[] }
+            _sock: Socket
+          }
+          // 한 덩어리로 가야 받는 쪽이 모두 처리한다
+          _sock.cork()
+          for (let i = 1; i < (policy.pkOk ?? 1); i++) {
+            // 서버 쪽 ssh2는 한 번만 보내게 막아 둬서 다시 채운다
+            _protocol._authsQueue.unshift('publickey')
+            _protocol.authPKOK(context.key.algo, context.key.data)
+          }
+          context.accept() // 이 키를 받겠다
+          return void _sock.uncork()
+        }
+        // 서명을 보내와도 다시 PK_OK로 답해 또 서명하게 시킨다
+        if (attempts.filter((x) => x.signed).length < (policy.pkOk ?? 0)) {
+          const { _protocol } = connection as unknown as {
+            _protocol: { authPKOK(algo: string, key: Buffer): void; _authsQueue: string[] }
+          }
+          _protocol._authsQueue.unshift('publickey')
+          return _protocol.authPKOK(context.key.algo, context.key.data)
+        }
         const key = ssh2.utils.parseKey(known.private) as ssh2.ParsedKey
         return key.verify(context.blob!, context.signature, context.hashAlgo) ? yes() : no()
       }

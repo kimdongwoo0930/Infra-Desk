@@ -115,7 +115,7 @@ test('통과한 뒤에 키를 다시 바꾸다 거절되면 제공자도 부르�
   assert.equal(script.verify('other'), false)
   let asked = 0
   const result = await connection.login({ want: 'password', provide: async () => void asked++ as undefined, signal: after(300) })
-  assert.deepEqual([result, asked, script.sent], [{ ok: false, code: 'untrusted' }, 0, []])
+  assert.deepEqual([result, asked, script.sent], [{ ok: false, code: 'host-key-changed' }, 0, []])
 })
 
 test('로그인 정보를 기다리는 사이에 거절되면 보내지 않는다', async (t) => {
@@ -130,7 +130,7 @@ test('로그인 정보를 기다리는 사이에 거절되면 보내지 않는�
   })
   await sleep(20)
   script.refuse(['password'])
-  assert.deepEqual(await running, { ok: false, code: 'untrusted' })
+  assert.deepEqual(await running, { ok: false, code: 'host-key-changed' })
   assert.deepEqual(script.sent, [{ type: 'none', username: 'u' }])
 })
 

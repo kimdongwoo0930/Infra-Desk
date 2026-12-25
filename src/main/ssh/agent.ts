@@ -18,6 +18,8 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
   private readonly streams = new Set<Socket>()
   private keys: ssh2.ParsedKey[] = []
   private closed = false
+  /** 이미 서명한 키 */
+  private readonly signed = new Set<string>()
   /** 서명을 부탁하고 답을 기다리는 중 */
   signing = false
   /** agent가 서명을 거절함 (1Password에서 허용하지 않은 경우 등) */
@@ -63,6 +65,13 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
       done(new Error('sha1'))
       return false
     }
+    // 키마다 한 번. 서버가 거듭 시키면 agent에 그만큼 서명을 부탁하게 된다
+    const id = key.getPublicSSH().toString('base64')
+    if (this.signed.has(id)) {
+      done(new Error('again'))
+      return false
+    }
+    this.signed.add(id)
     this.signing = true
     super.sign(key, data, options as never, (error, signature) => {
       this.signing = false
