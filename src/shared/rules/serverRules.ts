@@ -1,6 +1,7 @@
 // 서버와 그룹의 검사와 순서 규칙. main과 가짜 구현이 같이 쓴다. 받은 객체를 직접 고친다
 import type { Result } from '../models/result'
-import { NAME_MAX, type Server, type ServerDraft, type ServerGroup } from '../models/server'
+import type { Server, ServerDraft, ServerGroup } from '../models/server'
+import { hostMaxChars, nameMaxChars, portMax, portMin, userMaxChars } from '../config/limits'
 
 export interface ServerData {
   groups: ServerGroup[]
@@ -13,9 +14,6 @@ export const fail = (code: string, message: string): Failure => ({ ok: false, co
 
 /** 이름은 앞뒤 공백과 대소문자를 빼고 비교한다 */
 export const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
-
-const HOST_MAX = 253
-const USER_MAX = 64
 
 /** Tailscale의 MagicDNS 이름이거나 Tailscale이 나눠 주는 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)인지. 다른 100.x는 바깥 주소다 */
 export function isTailscaleName(host: string): boolean {
@@ -49,16 +47,16 @@ export const sameAddress = (a: { host: string; port: number }, b: { host: string
 /** 접속에 쓰는 주소·사용자·포트 */
 export function checkTarget({ host, user, port }: Pick<ServerDraft, 'host' | 'user' | 'port'>): Failure | null {
   const word =
-    checkWord(host, 'invalid-host', '주소를 넣어주세요', HOST_MAX) ?? checkWord(user, 'invalid-user', '사용자를 넣어주세요', USER_MAX)
+    checkWord(host, 'invalid-host', '주소를 넣어주세요', hostMaxChars) ?? checkWord(user, 'invalid-user', '사용자를 넣어주세요', userMaxChars)
   if (word) return word
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
+  if (!Number.isInteger(port) || port < portMin || port > portMax) return fail('invalid-port', '1~65535 사이 숫자를 넣어주세요')
   return null
 }
 
 export function checkDraft(data: ServerData, draft: ServerDraft, hasKey: (id: string) => boolean): Failure | null {
   const name = draft.name.trim()
   if (!name) return fail('invalid-name', '서버 이름을 넣어주세요')
-  if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
+  if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
   if (isControl.test(name)) return fail('invalid-name', '쓸 수 없는 글자가 있어요')
   if (data.servers.some((s) => sameName(s.name, name))) return fail('duplicate-name', '같은 이름의 서버가 있어요')
   const target = checkTarget(draft)
@@ -100,7 +98,7 @@ export function removeServer(data: ServerData, id: string): Failure | null {
 
 function checkGroupName(data: ServerData, name: string, self?: ServerGroup): Failure | null {
   if (!name) return fail('invalid-name', '그룹 이름을 넣어주세요')
-  if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
+  if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
   if (isControl.test(name)) return fail('invalid-name', '쓸 수 없는 글자가 있어요')
   if (data.groups.some((g) => g !== self && sameName(g.name, name))) {
     return fail('duplicate-name', '같은 이름의 그룹이 있어요')

@@ -20,12 +20,11 @@ import { BatchResult } from './BatchResult'
 import { GroupSelect } from './GroupSelect'
 import { useGrab } from './useGrab'
 import { groupOf, patchTailscale, startBatch, useAdd } from './store'
-
-const DAY = 86_400_000
+import { dayMs } from '../../../../shared/config/time'
 
 const ago = (at?: number): string => {
   if (!at) return '꺼짐'
-  const days = Math.floor((Date.now() - at) / DAY)
+  const days = Math.floor((Date.now() - at) / dayMs)
   return days > 0 ? `${days}일 전` : '오늘'
 }
 

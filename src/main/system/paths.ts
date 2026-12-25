@@ -1,12 +1,11 @@
 // `~`가 있는 경로를 다루는 곳. 홈 폴더는 받아서 쓴다. 저장하는 `~/…` 모양은 어느 OS에서나 같다
 import { realpathSync, statSync } from 'node:fs'
 import { platform } from './platform'
-
-const PATH_MAX = 1024
+import { pathMaxChars } from '../../shared/config/limits'
 
 /** `~/…`나 절대 경로만 받는다. Windows는 드라이브 글자나 `\\\\`로 시작해야 한다. 아니면 null */
 export function expandPath(path: string, home: string): string | null {
-  if (!path || path.length > PATH_MAX || path.includes('\0')) return null
+  if (!path || path.length > pathMaxChars || path.includes('\0')) return null
   const { os, path: paths } = platform()
   const windows = os === 'windows'
   const tilde = path.startsWith('~/') || (windows && path.startsWith('~\\'))

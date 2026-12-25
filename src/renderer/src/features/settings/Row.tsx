@@ -1,7 +1,7 @@
 // 설정 한 줄. 이름과 설명, 오른쪽에 조작 칸
 import { Lock } from 'lucide-react'
 import { useId, useRef, type ReactNode } from 'react'
-import { DEFAULT_SETTINGS, type DeepPartial, type Settings } from '../../../../shared/models'
+import { type DeepPartial, type Settings } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { NumberInput } from '../../components/ui/NumberInput'
@@ -12,6 +12,7 @@ import { Switch } from '../../components/ui/Switch'
 import { changeSettings } from '../../stores/data'
 import { useUi } from '../../stores/ui'
 import { NOT_YET, text, type Context, type Control, type Item, type SettingKey } from './items'
+import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
 export type ButtonAction = NonNullable<Extract<Control, { kind: 'button' }>['action']>
 

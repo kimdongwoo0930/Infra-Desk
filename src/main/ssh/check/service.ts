@@ -12,6 +12,7 @@ import { loginUrlIn } from '../connection/banner'
 import { startCheck, type RunningCheck } from './runner'
 import { checkSteps, type CheckStepOptions, type Secrets } from './steps'
 import type { DataService } from '../../store/dataService'
+import { checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
 
 export interface CheckDeps {
   data: DataService
@@ -30,10 +31,6 @@ export interface CheckDeps {
   /** 끝난 확인을 저장에 쓰려고 두는 시간 */
   keptMs?: number
 }
-
-const MAX_ACTIVE = 32
-const MAX_FINISHED = 64
-const KEPT_MS = 10 * 60_000
 
 interface Entry {
   owner: number
@@ -95,7 +92,7 @@ const draftOf = ({ name, groupId, host, port, user, auth, source }: Server): Con
 })
 
 export function createCheckService(deps: CheckDeps) {
-  const { data, maxActive = MAX_ACTIVE, keptMs = KEPT_MS } = deps
+  const { data, maxActive = checksMaxActive, keptMs = checkKeepMs } = deps
   const entries = new Map<string, Entry>()
   /** 저장한 서버의 마지막 확인 결과. 메모리에만 */
   let statuses: Record<string, ServerStatus> = {}
@@ -160,7 +157,7 @@ export function createCheckService(deps: CheckDeps) {
     entry.timer = setTimeout(() => drop(id, entry), keptMs)
     entry.timer.unref()
     const done = [...entries].filter(([, e]) => e.finished)
-    for (const [old, e] of done.slice(0, Math.max(0, done.length - MAX_FINISHED))) drop(old, e)
+    for (const [old, e] of done.slice(0, Math.max(0, done.length - checksMaxFinished))) drop(old, e)
   }
 
   function persist(serverId: string, hostKey: HostKey): void {

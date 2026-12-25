@@ -1,7 +1,7 @@
 // 키 추가 창. 서버 추가와 설정 → 서버 & 연결이 같이 쓴다. 열 때마다 새로 만든다
 import { Check, Lock, Minus, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { NAME_MAX, type KeyInspection, type SshKey } from '../../../../shared/models'
+import { type KeyInspection, type SshKey } from '../../../../shared/models'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
@@ -12,6 +12,7 @@ import { focusField } from '../../lib/focus'
 import { osText } from '../../lib/osText'
 import { afterPointer } from '../../lib/pointer'
 import { useData } from '../../stores/data'
+import { nameMaxChars } from '../../../../shared/config/limits'
 
 type Errors = Partial<Record<'path' | 'passphrase' | 'name', string>>
 
@@ -29,7 +30,7 @@ const FORMATS: Record<KeyInspection['format'], string> = { openssh: 'OpenSSH', p
 
 /** 파일 이름에서 확장자를 뺀 것 */
 const nameFrom = (path: string): string =>
-  (path.split(/[\\/]/).at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '').slice(0, NAME_MAX)
+  (path.split(/[\\/]/).at(-1) ?? '').replace(/(?<=.)\.(key|pem)$/, '').slice(0, nameMaxChars)
 
 export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (key: SshKey) => void }) {
   const [path, setPath] = useState('')
@@ -248,7 +249,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
         <div data-field="name">
           <TextInput
             label="이름"
-            maxLength={NAME_MAX}
+            maxLength={nameMaxChars}
             value={name}
             error={errors.name}
             onChange={(event) => {

@@ -2,14 +2,13 @@
 import { readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ThemeName } from '../../shared/bridge/bridge'
-import { DEFAULT_SETTINGS, type Settings } from '../../shared/models/settings'
+import { DEFAULT_SETTINGS } from '../../shared/config/settings'
+import type { Settings } from '../../shared/models/settings'
 import { applyPatch, parseSettings, salvageSettings } from '../../shared/rules/settings'
 import { isRecord, JsonDoc, type Raw, type Report, type WriteText } from './jsonDoc'
+import { legacySettingsMaxChars } from '../config/files'
 
 const VERSION = DEFAULT_SETTINGS.version
-
-/** 화면에 저장돼 있던 설정 글의 길이 */
-const LEGACY_MAX = 64 * 1024
 
 export class SettingsStore {
   private readonly doc: JsonDoc<Settings>
@@ -75,7 +74,7 @@ export class SettingsStore {
     if (!this.legacyPending) return true
     let old: unknown
     try {
-      old = text.length <= LEGACY_MAX ? JSON.parse(text) : null
+      old = text.length <= legacySettingsMaxChars ? JSON.parse(text) : null
     } catch {
       old = null
     }

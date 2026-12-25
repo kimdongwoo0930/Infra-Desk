@@ -120,9 +120,6 @@ export interface DataBridge {
   onDataChanged(cb: () => void): Unsubscribe
 }
 
-/** 클립보드로 보낼 수 있는 글자 수 */
-export const COPY_MAX_LENGTH = 4096
-
 export interface PreloadBridge {
   store: DataBridge
   /** 화면 글을 고를 때 */

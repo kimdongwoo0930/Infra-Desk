@@ -1,5 +1,7 @@
 // 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
 import type { Command } from './run'
+import { daySec, hourSec, minuteSec } from '../../shared/config/time'
+import { factValueMaxChars } from '../config/ssh'
 
 const BEGIN = '@@infradesk:begin'
 const END = '@@infradesk:end'
@@ -32,11 +34,9 @@ export interface Facts {
   uptime?: number
 }
 
-const TEXT_MAX = 64
-
 /** 서버가 준 글. 제어 문자와 방향을 바꾸는 글자를 빼고 자른다 */
 const clean = (text: string): string =>
-  [...text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')].slice(0, TEXT_MAX).join('').trim()
+  [...text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')].slice(0, factValueMaxChars).join('').trim()
 
 /** 표시 사이의 글만 본다. 셸이 앞뒤에 찍는 글(.bashrc의 echo 등)은 버린다. 못 읽으면 undefined */
 export function parseFacts(stdout: string): Facts | undefined {
@@ -68,9 +68,9 @@ export function parseFacts(stdout: string): Facts | undefined {
 }
 
 function duration(seconds: number): string {
-  if (seconds >= 86400) return `${Math.floor(seconds / 86400)}일`
-  if (seconds >= 3600) return `${Math.floor(seconds / 3600)}시간`
-  return `${Math.floor(seconds / 60)}분`
+  if (seconds >= daySec) return `${Math.floor(seconds / daySec)}일`
+  if (seconds >= hourSec) return `${Math.floor(seconds / hourSec)}시간`
+  return `${Math.floor(seconds / minuteSec)}분`
 }
 
 export const describeFacts = ({ hostname, os, arch, uptime }: Facts): string =>

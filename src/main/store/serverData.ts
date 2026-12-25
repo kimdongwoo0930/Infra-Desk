@@ -4,6 +4,7 @@ import type { Server, ServerAuth, ServerGroup } from '../../shared/models/server
 import { isTailscaleName, type ServerData } from '../../shared/rules/serverRules'
 import { isRecord, JsonDoc, type Raw, type WriteText } from './jsonDoc'
 import { list, text, whole } from './parse'
+import { portMax, portMin } from '../../shared/config/limits'
 
 export const DEFAULT_GROUP: ServerGroup = { id: 'default', name: '기본', order: 0, isDefault: true, collapsed: false }
 
@@ -48,7 +49,7 @@ function parseServer(raw: Raw): Server | null {
   const auth = parseAuth(raw['auth'])
   const source = raw['source']
   if (!id || !name || !groupId || !host || !user || order === null || port === null || !auth) return null
-  if (port < 1 || port > 65535) return null
+  if (port < portMin || port > portMax) return null
   if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
   if (typeof raw['viaTailscale'] !== 'boolean') return null
   // 적힌 값을 믿지 않고 다시 정한다. 예전에는 100.으로 시작하면 모두 Tailscale로 적었다

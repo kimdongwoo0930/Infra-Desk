@@ -1,7 +1,6 @@
 // 설정 화면의 오른쪽. 설정은 탭이 아니라 왼쪽 목록 자리까지 바꾸는 화면이다
 import { Plus } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { DEFAULT_SETTINGS } from '../../../../shared/models'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
@@ -15,6 +14,7 @@ import { ITEMS, SECTIONS, search, secretCounts, type Context, type Item } from '
 import { KeyDialog } from '../keys/KeyDialog'
 import { Row, type ButtonAction } from './Row'
 import { SEARCH_ID } from './SettingsSidebar'
+import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
 /** Esc: 메뉴·확인 창 → 숫자 되돌리기(각자 처리) → 찾기 글자 지우기 → 나가기. ⌘F: 찾기 */
 function useSettingsKeys(): void {

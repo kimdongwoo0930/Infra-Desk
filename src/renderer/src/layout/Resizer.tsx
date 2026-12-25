@@ -1,8 +1,7 @@
 // 패널 경계. 끌어서 폭을 바꾸고, 더블클릭하면 기본값, 화살표 키로도 조절한다
 import { useRef } from 'react'
 import { useReturnFocus } from '../lib/focus'
-
-const KEY_STEP = 16
+import { resizeKeyStepPx } from '../config/layout'
 
 export interface ResizerProps {
   label: string
@@ -58,7 +57,7 @@ export function Resizer({ label, side, width, min, max, onPreview, onCommit, onR
         onKeyDown={(event) => {
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
-          const next = clamp(width + (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP) * direction)
+          const next = clamp(width + (event.key === 'ArrowRight' ? resizeKeyStepPx : -resizeKeyStepPx) * direction)
           // 더 넓힐 수 없는 창에서는 저장된 폭을 건드리지 않는다
           if (next !== width) onCommit(next)
         }}

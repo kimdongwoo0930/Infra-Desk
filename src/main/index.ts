@@ -10,7 +10,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent
 } from 'electron'
-import { COPY_MAX_LENGTH, IPC, type ThemeName } from '../shared/bridge/bridge'
+import { IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
@@ -19,6 +19,8 @@ import { watchParent } from './dev/devParent'
 import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
 import { platform } from './system/platform'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
+import { copyMaxChars } from '../shared/config/limits'
+import { trafficLightPosition, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 /** 켤 수 없는 이유를 창으로 알리고 끝낸다 */
 function refuseToStart(why: string): never {
@@ -73,9 +75,6 @@ if (DEV_URL) {
 // 화면이 그려지기 전에 보이는 색. tokens.json의 bg와 같은 값
 const WINDOW_BACKGROUND: Record<ThemeName, string> = { dark: '#141415', light: '#F4F4F2' }
 
-// 상단 바(44px) 안에서 창 버튼이 세로 가운데에 오는 위치
-const TRAFFIC_LIGHT_POSITION = { x: 16, y: 15 }
-
 // 우리 창의 최상위 화면이 보낸 것만 받는다
 const fromOurWindow = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
   BrowserWindow.fromWebContents(event.sender) !== null &&
@@ -86,7 +85,7 @@ const fromOurWindow = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
 // 화면은 클립보드 권한이 없어서 main이 대신 넣는다
 function handleCopyText(): void {
   ipcMain.on(IPC.copyText, (event, text: unknown) => {
-    if (!fromOurWindow(event) || typeof text !== 'string' || text.length > COPY_MAX_LENGTH) return
+    if (!fromOurWindow(event) || typeof text !== 'string' || text.length > copyMaxChars) return
     clipboard.writeText(text)
   })
 }
@@ -118,14 +117,14 @@ function handleTheme(): void {
 
 function createWindow(): void {
   const window = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1024,
-    minHeight: 640,
+    width: windowWidthPx,
+    height: windowHeightPx,
+    minWidth: windowMinWidthPx,
+    minHeight: windowMinHeightPx,
     show: false,
     backgroundColor: WINDOW_BACKGROUND[theme],
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: TRAFFIC_LIGHT_POSITION,
+    trafficLightPosition,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

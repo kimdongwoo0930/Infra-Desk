@@ -6,6 +6,7 @@ import { clock } from '../lib/format'
 import { statusText } from '../lib/status'
 import { useData } from './data'
 import { closeNotices, notify, shortName } from './notices'
+import { noticeBundleFrom, noticeBundleMs } from '../config/notices'
 
 /** "확인 중"을 뺀 마지막 상태. 다시 확인하는 동안 화면이 이것을 계속 보여준다 */
 const settled = new Map<string, ServerStatus>()
@@ -67,17 +68,12 @@ function tell({ server, status }: Change): void {
   }
 }
 
-/** 한꺼번에 셋 이상 바뀌면 하나로 묶는다 */
-const BUNDLE_FROM = 3
-/** 거의 같이 온 것은 한꺼번에로 친다 */
-const BUNDLE_MS = 300
-
 let pending: Change[] = []
 
 function flush(): void {
   const changes = pending
   pending = []
-  if (changes.length < BUNDLE_FROM) return changes.forEach(tell)
+  if (changes.length < noticeBundleFrom) return changes.forEach(tell)
   const kinds = changes.map((c) => c.status.kind)
   const tag = `bundle:${++bundleCount}`
   const waiting = changes.filter((c) => c.status.kind !== 'connected').map((c) => c.server.id)
@@ -129,7 +125,7 @@ useData.subscribe((data, before) => {
     noted.set(id, status.kind)
     // 앱을 켠 뒤 첫 결과는 알리지 않는다. 바뀐 지문은 처음이어도 알린다
     if (first && status.kind !== 'key-changed') continue
-    if (pending.length === 0) window.setTimeout(flush, BUNDLE_MS)
+    if (pending.length === 0) window.setTimeout(flush, noticeBundleMs)
     pending = [...pending.filter((c) => c.server.id !== id), { server, status }]
   }
 })

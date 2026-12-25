@@ -6,7 +6,8 @@ import { link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
 import { ensureSshDir, moveFile, setMode, type MoveOps } from '../../src/main/keys/fixKey'
-import { inspectKey, KEY_FILE_MAX } from '../../src/main/keys/inspectKey'
+import { keyFileMaxBytes } from '../../src/main/config/keys'
+import { inspectKey } from '../../src/main/keys/inspectKey'
 import { usePlatform } from '../../src/main/system/platform'
 import { tempDir } from '../helpers/temp'
 
@@ -99,7 +100,7 @@ test('공개 키, 엉뚱한 파일, 깨진 키, 큰 파일, 폴더, 파이프, �
   writeFileSync(join(home, 'broken'), '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n')
   writeFileSync(join(home, 'broken-pem'), '-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n')
   writeFileSync(join(home, 'pkcs8'), '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n')
-  writeFileSync(join(home, 'big'), Buffer.alloc(KEY_FILE_MAX + 1, 'a'))
+  writeFileSync(join(home, 'big'), Buffer.alloc(keyFileMaxBytes + 1, 'a'))
   mkdirSync(join(home, 'folder'))
   execFileSync('mkfifo', [join(home, 'pipe')])
   assert.equal(await code('~/ed.pub'), 'public-key')

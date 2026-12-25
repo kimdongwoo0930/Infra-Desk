@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { closeSync, fsyncSync, openSync, realpathSync, statSync, unlinkSync, writeSync } from 'node:fs'
 import { platform } from '../system/platform'
 import { ensureDir, errorCode, reasonOf } from '../store/jsonDoc'
+import { writeProbeBytes } from '../config/files'
 
 /**
  * 데이터 폴더를 만들고 실제로 써 본다. 못 쓰면 이유를 돌려준다.
@@ -15,7 +16,7 @@ export function probeDir(dir: string): string | null {
     const handle = openSync(probe, 'wx', 0o600)
     try {
       // 빈 파일은 디스크가 가득 차도 만들어진다
-      writeSync(handle, Buffer.alloc(8192, 1))
+      writeSync(handle, Buffer.alloc(writeProbeBytes, 1))
       fsyncSync(handle)
     } finally {
       closeSync(handle)

@@ -1,10 +1,9 @@
 // 파일과 IPC에서 온 값을 읽는 작은 도구
 import { isRecord, type Raw } from './jsonDoc'
-
-const TEXT_MAX = 4096
+import { textMaxChars } from '../../shared/config/limits'
 
 /** 비어 있지 않은 글. 아니면 null */
-export const text = (value: unknown, max = TEXT_MAX): string | null =>
+export const text = (value: unknown, max = textMaxChars): string | null =>
   typeof value === 'string' && value.length > 0 && value.length <= max ? value : null
 
 /** 0 이상의 정수 */

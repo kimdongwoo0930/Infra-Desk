@@ -10,15 +10,7 @@ import { expandPath, inside, tildify } from '../system/paths'
 import { platform } from '../system/platform'
 import { errorCode } from '../store/jsonDoc'
 import { unlockKey } from './unlockKey'
-
-/** 개인 키는 커도 몇십 KB다 */
-export const KEY_FILE_MAX = 128 * 1024
-
-/**
- * 암호를 푸는 횟수(ssh-keygen -a)의 상한. ssh-keygen의 기본은 16~24이고, 한 번에 10ms쯤이라
- * 500이면 5초다. 더 크면 연결 확인의 시간 제한을 넘고, 일부러 크게 적은 파일은 끝나지 않는다
- */
-export const KDF_ROUNDS_MAX = 500
+import { kdfRoundsMax, keyFileMaxBytes } from '../config/keys'
 
 export interface Inspected extends KeyInspection {
   /** 지금 파일이 있는 절대 경로 */
@@ -161,10 +153,10 @@ async function readContents(data: Buffer, passphrase?: string, signal?: AbortSig
     return fail('not-a-key', NOT_KEY)
   }
 
-  if (header.encrypted && (header.rounds ?? 0) > KDF_ROUNDS_MAX) {
+  if (header.encrypted && (header.rounds ?? 0) > kdfRoundsMax) {
     return fail(
       'unsupported',
-      `이 키는 암호를 푸는 횟수(${header.rounds})가 ${KDF_ROUNDS_MAX}보다 많아서 쓸 수 없어요. ssh-keygen -p -a 100 -f 파일 로 줄여 주세요`
+      `이 키는 암호를 푸는 횟수(${header.rounds})가 ${kdfRoundsMax}보다 많아서 쓸 수 없어요. ssh-keygen -p -a 100 -f 파일 로 줄여 주세요`
     )
   }
 
@@ -215,7 +207,7 @@ async function readKeyFile(path: string): Promise<Result<{ data: Buffer; mode: n
     try {
       const info = await handle.stat()
       if (!info.isFile()) return fail('not-a-file', '파일이 아니에요')
-      if (info.size > KEY_FILE_MAX) return fail('too-big', '키 파일이라기에는 너무 커요')
+      if (info.size > keyFileMaxBytes) return fail('too-big', '키 파일이라기에는 너무 커요')
       const data = Buffer.alloc(info.size)
       await handle.read(data, 0, info.size, 0)
       return { ok: true, value: { data, mode: info.mode & 0o777, link, dev: info.dev, ino: info.ino } }

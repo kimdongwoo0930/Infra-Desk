@@ -30,23 +30,3 @@ export interface Settings {
   }
   data: { keepLogDays: number }
 }
-
-export const DEFAULT_SETTINGS: Settings = {
-  version: 2,
-  general: {
-    theme: null,
-    leftPanel: true,
-    rightPanel: true,
-    leftWidth: 240,
-    rightWidth: 300,
-    restoreSession: true,
-    updateCheckHours: 6
-  },
-  servers: { checkTimeoutSec: 10, idleCloseMin: 5, retryMaxMin: 5 },
-  terminal: { fontSizePx: 13, useTmux: true, cleanupHours: 12, suggestTmux: true },
-  files: { showHidden: true, editMaxMB: 10, downloadDir: '~/Downloads', onSameName: 'ask' },
-  monitoring: { normalMin: 1, watchingSec: 5, keepDays: 7 },
-  containers: { refreshSec: 5, logLines: 500, maskEnv: true },
-  confirm: { closeTerminal: true, closeUnsaved: true, stopContainer: true, composeRedeploy: true },
-  data: { keepLogDays: 30 }
-}

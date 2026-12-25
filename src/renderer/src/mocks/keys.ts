@@ -1,8 +1,9 @@
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import { NAME_MAX, type KeyInspection, type SshKey } from '../../../shared/models'
+import { type KeyInspection, type SshKey } from '../../../shared/models'
 import { MISSING_KEY, WRONG_PASSPHRASE } from './rules'
 import { sameName } from '../../../shared/rules/serverRules'
 import { delay, fail, listChannel, newId, ok, state } from './store'
+import { nameMaxChars } from '../../../shared/config/limits'
 
 // 다운로드 폴더에 있는 키는 AddKey 화면처럼 문제를 다 갖고 있다
 function inspectPath(path: string): KeyInspection | null {
@@ -25,7 +26,7 @@ const fileName = (path: string): string => path.split('/').at(-1) ?? path
 
 /** 같은 이름이 있으면 뒤에 번호를 붙인다 */
 function freeName(base: string): string {
-  const short = base.slice(0, NAME_MAX - 4)
+  const short = base.slice(0, nameMaxChars - 4)
   let name = short
   for (let n = 2; state.keys.some((k) => sameName(k.name, name)); n++) name = `${short}-${n}`
   return name
@@ -70,7 +71,7 @@ export const keys: InfraDeskApi['keys'] = {
       return fail('duplicate-path', '이미 추가한 키 파일이에요')
     }
     if (!name) return fail('invalid-name', '이름을 넣어주세요')
-    if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
+    if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
     if (state.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
     if (found.encrypted && !input.passphrase) return fail('passphrase-required', '키 암호를 넣어주세요')
     if (found.encrypted && input.passphrase === WRONG_PASSPHRASE) {

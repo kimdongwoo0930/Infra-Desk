@@ -2,12 +2,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { api } from '../api'
 import { serversInGroup, useData } from '../stores/data'
-
-/** 이만큼 움직여야 끌기로 본다 */
-const START_DISTANCE = 5
-/** 목록 위아래 끝에서 이 안에 들어오면 한 화면 갱신마다 이만큼 스크롤한다 */
-const SCROLL_EDGE = 28
-const SCROLL_STEP = 8
+import { dragScrollEdgePx, dragScrollStepPx, dragStartPx } from '../config/layout'
 
 export interface DropTarget {
   groupId: string
@@ -86,7 +81,7 @@ export function useServerDrag(enabled: boolean) {
     let frame = 0
 
     const move = (e: PointerEvent): void => {
-      if (!current && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < START_DISTANCE) return
+      if (!current && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < dragStartPx) return
       moved.current = true
       pointer = { x: e.clientX, y: e.clientY }
       update()
@@ -101,7 +96,7 @@ export function useServerDrag(enabled: boolean) {
       if (!list) return
       const box = list.getBoundingClientRect()
       if (pointer.x < box.left || pointer.x > box.right) return
-      const step = pointer.y < box.top + SCROLL_EDGE ? -SCROLL_STEP : pointer.y > box.bottom - SCROLL_EDGE ? SCROLL_STEP : 0
+      const step = pointer.y < box.top + dragScrollEdgePx ? -dragScrollStepPx : pointer.y > box.bottom - dragScrollEdgePx ? dragScrollStepPx : 0
       const before = list.scrollTop
       list.scrollTop += step
       if (list.scrollTop !== before) update()

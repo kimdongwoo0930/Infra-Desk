@@ -10,6 +10,7 @@ import type { LoadedKey } from '../../keys/inspectKey'
 import type { BlockReason, TrustedKey, TrustSource } from '../trust/judge'
 import type { Address } from '../connection/lookup'
 import { UNLOCKING } from './reasons'
+import { secondMs } from '../../../shared/config/time'
 
 /** 화면이 보여주는 순서 */
 const ORDER: CheckStepId[] = ['dns', 'port', 'host-key', 'auth', 'facts']
@@ -179,7 +180,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     emit()
     // 알림을 받은 쪽이 바로 취소했을 수 있다
     if (cancelled) return false
-    const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * 1000)
+    const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * secondMs)
     let result: StepResult
     try {
       const context: StepContext = {
@@ -318,7 +319,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         // 틀린 키 암호는 연결하지 않고 바로 다시 묻는다
         if (right && verify) {
           const controller = (current = new AbortController())
-          const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * 1000)
+          const timer = setTimeout(() => controller.abort(timeoutReason()), timeoutSec * secondMs)
           Object.assign(step, { state: 'running', detail: UNLOCKING })
           delete step.secret
           delete step.retry

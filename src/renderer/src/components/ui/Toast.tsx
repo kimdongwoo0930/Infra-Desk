@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { Button } from './Button'
 import { cx } from './cx'
 import { IconButton } from './IconButton'
+import { toastMaxActions, toastMaxVisible, toastSuccessMs } from '../../config/notices'
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error' | 'neutral'
 
@@ -18,10 +19,6 @@ export interface ToastData {
   /** 두 개까지 */
   actions?: { label: string; onClick: () => void }[]
 }
-
-/** 성공 알림이 떠 있는 시간 */
-const SUCCESS_MS = 4000
-const MAX_VISIBLE = 3
 
 const tones: Record<ToastTone, { className: string; icon: ReactNode }> = {
   info: { className: 'bg-accent-soft text-accent-ink', icon: <Info /> },
@@ -91,7 +88,7 @@ export function ToastStack({
         if (outside(event.relatedTarget)) before.current = null
       }}
     >
-      {toasts.slice(-MAX_VISIBLE).map((toast) => (
+      {toasts.slice(-toastMaxVisible).map((toast) => (
         <Toast
           key={toast.id}
           toast={toast}
@@ -117,7 +114,7 @@ function Toast({
 }) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const remaining = useRef(SUCCESS_MS)
+  const remaining = useRef(toastSuccessMs)
   const paused = hovered || focused
   const { id, tone } = toast
 
@@ -153,7 +150,7 @@ function Toast({
         {toast.body && <p className="mt-0.5 text-small text-ink-secondary">{toast.body}</p>}
         {toast.actions && (
           <div className="mt-2 flex gap-2">
-            {toast.actions.slice(0, 2).map((action) => (
+            {toast.actions.slice(0, toastMaxActions).map((action) => (
               <Button key={action.label} size="sm" onClick={action.onClick}>
                 {action.label}
               </Button>

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { DEFAULT_SETTINGS } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/bridge/menu'
 import { api, features } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
@@ -22,13 +21,13 @@ import { tabLook } from './tabLook'
 import { AddServerTabStrip, ServerTabStrip } from './TabStrip'
 import { TailscaleBand } from './TailscaleBand'
 import { TopBar } from './TopBar'
+import { centerMinPx, narrowWindowPx } from '../config/layout'
+import { DEFAULT_SETTINGS, SETTING_RANGES } from '../../../shared/config/settings'
 
-/** 이보다 좁으면 파일 패널을 접는다 */
-const NARROW_WIDTH = 1200
-/** 패널을 넓혀도 가운데에 남기는 폭 */
-const CENTER_MIN = 360
-const LEFT = { min: 200, max: 360 }
-const RIGHT = { min: 240, max: 480 }
+const [leftMinPx, leftMaxPx] = SETTING_RANGES['general.leftWidth']
+const [rightMinPx, rightMaxPx] = SETTING_RANGES['general.rightWidth']
+const LEFT = { min: leftMinPx, max: leftMaxPx }
+const RIGHT = { min: rightMinPx, max: rightMaxPx }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
 
@@ -132,13 +131,13 @@ export function AppShell() {
   const leftWanted = clamp(preview.left ?? settings.general.leftWidth, LEFT.min, LEFT.max)
   const rightWanted = clamp(preview.right ?? settings.general.rightWidth, RIGHT.min, RIGHT.max)
   // 창이 좁으면 가운데가 남도록 파일 패널, 왼쪽 목록 순서로 줄인다
-  const rightMax = clamp(windowWidth - (leftOpen ? leftWanted : 0) - CENTER_MIN, RIGHT.min, RIGHT.max)
+  const rightMax = clamp(windowWidth - (leftOpen ? leftWanted : 0) - centerMinPx, RIGHT.min, RIGHT.max)
   const rightWidth = clamp(rightWanted, RIGHT.min, rightMax)
-  const leftMax = clamp(windowWidth - (rightOpen ? rightWidth : 0) - CENTER_MIN, LEFT.min, LEFT.max)
+  const leftMax = clamp(windowWidth - (rightOpen ? rightWidth : 0) - centerMinPx, LEFT.min, LEFT.max)
   const leftWidth = clamp(leftWanted, LEFT.min, leftMax)
 
   useEffect(() => {
-    useUi.setState({ narrow: windowWidth < NARROW_WIDTH, ...(windowWidth >= NARROW_WIDTH && { narrowRight: false }) })
+    useUi.setState({ narrow: windowWidth < narrowWindowPx, ...(windowWidth >= narrowWindowPx && { narrowRight: false }) })
   }, [windowWidth])
 
   useEffect(() => window.api.onMenuCommand(runCommand), [])

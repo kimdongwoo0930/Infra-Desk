@@ -3,6 +3,7 @@
 import { Tooltip } from 'radix-ui'
 import { cloneElement, useId, type ReactElement, type SyntheticEvent } from 'react'
 import { cx } from './cx'
+import { tooltipDelayMs } from '../../config/notices'
 
 interface Control {
   className?: string
@@ -17,7 +18,7 @@ export function OffReason({ reason, children }: { reason: string | undefined; ch
   const id = useId()
   if (reason === undefined) return children
   return (
-    <Tooltip.Provider delayDuration={200}>
+    <Tooltip.Provider delayDuration={tooltipDelayMs}>
       <Tooltip.Root>
         <Tooltip.Trigger asChild>
           {cloneElement(children, {

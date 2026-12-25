@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { DataUsage } from '../../shared/models/app'
 import type { KeyInput, KeyInspection, SshKey } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
-import { NAME_MAX, type HostKey, type Server, type ServerDraft, type ServerGroup } from '../../shared/models/server'
+import type { HostKey, Server, ServerDraft, ServerGroup } from '../../shared/models/server'
 import type { Settings } from '../../shared/models/settings'
 import * as rules from '../../shared/rules/serverRules'
 import { fail, sameName, type Failure, type ServerData } from '../../shared/rules/serverRules'
@@ -18,6 +18,7 @@ import { Queue } from './queue'
 import { NoEncryption, SecretStore, type Cipher } from './secrets'
 import { serverDoc } from './serverData'
 import { SettingsStore } from './settingsStore'
+import { nameMaxChars, secretMaxChars } from '../../shared/config/limits'
 
 export interface DataOptions {
   dir: string
@@ -31,9 +32,6 @@ export interface DataOptions {
 }
 
 const NO_ENCRYPTION = '이 컴퓨터에서 암호화를 쓸 수 없어서 저장하지 않았어요'
-
-/** 키 암호의 길이 */
-const PASSPHRASE_MAX = 1024
 
 export function createData({ dir, home, cipher, report, write }: DataOptions) {
   ensureDir(dir)
@@ -149,14 +147,14 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
   }
 
   async function addKey(input: KeyInput): Promise<Result<SshKey>> {
-    const passphrase = input.passphrase && input.passphrase.length <= PASSPHRASE_MAX ? input.passphrase : undefined
+    const passphrase = input.passphrase && input.passphrase.length <= secretMaxChars ? input.passphrase : undefined
     let inspected = await inspectKey(input.path, home)
     if (!inspected.ok) return inspected
     const found = inspected.value
 
     const name = input.name.trim()
     if (!name) return fail('invalid-name', '이름을 넣어주세요')
-    if (name.length > NAME_MAX) return fail('invalid-name', `이름은 ${NAME_MAX}자까지예요`)
+    if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
     if (keys.data.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
 
     if (input.moveToSsh && !found.inDownloads) {

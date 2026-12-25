@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ssh2 from 'ssh2'
-import { inspectKey, KDF_ROUNDS_MAX, loadKey } from '../../../src/main/keys/inspectKey'
+import { kdfRoundsMax } from '../../../src/main/config/keys'
+import { inspectKey, loadKey } from '../../../src/main/keys/inspectKey'
 import { unlockKey } from '../../../src/main/keys/unlockKey'
 import { openVerified } from '../../../src/main/ssh/connection/client'
 import type { Credential } from '../../../src/main/ssh/connection/login'
@@ -96,7 +97,7 @@ test('일꾼에서 푼 키로 서명할 수 있다: ED25519, RSA, ECDSA, PEM', {
 })
 
 test('푸는 동안 main은 멈추지 않고, 취소하면 바로 돌아온다', { skip }, async () => {
-  const path = encrypted('ed25519', ['-a', String(KDF_ROUNDS_MAX)])
+  const path = encrypted('ed25519', ['-a', String(kdfRoundsMax)])
   let ticks = 0
   const timer = setInterval(() => ticks++, 10)
   const controller = new AbortController()
@@ -110,7 +111,7 @@ test('푸는 동안 main은 멈추지 않고, 취소하면 바로 돌아온다',
 })
 
 test('푸는 횟수가 상한보다 많으면 풀지 않고 까닭을 말한다', { skip }, async () => {
-  const path = encrypted('ed25519', ['-a', String(KDF_ROUNDS_MAX + 1)])
+  const path = encrypted('ed25519', ['-a', String(kdfRoundsMax + 1)])
   const started = performance.now()
   for (const result of [await loadKey(path, '/', PASSPHRASE), await inspectKey(path, '/')]) {
     assert.equal(!result.ok && result.code, 'unsupported')

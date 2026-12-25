@@ -19,6 +19,7 @@ import { Metrics, MetricsGhost } from './Metrics'
 import { AttemptsCard, ConnectionCard, ContainersCard, DiskCard, GhostCard, PortsCard } from './Panels'
 import { AuthFailedNotice, KeyChangedNotice, UnreachableNotice } from './StatusNotice'
 import { useOverview } from './useOverview'
+import { secondMs } from '../../../../shared/config/time'
 
 const SOURCES = { manual: '직접 입력', 'ssh-config': 'ssh config', tailscale: 'Tailscale' }
 const PANELS = 'grid grid-cols-1 gap-3 @[40rem]:grid-cols-2'
@@ -170,7 +171,7 @@ function Reading() {
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     setSlow(false)
-    const timer = window.setTimeout(() => setSlow(true), seconds * 1000)
+    const timer = window.setTimeout(() => setSlow(true), seconds * secondMs)
     return () => window.clearTimeout(timer)
   }, [seconds])
   return (

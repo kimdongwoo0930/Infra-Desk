@@ -1,7 +1,7 @@
-import { RETRY_STEPS_MIN } from '../../../shared/models'
 import { getSettings } from './settings'
 import { state } from './store'
 import { MINUTE } from './timing'
+import { retryStepsMin } from '../../../shared/config/settings'
 
 const FAILURES = { dns: '주소를 찾지 못함', timeout: '포트 연결 시간 초과', refused: '연결 거부' }
 
@@ -11,7 +11,7 @@ export function retryLater(id: string, now: number): void {
   const detail = state.details[id]
   if (status?.kind !== 'unreachable' || !detail) return
   const max = getSettings().servers.retryMaxMin
-  const minutes = Math.min(RETRY_STEPS_MIN[detail.failures] ?? max, max)
+  const minutes = Math.min(retryStepsMin[detail.failures] ?? max, max)
   detail.failures += 1
   detail.attempts = [
     { at: now, ok: false, text: `${FAILURES[status.reason]} · 다음은 ${minutes}분 뒤` },

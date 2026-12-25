@@ -1,0 +1,8 @@
+// 목록에서 몇 개를 보이고 몇 개를 한꺼번에 하는지
+
+/** 여러 서버를 가져올 때 동시에 확인하는 수. 늘리면 빨리 끝나지만 연결을 한꺼번에 많이 연다 */
+export const batchCheckConcurrency = 3
+/** Tailscale 꺼짐 띠에 이름을 적는 서버 수. 나머지는 "외 N대" */
+export const tailscaleBandNames = 2
+/** 개요의 열린 포트 표를 접어 두는 줄 수 */
+export const portsFoldRows = 6

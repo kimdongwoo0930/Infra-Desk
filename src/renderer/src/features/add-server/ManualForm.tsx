@@ -14,11 +14,11 @@ import { focusField } from '../../lib/focus'
 import { osText } from '../../lib/osText'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
-import { NAME_MAX } from '../../../../shared/models'
 import { KeyDialog } from '../keys/KeyDialog'
 import { GroupSelect } from './GroupSelect'
 import { useGrab } from './useGrab'
 import { isBlocked, patchManual, saveManual, selectedKey, startCheck, useAdd, type Field, type Manual } from './store'
+import { nameMaxChars } from '../../../../shared/config/limits'
 
 const AUTH_HINTS = {
   agent: '이 PC의 ssh-agent에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
@@ -64,7 +64,7 @@ export function ManualForm() {
           <div className="min-w-0 flex-1 basis-60" data-field="name">
             <TextInput
               label="서버 이름"
-              maxLength={NAME_MAX}
+              maxLength={nameMaxChars}
               hint="왼쪽 목록에 보이는 이름이에요"
               value={manual.name}
               error={errors.name}

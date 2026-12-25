@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Problem } from '../../src/main/store/jsonDoc'
 import { SettingsStore } from '../../src/main/store/settingsStore'
-import { DEFAULT_SETTINGS } from '../../src/shared/models/settings'
+import { DEFAULT_SETTINGS } from '../../src/shared/config/settings'
 import { tempDir } from '../helpers/temp'
 
 function open(dir: string) {

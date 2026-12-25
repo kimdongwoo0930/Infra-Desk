@@ -1,6 +1,6 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
-import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/rules/settings'
+import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/config/settings'
 import { osText } from '../../lib/osText'
 
 export const NOT_YET = '아직 할 수 없어요'

@@ -2,18 +2,15 @@
 import type { KeyInput } from '../../shared/models/keys'
 import type { DraftAuth, ServerDraft } from '../../shared/models/server'
 import { isRecord } from '../store/jsonDoc'
-
-/** 글 하나의 길이. 이름처럼 더 짧아야 하는 것은 규칙에서 다시 본다 */
-const TEXT_MAX = 4096
-export const SECRET_MAX = 1024
+import { idMaxChars, secretMaxChars, textMaxChars } from '../../shared/config/limits'
 
 const own = (object: Record<string, unknown>, key: string): unknown =>
   Object.hasOwn(object, key) ? object[key] : undefined
 
-export const isText = (value: unknown, max = TEXT_MAX): value is string =>
+export const isText = (value: unknown, max = textMaxChars): value is string =>
   typeof value === 'string' && value.length <= max
 
-export const isId = (value: unknown): value is string => isText(value, 128) && value.length > 0
+export const isId = (value: unknown): value is string => isText(value, idMaxChars) && value.length > 0
 
 function parseAuth(value: unknown): DraftAuth | null {
   if (!isRecord(value)) return null
@@ -54,7 +51,7 @@ export function parseDraft(value: unknown): ServerDraft | null {
     return null
   }
   if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
-  if (password !== undefined && !isText(password, SECRET_MAX)) return null
+  if (password !== undefined && !isText(password, secretMaxChars)) return null
   const draft: ServerDraft = { name, groupId, host, port, user, auth, source }
   if (password !== undefined) draft.password = password
   return draft
@@ -69,7 +66,7 @@ export function parseKeyInput(value: unknown): KeyInput | null {
   const fixMode = own(value, 'fixMode')
   const moveToSsh = own(value, 'moveToSsh')
   if (!isText(path) || !isText(name)) return null
-  if (passphrase !== undefined && !isText(passphrase, SECRET_MAX)) return null
+  if (passphrase !== undefined && !isText(passphrase, secretMaxChars)) return null
   if (typeof savePassphrase !== 'boolean' || typeof fixMode !== 'boolean' || typeof moveToSsh !== 'boolean') return null
   const input: KeyInput = { path, name, savePassphrase, fixMode, moveToSsh }
   if (passphrase !== undefined) input.passphrase = passphrase

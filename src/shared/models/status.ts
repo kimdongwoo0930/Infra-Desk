@@ -12,6 +12,3 @@ export type ServerStatus =
   | { kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused'; nextCheckAt?: number }
   | { kind: 'auth-failed'; since: number; reason: 'auth'; message: string }
   | { kind: 'tailscale-off'; since: number }
-
-/** 응답 없는 서버를 다시 확인하는 간격(분). 마지막 다음부터는 설정의 최댓값 */
-export const RETRY_STEPS_MIN = [1, 2, 5, 10, 20, 40, 60]

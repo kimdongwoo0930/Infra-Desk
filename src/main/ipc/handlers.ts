@@ -7,7 +7,8 @@ import type { CheckService } from '../ssh/check/service'
 import { isFingerprint } from '../ssh/trust/hostKey'
 import type { DataService } from '../store/dataService'
 import { whole } from '../store/parse'
-import { isId, isText, parseDraft, parseKeyInput, SECRET_MAX } from './validate'
+import { isId, isText, parseDraft, parseKeyInput } from './validate'
+import { secretMaxChars } from '../../shared/config/limits'
 
 export interface HandlerDeps {
   data: DataService
@@ -70,7 +71,7 @@ export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDa
       isId(serverId) ? checks.startSaved(owner, serverId, askPassword === true) : invalid(),
     [INVOKE.checkTrust]: (id) => (isId(id) ? checks.trust(owner, id) : invalid()),
     [INVOKE.checkAnswer]: (id, value, remember) =>
-      isId(id) && isText(value, SECRET_MAX) && typeof remember === 'boolean' ? checks.answer(owner, id, value, remember) : invalid(),
+      isId(id) && isText(value, secretMaxChars) && typeof remember === 'boolean' ? checks.answer(owner, id, value, remember) : invalid(),
     [INVOKE.checkOpenLogin]: (id) => (isId(id) ? checks.openLogin(owner, id) : invalid()),
     [INVOKE.checkTrustChangedKey]: (id, fingerprint) =>
       isId(id) && typeof fingerprint === 'string' && isFingerprint(fingerprint)

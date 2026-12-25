@@ -9,20 +9,18 @@ import { StatusDot } from '../../components/ui/StatusDot'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
 import { useData } from '../../stores/data'
-
-/** 이보다 길면 접어 둔다 */
-const FOLD = 6
+import { portsFoldRows } from '../../config/lists'
 
 function Folded<T>({ items, label, children }: { items: T[]; label: string; children: (item: T) => ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <ul aria-label={label} className="flex flex-col gap-2">
-        {(open ? items : items.slice(0, FOLD)).map(children)}
+        {(open ? items : items.slice(0, portsFoldRows)).map(children)}
       </ul>
-      {items.length > FOLD && (
+      {items.length > portsFoldRows && (
         <Button variant="ghost" size="sm" className="mt-2 -ml-2.5" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? '접기' : `${items.length - FOLD}개 더 보기`}
+          {open ? '접기' : `${items.length - portsFoldRows}개 더 보기`}
         </Button>
       )}
     </>

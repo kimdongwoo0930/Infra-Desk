@@ -1,0 +1,59 @@
+// SSH 연결과 연결 확인이 받아들이는 것과 기다리는 정도. "보안"이 붙은 것은 test/config에 기대값이 따로 있다
+
+/** 보안. 받는 호스트 키 방식. 늘리면 약한 방식의 서버도 받는다. SHA-1을 쓰는 ssh-rsa와 ssh-dss는 없다 */
+export const hostKeyAlgorithms = [
+  'ssh-ed25519',
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'ecdsa-sha2-nistp521',
+  'rsa-sha2-512',
+  'rsa-sha2-256'
+] as const
+
+/**
+ * 보안. 키 교환 방식은 이것만. diffie-hellman-*은 Electron의 암호 라이브러리에서
+ * 확인하기 전의 서버가 앱 전체를 몇 초씩 멈추게 할 수 있다
+ */
+export const kexAlgorithms = [
+  'curve25519-sha256',
+  'curve25519-sha256@libssh.org',
+  'ecdh-sha2-nistp256',
+  'ecdh-sha2-nistp384',
+  'ecdh-sha2-nistp521'
+] as const
+
+/** 보안. 압축은 쓰지 않는다. 늘리면 서버가 압축을 내세워 ssh2 안에서 처리되지 않은 오류를 낼 수 있다 */
+export const sshCompression = ['none'] as const
+
+/** 보안. 이보다 짧은 RSA 호스트 키는 받지 않는다(bit). 줄이면 약한 키를 받는다 */
+export const rsaHostKeyMinBits = 1024
+
+/** 주소가 여럿일 때 다음 주소를 시도하기까지(ms). 늘리면 첫 주소가 막힌 서버가 느려진다 */
+export const connectStaggerMs = 250
+/** 서버 인사말을 찾으려고 남겨 두는 뒷부분. 줄이면 긴 안내 뒤의 인사말을 놓칠 수 있다 */
+export const greetingPeekMaxChars = 4096
+
+/** 서버 명령 하나를 기다리는 시간(ms). 늘리면 멈춘 명령을 더 오래 기다린다 */
+export const commandTimeoutMs = 10_000
+/** 서버 명령의 출력 상한(byte). 넘으면 명령을 실패로 친다 */
+export const commandOutputMaxBytes = 64 * 1024
+/** 서버 정보의 값 하나(OS 이름, hostname)의 길이. 넘는 글은 자른다 */
+export const factValueMaxChars = 64
+
+/** 동시에 진행하는(묻는 중 포함) 연결 확인의 수. 늘리면 한꺼번에 여는 연결이 많아진다 */
+export const checksMaxActive = 32
+/** 끝난 확인을 몇 개까지 두는지. 넘으면 오래된 것부터 저장에 쓸 수 없다 */
+export const checksMaxFinished = 64
+/** 끝난 확인을 두는 시간(ms). 지나면 "확인 없이 저장" 전에 다시 확인해야 한다 */
+export const checkKeepMs = 10 * 60_000
+
+/** 확인 하나에서 다루는 서버 안내 글의 수. 늘리면 서버가 글을 쏟을 때 앱이 그만큼 바빠진다 */
+export const bannersMaxPerCheck = 20
+/** 서버 안내 글에서 로그인 주소를 찾는 앞부분의 길이 */
+export const bannerReadMaxChars = 16 * 1024
+/** 로그인 주소의 길이. 넘으면 열지 않는다 */
+export const loginUrlMaxChars = 2048
+/** 보안. 열어도 되는 로그인 주소의 사이트. 바꾸면 그 사이트를 브라우저로 연다 */
+export const tailscaleLoginOrigin = 'https://login.tailscale.com'
+/** 보안. 열어도 되는 경로 모양(check 모드의 /a/영문숫자). 넓히면 기기 추가 같은 화면도 열린다 */
+export const tailscaleLoginPath = /^\/a\/[A-Za-z0-9]+$/

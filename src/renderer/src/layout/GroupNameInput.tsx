@@ -1,9 +1,9 @@
 // 그룹 이름을 그 자리에서 입력한다. Enter나 다른 곳 누르기로 저장, Esc 취소
 import { useEffect, useId, useRef, useState } from 'react'
-import { NAME_MAX } from '../../../shared/models'
 import { isComposing } from '../components/ui/ime'
 import { cx } from '../components/ui/cx'
 import { inputClass } from '../components/ui/Field'
+import { nameMaxChars } from '../../../shared/config/limits'
 
 export function GroupNameInput({
   label,
@@ -56,7 +56,7 @@ export function GroupNameInput({
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? id : undefined}
         spellCheck={false}
-        maxLength={NAME_MAX}
+        maxLength={nameMaxChars}
         value={name}
         onChange={(event) => {
           setName(event.target.value)

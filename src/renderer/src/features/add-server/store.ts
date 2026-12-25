@@ -11,7 +11,6 @@ import type {
   TailscaleState,
   Unsubscribe
 } from '../../../../shared/models'
-import { NAME_MAX } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
@@ -19,9 +18,8 @@ import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 import { seedServerCheck } from '../check/store'
 import { failureText } from '../check/text'
-
-/** 여러 대를 확인할 때 동시에 하는 수 */
-const CONCURRENT = 3
+import { batchCheckConcurrency } from '../../config/lists'
+import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
 
 export type AuthKind = 'key' | 'agent' | 'password' | 'tailscale-ssh'
 export type Field = 'name' | 'group' | 'host' | 'port' | 'user' | 'password' | 'key'
@@ -200,7 +198,7 @@ function validate(): Manual['errors'] {
   const errors: Manual['errors'] = {}
   const name = manual.name.trim()
   if (!name) errors.name = '서버 이름을 넣어주세요'
-  else if (name.length > NAME_MAX) errors.name = `이름은 ${NAME_MAX}자까지예요`
+  else if (name.length > nameMaxChars) errors.name = `이름은 ${nameMaxChars}자까지예요`
   else if (nameTaken(name)) errors.name = '같은 이름의 서버가 있어요'
   for (const [field, label] of [['host', '주소를'], ['user', '사용자를']] as const) {
     const value = manual[field].trim()
@@ -208,7 +206,7 @@ function validate(): Manual['errors'] {
     else if (/\s/.test(value)) errors[field] = '빈칸 없이 넣어주세요'
   }
   const port = manual.port.trim()
-  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) errors.port = '1~65535 사이 숫자를 넣어주세요'
+  if (!/^\d+$/.test(port) || Number(port) < portMin || Number(port) > portMax) errors.port = '1~65535 사이 숫자를 넣어주세요'
   if (manual.authKind === 'password' && !manual.password) errors.password = '비밀번호를 넣어주세요'
   if (manual.authKind === 'key' && !selectedKey(manual.keyId)) errors.key = '키를 추가해 주세요'
   return errors
@@ -375,7 +373,7 @@ function pump(method: ImportMethod): void {
   if (!batch) return
   let running = batch.items.filter((item) => item.state === 'running').length
   for (const item of batch.items) {
-    if (running >= CONCURRENT) break
+    if (running >= batchCheckConcurrency) break
     if (item.state === 'trusted' && item.checkId) {
       running++
       markRunning(method, item.name)

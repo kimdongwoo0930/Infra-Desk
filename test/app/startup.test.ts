@@ -84,6 +84,8 @@ test('부모(개발 서버)가 사라지면 알리고, 살아 있는 동안에�
   const dir = tempDir()
   const out = join(dir, 'out')
   const watcher = new URL('../../src/main/dev/devParent.ts', import.meta.url).href
+  // 자식도 확장자 없는 import를 찾을 수 있어야 한다
+  const register = new URL('../helpers/register.mjs', import.meta.url).href
   // 부모 → 자식. 자식은 부모를 지켜보다가 사라지면 파일에 적고 끝난다
   const child = `import { writeFileSync } from 'node:fs'
     import { watchParent } from ${JSON.stringify(watcher)}
@@ -92,7 +94,7 @@ test('부모(개발 서버)가 사라지면 알리고, 살아 있는 동안에�
     setTimeout(() => process.exit(1), 10000)`
   const parent = spawn(process.execPath, [
     '-e',
-    `require('node:child_process').spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(child)}], { stdio: 'inherit' })
+    `require('node:child_process').spawn(process.execPath, ['--import', ${JSON.stringify(register)}, '--input-type=module', '-e', ${JSON.stringify(child)}], { stdio: 'inherit' })
      setInterval(() => {}, 1000)`
   ])
   await once(parent.stdout, 'data')

@@ -38,6 +38,8 @@ import {
   type PortTarget
 } from './reasons'
 import type { Answer, Step, StepContext, StepResult, Steps } from './runner'
+import { secondMs } from '../../../shared/config/time'
+import { bannersMaxPerCheck } from '../../config/ssh'
 
 type Draft = ConnectionCheck['draft']
 
@@ -257,9 +259,6 @@ function credentials(options: CheckStepOptions, context: StepContext) {
 const viaTailscale = ({ draft, found }: StepContext): boolean =>
   draft.auth.kind === 'tailscale-ssh' || isTailscaleName(draft.host) || found.addresses.some((a) => isTailscaleName(a.address))
 
-/** 서버의 배너를 살펴보는 수 */
-const BANNERS_MAX = 20
-
 const authStep =
   (options: CheckStepOptions): Step =>
   async (context) => {
@@ -283,7 +282,7 @@ const authStep =
         signal,
         // 서버가 마음껏 보낼 수 있다. 앞의 몇 개만 보고, 화면에는 처음 주소 하나를 한 번만 알린다
         onBanner: (text) => {
-          if (told || ++banners > BANNERS_MAX || !viaTailscale(context)) return
+          if (told || ++banners > bannersMaxPerCheck || !viaTailscale(context)) return
           const { link, url } = readBanner(text)
           if (url) {
             told = true
@@ -323,7 +322,7 @@ const authStep =
 
 /** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */
 const factsStep: Step = async ({ found, seconds, signal }) => {
-  const result = found.ssh && (await runCommand(found.ssh, FACTS_COMMAND, { signal, timeoutMs: seconds * 1000 }))
+  const result = found.ssh && (await runCommand(found.ssh, FACTS_COMMAND, { signal, timeoutMs: seconds * secondMs }))
   const facts = result?.ok ? parseFacts(result.stdout) : undefined
   return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
 }

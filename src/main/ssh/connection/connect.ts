@@ -2,12 +2,7 @@
 import { connect, isIP, type Socket } from 'node:net'
 import { isTimeout } from './abort'
 import type { Address } from './lookup'
-
-/**
- * 주소가 여럿일 때 앞의 것이 답이 없으면 이만큼 뒤에 다음 주소도 시도한다(RFC 8305의 권장값).
- * 앞의 시도는 끊지 않는다. 느린 길의 서버가 주소가 여럿이라는 이유로 실패하지 않게
- */
-const STAGGER_MS = 250
+import { connectStaggerMs } from '../../config/ssh'
 
 export type Dial = (address: string, port: number) => Socket
 
@@ -64,7 +59,7 @@ const holding = (socket: Socket, address: string, ms: number): OpenConnection =>
 export function connectPort(
   addresses: Address[],
   port: number,
-  { signal, dial = dialTcp, staggerMs = STAGGER_MS }: ConnectOptions
+  { signal, dial = dialTcp, staggerMs = connectStaggerMs }: ConnectOptions
 ): Promise<Connected> {
   const queue = interleave(addresses.filter((a) => isIP(a.address)))
   return new Promise((resolve) => {

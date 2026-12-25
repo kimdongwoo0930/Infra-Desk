@@ -1,10 +1,11 @@
 import { cx } from './cx'
+import { usageDangerPercent, usageWarnPercent } from '../../config/graph'
 
 /** 80% 미만 회색, 80~89% warning, 90% 이상 danger. 마지막 값(stale)은 항상 회색 */
 export function UsageBar({ percent, label, stale }: { percent: number; label: string; stale?: boolean }) {
   const value = Math.min(100, Math.max(0, percent))
   const shown = Math.round(value)
-  const fill = stale || shown < 80 ? 'bg-ink-muted' : shown < 90 ? 'bg-warning' : 'bg-danger'
+  const fill = stale || shown < usageWarnPercent ? 'bg-ink-muted' : shown < usageDangerPercent ? 'bg-warning' : 'bg-danger'
   return (
     <div
       role="meter"

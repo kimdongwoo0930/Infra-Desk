@@ -1,6 +1,7 @@
 // 서버가 준 공개 키에서 종류와 지문을 만든다. 지문은 ssh-keygen -lf와 같은 값이다
 import { createHash } from 'node:crypto'
 import type { HostKey } from '../../../shared/models/server'
+import { hostKeyAlgorithms, rsaHostKeyMinBits } from '../../config/ssh'
 
 export interface ServerKey extends HostKey {
   /** 키 덩어리에 적힌 이름 (ssh-ed25519, ssh-rsa …) */
@@ -8,25 +9,12 @@ export interface ServerKey extends HostKey {
   blob: Buffer
 }
 
-/** 받는 호스트 키 방식. SHA-1을 쓰는 ssh-rsa와 ssh-dss는 없다 */
-const ALGORITHMS = [
-  'ssh-ed25519',
-  'ecdsa-sha2-nistp256',
-  'ecdsa-sha2-nistp384',
-  'ecdsa-sha2-nistp521',
-  'rsa-sha2-512',
-  'rsa-sha2-256'
-] as const
-
-export type HostKeyAlgorithm = (typeof ALGORITHMS)[number]
+export type HostKeyAlgorithm = (typeof hostKeyAlgorithms)[number]
 
 const nameFor = (algorithm: HostKeyAlgorithm): string => (algorithm.startsWith('rsa-') ? 'ssh-rsa' : algorithm)
 
 /** 우리가 서버에 달라고 하는 종류의 키인지 (ssh-dss 같은 것은 아님) */
-export const isRequested = (keyName: string): boolean => ALGORITHMS.some((a) => nameFor(a) === keyName)
-
-/** 이보다 짧은 RSA 호스트 키는 받지 않는다 */
-const MIN_RSA_BITS = 1024
+export const isRequested = (keyName: string): boolean => hostKeyAlgorithms.some((a) => nameFor(a) === keyName)
 
 /** SSH 형식의 문자열(길이 4바이트 + 내용)들. 모자라면 undefined */
 function fields(blob: Buffer, count: number): Buffer[] | undefined {
@@ -61,7 +49,7 @@ function labelOf(blob: Buffer): string | undefined {
   const start = modulus?.findIndex((byte) => byte !== 0) ?? -1
   if (!modulus || start < 0) return undefined
   const bits = (modulus.length - start - 1) * 8 + modulus[start]!.toString(2).length
-  return bits < MIN_RSA_BITS ? undefined : `RSA ${bits}`
+  return bits < rsaHostKeyMinBits ? undefined : `RSA ${bits}`
 }
 
 export function describeHostKey(blob: Buffer): ServerKey | undefined {
@@ -80,5 +68,5 @@ export function keyNameOfLabel(label: string): string {
 /** 서버에 달라고 할 순서. 이미 아는 종류를 앞에 둔다(OpenSSH와 같음) */
 export function algorithmsFor(knownNames: string[]): HostKeyAlgorithm[] {
   const known = (algorithm: HostKeyAlgorithm): boolean => knownNames.includes(nameFor(algorithm))
-  return [...ALGORITHMS.filter(known), ...ALGORITHMS.filter((a) => !known(a))]
+  return [...hostKeyAlgorithms.filter(known), ...hostKeyAlgorithms.filter((a) => !known(a))]
 }

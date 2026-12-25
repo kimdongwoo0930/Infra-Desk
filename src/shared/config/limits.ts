@@ -1,0 +1,22 @@
+// 화면과 안쪽이 같이 쓰는 길이와 범위
+
+/** 서버, 그룹, 키 이름의 길이. 늘리면 더 긴 이름을 받고 목록에서는 잘려 보인다 */
+export const nameMaxChars = 64
+/** 서버 주소의 길이(DNS 이름의 상한). 줄이면 긴 이름의 서버를 추가할 수 없다 */
+export const hostMaxChars = 253
+/** 로그인 사용자 이름의 길이. 줄이면 긴 사용자 이름을 받지 않는다 */
+export const userMaxChars = 64
+/** 비밀번호와 키 암호의 길이. 줄이면 긴 암호를 받지 않는다 */
+export const secretMaxChars = 1024
+/** 파일과 폴더 경로의 길이. 줄이면 깊은 곳의 키 파일과 다운로드 폴더를 받지 않는다 */
+export const pathMaxChars = 1024
+/** 화면에서 온 글과 저장 파일의 글 한 칸의 길이. 넘는 값은 거절하거나 버린다 */
+export const textMaxChars = 4096
+/** 앱이 클립보드에 쓰는 글의 길이. 넘으면 복사하지 않는다 */
+export const copyMaxChars = 4096
+/** 포트 번호의 가장 작은 값. SSH 포트로 받는 범위의 아래 끝 */
+export const portMin = 1
+/** 포트 번호의 가장 큰 값. TCP가 정한 값이라 늘릴 수 없다 */
+export const portMax = 65535
+/** 화면이 보내는 번호(id)의 길이. 우리가 만든 번호는 UUID라 넉넉하다. 줄여서 36보다 작아지면 요청을 모두 거절한다 */
+export const idMaxChars = 128

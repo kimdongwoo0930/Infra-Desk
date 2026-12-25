@@ -1,7 +1,7 @@
 // 응답 없음, 인증 실패, 지문 바뀜의 안내 상자
 import { Check, KeyRound, Lock, Minus, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { RETRY_STEPS_MIN, type Server, type ServerStatus } from '../../../../shared/models'
+import { type Server, type ServerStatus } from '../../../../shared/models'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
@@ -9,6 +9,8 @@ import { useReturnFocus } from '../../lib/focus'
 import { clock } from '../../lib/format'
 import { useData } from '../../stores/data'
 import { CHANGE_REASONS } from '../check/text'
+import { minuteMs, secondMs } from '../../../../shared/config/time'
+import { retryStepsMin } from '../../../../shared/config/settings'
 
 type Unreachable = Extract<ServerStatus, { kind: 'unreachable' }>
 type AuthFailed = Extract<ServerStatus, { kind: 'auth-failed' }>
@@ -68,18 +70,18 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
   const settings = useData((s) => s.settings)
   const seconds = settings?.servers.checkTimeoutSec ?? 0
   const max = settings?.servers.retryMaxMin ?? 1
-  const steps = [...new Set([...RETRY_STEPS_MIN, max].map((m) => Math.min(m, max)))]
+  const steps = [...new Set([...retryStepsMin, max].map((m) => Math.min(m, max)))]
   const label = (m: number): string => `${m}분`
   // 길어지면 가운데를 줄인다
   const chain = steps.length > 4 ? [label(steps[0]!), label(steps[1]!), '…', label(max)] : steps.map(label)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    const timer = window.setInterval(() => setNow(Date.now()), secondMs)
     return () => window.clearInterval(timer)
   }, [status.nextCheckAt])
   // 다시 확인하는 기능이 없으면 다음 확인 시각도 없다
-  const wait = status.nextCheckAt === undefined ? undefined : Math.ceil((status.nextCheckAt - now) / 60_000)
+  const wait = status.nextCheckAt === undefined ? undefined : Math.ceil((status.nextCheckAt - now) / minuteMs)
 
   const reason = {
     dns: `주소 ${server.host}를 찾을 수 없어요. 주소가 바뀌었거나 DNS·Tailscale 이름이 맞지 않을 수 있어요`,

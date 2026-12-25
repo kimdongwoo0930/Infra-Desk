@@ -1,7 +1,5 @@
 // 화면에 적는 시각, 크기, 기간
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
+import { dayMs, hourMs, minuteMs } from '../../../shared/config/time'
 const GB = 1024 ** 3
 const MB = 1024 ** 2
 
@@ -20,9 +18,9 @@ export function clock(at: number, now = Date.now()): string {
 
 /** '9일', 하루가 안 되면 '5시간', '12분' */
 export function duration(ms: number): string {
-  if (ms >= DAY) return `${Math.floor(ms / DAY)}일`
-  if (ms >= HOUR) return `${Math.floor(ms / HOUR)}시간`
-  return `${Math.max(1, Math.floor(ms / MINUTE))}분`
+  if (ms >= dayMs) return `${Math.floor(ms / dayMs)}일`
+  if (ms >= hourMs) return `${Math.floor(ms / hourMs)}시간`
+  return `${Math.max(1, Math.floor(ms / minuteMs))}분`
 }
 
 /** 100 이상은 정수, 그 아래는 소수 한 자리 (0이면 뺀다) */

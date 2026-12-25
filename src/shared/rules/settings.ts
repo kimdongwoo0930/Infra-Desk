@@ -1,28 +1,8 @@
 // 설정의 검사와 형식 변환. main과 가짜 구현이 같이 쓴다
 import type { DeepPartial } from '../models/result'
-import { DEFAULT_SETTINGS, type Settings } from '../models/settings'
-
-/** 숫자 설정의 범위 (정수만) */
-export const SETTING_RANGES = {
-  'general.leftWidth': [200, 360],
-  'general.rightWidth': [240, 480],
-  'servers.checkTimeoutSec': [3, 60],
-  'servers.idleCloseMin': [1, 60],
-  'servers.retryMaxMin': [1, 60],
-  'terminal.fontSizePx': [10, 24],
-  'terminal.cleanupHours': [1, 168],
-  'files.editMaxMB': [1, 100],
-  'monitoring.normalMin': [1, 60],
-  'monitoring.watchingSec': [2, 60],
-  'monitoring.keepDays': [1, 90],
-  'containers.refreshSec': [2, 60],
-  'containers.logLines': [100, 5000],
-  'data.keepLogDays': [1, 365]
-} as const satisfies Record<string, readonly [number, number]>
-
-export const UPDATE_CHECK_HOURS = [1, 3, 6, 12, 24]
-
-const PATH_MAX = 1024
+import { pathMaxChars } from '../config/limits'
+import { DEFAULT_SETTINGS, SETTING_RANGES, UPDATE_CHECK_HOURS } from '../config/settings'
+import type { Settings } from '../models/settings'
 
 /** 값이 몇 가지로 정해진 항목 */
 const CHOICES: Record<string, readonly unknown[]> = {
@@ -47,7 +27,7 @@ function valid(value: unknown, template: unknown, path: string): boolean {
   if (allowed) return allowed.includes(value)
   const range = rangeOf(path)
   if (range) return Number.isInteger(value) && (value as number) >= range[0] && (value as number) <= range[1]
-  if (typeof template === 'string') return typeof value === 'string' && value.length > 0 && value.length <= PATH_MAX
+  if (typeof template === 'string') return typeof value === 'string' && value.length > 0 && value.length <= pathMaxChars
   return typeof value === typeof template
 }
 

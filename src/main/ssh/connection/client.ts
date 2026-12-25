@@ -7,6 +7,7 @@ import ssh2, { type ClientChannel } from 'ssh2'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
+import { greetingPeekMaxChars, kexAlgorithms, sshCompression } from '../../config/ssh'
 
 export interface VerifiedOptions {
   /** 이미 연결된 소켓. 여기서부터는 이 함수가 닫는다 */
@@ -45,18 +46,6 @@ export type HandshakeFailure =
   | 'unknown'
 
 export type Handshake = { ok: true; connection: VerifiedConnection } | { ok: false; code: HandshakeFailure }
-
-/**
- * 키 교환 방식은 이것만. diffie-hellman-*은 Electron의 암호 라이브러리에서
- * 확인하기 전의 서버가 앱 전체를 몇 초씩 멈추게 할 수 있다
- */
-const KEX = [
-  'curve25519-sha256',
-  'curve25519-sha256@libssh.org',
-  'ecdh-sha2-nistp256',
-  'ecdh-sha2-nistp384',
-  'ecdh-sha2-nistp521'
-] as const
 
 /** 접속을 받지 않겠다고 SSH 서버가 인사말 대신 보내는 말 */
 const REFUSAL = /MaxStartups|Not allowed at this time|Too many/i
@@ -152,7 +141,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     }
     function peek(data: Buffer): void {
       if (greeted) return
-      head = (head + data.toString('latin1')).slice(-4096)
+      head = (head + data.toString('latin1')).slice(-greetingPeekMaxChars)
       greeted = /(^|\n)SSH-/.test(head)
     }
 
@@ -187,8 +176,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         sock: socket,
         username,
         readyTimeout: 0, // 시간은 진행기가 잰다
-        // 압축은 쓰지 않는다. 서버가 압축을 내세워 ssh2 안에서 처리되지 않은 오류를 낼 수 있다
-        algorithms: { serverHostKey: algorithms, kex: [...KEX], compress: ['none'] },
+        algorithms: { serverHostKey: algorithms, kex: [...kexAlgorithms], compress: [...sshCompression] },
         // 처음에 통과한 키만. 키를 다시 바꿀 때(rekey)도 같은 키여야 한다
         hostVerifier: (key: Buffer): boolean => {
           let trusted = false

@@ -1,5 +1,5 @@
 // 지표 4칸. 누르면 모니터링 탭
-import { DEFAULT_SETTINGS, type MetricPoint, type ServerSnapshot, type ServerStatus } from '../../../../shared/models'
+import { type MetricPoint, type ServerSnapshot, type ServerStatus } from '../../../../shared/models'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
 import { recoverFocus } from '../../lib/focus'
@@ -7,8 +7,8 @@ import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
 import { measureHistory } from '../../lib/history'
 import { useData } from '../../stores/data'
 import { openTab } from '../../stores/ui'
-
-const MINUTE = 60_000
+import { minuteMs } from '../../../../shared/config/time'
+import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
 interface Metric {
   title: string
@@ -83,7 +83,7 @@ function build(
 ): Metric[] {
   const stale = status !== 'connected'
   const series = (pick: (p: MetricPoint) => number) =>
-    history.map((p) => ({ at: p.at, value: pick(p), interval: p.intervalMin * MINUTE }))
+    history.map((p) => ({ at: p.at, value: pick(p), interval: p.intervalMin * minuteMs }))
   const titles = ['CPU', '메모리', '디스크 (/)', status === 'unreachable' || status === 'auth-failed' ? '업타임' : '네트워크']
   if (!snapshot) {
     return titles.map((title) => ({ title, corner: '', value: '—', points: title === '업타임' ? undefined : [] }))

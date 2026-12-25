@@ -1,8 +1,6 @@
 import { broken } from '../../lib/history'
 import { cx } from './cx'
-
-const WIDTH = 200
-const HEIGHT = 40
+import { sparklineViewHeight, sparklineViewWidth } from '../../config/graph'
 
 export interface SparkPoint {
   at: number
@@ -36,15 +34,15 @@ export function Sparkline({
     if (at > to) continue
     if (!last || broken(last, point)) runs.push([])
     last = point
-    const y = HEIGHT - (Math.min(max, Math.max(0, value)) / (max || 1)) * (HEIGHT - 2) - 1
-    runs.at(-1)!.push([((at - from) / (to - from)) * WIDTH, y])
+    const y = sparklineViewHeight - (Math.min(max, Math.max(0, value)) / (max || 1)) * (sparklineViewHeight - 2) - 1
+    runs.at(-1)!.push([((at - from) / (to - from)) * sparklineViewWidth, y])
   }
 
   return (
     <svg
       role="img"
       aria-label={label}
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      viewBox={`0 0 ${sparklineViewWidth} ${sparklineViewHeight}`}
       preserveAspectRatio="none"
       className={cx('block h-9 w-full', stale ? 'text-ink-muted' : 'text-chart-1')}
     >
@@ -54,7 +52,7 @@ export function Sparkline({
         const line = shown.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ')
         return (
           <g key={index}>
-            <path d={`${line} V${HEIGHT} H${shown[0]![0]} Z`} fill="currentColor" opacity="0.15" />
+            <path d={`${line} V${sparklineViewHeight} H${shown[0]![0]} Z`} fill="currentColor" opacity="0.15" />
             <path d={line} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           </g>
         )

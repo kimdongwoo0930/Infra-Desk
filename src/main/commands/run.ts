@@ -3,6 +3,7 @@
 import type { ClientChannel } from 'ssh2'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { isTimeout } from '../ssh/connection/abort'
+import { commandOutputMaxBytes, commandTimeoutMs } from '../config/ssh'
 
 /** 누가 시켰는지 */
 export type Requester = 'user' | 'app'
@@ -28,13 +29,10 @@ export interface CommandLimits {
   maxBytes?: number
 }
 
-const TIMEOUT_MS = 10_000
-const MAX_BYTES = 64 * 1024
-
 export function runCommand(
   connection: Pick<VerifiedConnection, 'channel'>,
   { text }: Command,
-  { signal, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES }: CommandLimits
+  { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits
 ): Promise<CommandResult> {
   return new Promise((resolve) => {
     let channel: ClientChannel | undefined

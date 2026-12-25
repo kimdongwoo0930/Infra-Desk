@@ -18,6 +18,7 @@ import { basename, dirname, join } from 'node:path'
 import type { Problem } from '../../shared/models/app'
 import { platform } from '../system/platform'
 import { Queue } from './queue'
+import { jsonFileMaxBytes, renameRetryFirstMs } from '../config/files'
 
 export type { Problem }
 
@@ -27,9 +28,6 @@ export type Raw = Record<string, unknown>
 
 export const isRecord = (value: unknown): value is Raw =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
-
-/** 이보다 큰 파일은 우리가 쓴 것이 아니다 */
-const MAX_BYTES = 5 * 1024 * 1024
 
 export const errorCode = (error: unknown): string =>
   isRecord(error) && typeof error['code'] === 'string' ? error['code'] : ''
@@ -60,7 +58,6 @@ export function ensureDir(dir: string): void {
 
 /** Windows에서 잠깐 잡혀 있을 때 나는 오류 */
 const HELD = ['EPERM', 'EBUSY', 'EACCES']
-const RETRY_MS = 20
 
 const retryable = (error: unknown, attempt: number): boolean =>
   attempt < platform().renameRetries && HELD.includes(errorCode(error))
@@ -71,7 +68,7 @@ export async function replaceFile(from: string, to: string, move: typeof rename 
       return await move(from, to)
     } catch (error) {
       if (!retryable(error, attempt)) throw error
-      await new Promise((done) => setTimeout(done, RETRY_MS * 2 ** attempt))
+      await new Promise((done) => setTimeout(done, renameRetryFirstMs * 2 ** attempt))
     }
   }
 }
@@ -83,7 +80,7 @@ function replaceFileSync(from: string, to: string): void {
       return renameSync(from, to)
     } catch (error) {
       if (!retryable(error, attempt)) throw error
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RETRY_MS * 2 ** attempt)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryFirstMs * 2 ** attempt)
     }
   }
 }
@@ -169,7 +166,7 @@ export class JsonDoc<T> {
     try {
       const info = statSync(path)
       if (!info.isFile()) return this.block(report, '파일이 아니에요')
-      if (info.size > MAX_BYTES) return this.moveAside(report, 'broken')
+      if (info.size > jsonFileMaxBytes) return this.moveAside(report, 'broken')
       text = readFileSync(path, 'utf8')
     } catch (error) {
       if (errorCode(error) === 'ENOENT') return
