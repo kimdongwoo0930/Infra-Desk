@@ -372,6 +372,7 @@ const authStep =
     }
     const changed = state.keyChanged ? ` · ${KEY_CHANGED}` : ''
     if (result.ok) {
+      found.signed = result.method !== 'none' && state.agent?.approved === true
       if (state.used) {
         try {
           await options.secrets.accepted?.(state.used, draft)

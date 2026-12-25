@@ -111,12 +111,12 @@ export function createCheckService(deps: CheckDeps) {
   const closePassed = (entry: Entry): void => takePassed(entry)?.connection.close()
 
   /** 추가 중인 서버의 통과한 연결 */
-  function keepPassed(entry: Entry, { connection, info, notes }: Passed): boolean {
+  function keepPassed(entry: Entry, { connection, info, notes, signed }: Passed): boolean {
     if (!pool.enabled || entry.dead) return false
     closePassed(entry)
     const timer = setTimeout(() => closePassed(entry), addedMs)
     timer.unref()
-    entry.passed = { connection, info, notes, timer }
+    entry.passed = { connection, info, notes, signed, timer }
     connection.onClose(() => {
       if (entry.passed?.connection === connection) closePassed(entry)
     })
@@ -293,8 +293,8 @@ export function createCheckService(deps: CheckDeps) {
       replacing,
       adding: !server,
       serverId: server?.id,
-      handOver: (connection, info, notes) =>
-        server ? !entry.dead && pool.adopt(server.id, { connection, info, notes }) : keepPassed(entry, { connection, info, notes }),
+      handOver: (connection, info, notes, signed) =>
+        server ? !entry.dead && pool.adopt(server.id, { connection, info, notes, signed }) : keepPassed(entry, { connection, info, notes, signed }),
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
       // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버들의 것과 비교한다
       trusted: () => (server && data.servers.get(server.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port),

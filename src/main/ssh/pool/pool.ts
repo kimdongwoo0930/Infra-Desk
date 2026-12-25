@@ -7,7 +7,7 @@ import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { sameLogin } from '../check/draft'
 import { CHANGED_WHILE_CONNECTED, DROPPED, DROPPED_TWICE, OFFLINE, RECONNECTED } from '../check/reasons'
 import type { CheckStepOptions } from '../check/steps'
-import { checkAgentSocket } from '../connection/agentSocket'
+import { agentIdentity, checkAgentSocket } from '../connection/agentSocket'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
 import { createAgentGate, type Turn } from './agentGate'
@@ -59,6 +59,8 @@ export interface Passed {
   info?: ServerInfo
   /** 로그인 단계의 주의 글 */
   notes?: string[]
+  /** 이 로그인에서 agent가 서명함 */
+  signed?: boolean
 }
 
 interface State {
@@ -146,15 +148,18 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   /** 횟수를 다 써서 멈춘 것. 화면이 승인을 받지 못한 것과 다르게 말한다 */
   const spent: ServerStatus = { kind: 'input-needed', need: 'agent', limit: { signs: agentSignsMax, minutes: Math.round(agentSignWindowMs / minuteMs) } }
 
-  /** 서버가 쓰는 agent. gate가 서명을 부탁할 때 받는 값과 같다. agent를 쓰지 않거나 붙을 수 없으면 undefined */
+  /** 서버가 쓰는 agent. gate가 막음을 두는 열쇠와 같다. agent를 쓰지 않거나 붙을 수 없으면 undefined */
   function socketOf({ auth }: Server): string | undefined {
     if (auth.kind !== 'agent') return undefined
-    if (!auth.identityAgent) return stepOptions.agentSocket()
-    const checked = checkAgentSocket(auth.identityAgent, stepOptions.home())
-    return checked.ok ? checked.path : undefined
+    let path = stepOptions.agentSocket()
+    if (auth.identityAgent) {
+      const checked = checkAgentSocket(auth.identityAgent, stepOptions.home())
+      path = checked.ok ? checked.path : undefined
+    }
+    return path === undefined ? undefined : agentIdentity(path)
   }
 
-  /** 그 agent로 로그인이 됐다. 승인되지 않아 멈췄던 서버를 이어서 연결한다 */
+  /** 그 agent가 서명해서 로그인이 됐다. 승인되지 않아 멈췄던 서버를 이어서 연결한다 */
   function agentPassed(server: Server): void {
     const socket = socketOf(server)
     if (socket === undefined) return
@@ -392,8 +397,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     state.pressed = false
     // 정한 횟수를 다 썼으면 서버에 붙지도 않는다
     if (!pressed && server.auth.kind === 'agent' && gate.exhausted(id)) {
+      // "지문 바뀜"을 다시 확인하던 것이면 그 경고를 둔다. 지문을 다시 확인하기 전에는 바꾸지 않는다
+      const { keep } = state
       state.keep = undefined
-      return settle(id, state, spent)
+      return settle(id, state, keep ?? spent)
     }
     connecting++
     // agent의 차례를 기다리는 동안은 다른 서버에 자리를 내준다
@@ -414,7 +421,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       hostKeyPassed: (hostKey) => hostKeyPassed(id, hostKey),
       asking: turn?.ask,
       // 그만둔 시도의 연결은 받지 않는다
-      handOver: (connection, info, notes) => state.auto === attempt && take(id, state, { connection, info, notes })
+      handOver: (connection, info, notes, signed) => state.auto === attempt && take(id, state, { connection, info, notes, signed })
     })
     state.auto = attempt
     void attempt.done
@@ -438,6 +445,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     waiting.delete(id)
     const { auto } = state
     state.auto = state.keep = state.turn = undefined
+    state.pressed = false
     auto?.cancel()
   }
 
@@ -458,7 +466,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   }
 
   /** 통과한 연결을 받는다. 앞의 것은 닫는다. 받지 않으면 false */
-  function take(id: string, state: State, { connection, info, notes }: Passed): boolean {
+  function take(id: string, state: State, { connection, info, notes, signed }: Passed): boolean {
     if (!enabled || closed || states.get(id) !== state) return false
     release(state)
     clearRetry(state)
@@ -478,7 +486,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     board.setInfo(id, info)
     show(id, state, { kind: 'connected', since: held.since })
     state.agentHeld = false
-    agentPassed(state.server)
+    // agent를 쓰지 않고 된 로그인(none 등)은 승인받은 것이 아니다
+    if (signed) agentPassed(state.server)
     return true
   }
 
@@ -545,8 +554,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
         // 누른 것은 세지 않고 처음부터 다시 센다. 차례를 기다리던 것은 바로 연결한다
         gate.reset(id)
         state.agentHeld = false
-        state.pressed = true
         if (state.turn?.waiting) stopAuto(id, state)
+        state.pressed = true
       }
       // 조용히 도는 중이면 누른 것이 보이게 한다
       if (state?.keep) {

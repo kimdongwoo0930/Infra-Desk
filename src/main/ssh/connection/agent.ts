@@ -10,8 +10,8 @@ export const WINDOWS_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
 export const defaultAgentSocket = (os: Os, env: NodeJS.ProcessEnv): string | undefined =>
   os === 'windows' ? WINDOWS_AGENT_PIPE : env['SSH_AUTH_SOCK'] || undefined
 
-/** 서명을 부탁한 끝. unused는 부탁하지 않고 그만둠 */
-export type SignOutcome = 'signed' | 'failed' | 'unused'
+/** 서명을 부탁한 끝. failed는 agent가 거절함, abandoned는 답을 받기 전에 그만둠, unused는 부탁하지 않고 그만둠 */
+export type SignOutcome = 'signed' | 'failed' | 'abandoned' | 'unused'
 /** 서명을 부탁하기 전에 묻는다. 해도 되면 끝났을 때 부를 함수, 아니면 false */
 export type SignAsking = (socket: string) => Promise<false | ((outcome: SignOutcome) => void)>
 
@@ -33,6 +33,8 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
   sha1Only = false
   /** 차례를 받고 아직 끝을 알리지 않은 서명 */
   private finishing: ((outcome: SignOutcome) => void) | undefined
+  /** 이 로그인에서 agent가 서명해 줌 */
+  approved = false
   /** agent가 가진 키의 수. only로 고르기 전 */
   total = 0
 
@@ -91,6 +93,11 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
       done(new Error('sha1'))
       return false
     }
+    // 거절한 뒤에는 다음 키도 부탁하지 않는다. 승인 창이 또 뜬다
+    if (this.refused) {
+      done(new Error('refused'))
+      return false
+    }
     // 키마다 한 번. 서버가 거듭 시키면 agent에 그만큼 서명을 부탁하게 된다
     const id = key.getPublicSSH().toString('base64')
     if (this.signed.has(id)) {
@@ -104,8 +111,9 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
       super.sign(key, data, options as never, (error, signature) => {
         this.signing = false
         if (error) this.refused = true
+        else this.approved = true
         this.finishing = undefined
-        finish?.(error ? 'failed' : 'signed')
+        finish?.(!error ? 'signed' : this.closed ? 'abandoned' : 'failed')
         done(error, signature)
       })
     }
@@ -127,7 +135,7 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
   close(): void {
     this.closed = true
     // 답 없이 그만두는 서명. agent가 답하지 않아도 다음 차례가 막히지 않게
-    this.finishing?.('failed')
+    this.finishing?.('abandoned')
     this.finishing = undefined
     for (const stream of this.streams) stream.destroy()
   }

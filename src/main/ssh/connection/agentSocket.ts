@@ -29,3 +29,13 @@ export function checkAgentSocket(written: string, home: string, uid = process.ge
     return { ok: false, reason: code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unsafe' }
   }
 }
+
+/** 같은 agent를 다른 경로(링크, `/./`)로 불러도 하나로 보게. 차례와 막음의 열쇠다. 볼 수 없으면 적힌 경로 */
+export function agentIdentity(path: string): string {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true })
+    return `${dev}:${ino}`
+  } catch {
+    return path
+  }
+}

@@ -2,6 +2,7 @@
 // 같은 agent에는 한 번에 하나, 서버마다 정한 시간에 몇 번까지. 승인되지 않으면 사용자가 누를 때까지 더 부탁하지 않는다.
 // 사용자가 누른 연결은 여기를 거치지 않는다
 import type { SignAsking, SignOutcome } from '../connection/agent'
+import { agentIdentity } from '../connection/agentSocket'
 
 export interface Turn {
   /** 서명을 부탁해도 되면 끝났을 때 부를 함수를, 아니면 false */
@@ -63,7 +64,12 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
       granted = true
       outcome = undefined
       recent(serverId).push(Date.now())
-      return (result) => (outcome = result)
+      const asked = socket!
+      return (result) => {
+        outcome = result
+        // 거절은 시도가 끝나기를 기다리지 않고 바로 막는다
+        if (result === 'failed') blocked.add(asked)
+      }
     }
 
     return {
@@ -73,7 +79,8 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
       get spent() {
         return spent
       },
-      ask(path) {
+      ask(written) {
+        const path = agentIdentity(written)
         socket = path
         if (ended) return Promise.resolve(false)
         if (blocked.has(path) || exhausted(serverId)) {

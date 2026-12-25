@@ -28,6 +28,8 @@ export interface Found {
   unlocked?: Result<LoadedKey>
   /** 서버 정보. 읽지 못했으면 없다 */
   info?: ServerInfo
+  /** 통과한 로그인에서 agent가 서명함 */
+  signed?: boolean
 }
 
 export interface StepContext {
@@ -121,7 +123,7 @@ export interface CheckOptions {
    * 모든 단계를 통과했을 때 로그인한 연결을 받는다. true면 받은 쪽의 것이라 닫지 않는다.
    * 없거나 false거나 오류를 내면 닫는다
    */
-  handOver?: (connection: VerifiedConnection, info: ServerInfo | undefined, notes: string[]) => boolean
+  handOver?: (connection: VerifiedConnection, info: ServerInfo | undefined, notes: string[], signed: boolean) => boolean
 }
 
 export interface RunningCheck {
@@ -276,7 +278,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     const passed = !cancelled && check.steps.every((s) => s.state === 'ok')
     if (!passed || !ssh || !handOver) return undefined
     try {
-      return handOver(ssh, found.info, check.steps.flatMap((s) => s.notes ?? [])) ? ssh : undefined
+      return handOver(ssh, found.info, check.steps.flatMap((s) => s.notes ?? []), found.signed === true) ? ssh : undefined
     } catch {
       // 받다가 실패했으면 아래에서 닫는다
       return undefined
