@@ -130,3 +130,21 @@ test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상
   assert.equal(many.timedOut, true)
   assert.ok(performance.now() - from < 20_000, `${Math.round(performance.now() - from)}ms`)
 })
+
+test('따옴표가 안 닫히거나 값이 없는 Host·Match, host·match로 시작하는 모르는 키워드도 깨진 블록 줄이다', { skip }, async () => {
+  const unknownBlock = (alias: string) => [alias, 'invalid', 'config에 읽지 못한 Host·Match 줄이 있어요. 그 줄을 고쳐 주세요']
+  const before = ['Host a', '  HostName 10.0.0.1', 'Host b', '  HostName 10.0.0.2']
+  // ssh -G: invalid quotes / no argument after keyword / keyword host empty argument / Bad configuration option
+  for (const line of ['Host "*', 'Match host "10.0.0.1', 'Host', 'Host=', 'Match', 'Host ""', 'Hosts b', 'Matching all', 'Hostbasedfoo 1']) {
+    const found = await blockedOf([...before, line, '  ProxyJump c'])
+    assert.deepEqual(found, [unknownBlock('a'), unknownBlock('b')], line)
+  }
+  // ssh -G: 받는다
+  for (const line of ['HostKeyAlias z', 'HostKeyAlgorithms +ssh-rsa', 'HostbasedAuthentication no', 'HostbasedAcceptedAlgorithms +ssh-rsa', 'HostbasedKeyTypes +ssh-rsa']) {
+    assert.deepEqual(await blockedOf([...before, `  ${line}`]), [fine('a'), fine('b')], line)
+  }
+  // ssh -G: 받는다. 아무것도 맞지 않는 블록이다
+  assert.deepEqual(await blockedOf([...before, 'Host # c', '  ProxyJump c']), [fine('a'), fine('b')])
+  // ssh -G: hostname 10.0.0.1. 그 줄만 건너뛰어 뒤의 줄은 그 블록의 것
+  assert.deepEqual(await blockedOf(['IgnoreUnknown Hosts', 'Host a', '  HostName 10.0.0.1', '  Hosts b', '  ProxyJump c']), [['a', 'jump', '다른 서버를 거쳐 접속하는 서버예요']])
+})

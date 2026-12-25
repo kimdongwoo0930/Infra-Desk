@@ -54,7 +54,7 @@ test('낱말: 대소문자, =, 따옴표, 빈칸, #, CRLF, BOM, 역슬래시', (
     { keyword: 'proxycommand', args: ['ssh x', '%h'] },
     { keyword: 'identityfile', args: ['C:\\Users\\me\\k'] },
     // 못 읽은 Host는 아무것도 맞지 않는 블록이 된다
-    { keyword: 'host', args: [] }
+    { keyword: 'host', args: [], broken: true }
   ])
 })
 

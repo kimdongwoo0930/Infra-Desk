@@ -1,5 +1,7 @@
 // 서버 편집의 확인과 저장. 진짜 저장소(시험용 암호화)와 127.0.0.1의 연습 서버
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Server, ServerDraft } from '../../../src/shared/models/server'
@@ -195,4 +197,20 @@ test('옛 곳에서 늦게 끝난 연결은 새 주소에 지문이나 비밀번
   assert.equal(s.data.servers.get(saved.id)!.hostKey, undefined)
   assert.equal(await s.data.secrets.serverPassword(saved.id, moved), undefined)
   assert.equal(await s.data.secrets.serverPassword(saved.id, saved), undefined)
+})
+
+test('앱을 끄고 servers.json의 포트와 지문만 다른 서버 것으로 바꿔도 저장한 비밀번호가 나가지 않고 묻는다', async (t) => {
+  const { ssh, s, saved } = await connected(t)
+  const other = await server(t)
+  s.pool.closeAll()
+  await s.data.idle()
+  const path = join(s.dir, 'servers.json')
+  const list = JSON.parse(readFileSync(path, 'utf8'))
+  list.servers[0].port = other.port
+  writeFileSync(path, JSON.stringify(list))
+
+  const again = setup(t, [], { dir: s.dir, home: s.home })
+  again.pool.start()
+  await again.is(saved.id, 'input-needed')
+  assert.deepEqual([got(other), got(ssh).length > 0], [[], true])
 })
