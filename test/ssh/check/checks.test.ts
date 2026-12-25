@@ -549,3 +549,39 @@ test('화면에 알리다 오류가 나도 여러 확인을 모두 끊고 비운
   for (const id of ids) assert.equal(s.checks.trustChangedKey(WIN, id, 'x').ok, false)
   assert.deepEqual(Object.values(s.checks.statuses()).map((status) => status.kind), ['trust-needed', 'trust-needed', 'trust-needed'])
 })
+
+test('저장한 서버에 지문이 없으면 같은 주소·포트의 다른 서버가 신뢰한 키와 비교한다', async (t) => {
+  const first = await server(t)
+  const s = setup(t)
+  const add = async (name: string, more: Partial<ServerDraft> = {}): Promise<Server> =>
+    s.value(await s.data.servers.save(draft(first.port, passwordAuth, { name, host: 'localhost', password: PASSWORD, ...more })))
+  const trustedOne = await add('web')
+  await s.data.servers.setHostKey(trustedOne.id, { type: 'ED25519', fingerprint: HOST.fingerprint })
+  const keyOf = (id: string): string | undefined => s.onDisk().find((v) => v.id === id)?.hostKey?.fingerprint
+
+  // 키가 같으면 묻지 않고 통과하고, 그 서버에도 저장한다. 주소의 대소문자와 끝점은 같은 주소다
+  const same = await add('same', { host: 'LocalHost.' })
+  const passed = await s.until(s.value(s.checks.startSaved(WIN, same.id)), 'ok', 'failed', 'needs-trust')
+  await s.data.idle()
+  assert.deepEqual([passed.result, passed.hostKeySource, keyOf(same.id)], ['ok', 'app', HOST.fingerprint])
+
+  // 키가 다르면 묻지 않고 막는다. 로그인 정보는 가지 않는다
+  await first.stop()
+  const changed = await server(t, OTHER, {}, first.port)
+  const other = await add('other')
+  const id = s.value(s.checks.startSaved(WIN, other.id))
+  const blocked = await s.until(id, 'failed', 'needs-trust')
+  assert.deepEqual([blocked.result, blocked.steps.find((v) => v.id === 'host-key')?.blocked], ['failed', 'changed-app'])
+  assert.deepEqual([changed.attempts.length, s.checks.statuses()[other.id]!.kind], [0, 'key-changed'])
+
+  // 확인 창에서 신뢰하면 그 서버만 바뀐다
+  await s.until(s.value(s.checks.trustChangedKey(WIN, id, OTHER.fingerprint)), 'ok')
+  await s.data.idle()
+  assert.deepEqual([keyOf(other.id), keyOf(trustedOne.id), keyOf(same.id)], [OTHER.fingerprint, HOST.fingerprint, HOST.fingerprint])
+
+  // 포트가 다르면 다른 주소다
+  const elsewhere = await server(t, OTHER)
+  const moved = s.value(await s.data.servers.save(draft(elsewhere.port, passwordAuth, { name: 'moved', host: 'localhost', password: PASSWORD })))
+  const asked = await s.until(s.value(s.checks.startSaved(WIN, moved.id)), 'needs-trust', 'failed', 'ok')
+  assert.deepEqual([asked.result, elsewhere.attempts.length], ['needs-trust', 0])
+})

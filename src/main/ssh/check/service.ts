@@ -241,7 +241,8 @@ export function createCheckService(deps: CheckDeps) {
       steps,
       replacing,
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
-      trusted: server ? server.hostKey : data.servers.hostKeyAt(draft.host, draft.port),
+      // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버의 것과 비교한다
+      trusted: server?.hostKey ?? data.servers.hostKeyAt(draft.host, draft.port),
       onChange: (check) => onChange(id, entry, check)
     })
     if (server) setStatus(server.id, { kind: 'checking' })
