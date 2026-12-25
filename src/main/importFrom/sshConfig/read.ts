@@ -62,10 +62,10 @@ async function namedHosts(root: File, context: ResolveContext, found: Named): Pr
           await context.clock.pause()
           context.clock.check()
           const expanded = expandTokens(arg, { d: context.home, u: context.localUser }, context.env)
-          // 네트워크 경로는 읽지 못한 목록에 남기려고 그대로 넘긴다
-          const pattern = expanded === null ? null : isNetworkPath(expanded) ? expanded : configPath(expanded, context.home, `${context.home}/.ssh`)
-          if (pattern === null) continue
-          for (const next of context.include(pattern)) {
+          if (expanded === null) continue
+          const files = visits < includeVisitsMax ? context.include(expanded) : []
+          if (files === null) visits++
+          for (const next of files ?? []) {
             if (stack.has(next.path) || visits >= includeVisitsMax) continue
             visits++
             await walk(next, depth + 1)
@@ -103,11 +103,14 @@ async function readConfig({ home, env = process.env, localUser = userInfo().user
   const clock = createClock(budgetMs, readTurnMs, now)
   let current = gathering
   const globbed = new Map<string, File[]>()
-  const include = (pattern: string): File[] => {
-    if (isNetworkPath(pattern)) {
-      files.block(pattern)
-      return []
+  const include = (written: string): File[] | null => {
+    // 네트워크인지는 적힌 글로 본다. 홈 폴더가 네트워크에 있으면 `~/`와 상대 경로를 푼 결과도 네트워크 모양이다
+    if (isNetworkPath(written)) {
+      files.block(written)
+      return null
     }
+    const pattern = configPath(written, home, `${home}/.ssh`)
+    if (pattern === null) return []
     let found = globbed.get(pattern)
     if (!found) {
       found = []
@@ -168,6 +171,6 @@ async function readConfig({ home, env = process.env, localUser = userInfo().user
   })
   return {
     ok: true,
-    value: { hosts, skippedMatches: [...skipped], unread: files.unread, droppedLines: files.dropped() + named.skipped, truncated, timedOut }
+    value: { hosts, skippedMatches: [...skipped], unread: files.unread, unreadMore: files.unreadMore(), droppedLines: files.dropped() + named.skipped, truncated, timedOut }
   }
 }

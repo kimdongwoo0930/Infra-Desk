@@ -285,6 +285,7 @@ test('읽는 중에 새로 고친 창은 앞의 읽기를 물려받지 않는다
     hosts: [{ alias: 'h', host: '127.0.0.1', port: 22, user: 'u', auth: { kind: 'key', path: '~/k' }, keyMissing: false }],
     skippedMatches: [],
     unread: [],
+    unreadMore: 0,
     truncated: false,
     droppedLines: 0,
     timedOut: false

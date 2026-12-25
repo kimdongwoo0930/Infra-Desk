@@ -37,6 +37,7 @@ function sshList(): SshConfigList {
       { path: '~/.ssh/conf.d/work', reason: 'unsafe', message: '다른 사용자가 고칠 수 있어서 읽지 않았어요' },
       { path: '~/.ssh/conf.d/old', reason: 'denied', message: '읽을 권한이 없어요' }
     ],
+    unreadMore: 0,
     droppedLines: 1,
     truncated: false,
     timedOut: false

@@ -43,6 +43,8 @@ export interface SshConfigList {
   /** 따지지 않아서 건너뛴 Match 블록의 조건 이름 (예: 'exec'). 있으면 화면에서 한 줄로 알린다 */
   skippedMatches: string[]
   unread: UnreadFile[]
+  /** unread에 담지 않고 센 것 */
+  unreadMore: number
   /** 이름이 너무 많아서 뒤를 뺐다 */
   truncated: boolean
   /** 쓰지 못하고 버린 줄과 이름의 수 */

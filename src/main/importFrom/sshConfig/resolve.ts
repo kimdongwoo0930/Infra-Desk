@@ -2,9 +2,8 @@
 // StrictHostKeyChecking과 UserKnownHostsFile은 일부러 따르지 않는다. 앱은 늘 지문을 확인한다.
 // 시스템 설정(/etc/ssh/ssh_config)은 읽지 않는다
 import { identityFilesMax, includeDepthMax, includeVisitsMax, patternMaxChars } from '../../config/importFrom'
-import { isNetworkPath } from '../../system/paths'
 import type { Clock } from './clock'
-import { configPath, expandTokens, type Env } from './expand'
+import { expandTokens, type Env } from './expand'
 import type { Line } from './lines'
 import { matchConditions, matchList } from './match'
 
@@ -37,8 +36,11 @@ export interface ResolveContext {
   home: string
   env: Env
   localUser: string
-  /** Include의 무늬 → 읽은 파일들. 없거나 못 읽은 파일은 빠진다 */
-  include: (pattern: string) => { path: string; lines: Line[] }[]
+  /**
+   * Include에 적힌 것(표시와 환경변수는 푼 것) → 읽은 파일들. 없거나 못 읽은 파일은 빠진다.
+   * null은 읽지 않기로 한 네트워크 경로. 이것도 펼치는 횟수에 든다
+   */
+  include: (written: string) => { path: string; lines: Line[] }[] | null
   clock: Clock
 }
 
@@ -55,7 +57,6 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
   const out: Resolved = { identityFiles: [] }
   const { home, env, localUser, clock } = context
   const identities = new Set<string>()
-  const sshDir = `${home}/.ssh`
   let visits = 0
   /** OpenSSH처럼 맞는 블록에서 먼저 나온 값 하나. 그 뒤의 줄에만 쓴다 */
   let ignored: string[] | undefined
@@ -91,9 +92,10 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
           clock.check()
           const tokens = { h: out.hostName || alias, n: alias, d: home, r: out.user ?? localUser, u: localUser }
           const expanded = expandTokens(arg, tokens, env)
-          const pattern = expanded === null ? null : isNetworkPath(expanded) ? expanded : configPath(expanded, home, sshDir)
-          if (pattern === null) continue
-          for (const next of context.include(pattern)) {
+          if (expanded === null) continue
+          const files = visits < includeVisitsMax ? context.include(expanded) : []
+          if (files === null) visits++
+          for (const next of files ?? []) {
             if (stack.has(next.path) || visits >= includeVisitsMax) continue
             visits++
             walk(next, active, never || !active, depth + 1)

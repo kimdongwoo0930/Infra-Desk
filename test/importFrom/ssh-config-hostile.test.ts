@@ -157,6 +157,7 @@ test('창을 닫은 뒤에 끝난 읽기는 적지 않는다', () => {
     hosts: [{ alias: 'a', host: 'a', port: 22, user: 'u', auth: { kind: 'key', path: '~/a' }, keyMissing: false }],
     skippedMatches: [],
     unread: [],
+    unreadMore: 0,
     droppedLines: 0,
     truncated: false,
     timedOut: false

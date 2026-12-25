@@ -2,7 +2,7 @@
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, statSync, type Stats } from 'node:fs'
 import { errorCode } from '../../store/jsonDoc'
 import { platform } from '../../system/platform'
-import { configFileMaxBytes, configFilesMax, configTotalMaxBytes, globPatternMaxChars } from '../../config/importFrom'
+import { configFileMaxBytes, configFilesMax, configTotalMaxBytes, globPatternMaxChars, unreadCountedMax, unreadListMax } from '../../config/importFrom'
 import { parseConfig, type Line } from './lines'
 import { matchName } from './match'
 import type { Clock } from './clock'
@@ -40,6 +40,11 @@ export function fileReader(uid: number | undefined) {
   let count = 0
   let total = 0
   let dropped = 0
+  let more = 0
+  const note = (path: string, reason: FileProblem): void => {
+    if (unread.length < unreadListMax) unread.push({ path, reason, message: PROBLEM_TEXT[reason] })
+    else more++
+  }
 
   function read(path: string): Loaded {
     let fd: number | undefined
@@ -70,13 +75,16 @@ export function fileReader(uid: number | undefined) {
 
   return {
     unread,
+    /** 목록에 담지 않은 읽지 못한 파일의 수 */
+    unreadMore: (): number => more,
     /** 읽은 파일들에서 쓰지 못한 줄의 수 */
     dropped: (): number => dropped,
     /** 열어 보지도 않는 Include. 같은 것은 한 번만 남긴다 */
     block(path: string): void {
-      if (cache.has(path)) return
+      // 다 센 뒤에는 기억하지 않는다. 네트워크 경로는 파일 수의 상한이 없다
+      if (cache.has(path) || more >= unreadCountedMax) return
       cache.set(path, 'network')
-      unread.push({ path, reason: 'network', message: PROBLEM_TEXT.network })
+      note(path, 'network')
     },
     load(path: string): Loaded {
       let found = cache.get(path)
@@ -84,7 +92,7 @@ export function fileReader(uid: number | undefined) {
         found = read(path)
         cache.set(path, found)
         // 없는 파일은 OpenSSH처럼 조용히 넘어간다
-        if (typeof found === 'string' && found !== 'missing') unread.push({ path, reason: found, message: PROBLEM_TEXT[found] })
+        if (typeof found === 'string' && found !== 'missing') note(path, found)
       }
       return found
     }

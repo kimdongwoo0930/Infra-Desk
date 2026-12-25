@@ -95,7 +95,11 @@ function writeSynced(path: string, data: string | Buffer): void {
     writeFileSync(file, data)
     fsyncSync(file)
   } catch (error) {
-    unlinkSync(path)
+    try {
+      unlinkSync(path)
+    } catch {
+      // 지우지 못한 것보다 쓰지 못한 까닭을 알린다
+    }
     throw error
   } finally {
     closeSync(file)

@@ -10,6 +10,10 @@ export const configTotalMaxBytes = 4 * 1024 * 1024
 export const includeDepthMax = 16
 /** 이름 하나를 해석하며 Include를 펼치는 횟수. 서로 여러 번 부르는 파일에서 멈춘다 */
 export const includeVisitsMax = 256
+/** 화면에 보내는 "읽지 못한 파일"의 수. 넘는 것은 수만 센다 */
+export const unreadListMax = 100
+/** 목록 밖에서 따로 세는 수의 끝. 겹치는 것을 빼려고 경로를 기억해서, 늘리면 메모리를 더 쓴다 */
+export const unreadCountedMax = 10_000
 /** 목록에 담는 서버 이름의 수. 늘리면 해석하는 시간이 늘어난다 */
 export const hostsMax = 1000
 /** config를 읽고 해석하는 시간의 상한(ms). 넘으면 거기까지만 보여준다. 늘리면 이상한 설정이 main을 더 오래 붙잡는다 */

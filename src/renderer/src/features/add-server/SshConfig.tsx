@@ -102,20 +102,21 @@ function ReadError({ code, message, command }: { code: string; message: string; 
 }
 
 /** 빼거나 읽지 않은 것. 없으면 아무것도 없다 */
-function Skipped({ skippedMatches, unread, truncated, droppedLines, timedOut }: Omit<SshConfigList, 'hosts'>) {
+function Skipped({ skippedMatches, unread, unreadMore, truncated, droppedLines, timedOut }: Omit<SshConfigList, 'hosts'>) {
   if (!skippedMatches.length && !unread.length && !truncated && !droppedLines && !timedOut) return null
   const file = ({ path, message }: SshConfigList['unread'][number]): string => `${path} · ${message}`
   return (
     <div className="flex flex-col gap-1 border-t border-line px-4.5 py-2.5 text-small text-ink-muted">
       {skippedMatches.length > 0 && <p>Match {skippedMatches.join(', ')} 조건은 따지지 않았어요</p>}
-      {unread.length === 1 && <p className="break-all">파일 1개를 읽지 못했어요 · {file(unread[0]!)}</p>}
-      {unread.length > 1 && (
+      {unread.length === 1 && unreadMore === 0 && <p className="break-all">파일 1개를 읽지 못했어요 · {file(unread[0]!)}</p>}
+      {unread.length + unreadMore > 1 && (
         <details>
-          <summary className="cursor-pointer">파일 {unread.length}개를 읽지 못했어요</summary>
+          <summary className="cursor-pointer">파일 {unread.length + unreadMore}개를 읽지 못했어요</summary>
           <ul className="mt-1 break-all">
             {unread.map((one) => (
               <li key={one.path}>{file(one)}</li>
             ))}
+            {unreadMore > 0 && <li>그 밖에 {unreadMore}개</li>}
           </ul>
         </details>
       )}

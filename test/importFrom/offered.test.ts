@@ -19,6 +19,7 @@ const listed = (...auths: ImportAuth[]): SshConfigList => ({
   hosts: auths.map((auth, i) => ({ alias: `h${i}`, host: '127.0.0.1', port: 22, user: 'u', auth, keyMissing: false })),
   skippedMatches: [],
   unread: [],
+  unreadMore: 0,
   droppedLines: 0,
   truncated: false,
   timedOut: false
