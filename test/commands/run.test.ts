@@ -13,7 +13,8 @@ function channel() {
 
 test('성공, 거절, 너무 큼, 시간 넘김, 취소, 이미 끊긴 연결', async () => {
   const entries: CommandEntry[] = []
-  const run = async (act: (c: ReturnType<typeof channel>, stop: AbortController) => void, fail = false) => {
+  // 짧은 제한은 시간 넘김을 보는 경우에만. 바쁜 컴퓨터에서 다른 경우가 걸리지 않게
+  const run = async (act: (c: ReturnType<typeof channel>, stop: AbortController) => void, fail = false, timeoutMs = 10_000) => {
     const stop = new AbortController()
     const fake = channel()
     const target: Target = {
@@ -28,7 +29,7 @@ test('성공, 거절, 너무 큼, 시간 넘김, 취소, 이미 끊긴 연결', 
         }
       }
     }
-    await runCommand(target, command, { signal: stop.signal, timeoutMs: 50, maxBytes: 8 })
+    await runCommand(target, command, { signal: stop.signal, timeoutMs, maxBytes: 8 })
   }
 
   await run((c) => {
@@ -38,7 +39,7 @@ test('성공, 거절, 너무 큼, 시간 넘김, 취소, 이미 끊긴 연결', 
   })
   await run(() => {}, true)
   await run((c) => c.emit('data', Buffer.from('123456789')))
-  await run(() => {})
+  await run(() => {}, false, 50)
   await run((_c, stop) => stop.abort())
 
   assert.deepEqual(

@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type ssh2 from 'ssh2'
 import { createCheckService, type CheckDeps } from '../../src/main/ssh/check/service'
 import { createPool, type PoolOptions } from '../../src/main/ssh/pool/pool'
+import type { CheckStepOptions } from '../../src/main/ssh/check/steps'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createData, type DataService } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
@@ -84,6 +85,8 @@ export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' 
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
   addedMs?: number
+  tailscaleOn?: () => boolean
+  lookup?: CheckStepOptions['lookup']
   /** 저장소를 바꿔 끼운다 */
   wrap?: (data: DataService) => DataService
 }
@@ -97,7 +100,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
   const opened: string[] = []
   const recorded: CommandEntry[] = []
   const history: Record<string, ServerStatus>[] = []
-  const stepOptions = { log: { record: (entry: CommandEntry) => void recorded.push(entry) }, os: 'mac' as const, home: () => home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive }
+  const stepOptions = { log: { record: (entry: CommandEntry) => void recorded.push(entry) }, os: 'mac' as const, home: () => home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive, tailscaleOn: options.tailscaleOn, lookup: options.lookup }
   const pool = createPool({
     data,
     stepOptions,

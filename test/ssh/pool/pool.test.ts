@@ -49,7 +49,7 @@ test('통과한 연결을 그대로 쓴다: 저장한 서버의 확인, 추가 �
 
 test('추가 중에 통과한 연결: 저장 안 함, 시간 지남, 창 닫힘, 저장 실패면 닫고, 주소를 바꾼 저장에는 붙이지 않는다', async (t) => {
   const [a, b] = [await server(t), await server(t)]
-  const s = setup(t, [a.port, b.port], { addedMs: 200 })
+  const s = setup(t, [a.port, b.port], { addedMs: 1500 })
   const value = s.draft(a.port, { password: PASSWORD })
   const passed = async (): Promise<string> => {
     const id = s.start(value)

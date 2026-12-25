@@ -515,7 +515,7 @@ test('로그인 주소는 main이 가진 것만 열고, 기다리는 중이 아�
 
 test('한 서버에 하나씩, 진행 중인 수의 한도, 끝난 것은 잠깐만', async (t) => {
   const ssh = await server(t)
-  const s = setup(t, { maxActive: 2, keptMs: 80 })
+  const s = setup(t, { maxActive: 2, keptMs: 1000 })
   const first = s.value(s.checks.start(WIN, draft(ssh.port)))
   await s.until(first, 'needs-trust')
   const second = s.value(s.checks.start(WIN, draft(ssh.port)))
@@ -530,7 +530,7 @@ test('한 서버에 하나씩, 진행 중인 수의 한도, 끝난 것은 잠깐
   await s.until(done, 'needs-trust')
   s.checks.trust(WIN, done)
   await s.until(done, 'ok')
-  await sleep(150)
+  await sleep(1200)
   const late = await s.checks.save(WIN, draft(ssh.port), done)
   assert.equal(!late.ok && late.code, 'check-expired')
   await quiet(t, ssh)
