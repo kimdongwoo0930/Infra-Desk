@@ -50,7 +50,8 @@ export function parseFacts(stdout: string): Facts | undefined {
   }
   const value = (key: string): string => clean(found.get(key) ?? '')
   const kernel = value('kernel')
-  const hostname = value('hostname')
+  // 서버가 결과 줄에 문장을 끼워 넣지 못하게 이름에 쓰는 글자까지만
+  const hostname = /^[A-Za-z0-9._-]*/.exec(value('hostname'))![0]
   const arch = value('arch')
   if (!kernel || !hostname || !arch) return undefined
 

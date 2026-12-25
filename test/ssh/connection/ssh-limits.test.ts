@@ -12,7 +12,7 @@ import { inspectKey, loadKey } from '../../../src/main/keys/inspectKey'
 import { unlockKey } from '../../../src/main/keys/unlockKey'
 import { openVerified } from '../../../src/main/ssh/connection/client'
 import type { Credential } from '../../../src/main/ssh/connection/login'
-import { BLOCKED, CHANGED_DURING_LOGIN, UNKNOWN_LOGIN_LINK } from '../../../src/main/ssh/check/reasons'
+import { BLOCKED, CHANGED_DURING_FACTS, CHANGED_DURING_LOGIN, UNKNOWN_LOGIN_LINK } from '../../../src/main/ssh/check/reasons'
 import { authStep, begin, DENIED, LOGGED, loginServer, PASSPHRASE, PASSWORD, secrets, sendBanner, states } from '../../helpers/ssh-auth'
 import { makeHome, makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
@@ -195,6 +195,24 @@ test('로그인하는 동안 서버가 다른 호스트 키를 내밀면 지문 
   assert.equal(authStep(check).blocked, 'changed-while-trusting')
   assert.equal(run.blocked(), 'changed-while-trusting')
   assert.deepEqual(authStep(check).hints, BLOCKED['changed-while-trusting'].hints)
+})
+
+test('서버 정보를 읽는 동안 서버가 다른 호스트 키를 내밀면 통과가 아니라 막은 것이다', async (t) => {
+  const other = ssh2.utils.parseKey(makeKey().private) as ssh2.ParsedKey
+  let inner: { _protocol: { _hostKeys: Record<string, unknown> }; rekey(): void }
+  const server = await loginServer(t, HOST, {
+    none: true,
+    onConnection: (connection) => (inner = connection as unknown as typeof inner),
+    exec: () => {
+      inner._protocol._hostKeys['ssh-ed25519'] = other
+      inner.rekey()
+    }
+  })
+  const run = begin(server.port, HOST, { kind: 'tailscale-ssh' })
+  const check = await run.done
+  assert.deepEqual([check.result, states(check), check.steps[4]!.detail], ['failed', 'ok ok ok ok failed', CHANGED_DURING_FACTS])
+  assert.equal(run.blocked(), 'changed-while-trusting')
+  assert.equal(check.hostKey, undefined)
 })
 
 test('틀린 키 암호를 확인하는 동안을 알리고, 다시 묻고, 맞으면 로그인한다', { skip }, async (t) => {

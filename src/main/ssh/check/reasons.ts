@@ -224,6 +224,7 @@ export const UNKNOWN_LOGIN_LINK: Text = {
   hints: [],
   todo: ['터미널에서 한 번 연결해 주세요']
 }
+export const CHANGED_DURING_FACTS = '서버 정보를 읽는 동안 서버의 지문이 달라져서 연결을 막았어요'
 export const CHANGED_DURING_LOGIN = '로그인하는 동안 서버의 지문이 달라져서 연결을 막았어요'
 
 /** 서버가 아무것도 받지 않고 들여보냈다. 고른 것이 맞는지는 모른다 */

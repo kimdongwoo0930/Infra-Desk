@@ -26,6 +26,8 @@ export interface VerifiedConnection {
   login(plan: LoginPlan): Promise<LoginResult>
   /** 로그인한 뒤에만. 부르는 곳은 commands/run.ts 하나다 */
   channel(command: string): Promise<ClientChannel>
+  /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
+  keyChanged(): boolean
   close(): void
 }
 
@@ -116,6 +118,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
             reject(error)
           }
         }),
+      keyChanged: () => rejected,
       close: () => close()
     }
     const close = (): void => {

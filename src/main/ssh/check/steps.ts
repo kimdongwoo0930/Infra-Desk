@@ -18,6 +18,7 @@ import { resolveHost, type Lookup } from '../connection/lookup'
 import {
   AGENT_FAILURE,
   BLOCKED,
+  CHANGED_DURING_FACTS,
   CHANGED_DURING_LOGIN,
   FACTS_UNREAD,
   handshakeFailure,
@@ -336,6 +337,11 @@ const authStep =
 /** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */
 const factsStep: Step = async ({ found, seconds, signal }) => {
   const result = found.ssh && (await runCommand(found.ssh, FACTS_COMMAND, { signal, timeoutMs: seconds * secondMs }))
+  // 다른 키를 내밀어 끊긴 것은 "읽지 못함"이 아니다
+  if (found.ssh?.keyChanged()) {
+    const { hints, todo } = BLOCKED['changed-while-trusting']
+    return { state: 'failed', blocked: 'changed-while-trusting', detail: CHANGED_DURING_FACTS, hints, todo }
+  }
   const facts = result?.ok ? parseFacts(result.stdout) : undefined
   return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
 }
