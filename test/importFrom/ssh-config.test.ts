@@ -212,7 +212,7 @@ test('파일: 없음, 권한 없음, 다른 사용자가 고칠 수 있음, 폴�
   for (const mode of [0o620, 0o602]) {
     const open = home('Host a')
     chmodSync(join(open, '.ssh', 'config'), mode)
-    assert.deepEqual(await failed(open), ['unsafe', '~/.ssh/config 다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요'])
+    assert.deepEqual(await failed(open), ['unsafe', '~/.ssh/config는 다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요'])
   }
   const readable = home('Host a')
   chmodSync(join(readable, '.ssh', 'config'), 0o644)

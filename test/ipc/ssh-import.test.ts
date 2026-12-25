@@ -1,7 +1,8 @@
 // ssh config 가져오기를 화면이 부르는 길: 읽기 → 확인 → 저장. 임시 홈, 127.0.0.1의 연습 서버, 가짜 agent
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { generateKeyPairSync } from 'node:crypto'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createHandlers } from '../../src/main/ipc/handlers'
@@ -194,4 +195,82 @@ test('사용자가 고른 여러 대가 같은 agent면 서명은 한 번에 하
   agent.mode = 'sign'
   await w.call(INVOKE.checkCancel, WIN, stalled)
   await w.reach(next, 'ok')
+})
+
+test('config에 없는 사용자와 헐거운 키 권한은 표시해 보낸다. 명령은 빈칸과 따옴표가 든 경로에도 그대로 돈다', { skip }, async (t) => {
+  const key = makeKey()
+  const w = await world(t, [key])
+  const name = "my ' $(x) key"
+  w.keyIn(name, key)
+  chmodSync(join(w.dotSsh, name), 0o644)
+  w.keyIn('tight', key)
+  w.config(['open', `IdentityFile "~/.ssh/${name}"`])
+  writeFileSync(join(w.dotSsh, 'config'), `Host nouser\n  HostName 127.0.0.1\n  IdentityFile ~/.ssh/tight\n`, { flag: 'a' })
+  const [open, nouser] = (await w.read()).hosts
+  assert.deepEqual([open!.localUser, nouser!.localUser, nouser!.openKey], [undefined, true, undefined])
+  execFileSync('sh', ['-c', open!.openKey!.command!])
+  assert.equal(statSync(join(w.dotSsh, name)).mode & 0o777, 0o600)
+  assert.equal((await w.read()).hosts[0]!.openKey, undefined)
+})
+
+test('바꿔야 하는 형식의 키는 chmod와 ssh-keygen을 진짜 경로로 알려 주고, 그대로 치면 확인이 통과한다', { skip }, async (t) => {
+  const key = makeKey()
+  const w = await world(t, [key])
+  const path = join(w.dotSsh, "pk cs8's")
+  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })
+  writeFileSync(path, pem, { mode: 0o644 })
+  chmodSync(path, 0o644)
+  w.config(['box', `IdentityFile "~/.ssh/pk cs8's"`])
+  const value = w.draft('box', (await w.read()).hosts[0]!.auth)
+  const id = await w.begin(value)
+  await w.reach(id, 'failed')
+  const step = w.last(id)!.steps.find((s) => s.state === 'failed')!
+  assert.match(step.detail!, /^지원하지 않는 키 형식이에요 · /)
+  assert.match(step.todo![0]!, /키 파일을 고쳐 써요.*복사/)
+  assert.ok(step.todo![0]!.includes(step.command!))
+  assert.match(step.command!, /^chmod 600 '.+' && ssh-keygen -p -f '.+'$/)
+  // 물음에 답하는 것만 옵션으로 대신한다
+  execFileSync('sh', ['-c', step.command!.replace('ssh-keygen -p', 'ssh-keygen -q -P "" -N "" -p')], { stdio: 'ignore' })
+  assert.match(readFileSync(path, 'utf8'), /BEGIN OPENSSH PRIVATE KEY/)
+})
+
+test('config의 키 파일이 없으면 config를 고치라고 한다', { skip }, async (t) => {
+  const w = await world(t, [makeKey()])
+  w.config(['box', 'IdentityFile ~/.ssh/nothing'])
+  const id = await w.begin(w.draft('box', (await w.read()).hosts[0]!.auth))
+  await w.reach(id, 'failed')
+  const step = w.last(id)!.steps.find((s) => s.state === 'failed')!
+  assert.deepEqual([step.reason, step.todo], ['key-missing', ['키 파일을 그 자리에 두거나 config의 IdentityFile을 고쳐 주세요']])
+})
+
+test('agent의 승인을 거절하면 [다시 확인]과 승인 창을 말한다', { skip }, async (t) => {
+  const key = makeKey()
+  const agent = await countingAgent(t, [key])
+  agent.mode = 'refuse'
+  const w = await world(t, [key], { agentSocket: () => agent.path })
+  const value = w.draft('box', { kind: 'agent' })
+  const id = await w.begin(value)
+  await w.reach(id, 'failed')
+  const step = w.last(id)!.steps.find((s) => s.state === 'failed')!
+  assert.deepEqual([step.reason, step.todo], ['agent-refused', ['[다시 확인]을 누르고 승인 창에서 허용하면 연결돼요']])
+  const saved = await w.save(value, id)
+  await until(() => w.s.pool.statuses()[saved.id]?.kind === 'auth-failed', '인증 실패')
+})
+
+test('~/.ssh/config를 못 읽은 글은 조사가 맞다', { skip }, async (t) => {
+  const w = await world(t, [makeKey()])
+  const message = async (): Promise<string> => {
+    const result = await w.call<Result<SshConfigList>>(INVOKE.importSshConfig, WIN)
+    assert.ok(!result.ok)
+    return result.message
+  }
+  const config = join(w.dotSsh, 'config')
+  mkdirSync(config)
+  assert.equal(await message(), '~/.ssh/config가 파일이 아니라서 읽지 않았어요')
+  rmSync(config, { recursive: true })
+  writeFileSync(config, '#'.repeat(2_000_000), { mode: 0o600 })
+  assert.equal(await message(), '~/.ssh/config 파일이 너무 커서 읽지 않았어요')
+  writeFileSync(config, '')
+  chmodSync(config, 0o622)
+  assert.equal(await message(), '~/.ssh/config는 다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요')
 })
