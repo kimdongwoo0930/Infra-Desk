@@ -1,4 +1,4 @@
-// 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인까지
+// 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
 import { join } from 'node:path'
 import type { ConnectionCheck } from '../../shared/models/check'
 import { isTailscaleName } from '../../shared/serverRules'
@@ -8,6 +8,8 @@ import { LoginAgent } from './agent'
 import { loginUrlIn } from './banner'
 import { openVerified, type VerifiedConnection } from './client'
 import { connectPort, type Dial } from './connect'
+import { runCommand } from './command'
+import { describeFacts, FACTS_COMMAND, parseFacts } from './facts'
 import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from './hostKey'
 import { judge, type Judgment } from './judge'
 import { readKnownHosts } from './knownHosts'
@@ -16,6 +18,7 @@ import { resolveHost, type Lookup } from './lookup'
 import {
   AGENT_FAILURE,
   BLOCKED,
+  FACTS_UNREAD,
   handshakeFailure,
   HOST_KEY_ASK,
   HOST_KEY_ASK_OTHER_TYPE,
@@ -66,7 +69,7 @@ const dnsStep =
   async ({ draft, seconds, signal, found }) => {
     if (draft.user.startsWith('-')) return { state: 'failed', detail: INVALID_HOST.detail, hints: INVALID_HOST.hints }
     const result = await resolveHost(draft.host, { signal, seconds, lookup })
-    if (!result.ok) return { state: 'failed', detail: result.detail, hints: result.hints }
+    if (!result.ok) return { state: 'failed', detail: result.detail, hints: result.hints, down: 'dns' }
     found.addresses = result.addresses
     return { state: 'ok', detail: result.detail }
   }
@@ -79,7 +82,7 @@ async function openPort(
   const result = await connectPort(found.addresses, port, { signal, dial, staggerMs })
   if (!result.ok) {
     const { detail, hints } = portFailure(result.code, { host, address: result.address, port, seconds, os })
-    return { state: 'failed', detail, hints }
+    return { state: 'failed', detail, hints, down: result.code === 'timeout' ? 'timeout' : 'refused' }
   }
   const { connection } = result
   keep(connection.close)
@@ -101,7 +104,9 @@ async function connectVerified(
   context: StepContext,
   confirmed: StepContext['confirmed']
 ): Promise<StepResult> {
-  const { draft, seconds, signal, found, keep, trusted } = context
+  const { draft, seconds, signal, found, keep, trusted, replacing } = context
+  // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
+  const expected = replacing ?? trusted
   const path = join(options.home(), '.ssh', 'known_hosts')
   const known = await readKnownHosts(path, draft.host, draft.port, signal)
   if (!found.connection) {
@@ -110,19 +115,18 @@ async function connectVerified(
   }
   const socket = found.connection!.release()
   delete found.connection
-  if (socket.destroyed) return { state: 'failed', ...handshakeFailure('closed', seconds) }
+  if (socket.destroyed) return { state: 'failed', ...handshakeFailure('closed', seconds), down: 'refused' }
 
   let seen: { key: ServerKey; judgment: Judgment } | undefined
   const result = await openVerified({
     socket,
     username: draft.user,
     signal,
-    // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
-      algorithms: algorithmsFor(trusted ? [keyNameOfLabel(trusted.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
+    algorithms: algorithmsFor(expected ? [keyNameOfLabel(expected.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
     hostVerifier: (blob) => {
       const key = describeHostKey(blob)
       if (!key) return false
-      seen = { key, judgment: judge(key, { trusted, known, confirmed }) }
+      seen = { key, judgment: judge(key, { trusted, known, confirmed, replacing }) }
       return seen.judgment.action === 'pass'
     }
   })
@@ -134,7 +138,7 @@ async function connectVerified(
     const { reason, trusted: before } = judgment
     return {
       state: 'failed',
-      untrusted: true,
+      blocked: reason,
       ...BLOCKED[reason],
       ...(before && { changedKey: { trusted: before, received: hostKey! } })
     }
@@ -143,7 +147,10 @@ async function connectVerified(
     const detail = judgment.otherTypeKnown ? HOST_KEY_ASK_OTHER_TYPE : HOST_KEY_ASK
     return { state: 'needs-trust', detail, hostKey: hostKey! }
   }
-  if (!result.ok) return { state: 'failed', ...handshakeFailure(result.code, seconds) }
+  if (!result.ok) {
+    const down = result.code === 'silent' || result.code === 'stalled' ? 'timeout' : 'refused'
+    return { state: 'failed', ...handshakeFailure(result.code, seconds), down }
+  }
   if (!judgment) return { state: 'failed', ...handshakeFailure('unknown', seconds) }
   found.ssh = result.connection
   return { state: 'ok', detail: HOST_KEY_PASSED[judgment.source], hostKey, source: judgment.source }
@@ -273,12 +280,21 @@ const authStep =
     if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, { kind, seconds })
     else if (state.agent?.signing) text = AGENT_FAILURE.silent
     else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
-    return { state: 'failed', ...text, hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints }
+    const down = result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
+    return { state: 'failed', ...text, hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints, ...(down && { down }) }
   }
+
+/** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */
+const factsStep: Step = async ({ found, seconds, signal }) => {
+  const result = found.ssh && (await runCommand(found.ssh, FACTS_COMMAND, { signal, timeoutMs: seconds * 1000 }))
+  const facts = result?.ok ? parseFacts(result.stdout) : undefined
+  return { state: 'ok', detail: facts ? describeFacts(facts) : FACTS_UNREAD }
+}
 
 export const checkSteps = (options: CheckStepOptions): Steps => ({
   dns: dnsStep(options),
   port: portStep(options),
   'host-key': hostKeyStep(options),
-  auth: authStep(options)
+  auth: authStep(options),
+  facts: factsStep
 })

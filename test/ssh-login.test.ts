@@ -182,7 +182,7 @@ test('비밀번호 묻기: 묻는 동안 연결과 타이머가 없고, 답하�
   const done = run.answer(PASSWORD, true)!
   assert.equal(run.answer(PASSWORD), undefined, '두 번째 답')
   const check = await done
-  assert.deepEqual([check.result, states(check), check.hostKeySource], ['failed', LOGGED, 'known_hosts'])
+  assert.deepEqual([check.result, states(check), check.hostKeySource], ['ok', LOGGED, 'known_hosts'])
   for (const snapshot of run.seen.slice(before)) assert.match(states(snapshot), /^ok ok ok /)
   assert.deepEqual(vault.accepted, [{ secret: 'password', value: PASSWORD, remember: true }])
   assert.deepEqual(server.methods(), ['none', 'none', 'password'])

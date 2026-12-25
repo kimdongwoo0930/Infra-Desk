@@ -191,6 +191,8 @@ export const BLOCKED = {
   }
 }
 
+export const FACTS_UNREAD = '서버 정보는 읽지 못했어요'
+
 export const HOST_KEY_ASK = '처음 연결하는 서버예요. 아래 지문이 서버의 것이 맞는지 확인해 주세요'
 export const HOST_KEY_ASK_OTHER_TYPE =
   'known_hosts에는 이 서버의 다른 종류 키만 있어요. 아래 지문이 서버의 것이 맞는지 확인해 주세요'

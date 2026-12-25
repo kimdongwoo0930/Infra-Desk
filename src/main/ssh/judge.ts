@@ -26,12 +26,14 @@ export type TrustSource = 'app' | 'known_hosts' | 'user'
 /** 앱에 저장한 지문. trustedAt은 known_hosts에서 온 것에는 없다 */
 export type TrustedKey = HostKey & { trustedAt?: number }
 
+export type BlockReason = 'changed-app' | 'changed-known' | 'revoked' | 'stored-broken' | 'changed-while-trusting'
+
 export type Judgment =
   | { action: 'pass'; source: TrustSource }
   | { action: 'ask'; otherTypeKnown: boolean }
   | {
       action: 'block'
-      reason: 'changed-app' | 'changed-known' | 'revoked' | 'stored-broken' | 'changed-while-trusting'
+      reason: BlockReason
       /** 무엇과 달랐는지 */
       trusted?: TrustedKey
     }
@@ -42,15 +44,22 @@ export interface Evidence {
   known: KnownEntry[]
   /** 방금 사용자에게 보여주고 신뢰를 받은 지문 */
   confirmed?: HostKey
+  /** 바뀐 키를 보고도 신뢰하기로 한 지문. 앱과 known_hosts의 옛 키 대신 이것만 통과한다 */
+  replacing?: HostKey
 }
 
-export function judge(key: ServerKey, { trusted, known, confirmed }: Evidence): Judgment {
+export function judge(key: ServerKey, { trusted, known, confirmed, replacing }: Evidence): Judgment {
   // 사용자가 본 것과 다르면 다른 근거가 있어도 통과시키지 않는다
   if (confirmed && confirmed.fingerprint !== key.fingerprint) {
     return { action: 'block', reason: 'changed-while-trusting', trusted: { ...confirmed } }
   }
   // 취소한 키는 앱이 전에 신뢰했어도 막는다
   if (known.some((e) => e.revoked && e.blob.equals(key.blob))) return { action: 'block', reason: 'revoked' }
+  if (replacing) {
+    return replacing.fingerprint === key.fingerprint
+      ? { action: 'pass', source: 'user' }
+      : { action: 'block', reason: 'changed-while-trusting', trusted: { ...replacing } }
+  }
   if (trusted) {
     if (!isFingerprint(trusted.fingerprint)) return { action: 'block', reason: 'stored-broken' }
     return trusted.fingerprint === key.fingerprint

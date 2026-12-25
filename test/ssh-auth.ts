@@ -34,6 +34,8 @@ export interface Policy {
   onNone?: (context: ssh2.AuthContext, connection: ssh2.Connection) => boolean
   /** 키를 내밀면 답하지 않고 이 이유 번호로 끊는다 */
   disconnectOnKey?: number
+  /** 로그인한 뒤의 명령. 없으면 채널을 받지 않는다 */
+  exec?: (command: string, channel: ssh2.ServerChannel) => void
 }
 
 export function sendBanner(connection: ssh2.Connection, text: string): void {
@@ -54,6 +56,12 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
   const users = new Set<string>()
   const server = new ssh2.Server({ hostKeys: [hostKey.private] }, (connection) => {
     let round = 0
+    const { exec } = policy
+    if (exec) {
+      connection.on('session', (accept) => {
+        accept().on('exec', (acceptExec, _reject, info) => exec(info.command, acceptExec()))
+      })
+    }
     connection.on('error', () => {}).on('authentication', (context) => {
       users.add(context.username)
       attempts.push({ method: context.method, ...(context.method === 'password' && { password: context.password }) })
@@ -133,7 +141,7 @@ export function begin(port: number, hostKey: KeyFile, auth: DraftAuth, options: 
 
 export const authStep = (check: ConnectionCheck) => check.steps[3]!
 export const states = (check: ConnectionCheck): string => check.steps.map((s) => s.state).join(' ')
-export const LOGGED = 'ok ok ok ok skipped'
+export const LOGGED = 'ok ok ok ok ok'
 export const DENIED = 'ok ok ok failed skipped'
 export const ASKING = 'ok ok ok needs-secret waiting'
 

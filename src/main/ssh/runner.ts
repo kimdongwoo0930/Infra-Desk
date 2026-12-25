@@ -5,7 +5,7 @@ import type { HostKey, ServerDraft } from '../../shared/models/server'
 import { timeoutReason } from './abort'
 import type { VerifiedConnection } from './client'
 import type { OpenConnection } from './connect'
-import type { TrustedKey, TrustSource } from './judge'
+import type { BlockReason, TrustedKey, TrustSource } from './judge'
 import type { Address } from './lookup'
 
 /** 화면이 보여주는 순서 */
@@ -30,6 +30,8 @@ export interface StepContext {
   trusted?: TrustedKey
   /** 사용자에게 보여주고 신뢰를 받은 지문 */
   confirmed?: HostKey
+  /** 바뀐 키 대신 신뢰하기로 한 지문 */
+  replacing?: HostKey
   /** 이 확인에서 통과한 지문. 다시 연결하면 이것과 같아야 한다 */
   hostKey?: HostKey
   /** 물어서 받은 답 */
@@ -46,6 +48,8 @@ export interface Answer {
   remember: boolean
 }
 
+export type Down = 'dns' | 'timeout' | 'refused'
+
 export type StepResult =
   | { state: 'ok'; detail: string; hostKey?: HostKey; source?: TrustSource }
   | {
@@ -54,8 +58,10 @@ export type StepResult =
       hints?: string[]
       changedKey?: CheckStep['changedKey']
       reason?: CheckStep['reason']
-      /** 서버를 믿을 수 없게 됨. 앞에서 통과한 지문도 저장하지 않는다 */
-      untrusted?: boolean
+      /** 지문 때문에 막음. 서버를 믿을 수 없으니 앞에서 통과한 지문도 저장하지 않는다 */
+      blocked?: BlockReason
+      /** 서버에 닿지 못함 */
+      down?: Down
     }
   /** 비밀번호나 키 암호를 묻고 멈춘다. answer() 뒤에 같은 단계를 다시 돌린다 */
   | {
@@ -85,6 +91,7 @@ export interface CheckOptions {
   id?: string
   /** 저장한 서버를 확인할 때 그 서버의 지문 */
   trusted?: TrustedKey
+  replacing?: HostKey
 }
 
 export interface RunningCheck {
@@ -96,6 +103,10 @@ export interface RunningCheck {
   /** 물은 것에 답한다. 묻는 중이 아니면 undefined. remember는 저장하기 */
   answer(value: string, remember?: boolean): Promise<ConnectionCheck> | undefined
   cancel(): void
+  /** 지문 때문에 막았으면 그 이유 */
+  blocked(): BlockReason | undefined
+  /** 서버에 닿지 못해 실패했으면 그 까닭 */
+  down(): Down | undefined
 }
 
 /** 단계가 신호를 무시해도 끝난다. 신호를 따르는 단계에는 제 글로 끝낼 틈을 먼저 준다 */
@@ -114,7 +125,7 @@ function settle(work: Promise<StepResult>, signal: AbortSignal, seconds: number)
   })
 }
 
-export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted }: CheckOptions): RunningCheck {
+export function startCheck({ draft: input, steps, timeoutSec, onChange, id = randomUUID(), trusted, replacing }: CheckOptions): RunningCheck {
   const { password: _password, ...draft } = input as ServerDraft
   const check: ConnectionCheck = { id, draft, steps: ORDER.map((step) => ({ id: step, state: 'waiting' })), result: 'running' }
   const found: Found = { addresses: [] }
@@ -124,7 +135,8 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
   // 답은 단계에만 건네고 check에는 넣지 않는다
   let answer: Answer | undefined
   let asked: { verify?: (value: string) => Promise<boolean>; wrong: string } | undefined
-  let untrusted = false
+  let blocked: BlockReason | undefined
+  let down: Down | undefined
   let current: AbortController | undefined
   let cancelled = false
 
@@ -167,6 +179,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         found,
         trusted,
         confirmed,
+        replacing,
         hostKey: check.hostKey && { ...check.hostKey },
         answer,
         wait: ({ detail, loginUrl }) => {
@@ -187,16 +200,18 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     }
     delete step.loginUrl
     if (cancelled) return false
-    const { hostKey, source, verify, wrong, untrusted: distrust, ...fields } = result as StepResult & {
+    const { hostKey, source, verify, wrong, blocked: why, down: unreachable, ...fields } = result as StepResult & {
       hostKey?: HostKey
       source?: TrustSource
       verify?: (value: string) => Promise<boolean>
       wrong?: string
-      untrusted?: boolean
+      blocked?: BlockReason
+      down?: Down
     }
     Object.assign(step, fields)
     if (result.state === 'needs-secret') asked = { verify, wrong: wrong! }
-    if (distrust) untrusted = true
+    if (why) blocked = why
+    down = unreachable
     if (hostKey) check.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint }
     if (source) check.hostKeySource = source
     return result.state === 'ok'
@@ -217,7 +232,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     const passed = check.steps.every((s): boolean => s.state === 'ok')
     check.result = cancelled ? 'cancelled' : passed ? 'ok' : 'failed'
     // 지문을 통과하지 못했으면 저장할 값이 없다
-    if (cancelled || untrusted || check.steps.find((s) => s.id === 'host-key')?.state !== 'ok') {
+    if (cancelled || blocked || check.steps.find((s) => s.id === 'host-key')?.state !== 'ok') {
       delete check.hostKey
       delete check.hostKeySource
     }
@@ -304,6 +319,8 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
       cancelled = true
       if (phase === 'paused') finish()
       else current?.abort()
-    }
+    },
+    blocked: () => blocked,
+    down: () => down
   }
 }

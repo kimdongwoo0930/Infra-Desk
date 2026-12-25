@@ -1,0 +1,76 @@
+// 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
+import type { Command } from './command'
+
+const BEGIN = '@@infradesk:begin'
+const END = '@@infradesk:end'
+
+/**
+ * 로그인 셸이 fish나 csh여도 되게 /bin/sh -c '…' 한 줄로 보낸다.
+ * 따옴표 안에는 ' \ ! 와 줄바꿈을 쓰지 않는다 (fish와 csh가 다르게 읽는다)
+ */
+const SCRIPT = [
+  'export LC_ALL=C PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin"',
+  `echo ${BEGIN}`,
+  'echo "kernel=$(uname -s)"',
+  'echo "release=$(uname -r)"',
+  'echo "arch=$(uname -m)"',
+  'echo "hostname=$(uname -n)"',
+  'if [ -r /etc/os-release ]; then grep "^PRETTY_NAME=" /etc/os-release; fi',
+  'if [ -r /proc/uptime ]; then echo "uptime=$(cat /proc/uptime)"; fi',
+  'if command -v sw_vers >/dev/null 2>&1; then echo "mac=$(sw_vers -productName) $(sw_vers -productVersion)"; echo "boot=$(sysctl -n kern.boottime)"; echo "now=$(date +%s)"; fi',
+  `echo ${END}`
+].join('; ')
+
+export const FACTS_COMMAND: Command = { text: `/bin/sh -c '${SCRIPT}'`, requester: 'app', risk: 'read' }
+
+export interface Facts {
+  hostname: string
+  os: string
+  arch: string
+  /** 켜진 지 몇 초. 모르면 undefined */
+  uptime?: number
+}
+
+const TEXT_MAX = 64
+
+/** 서버가 준 글. 제어 문자와 방향을 바꾸는 글자를 빼고 자른다 */
+const clean = (text: string): string =>
+  [...text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')].slice(0, TEXT_MAX).join('').trim()
+
+/** 표시 사이의 글만 본다. 셸이 앞뒤에 찍는 글(.bashrc의 echo 등)은 버린다. 못 읽으면 undefined */
+export function parseFacts(stdout: string): Facts | undefined {
+  const from = stdout.lastIndexOf(BEGIN)
+  const to = stdout.indexOf(END, from)
+  if (from < 0 || to < 0) return undefined
+  const found = new Map<string, string>()
+  for (const line of stdout.slice(from + BEGIN.length, to).split('\n')) {
+    const at = line.indexOf('=')
+    if (at > 0) found.set(line.slice(0, at), line.slice(at + 1))
+  }
+  const value = (key: string): string => clean(found.get(key) ?? '')
+  const kernel = value('kernel')
+  const hostname = value('hostname')
+  const arch = value('arch')
+  if (!kernel || !hostname || !arch) return undefined
+
+  const pretty = clean((found.get('PRETTY_NAME') ?? '').trim().replace(/^(["'])(.*)\1$/, '$2'))
+  const os = value('mac') || pretty || clean(`${kernel} ${value('release')}`)
+
+  const boot = /sec = (\d+)/.exec(value('boot'))?.[1]
+  const seconds = found.has('uptime')
+    ? Number.parseFloat(value('uptime'))
+    : boot
+      ? Number(value('now')) - Number(boot)
+      : Number.NaN
+  const uptime = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : undefined
+  return { hostname, os, arch, ...(uptime !== undefined && { uptime }) }
+}
+
+function duration(seconds: number): string {
+  if (seconds >= 86400) return `${Math.floor(seconds / 86400)}일`
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)}시간`
+  return `${Math.floor(seconds / 60)}분`
+}
+
+export const describeFacts = ({ hostname, os, arch, uptime }: Facts): string =>
+  [hostname, os, arch, ...(uptime === undefined ? [] : [`업타임 ${duration(uptime)}`])].join(' · ')

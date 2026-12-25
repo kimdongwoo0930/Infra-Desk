@@ -3,7 +3,7 @@
 // 연결 설정에는 로그인 정보를 넣지 않는다. 서버가 키의 주인임이 확인된 연결만 login()을 갖고,
 // 로그인 정보는 login.ts가 authHandler의 next로만 보낸다
 import type { Socket } from 'node:net'
-import ssh2 from 'ssh2'
+import ssh2, { type ClientChannel } from 'ssh2'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from './hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
@@ -23,6 +23,8 @@ export interface VerifiedOptions {
 export interface VerifiedConnection {
   /** 한 번만 */
   login(plan: LoginPlan): Promise<LoginResult>
+  /** 로그인한 뒤에만. 부르는 곳은 command.ts 하나다 */
+  channel(command: string): Promise<ClientChannel>
   close(): void
 }
 
@@ -101,13 +103,26 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       reply: () => new Promise((resolve) => (lost ? resolve(lost) : (waiting = resolve)))
     }
     let loggedIn = false
+    let authenticated = false
     const connection: VerifiedConnection = {
       login(plan) {
         if (loggedIn) return Promise.resolve({ ok: false, code: 'closed' })
         loggedIn = true
         onBanner = plan.onBanner
-        return runLogin(wire, plan)
+        return runLogin(wire, plan).then((result) => {
+          authenticated = result.ok
+          return result
+        })
       },
+      channel: (command) =>
+        new Promise((resolve, reject) => {
+          if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
+          try {
+            client.exec(command, (error, channel) => (error ? reject(error) : resolve(channel)))
+          } catch (error) {
+            reject(error)
+          }
+        }),
       close: () => close()
     }
     const close = (): void => {
