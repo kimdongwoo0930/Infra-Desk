@@ -17,7 +17,13 @@ export const sameName = (a: string, b: string): boolean => a.trim().toLowerCase(
 const HOST_MAX = 253
 const USER_MAX = 64
 
-export const isTailscaleName = (host: string): boolean => host.startsWith('100.') || host.endsWith('.ts.net')
+/** Tailscale의 MagicDNS 이름이거나 Tailscale이 나눠 주는 주소(100.64.0.0/10)인지. 다른 100.x는 바깥 주소다 */
+export function isTailscaleName(host: string): boolean {
+  const name = host.toLowerCase().replace(/\.$/, '')
+  if (name.endsWith('.ts.net')) return true
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name)?.slice(1).map(Number)
+  return !!parts && parts.every((n) => n <= 255) && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127
+}
 
 const isControl = /[\p{Cc}]/u
 
@@ -25,6 +31,8 @@ function checkWord(value: string, code: string, empty: string, max: number): Fai
   if (!value.trim()) return fail(code, empty)
   if (/\s/.test(value)) return fail(code, '빈칸 없이 넣어주세요')
   if (isControl.test(value)) return fail(code, '쓸 수 없는 글자가 있어요')
+  // ssh 같은 명령에 넘기면 옵션으로 읽힌다
+  if (value.startsWith('-')) return fail(code, '-로 시작할 수 없어요')
   if (value.length > max) return fail(code, `${max}자까지예요`)
   return null
 }

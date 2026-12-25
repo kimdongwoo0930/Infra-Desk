@@ -1,7 +1,7 @@
 // servers.json: 서버와 그룹
 import { join } from 'node:path'
 import type { Server, ServerAuth, ServerGroup } from '../../shared/models/server'
-import type { ServerData } from '../../shared/serverRules'
+import { isTailscaleName, type ServerData } from '../../shared/serverRules'
 import { isRecord, JsonDoc, type Raw, type WriteText } from './jsonDoc'
 import { list, text, whole } from './parse'
 
@@ -51,7 +51,9 @@ function parseServer(raw: Raw): Server | null {
   if (port < 1 || port > 65535) return null
   if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
   if (typeof raw['viaTailscale'] !== 'boolean') return null
-  const server: Server = { id, name, groupId, order, host, port, user, auth, source, viaTailscale: raw['viaTailscale'] }
+  // 적힌 값을 믿지 않고 다시 정한다. 예전에는 100.으로 시작하면 모두 Tailscale로 적었다
+  const viaTailscale = source === 'tailscale' || isTailscaleName(host)
+  const server: Server = { id, name, groupId, order, host, port, user, auth, source, viaTailscale }
 
   const hostKey = raw['hostKey']
   if (hostKey !== undefined) {

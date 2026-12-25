@@ -45,6 +45,9 @@ test('초안 검사', () => {
   assert.equal(code({ host: 'a b' }), 'invalid-host')
   assert.equal(code({ host: 'x'.repeat(254) }), 'invalid-host')
   assert.equal(code({ user: '' }), 'invalid-user')
+  assert.equal(code({ host: '-oProxyCommand=x' }), 'invalid-host')
+  assert.equal(code({ user: '-l' }), 'invalid-user')
+  assert.equal(code({ host: 'my-host', user: 'a-b' }), undefined)
   for (const port of [0, 65536, 1.5, Number.NaN]) assert.equal(code({ port }), 'invalid-port')
   assert.equal(code({ groupId: '__proto__' }), 'invalid-group')
   assert.equal(code({ auth: { kind: 'password', saved: false }, password: '' }), 'invalid-password')
@@ -89,4 +92,33 @@ test('틀린 모양의 servers.json은 옮기고 알린다', () => {
     assert.equal(problems.length, 1)
     assert.ok(readdirSync(dir)[0]!.startsWith('servers.json.broken-'))
   }
+})
+
+test('Tailscale 주소는 100.64.0.0/10과 .ts.net만', () => {
+  for (const host of ['100.64.0.0', '100.100.1.2', '100.127.255.255', 'box.tail1.ts.net', 'Box.Tail1.TS.NET.']) {
+    assert.equal(rules.isTailscaleName(host), true, host)
+  }
+  for (const host of ['100.63.255.255', '100.128.0.0', '100.1.2.3', '100.64.0.999', '100.64.example.com', 'ts.net.example.com']) {
+    assert.equal(rules.isTailscaleName(host), false, host)
+  }
+})
+
+test('저장된 viaTailscale은 읽을 때 주소로 다시 정한다. Tailscale에서 가져온 것은 그대로', () => {
+  const dir = tempDir()
+  const server = (id: string, host: string, source: 'manual' | 'tailscale', viaTailscale: boolean) => ({
+    ...draft, id, name: id, host, source, viaTailscale, auth: { kind: 'agent' }, order: 0
+  })
+  writeFileSync(
+    join(dir, 'servers.json'),
+    JSON.stringify({
+      version: 1,
+      groups: [{ id: 'default', name: '기본', order: 0, isDefault: true, collapsed: false }],
+      servers: [
+        server('a', '100.1.2.3', 'manual', true),
+        server('b', '100.64.1.1', 'manual', false),
+        server('c', 'mac-mini', 'tailscale', false)
+      ]
+    })
+  )
+  assert.deepEqual(open(dir).doc.data.servers.map((s) => s.viaTailscale), [false, true, true])
 })
