@@ -59,5 +59,13 @@ export const tailscalePaths = {
   linux: ['/usr/bin/tailscale']
 } as const
 
+/** [Tailscale 열기]가 여는 앱. 이 자리의 것만 연다. Windows는 `%ProgramFiles%` 아래 */
+export const tailscaleApps = {
+  mac: '/Applications/Tailscale.app',
+  windows: ['Tailscale', 'tailscale-ipn.exe']
+} as const
+/** Tailscale이 켜지고 꺼졌는지 네트워크 인터페이스를 살피는 간격(ms) */
+export const tailscaleWatchMs = 2_000
+
 /** 보안. 화면에서 되돌려 받을 수 있게 창마다 기억하는 경로(키, agent, 공개키 각각)의 수. 넘는 것은 거절한다 */
 export const offeredPathsMax = 1000

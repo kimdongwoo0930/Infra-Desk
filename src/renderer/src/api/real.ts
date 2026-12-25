@@ -12,7 +12,6 @@ const LEGACY_SETTINGS = 'infradesk.settings'
 
 const { store } = window.api
 
-const none = (): (() => void) => () => {}
 const unavailable = async (message: string) => fail('unavailable', message)
 
 // 상태는 main이 정한다. main이 아직 말하지 않은 서버는 "확인 안 함".
@@ -99,7 +98,11 @@ export const api: InfraDeskApi = {
   },
   importFrom: {
     sshConfig: () => store.importFrom.sshConfig(),
-    tailscale: none
+    // main과 preload를 다시 켜기 전의 앱에서도 던지지 않고 실패로 돌아오게 async로 감싼다
+    tailscale: async () => store.importFrom.tailscale(),
+    tailscaleChanged: (cb) => store.importFrom.onTailscaleChanged?.(cb) ?? (() => {}),
+    tailscaleOpener: async () => store.importFrom.tailscaleOpener(),
+    openTailscale: async () => store.importFrom.openTailscale()
   },
   overview: {
     watch(_serverId, cb) {

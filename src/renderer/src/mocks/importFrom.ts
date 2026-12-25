@@ -1,11 +1,8 @@
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import type { ImportAuth, ImportHost, SshConfigList, TailscaleDevice, TailscaleState } from '../../../shared/models'
-import { sameName } from '../../../shared/rules/serverRules'
+import type { ImportAuth, ImportHost, SshConfigList, TailscaleImportDevice, TailscaleList } from '../../../shared/models'
 import { channel, delay, fail, ok, state } from './store'
 import { MISSING_KEY } from './rules'
 import { DAY } from './timing'
-
-const added = (name: string): boolean => state.servers.some((s) => sameName(s.name, name))
 
 const ONE_PASSWORD = '~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock'
 
@@ -46,33 +43,36 @@ function sshList(): SshConfigList {
   }
 }
 
-function readTailscale(): TailscaleState {
+function readTailscale(): TailscaleList {
+  if (!state.tailscaleRunning) return { state: 'off' }
   const tailnet = 'tail3f2a.ts.net'
-  if (!state.tailscaleRunning) return { running: false, tailnet, devices: [] }
-  const device = (name: string, ip: string, os: string, online: boolean, ssh: boolean, suggestedUser: string): TailscaleDevice => {
-    const mobile = os === 'iOS' || os === 'Android'
+  const device = (name: string, ip: string, os: string, online: boolean, ssh: boolean, reason?: 'this-device' | 'mobile' | 'windows'): TailscaleImportDevice => {
+    const full = name.includes('.') ? name : `${name}.${tailnet}`
     return {
       name,
       ip,
+      addresses: [ip, full, name],
       os,
       online,
       ssh,
-      suggestedUser,
-      mobile,
-      selectable: name === 'dongwoo-mbp' ? 'this-device' : added(name) ? 'already-added' : 'yes'
+      mobile: reason === 'mobile',
+      ...(reason && { blocked: { reason, message: { 'this-device': '이 기기', mobile: '휴대폰·태블릿', windows: 'Windows' }[reason] } })
     }
   }
   return {
-    running: true,
+    state: 'on',
     tailnet,
+    suggestedUser: 'dongwoo',
     devices: [
-      device('oci-a1', '100.88.3.17', 'Linux', true, true, 'ubuntu'),
-      device('home-nas', '100.74.20.6', 'Linux', true, false, 'dongwoo'),
-      { ...device('raspberrypi', '100.70.5.9', 'Linux', false, true, 'pi'), lastSeenAt: Date.now() - 3 * DAY },
-      device('discord-bot', '100.101.12.4', 'Linux', true, false, 'ubuntu'),
-      device('dongwoo-mbp', '100.64.0.2', 'macOS', true, false, 'dongwoo'),
-      device('iphone', '100.90.1.11', 'iOS', true, false, ''),
-      device('galaxy-tab', '100.90.1.12', 'Android', false, false, '')
+      device('dongwoo-mbp', '100.64.0.2', 'macOS', true, false, 'this-device'),
+      device('discord-bot', '100.101.12.4', 'Linux', true, false),
+      device('gaming-pc', '100.77.4.20', 'Windows', true, false, 'windows'),
+      device('home-nas', '100.74.20.6', 'Linux', true, false),
+      device('nas.friend-tail.ts.net', '100.93.5.2', 'Linux', true, false),
+      device('oci-a1', '100.88.3.17', 'Linux', true, true),
+      { ...device('raspberrypi', '100.70.5.9', 'Linux', false, true), lastSeenAt: Date.now() - 3 * DAY },
+      device('iphone', '100.90.1.11', 'iOS', true, false, 'mobile'),
+      device('galaxy-tab', '100.90.1.12', 'Android', false, false, 'mobile')
     ]
   }
 }
@@ -84,8 +84,10 @@ export const isTailscaleHost = (host: string): boolean =>
   host.startsWith('100.') || host.endsWith('.ts.net') || TAILSCALE_NAMES.includes(host.toLowerCase())
 
 /** 꺼진 Tailscale 기기의 주소인지 */
-export const isOfflineDevice = (ip: string): boolean =>
-  readTailscale().devices.some((d) => d.ip === ip && !d.online)
+export const isOfflineDevice = (ip: string): boolean => {
+  const list = readTailscale()
+  return list.state === 'on' && list.devices.some((d) => d.ip === ip && !d.online)
+}
 
 export const tailscaleChannel = channel(readTailscale)
 
@@ -95,5 +97,11 @@ export const importFrom: InfraDeskApi['importFrom'] = {
     if (state.sshConfigMissing) return fail('not-found', '~/.ssh/config 파일이 없어요')
     return ok(sshList())
   },
-  tailscale: (cb) => tailscaleChannel.subscribe(cb)
+  async tailscale() {
+    await delay()
+    return readTailscale()
+  },
+  tailscaleChanged: (cb) => tailscaleChannel.subscribe(() => cb()),
+  tailscaleOpener: async () => 'app',
+  openTailscale: async () => ok(undefined)
 }

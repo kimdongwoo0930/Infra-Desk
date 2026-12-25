@@ -11,7 +11,6 @@ import type {
   Server,
   ServerDraft,
   SshConfigList,
-  TailscaleState,
   Unsubscribe
 } from '../../../../shared/models'
 import { api, features } from '../../api'
@@ -23,6 +22,7 @@ import { failureText } from '../check/text'
 import { batchFailure } from './batchFailure'
 import { batchCheckConcurrency } from '../../config/lists'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
+import type { TailscaleInputs } from './tailscaleRows'
 
 export type AuthKind = 'key' | 'agent' | 'password' | 'tailscale-ssh'
 export type Field = 'name' | 'group' | 'host' | 'port' | 'user' | 'method' | 'password' | 'key'
@@ -89,16 +89,8 @@ export interface Batch {
 
 export type ImportMethod = Exclude<AddMethod, 'manual'>
 
-export interface TailscaleForm {
-  /** null이면 아직 목록을 못 받아서 미리 고르지 않았다 */
-  selected: string[] | null
-  users: Record<string, string>
-  /** 키 id, 'agent', 'password' */
-  auths: Record<string, string>
-  passwords: Record<string, string>
-  errors: Record<string, { user?: string; password?: string }>
+export interface TailscaleForm extends TailscaleInputs {
   showMobile: boolean
-  state: TailscaleState | null
   batch: Batch | null
 }
 
@@ -145,7 +137,7 @@ const initial = (): AddState => ({
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
   ssh: { list: null, error: null, loading: false, selected: null, picked: false, batch: null },
-  tailscale: { selected: null, users: {}, auths: {}, passwords: {}, errors: {}, showMobile: false, state: null, batch: null }
+  tailscale: { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, showMobile: false, batch: null }
 })
 
 export const useAdd = create<AddState>()(initial)

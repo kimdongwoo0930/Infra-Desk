@@ -22,7 +22,7 @@ const cut = (text: string, length: number): string =>
     .trim()
 
 /** 겹치지 않는 이름. 64자를 넘으면 앞을 자르고 다시 본다 */
-function freeName(alias: string, taken: Set<string>): string {
+export function freeName(alias: string, taken: Set<string>): string {
   let name = cut(alias.trim(), nameMaxChars)
   for (let n = 2; taken.has(key(name)); n++) name = `${cut(alias.trim(), nameMaxChars - ` ${n}`.length)} ${n}`
   return name

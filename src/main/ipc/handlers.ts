@@ -1,7 +1,8 @@
 // 채널마다 하는 일. 받은 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
-import type { SshConfigList } from '../../shared/models/importFrom'
+import type { SshConfigList, TailscaleList } from '../../shared/models/importFrom'
+import type { createTailscaleOpener } from '../importFrom/tailscale/open'
 import { forScreen } from '../importFrom/sshConfig/forScreen'
 import type { Offered } from '../importFrom/offered'
 import type { CommandLog } from '../log/commandLog'
@@ -22,6 +23,9 @@ export interface HandlerDeps {
   log: Pick<CommandLog, 'count'>
   /** ~/.ssh/config를 읽는다 */
   readSshConfig: () => Promise<Result<SshConfigList>>
+  /** 한 번에 하나만 돈다. 결과는 어디에도 남기지 않는다 */
+  readTailscale: () => Promise<TailscaleList>
+  tailscale: ReturnType<typeof createTailscaleOpener>
   /** 화면에 보여준 경로를 적는 곳. 확인 서비스와 같은 것 */
   offered: Offered
   /** 파일 고르는 창. 취소하면 null */
@@ -39,7 +43,7 @@ export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pool, log, readSshConfig, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -149,6 +153,10 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, offered
         reading.set(owner, (running = mine))
       }
       return running.result
-    }
+    },
+    // 아래 셋도 화면이 보낸 값은 보지 않는다
+    [INVOKE.importTailscale]: () => readTailscale(),
+    [INVOKE.tailscaleOpener]: () => tailscale.kind(),
+    [INVOKE.tailscaleOpen]: () => tailscale.open()
   })
 }

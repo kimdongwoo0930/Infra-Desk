@@ -5,7 +5,7 @@ import { isIPv4 } from 'node:net'
 import { nameMaxChars } from '../../../shared/config/limits'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { tailscaleDevicesMax } from '../../config/importFrom'
-import type { TailscaleImportDevice, TailscaleList } from './types'
+import type { TailscaleImportDevice, TailscaleList } from '../../../shared/models/importFrom'
 
 type Raw = Record<string, unknown>
 
@@ -27,7 +27,7 @@ const BLOCKED = {
 interface Found {
   self: boolean
   dns: string
-  device: Omit<TailscaleImportDevice, 'name' | 'blocked'>
+  device: Omit<TailscaleImportDevice, 'name' | 'blocked' | 'addresses'>
   host: string
 }
 
@@ -61,18 +61,26 @@ function deviceOf(value: unknown, self: boolean): Found | undefined {
   }
 }
 
-function devicesOf(root: Raw): TailscaleImportDevice[] {
+function devicesOf(root: Raw, tailnet: string): TailscaleImportDevice[] {
   const peers = Object.values(object(root['Peer']) ?? {}).slice(0, tailscaleDevicesMax)
-  const found = [deviceOf(root['Self'], true), ...peers.map((peer) => deviceOf(peer, false))].filter((d) => d !== undefined)
-  const first = ({ dns, host }: Found): string => dns.split('.')[0]!.slice(0, nameMaxChars) || host
+  const seen = new Set<string>()
+  const found = [deviceOf(root['Self'], true), ...peers.map((peer) => deviceOf(peer, false))].filter((d): d is Found => {
+    if (!d || seen.has(d.device.ip)) return false
+    seen.add(d.device.ip)
+    return true
+  })
+  /** 남이 나눠 준 기기는 첫 마디만 보이면 내 서버처럼 보일 수 있다 */
+  const own = ({ self, dns }: Found): boolean => self || (tailnet !== '' && dns.toLowerCase().endsWith(`.${tailnet.toLowerCase()}`))
+  const short = (item: Found): string => (!item.dns ? item.host : own(item) ? item.dns.split('.')[0]!.slice(0, nameMaxChars) : item.dns)
   const count = new Map<string, number>()
-  for (const item of found) count.set(first(item).toLowerCase(), (count.get(first(item).toLowerCase()) ?? 0) + 1)
+  for (const item of found) count.set(short(item).toLowerCase(), (count.get(short(item).toLowerCase()) ?? 0) + 1)
   return found
     .map((item) => {
-      const { self, device } = item
-      const name = count.get(first(item).toLowerCase())! > 1 && item.dns ? item.dns.slice(0, nameMaxChars) : first(item)
+      const { self, dns, device } = item
+      const name = count.get(short(item).toLowerCase())! > 1 && dns ? dns : short(item)
+      const addresses = [device.ip, ...(dns ? [dns] : []), ...(dns && own(item) ? [dns.split('.')[0]!] : [])]
       const reason: keyof typeof BLOCKED | undefined = self ? 'this-device' : device.mobile ? 'mobile' : device.os === 'Windows' ? 'windows' : undefined
-      return { self, value: { name, ...device, ...(reason && { blocked: { reason, message: BLOCKED[reason] } }) } }
+      return { self, value: { name, addresses, ...device, ...(reason && { blocked: { reason, message: BLOCKED[reason] } }) } }
     })
     .sort((a, b) => Number(b.self) - Number(a.self) || a.value.name.localeCompare(b.value.name))
     .map((item) => item.value)
@@ -90,7 +98,7 @@ export function parseStatus(text: string, localUser: string): TailscaleList | un
   switch (root['BackendState']) {
     case 'Running': {
       const tailnet = clean(object(root['CurrentTailnet'])?.['MagicDNSSuffix'] ?? root['MagicDNSSuffix'], 253)
-      return { state: 'on', tailnet, suggestedUser: localUser, devices: devicesOf(root) }
+      return { state: 'on', tailnet, suggestedUser: localUser, devices: devicesOf(root, tailnet) }
     }
     case 'Stopped':
     case 'Starting':

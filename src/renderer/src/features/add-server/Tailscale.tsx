@@ -1,8 +1,9 @@
 // Tailscale 네트워크의 기기에서 가져오기
-import { Check } from 'lucide-react'
-import { Fragment, useEffect, type MouseEvent } from 'react'
-import type { DraftAuth, SshKey, TailscaleDevice } from '../../../../shared/models'
-import { api } from '../../api'
+import { Check, RefreshCw } from 'lucide-react'
+import { Fragment, type MouseEvent } from 'react'
+import type { DraftAuth, SshKey } from '../../../../shared/models'
+import { dayMs } from '../../../../shared/config/time'
+import { checkTarget } from '../../../../shared/rules/serverRules'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
@@ -14,13 +15,17 @@ import { Select } from '../../components/ui/Select'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { TextInput } from '../../components/ui/TextInput'
+import { tailscaleReadMs } from '../../config/importFrom'
 import { useData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
+import { blockedLabel, RowNote } from './blockedLabel'
 import { GroupSelect } from './GroupSelect'
+import { afterRead, deviceRows, type DeviceRow } from './tailscaleRows'
+import { TailscaleOpen } from './TailscaleOpen'
 import { useGrab } from './useGrab'
-import { groupOf, patchTailscale, startBatch, useAdd } from './store'
-import { dayMs } from '../../../../shared/config/time'
+import { useTailscale } from './useTailscale'
+import { groupOf, patchTailscale, startBatch, useAdd, type TailscaleForm } from './store'
 
 const ago = (at?: number): string => {
   if (!at) return '꺼짐'
@@ -28,27 +33,30 @@ const ago = (at?: number): string => {
   return days > 0 ? `${days}일 전` : '오늘'
 }
 
-const userOf = (device: TailscaleDevice, users: Record<string, string>): string => users[device.name] ?? device.suggestedUser
-
 /** 고른 적이 없거나 그 키가 지워졌으면 id_ed25519, 없으면 첫 키, 키가 없으면 ssh-agent */
-function authOf(name: string, auths: Record<string, string>, keys: SshKey[]): string {
-  const chosen = auths[name]
+function authOf(ip: string, auths: Record<string, string>, keys: SshKey[]): string {
+  const chosen = auths[ip]
   if (chosen === 'agent' || chosen === 'password' || keys.some((k) => k.id === chosen)) return chosen!
   return (keys.find((k) => k.name === 'id_ed25519') ?? keys[0])?.id ?? 'agent'
 }
 
-function start(devices: TailscaleDevice[]): void {
+/** 사용자가 고친 것. 그 뒤로는 다시 읽어도 골라 둔 것을 바꾸지 않는다 */
+const edit = (patch: Partial<TailscaleForm>): void => patchTailscale({ picked: true, ...patch })
+
+function start(rows: DeviceRow[], suggestedUser: string): void {
   const { tailscale, groupIds } = useAdd.getState()
   const { keys } = useData.getState()
-  const errors: (typeof tailscale)['errors'] = {}
-  for (const device of devices) {
-    const user = userOf(device, tailscale.users).trim()
-    const needsPassword = !device.ssh && authOf(device.name, tailscale.auths, keys) === 'password'
+  const userOf = (ip: string): string => (tailscale.users[ip] ?? suggestedUser).trim()
+  const errors: TailscaleForm['errors'] = {}
+  for (const { device } of rows) {
+    const { ip } = device
+    const wrong = checkTarget({ host: ip, user: userOf(ip), port: 22 })?.message
+    const needsPassword = !device.ssh && authOf(ip, tailscale.auths, keys) === 'password'
     const error = {
-      ...(!user ? { user: '사용자를 넣어주세요' } : /\s/.test(user) && { user: '빈칸 없이 넣어주세요' }),
-      ...(needsPassword && !tailscale.passwords[device.name] && { password: '비밀번호를 넣어주세요' })
+      ...(wrong && { user: wrong }),
+      ...(needsPassword && !tailscale.passwords[ip] && { password: '비밀번호를 넣어주세요' })
     }
-    if (error.user || error.password) errors[device.name] = error
+    if (error.user || error.password) errors[ip] = error
   }
   patchTailscale({ errors })
   if (Object.keys(errors).length) {
@@ -58,8 +66,8 @@ function start(devices: TailscaleDevice[]): void {
   const groupId = groupOf(groupIds.tailscale)
   startBatch(
     'tailscale',
-    devices.map((device) => {
-      const chosen = authOf(device.name, tailscale.auths, keys)
+    rows.map(({ device, name }) => {
+      const chosen = authOf(device.ip, tailscale.auths, keys)
       const auth: DraftAuth = device.ssh
         ? { kind: 'tailscale-ssh' }
         : chosen === 'agent'
@@ -68,17 +76,17 @@ function start(devices: TailscaleDevice[]): void {
             ? { kind: 'password', saved: false }
             : { kind: 'key', keyId: chosen }
       return {
-        name: device.name,
+        name,
         offline: !device.online,
         draft: {
-          name: device.name,
+          name,
           groupId,
           host: device.ip,
           port: 22,
-          user: userOf(device, tailscale.users).trim(),
+          user: userOf(device.ip),
           auth,
           source: 'tailscale' as const,
-          ...(auth.kind === 'password' && { password: tailscale.passwords[device.name] })
+          ...(auth.kind === 'password' && { password: tailscale.passwords[device.ip] })
         }
       }
     })
@@ -87,31 +95,32 @@ function start(devices: TailscaleDevice[]): void {
   patchTailscale({ passwords: {} })
 }
 
+/** 목록을 보일 수 없는 상태마다 할 말 */
+function Unavailable({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
+  return (
+    <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
+      <EmptyState icon={<TailscaleIcon />} title={title} description={description} action={action} />
+    </div>
+  )
+}
+
 export function Tailscale() {
   const form = useAdd((s) => s.tailscale)
   const keys = useData((s) => s.keys)
-  const { state, batch, selected, users, auths, passwords, errors, showMobile } = form
+  const servers = useData((s) => s.servers)
+  const { list, stale, batch, selected, users, auths, passwords, errors, showMobile } = form
 
-  useEffect(
-    () =>
-      api.importFrom.tailscale((next) => {
-        const chosen = useAdd.getState().tailscale.selected
-        patchTailscale({
-          state: next,
-          // 처음에는 켜져 있고 추가할 수 있는 것만
-          selected:
-            chosen ??
-            (next.running ? next.devices.filter((d) => !d.mobile && d.online && d.selectable === 'yes').map((d) => d.name) : null)
-        })
-      }),
-    []
-  )
+  // 이 탭이 보이는 동안에만 다시 읽는다. 결과 화면에서는 읽지 않는다
+  const reread = useTailscale((next) => patchTailscale(afterRead(useAdd.getState().tailscale, next, useData.getState().servers)), {
+    everyMs: tailscaleReadMs,
+    enabled: !batch
+  })
 
-  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(state))
+  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(list))
 
   if (batch) return <BatchResult method="tailscale" />
 
-  if (!state) {
+  if (!list) {
     return (
       <div aria-busy="true" aria-label="Tailscale 읽는 중" className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4.5">
         {[0, 1, 2, 3].map((i) => (
@@ -121,37 +130,47 @@ export function Tailscale() {
     )
   }
 
-  if (!state.running) {
+  if (list.state === 'off') {
+    return <Unavailable title="Tailscale이 꺼져 있어요" description="켜면 목록이 바로 나와요" action={<TailscaleOpen />} />
+  }
+  if (list.state === 'logged-out') {
+    return list.approval ? (
+      <Unavailable title="관리자의 승인을 기다리고 있어요" description="tailnet 관리자가 이 기기를 승인하면 목록이 나와요" />
+    ) : (
+      <Unavailable title="Tailscale에 로그인하지 않았어요" description="로그인하면 목록이 바로 나와요" action={<TailscaleOpen />} />
+    )
+  }
+  if (list.state === 'not-installed') {
+    return <Unavailable title="Tailscale이 설치되지 않았어요" description="설치하고 로그인하면 기기 목록이 나와요" />
+  }
+  if (list.state === 'unreadable') {
     return (
-      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
-        <EmptyState
-          icon={<TailscaleIcon />}
-          title="Tailscale이 꺼져 있어요"
-          description="켜면 목록이 바로 나와요"
-          action={
-            <Button disabled icon={<TailscaleIcon />}>
-              Tailscale 열기
-            </Button>
-          }
-        />
-      </div>
+      <Unavailable
+        title="Tailscale 목록을 읽지 못했어요"
+        description="직접 입력으로도 추가할 수 있어요"
+        action={
+          <Button icon={<RefreshCw />} onClick={reread}>
+            다시 읽기
+          </Button>
+        }
+      />
     )
   }
 
-  const hidden = state.devices.filter((d) => d.mobile)
-  const devices = [...state.devices.filter((d) => !d.mobile), ...(showMobile ? hidden : [])]
-  const usable = (d: TailscaleDevice): boolean => !d.mobile && d.selectable === 'yes'
-  const chosen = devices.filter((d) => usable(d) && selected?.includes(d.name))
-  const manualAuth = devices.filter((d) => usable(d) && !d.ssh).map((d) => d.name)
+  const all = deviceRows(list.devices, servers)
+  const hidden = all.filter((row) => row.device.mobile)
+  const rows = [...all.filter((row) => !row.device.mobile), ...(showMobile ? hidden : [])]
+  const chosen = rows.filter((row) => row.state === 'addable' && selected.includes(row.device.ip))
+  const manualAuth = rows.filter((row) => row.state === 'addable' && !row.device.ssh).map((row) => row.device.name)
 
-  const toggle = (name: string): void =>
-    patchTailscale({
-      selected: selected?.includes(name) ? selected.filter((n) => n !== name) : [...(selected ?? []), name],
-      errors: { ...errors, [name]: {} }
+  const toggle = (ip: string): void =>
+    edit({
+      selected: selected.includes(ip) ? selected.filter((other) => other !== ip) : [...selected, ip],
+      errors: { ...errors, [ip]: {} }
     })
 
-  const onRow = (event: MouseEvent, device: TailscaleDevice): void => {
-    if (usable(device) && !(event.target as Element).closest('button, label, input, [role=combobox]')) toggle(device.name)
+  const onRow = (event: MouseEvent, row: DeviceRow): void => {
+    if (row.state === 'addable' && !(event.target as Element).closest('button, label, input, [role=combobox]')) toggle(row.device.ip)
   }
 
   const head = 'px-2 py-2 text-label whitespace-nowrap text-ink-muted first:pl-4.5 last:pr-4.5'
@@ -164,8 +183,8 @@ export function Tailscale() {
           <p className="flex min-w-0 flex-1 items-center gap-2 text-body">
             <StatusDot status="connected" label="연결됨" decorative />
             <span className="min-w-0 truncate">
-              Tailscale 연결됨 <code className="text-code text-ink-muted">{state.tailnet}</code> · 기기{' '}
-              {state.devices.length - hidden.length}대 · {chosen.length}대 선택
+              Tailscale 연결됨 <code className="text-code text-ink-muted">{list.tailnet}</code> · 기기{' '}
+              {all.length - hidden.length}대 · {chosen.length}대 선택
             </span>
           </p>
           {hidden.length > 0 && (
@@ -183,6 +202,7 @@ export function Tailscale() {
             </div>
           )}
         </header>
+        {stale && <p className="border-t border-line px-4.5 py-2 text-small text-warning">다시 읽지 못했어요 · 조금 전의 목록이에요</p>}
         <div className="overflow-x-auto border-t border-line">
           <table aria-label="Tailscale 기기" className="w-full border-collapse text-left text-body">
             <thead>
@@ -198,36 +218,38 @@ export function Tailscale() {
               </tr>
             </thead>
             <tbody>
-              {devices.map((device) => {
-                const can = usable(device)
-                const on = can && Boolean(selected?.includes(device.name))
-                const auth = authOf(device.name, auths, keys)
+              {rows.map((row) => {
+                const { device } = row
+                const { ip, name } = device
+                const can = row.state === 'addable'
+                const on = can && selected.includes(ip)
+                const auth = authOf(ip, auths, keys)
                 const needsPassword = on && !device.ssh && auth === 'password'
+                const note = row.state === 'blocked' ? blockedLabel(device.blocked!) : row.state === 'added' ? '이미 추가됨' : null
                 return (
-                  <Fragment key={device.name}>
+                  <Fragment key={ip}>
                     <tr
                       aria-disabled={!can || undefined}
-                      onClick={(event) => onRow(event, device)}
+                      onClick={(event) => onRow(event, row)}
                       className={cx('border-t border-line', can ? 'cursor-pointer' : 'text-ink-muted')}
                     >
                       <td className={cellClass}>
-                        <Checkbox
-                          aria-label={`${device.name} 선택`}
-                          disabled={!can}
-                          checked={on}
-                          onCheckedChange={() => toggle(device.name)}
-                        />
+                        <Checkbox aria-label={`${name} 선택`} disabled={!can} checked={on} onCheckedChange={() => toggle(ip)} />
                       </td>
                       <td className={cx(cellClass, 'h-11')}>
-                        <span title={device.name} className="block max-w-28 truncate font-semibold">
-                          {device.name}
+                        <span className="flex max-w-44 flex-col items-start gap-0.5">
+                          <span className="font-semibold break-all">{name}</span>
+                          {note && <RowNote>{note}</RowNote>}
+                          {can && row.name !== name && (
+                            <span className="text-small break-all text-ink-muted">
+                              {row.name}
+                              {/[036]$/.test(row.name) ? '으로' : '로'} 저장해요
+                            </span>
+                          )}
                         </span>
-                        {device.selectable !== 'yes' && (
-                          <span className="block text-small">{device.selectable === 'this-device' ? '이 기기' : '이미 추가됨'}</span>
-                        )}
                       </td>
                       <td className={cellClass}>
-                        <code className="text-code">{device.ip}</code>
+                        <code className="text-code">{ip}</code>
                       </td>
                       <td className={cellClass}>{device.os}</td>
                       <td className={cellClass}>
@@ -245,16 +267,11 @@ export function Tailscale() {
                           <Badge tone="accent">Tailscale SSH</Badge>
                         ) : (
                           <Select
-                            label={`${device.name} 인증`}
+                            label={`${name} 인증`}
                             hideLabel
                             className="w-36"
                             value={auth}
-                            onValueChange={(next) =>
-                              patchTailscale({
-                                auths: { ...auths, [device.name]: next },
-                                errors: { ...errors, [device.name]: {} }
-                              })
-                            }
+                            onValueChange={(next) => edit({ auths: { ...auths, [ip]: next }, errors: { ...errors, [ip]: {} } })}
                             options={[
                               ...keys.map((k) => ({ value: k.id, label: `키 · ${k.name}` })),
                               { value: 'agent', label: 'ssh-agent' },
@@ -266,16 +283,16 @@ export function Tailscale() {
                       <td className={cellClass}>
                         {can && (
                           <TextInput
-                            label={`${device.name} 사용자`}
+                            label={`${name} 사용자`}
                             hideLabel
                             mono
                             className="w-28"
-                            value={userOf(device, users)}
-                            error={errors[device.name]?.user}
+                            value={users[ip] ?? list.suggestedUser}
+                            error={errors[ip]?.user}
                             onChange={(event) =>
-                              patchTailscale({
-                                users: { ...users, [device.name]: event.target.value },
-                                errors: { ...errors, [device.name]: { ...errors[device.name], user: undefined } }
+                              edit({
+                                users: { ...users, [ip]: event.target.value },
+                                errors: { ...errors, [ip]: { ...errors[ip], user: undefined } }
                               })
                             }
                           />
@@ -287,15 +304,15 @@ export function Tailscale() {
                         <td />
                         <td colSpan={6} className="px-2 pb-2.5">
                           <PasswordInput
-                            label={`${device.name} 비밀번호`}
+                            label={`${name} 비밀번호`}
                             revealLabel="비밀번호 보기"
                             className="max-w-80"
-                            value={passwords[device.name] ?? ''}
-                            error={errors[device.name]?.password}
+                            value={passwords[ip] ?? ''}
+                            error={errors[ip]?.password}
                             onChange={(event) =>
-                              patchTailscale({
-                                passwords: { ...passwords, [device.name]: event.target.value },
-                                errors: { ...errors, [device.name]: { ...errors[device.name], password: undefined } }
+                              edit({
+                                passwords: { ...passwords, [ip]: event.target.value },
+                                errors: { ...errors, [ip]: { ...errors[ip], password: undefined } }
                               })
                             }
                           />
@@ -331,7 +348,7 @@ export function Tailscale() {
         <Button variant="ghost" onClick={closeAddServer}>
           취소
         </Button>
-        <Button variant="primary" icon={<Check />} disabled={!chosen.length} onClick={() => start(chosen)}>
+        <Button variant="primary" icon={<Check />} disabled={!chosen.length} onClick={() => start(chosen, list.suggestedUser)}>
           선택한 {chosen.length}대 확인 후 추가
         </Button>
       </div>

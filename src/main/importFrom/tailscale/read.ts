@@ -6,7 +6,7 @@ import { userInfo } from 'node:os'
 import { tailscaleOutputMaxBytes, tailscalePaths, tailscaleTimeoutMs } from '../../config/importFrom'
 import { platform } from '../../system/platform'
 import { parseStatus } from './parse'
-import type { TailscaleList } from './types'
+import type { TailscaleList } from '../../../shared/models/importFrom'
 
 export interface TailscaleOptions {
   /** 시험에서만 바꾼다 */
@@ -25,7 +25,7 @@ export function tailscaleCandidates(env: Record<string, string | undefined>): re
   return [path.join(env['ProgramFiles'] || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
 }
 
-function runnable(path: string): boolean {
+export function runnable(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false
     accessSync(path, constants.X_OK)

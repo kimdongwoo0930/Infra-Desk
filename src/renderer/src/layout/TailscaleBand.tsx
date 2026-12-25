@@ -1,6 +1,6 @@
 // 내 Mac의 Tailscale이 꺼졌을 때 상단 바 아래의 띠
 import { TailscaleIcon } from '../components/ui/icons'
-import { Button } from '../components/ui/Button'
+import { TailscaleOpen } from '../features/add-server/TailscaleOpen'
 import { Band } from './Band'
 import { useData } from '../stores/data'
 import { tailscaleBandNames } from '../config/lists'
@@ -22,11 +22,7 @@ export function TailscaleBand() {
       title="Tailscale이 꺼져 있어요"
       detail={detail}
       note="켜면 바로 다시 확인해요"
-      action={
-        <Button size="sm" disabled>
-          Tailscale 열기
-        </Button>
-      }
+      action={<TailscaleOpen size="sm" />}
     />
   )
 }

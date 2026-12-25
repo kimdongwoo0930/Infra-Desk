@@ -18,7 +18,8 @@ import type {
   Settings,
   SshConfigList,
   SshKey,
-  TailscaleState,
+  TailscaleList,
+  TailscaleOpener,
   Unsubscribe,
   UpdateCheck
 } from '../models'
@@ -72,7 +73,11 @@ export interface InfraDeskApi {
   }
   importFrom: {
     sshConfig(): Promise<Result<SshConfigList>>
-    tailscale(cb: (s: TailscaleState) => void): Unsubscribe
+    tailscale(): Promise<TailscaleList>
+    /** 이 컴퓨터의 Tailscale이 켜지거나 꺼지면 */
+    tailscaleChanged(cb: () => void): Unsubscribe
+    tailscaleOpener(): Promise<TailscaleOpener>
+    openTailscale(): Promise<Result<void>>
   }
   overview: {
     watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe

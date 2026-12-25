@@ -7,6 +7,10 @@ import { createOffered } from '../importFrom/offered'
 import { readSshConfig } from '../importFrom/sshConfig/read'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
+import { createTailscaleOpener } from '../importFrom/tailscale/open'
+import { createTailscaleReader } from '../importFrom/tailscale/read'
+import { watchTailscale } from '../importFrom/tailscale/watch'
+import { tailscaleWatchMs } from '../config/importFrom'
 import { createSignLine } from '../ssh/connection/signLine'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
@@ -81,6 +85,9 @@ export function createServices(onSettings: () => void) {
     report
   })
 
+  const readTailscale = createTailscaleReader()
+  watchTailscale(tailscaleUp, () => sendToWindows(EVENTS.tailscaleChanged), tailscaleWatchMs)
+
   const handlers = createHandlers({
     data,
     checks,
@@ -88,6 +95,8 @@ export function createServices(onSettings: () => void) {
     log: commandLog,
     offered,
     readSshConfig: () => readSshConfig({ home: homeDir() }),
+    readTailscale: () => readTailscale(),
+    tailscale: createTailscaleOpener({ openPath: (path) => shell.openPath(path) }),
     async pickKeyFile() {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       const options: Electron.OpenDialogOptions = {

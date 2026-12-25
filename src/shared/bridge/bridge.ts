@@ -1,7 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
-import type { SshConfigList } from '../models/importFrom'
+import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, SshKey } from '../models/keys'
 import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
@@ -52,7 +52,10 @@ export const INVOKE = {
   dataClearSecrets: 'data:clear-secrets',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
-  importSshConfig: 'import:ssh-config'
+  importSshConfig: 'import:ssh-config',
+  importTailscale: 'import:tailscale',
+  tailscaleOpener: 'tailscale:opener',
+  tailscaleOpen: 'tailscale:open'
 } as const
 
 export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
@@ -65,7 +68,9 @@ export const EVENTS = {
   /** 그 확인을 시작한 창에만 */
   checkChanged: 'check:changed',
   statusesChanged: 'servers:statuses-changed',
-  infosChanged: 'servers:infos-changed'
+  infosChanged: 'servers:infos-changed',
+  /** 이 컴퓨터의 Tailscale이 켜지거나 꺼졌다 */
+  tailscaleChanged: 'tailscale:changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -132,6 +137,12 @@ export interface DataBridge {
   importFrom: {
     /** ~/.ssh/config만 읽는다. 경로를 받지 않는다. 읽어 보여준 키·agent 경로만 뒤에 확인과 저장에서 받는다 */
     sshConfig(): Promise<Result<SshConfigList>>
+    /** `tailscale status`를 읽는다. 아무것도 받지 않는다 */
+    tailscale(): Promise<TailscaleList>
+    onTailscaleChanged(cb: () => void): Unsubscribe
+    tailscaleOpener(): Promise<TailscaleOpener>
+    /** 설치된 자리의 Tailscale 앱만 연다. 아무것도 받지 않는다 */
+    openTailscale(): Promise<Result<void>>
   }
   /** 서버·그룹·키 목록이 바뀌면 */
   onDataChanged(cb: () => void): Unsubscribe

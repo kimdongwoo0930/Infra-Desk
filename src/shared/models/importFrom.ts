@@ -1,4 +1,4 @@
-// ssh config에서 읽어 화면에 넘기는 모양
+// ssh config와 Tailscale에서 읽어 화면에 넘기는 모양
 
 export type ImportAuth =
   /** path는 `~/…`나 절대 경로. 못 쓰는 값이면 적힌 글 그대로 (keyMissing) */
@@ -50,3 +50,35 @@ export interface SshConfigList {
   /** 시간이 너무 걸려 뒤는 읽지 못했다 */
   timedOut: boolean
 }
+
+export interface TailscaleImportDevice {
+  /** MagicDNS 이름의 첫 마디. 겹치거나 남이 나눠 준 기기면 전체. 없으면 컴퓨터 이름 */
+  name: string
+  /** 100.64.0.0/10의 IPv4. 화면은 기기를 이것으로 구분한다 */
+  ip: string
+  /** 이 기기로 가는 주소들(IP, MagicDNS 전체 이름, 내 tailnet의 것이면 짧은 이름). "이미 추가됨"을 본다 */
+  addresses: string[]
+  /** Linux, macOS, Windows, iOS, Android, tvOS. 모르는 것은 온 글 그대로 */
+  os: string
+  online: boolean
+  /** 꺼진 기기를 마지막으로 본 때. 모르면 없다 */
+  lastSeenAt?: number
+  /** Tailscale SSH가 켜져 있다 */
+  ssh: boolean
+  /** 휴대폰·태블릿·TV */
+  mobile: boolean
+  /** 추가할 수 없는 이유. 없으면 고를 수 있다. "이미 추가됨"은 화면이 정한다 */
+  blocked?: { reason: 'this-device' | 'mobile' | 'windows'; message: string }
+}
+
+export type TailscaleList =
+  /** suggestedUser는 사용자 칸에 먼저 채울 값 (이 컴퓨터의 사용자 이름) */
+  | { state: 'on'; tailnet: string; suggestedUser: string; devices: TailscaleImportDevice[] }
+  | { state: 'off' }
+  /** approval: 로그인은 했고 관리자의 승인을 기다린다 */
+  | { state: 'logged-out'; approval: boolean }
+  | { state: 'not-installed' }
+  | { state: 'unreadable' }
+
+/** Tailscale을 여는 길. app: 설치된 앱을 연다, command: 열 앱이 없어 명령을 알려준다, none: 설치되지 않았다 */
+export type TailscaleOpener = 'app' | 'command' | 'none'

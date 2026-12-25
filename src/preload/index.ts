@@ -67,7 +67,11 @@ const store: DataBridge = {
     onChanged: (cb) => listen(EVENTS.problemsChanged, () => cb())
   },
   importFrom: {
-    sshConfig: call(INVOKE.importSshConfig)
+    sshConfig: call(INVOKE.importSshConfig),
+    tailscale: call(INVOKE.importTailscale),
+    onTailscaleChanged: (cb) => listen(EVENTS.tailscaleChanged, () => cb()),
+    tailscaleOpener: call(INVOKE.tailscaleOpener),
+    openTailscale: call(INVOKE.tailscaleOpen)
   },
   onDataChanged: (cb) => listen(EVENTS.dataChanged, () => cb())
 }

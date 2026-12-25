@@ -1,7 +1,7 @@
 // 홈 화면 방식은 아직 정하지 않았다. 서버가 없을 때만 시작 화면을 보여준다
 import { File, Info, PenLine } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { ImportHost, Result, SshConfigList, TailscaleState } from '../../../../shared/models'
+import type { ImportHost, Result, SshConfigList, TailscaleList } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -14,6 +14,16 @@ import { fail } from '../../../../shared/rules/serverRules'
 import { useData } from '../../stores/data'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 import { importRows } from '../add-server/importRows'
+import { deviceRows } from '../add-server/tailscaleRows'
+import { useTailscale } from '../add-server/useTailscale'
+
+/** 시작 화면 카드에 짧게 */
+const TAILSCALE_STATE: Record<Exclude<TailscaleList['state'], 'on'>, string> = {
+  off: '꺼짐',
+  'logged-out': '로그인이 필요해요',
+  'not-installed': '설치되지 않았어요',
+  unreadable: '읽지 못했어요'
+}
 
 export function Home() {
   const loaded = useData((s) => s.loaded)
@@ -29,7 +39,9 @@ export function Home() {
 function AddStart() {
   /** undefined는 읽는 중 */
   const [read, setRead] = useState<Result<SshConfigList> | undefined>(undefined)
-  const [tailscale, setTailscale] = useState<TailscaleState | null>(null)
+  const [tailscale, setTailscale] = useState<TailscaleList | null>(null)
+  // 켜지고 꺼지면 다시 읽는다. 간격을 두고 읽지는 않는다
+  useTailscale(setTailscale, { enabled: features.tailscale })
 
   useEffect(() => {
     let alive = true
@@ -41,14 +53,13 @@ function AddStart() {
           if (alive) setRead(result)
         })
     }
-    const stop = features.tailscale ? api.importFrom.tailscale(setTailscale) : () => {}
     return () => {
       alive = false
-      stop()
     }
   }, [])
 
-  const devices = tailscale?.running ? tailscale.devices.filter((d) => !d.mobile).length : 0
+  // 추가할 수 있는 기기만 센다
+  const devices = tailscale?.state === 'on' ? deviceRows(tailscale.devices, []).filter((row) => row.state === 'addable').length : 0
   // 서버가 없을 때의 화면이라 "이미 추가됨"은 없다
   const addable = read?.ok ? importRows(read.value.hosts, []).filter((row) => row.state === 'addable').length : 0
   // 강조는 한 장에만. 켜진 것을 다 읽기 전에는 어느 것도 강조하지 않는다
@@ -102,10 +113,10 @@ function AddStart() {
               <span className="text-ink-muted">아직 가져올 수 없어요</span>
             ) : !tailscale ? (
               <Skeleton className="h-4 w-24" />
-            ) : tailscale.running ? (
-              `Tailscale 연결됨 · 기기 ${devices}대`
+            ) : tailscale.state === 'on' ? (
+              `기기 ${devices}대`
             ) : (
-              <span className="text-ink-muted">Tailscale 꺼짐</span>
+              <span className="text-ink-muted">{TAILSCALE_STATE[tailscale.state]}</span>
             )}
           </Card>
           <Card

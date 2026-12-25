@@ -54,23 +54,3 @@ export interface ConnectionCheck {
   hostKeySource?: 'app' | 'known_hosts' | 'user'
   result: 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'cancelled'
 }
-
-export interface TailscaleDevice {
-  name: string
-  ip: string
-  os: string
-  online: boolean
-  lastSeenAt?: number
-  ssh: boolean
-  /** 사용자 칸에 먼저 채울 값 */
-  suggestedUser: string
-  /** 휴대폰·태블릿. 서버로 추가할 수 없다 */
-  mobile: boolean
-  selectable: 'yes' | 'already-added' | 'this-device'
-}
-
-export interface TailscaleState {
-  running: boolean
-  tailnet: string
-  devices: TailscaleDevice[]
-}
