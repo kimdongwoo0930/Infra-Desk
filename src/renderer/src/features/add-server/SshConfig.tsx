@@ -16,7 +16,7 @@ import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
 import { GroupSelect } from './GroupSelect'
-import { importRows, type ImportRow } from './importRows'
+import { importRows, selectionAfter, type ImportRow } from './importRows'
 import { useGrab } from './useGrab'
 import { groupOf, patchSsh, startBatch, useAdd } from './store'
 
@@ -32,16 +32,21 @@ async function load(): Promise<void> {
   if (mine !== request) return
   if (!result.ok) return patchSsh({ loading: false, list: null, error: { code: result.code, message: result.message } })
   const list = result.value
-  const rows = importRows(list.hosts, useData.getState().servers).filter((row) => row.state === 'addable')
-  const chosen = useAdd.getState().ssh.selected
+  const { selected, picked } = useAdd.getState().ssh
   patchSsh({
     loading: false,
     error: null,
     list,
-    // 처음에는 문제없이 추가할 수 있는 것만, 다시 읽으면 고른 것을 남긴다
-    selected: chosen
-      ? chosen.filter((alias) => rows.some((row) => row.host.alias === alias))
-      : rows.filter((row) => !row.host.keyMissing).map((row) => row.host.alias)
+    selected: selectionAfter(importRows(list.hosts, useData.getState().servers), picked ? selected : null)
+  })
+}
+
+/** [다시 읽기]로 화면이 바뀌어 누른 버튼이 사라졌으면 새 화면의 첫 칸이나 제목으로 */
+async function reload(): Promise<void> {
+  await load()
+  requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    document.querySelector<HTMLElement>('main [role=checkbox]:not([disabled]), main [data-grab]')?.focus()
   })
 }
 
@@ -79,7 +84,7 @@ function ReadError({ code, message }: { code: string; message: string }) {
                 </Button>
               </div>
             )}
-            <Button icon={<RefreshCw />} onClick={() => void load()}>
+            <Button icon={<RefreshCw />} onClick={() => void reload()}>
               다시 읽기
             </Button>
           </div>
@@ -144,7 +149,7 @@ export function SshConfig() {
   const importable = rows.some((row) => row.state === 'addable')
 
   const toggle = (alias: string): void =>
-    patchSsh({ selected: selected?.includes(alias) ? selected.filter((a) => a !== alias) : [...(selected ?? []), alias] })
+    patchSsh({ picked: true, selected: selected?.includes(alias) ? selected.filter((a) => a !== alias) : [...(selected ?? []), alias] })
 
   const onRow = (event: MouseEvent, row: ImportRow): void => {
     // 체크 상자는 스스로 바뀐다
@@ -158,6 +163,7 @@ export function SshConfig() {
       'ssh',
       chosen.map(({ name, host: h }) => ({
         name,
+        openKey: h.openKey,
         draft: { name, groupId, host: h.host, port: h.port, user: h.user, auth: draftAuth(h.auth), source: 'ssh-config' }
       }))
     )
@@ -167,10 +173,11 @@ export function SshConfig() {
     <>
       <section aria-label="~/.ssh/config" className="overflow-hidden rounded-lg border border-line bg-surface">
         <header className="flex items-center gap-3 px-4.5 py-3">
-          <p className="min-w-0 flex-1 text-body">
+          {/* 고를 것이 없으면 다시 읽은 뒤 포커스가 여기로 */}
+          <p tabIndex={-1} data-grab={importable ? undefined : true} className="min-w-0 flex-1 text-body outline-none">
             <code className="text-code">~/.ssh/config</code>에서 {rows.length}대를 찾았어요 · {chosen.length}대 선택
           </p>
-          <Button size="sm" icon={<RefreshCw />} aria-disabled={loading} onClick={() => !loading && void load()}>
+          <Button size="sm" icon={<RefreshCw />} aria-disabled={loading} onClick={() => !loading && void reload()}>
             다시 읽기
           </Button>
         </header>
@@ -230,9 +237,12 @@ export function SshConfig() {
                     </code>
                   ),
                   cell(
-                    <code title={host.user} className="block max-w-24 truncate text-code">
-                      {host.user}
-                    </code>
+                    <>
+                      <code title={host.user} className="block max-w-24 truncate text-code">
+                        {host.user}
+                      </code>
+                      {host.localUser && <span className="max-w-36 text-small text-ink-muted">config에 없어서 이 컴퓨터의 사용자 이름이에요</span>}
+                    </>
                   ),
                   cell(
                     <>
@@ -240,6 +250,7 @@ export function SshConfig() {
                         {authText(host.auth)}
                       </span>
                       {host.keyMissing && <span className="text-small text-warning">키 파일이 없어요</span>}
+                      {host.openKey && <span className="max-w-48 text-small text-warning">키 파일을 다른 사용자도 읽을 수 있어요</span>}
                     </>
                   )
                 ]

@@ -40,6 +40,6 @@ export function statusOf(check: ConnectionCheck, run: Pick<RunningCheck, 'blocke
     ...(step.reason === 'password-rejected' && { passwordRejected: true })
   }
   // 서버에 닿아 로그인을 시작한 뒤의 실패는 저절로 다시 하지 않는다. 서버 정보 단계는 로그인한 뒤다
-  if (!down && (step.id === 'auth' || step.id === 'facts')) return { kind: 'auth-failed', since, reason: 'auth', ...why }
+  if (!down && (step.id === 'auth' || step.id === 'facts')) return { kind: 'auth-failed', since, reason: 'auth', ...why, ...(step.reason === 'agent-refused' && { agentRefused: true }) }
   return { kind: 'unreachable', since, reason: down ?? (step.id === 'dns' ? 'dns' : 'timeout'), ...why }
 }

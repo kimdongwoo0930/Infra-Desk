@@ -7,7 +7,7 @@ import { platform } from '../../system/platform'
 import { toHost } from './choose'
 import { createClock, TimeUp } from './clock'
 import { configPath, expandTokens, type Env } from './expand'
-import { fileReader, globPaths, PROBLEM_TEXT } from './files'
+import { fileReader, globPaths, rootProblemText } from './files'
 import type { Line } from './lines'
 import { resolve, type ResolveContext } from './resolve'
 import type { SshConfigList } from '../../../shared/models/importFrom'
@@ -78,7 +78,7 @@ export async function readSshConfig({ home, env = process.env, localUser = userI
   const files = fileReader(uid)
   const lines = files.load(path)
   if (lines === 'missing') return fail('not-found', '~/.ssh/config 파일이 없어요')
-  if (typeof lines === 'string') return fail(lines, `~/.ssh/config ${PROBLEM_TEXT[lines]}`)
+  if (typeof lines === 'string') return fail(lines, rootProblemText(lines))
 
   // 이름을 모으는 데는 절반까지만. 모은 이름을 해석할 시간을 남긴다
   const gathering = createClock(budgetMs / 2, readTurnMs)

@@ -24,9 +24,9 @@ function sshList(): SshConfigList {
   return {
     hosts: [
       host('oci-a1', '129.154.52.10', 'ubuntu', key('~/.ssh/oci_a1')),
-      host('oci-a2', '129.154.60.211', 'ubuntu', key('~/.ssh/oci_a1')),
+      host('oci-a2', '129.154.60.211', 'ubuntu', key('~/.ssh/oci_a1'), { openKey: { command: "chmod 600 '/Users/me/.ssh/oci_a1'" } }),
       host('raspberrypi', '192.168.0.31', 'pi', { kind: 'agent', identityAgent: ONE_PASSWORD, publicKey: '~/.ssh/pi.pub' }),
-      host('old-vps', '45.32.11.8', 'root', key(MISSING_KEY), { keyMissing: true }),
+      host('old-vps', '45.32.11.8', 'root', key(MISSING_KEY), { keyMissing: true, localUser: true }),
       host('mac-mini', '192.168.0.12', 'dongwoo', { kind: 'password' }),
       host('build-box', '192.168.0.44', 'ci', key('~/.ssh/locked_ed25519')),
       host('ts-box', '100.71.8.2', 'login', { kind: 'agent' }),

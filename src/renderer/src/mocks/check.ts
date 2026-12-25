@@ -93,7 +93,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         : { state: 'ok', detail: '신뢰한 키와 같아요' }
     case 'auth':
       if (auth.kind === 'key-path' && auth.path === MISSING_KEY) {
-        return { state: 'failed', reason: 'key-missing', detail: `키 파일이 없어요 · ${auth.path}`, todo: ['파일을 옮겼다면 config의 IdentityFile을 고쳐 주세요'] }
+        return { state: 'failed', reason: 'key-missing', detail: `키 파일이 없어요 · ${auth.path}`, todo: ['키 파일을 그 자리에 두거나 config의 IdentityFile을 고쳐 주세요'] }
       }
       return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind], ...(auth.kind === 'password' && { reason: 'password-rejected' as const }) } : { state: 'ok', detail: '로그인했어요' }
     case 'facts': {

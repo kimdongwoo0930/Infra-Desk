@@ -16,6 +16,10 @@ export const PROBLEM_TEXT: Record<FileProblem, string> = {
   unreadable: '파일을 읽지 못했어요'
 }
 
+/** ~/.ssh/config 자체를 못 읽었을 때. 뒤에 오는 말에 맞춰 조사를 붙인다 */
+export const rootProblemText = (problem: FileProblem): string =>
+  `~/.ssh/config${problem === 'unsafe' ? '는' : problem === 'not-file' ? '가' : ''} ${PROBLEM_TEXT[problem]}`
+
 export type Loaded = Line[] | FileProblem | 'missing'
 
 /** OpenSSH처럼: 주인이 나나 root이고 그룹과 모두가 쓸 수 없어야 한다. Windows는 보지 않는다 */

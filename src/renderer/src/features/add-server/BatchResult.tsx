@@ -8,7 +8,7 @@ import { cx } from '../../components/ui/cx'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { Table } from '../../components/ui/Table'
 import { closeAddServer } from '../../stores/ui'
-import { SecretForm } from '../check/CheckSteps'
+import { FailureGuide, HostKeyHelp, SecretForm, Todo } from '../check/CheckSteps'
 import {
   cancelBatch,
   isAsking,
@@ -87,11 +87,16 @@ export function BatchResult({ method }: { method: ImportMethod }) {
                 <span title={item.name} className="block max-w-32 truncate font-semibold">
                   {item.name}
                 </span>,
-                <code title={`${item.draft.user}@${item.draft.host}`} className="block max-w-46 truncate text-code text-ink-secondary">
-                  {item.draft.user}@{item.draft.host}
+                <code title={address(item.draft)} className="flex max-w-46 text-code text-ink-secondary">
+                  <span className="truncate">
+                    {item.draft.user}@{item.draft.host}
+                  </span>
+                  {item.draft.port !== 22 && <span className="flex-none">:{item.draft.port}</span>}
                 </code>,
                 <Outcome
                   item={item}
+                  method={method}
+                  only={failed === 1}
                   onTrust={() => setTrusting(item.name)}
                   onAnswer={() => setAnswering(item.name)}
                   onRetry={() => act(() => retryItem(method, item.name))}
@@ -136,7 +141,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
             message={secretFor.message}
             retry={secretFor.retry}
             onCancel={() => setAnswering(null)}
-            className="flex flex-col gap-2.5"
+            dialog
           />
         </DialogFrame>
       )}
@@ -154,12 +159,16 @@ export function BatchResult({ method }: { method: ImportMethod }) {
         >
           <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1">
             <dt className="text-small text-ink-muted">주소</dt>
-            <dd className="min-w-0 text-code break-all">{target.draft.host}</dd>
+            <dd className="min-w-0 text-code break-all">
+              {target.draft.host}
+              {target.draft.port !== 22 && `:${target.draft.port}`}
+            </dd>
             <dt className="text-small text-ink-muted">종류</dt>
             <dd className="text-code">{target.hostKey?.type}</dd>
             <dt className="text-small text-ink-muted">지문</dt>
             <dd className="min-w-0 text-code break-all select-text">{target.hostKey?.fingerprint}</dd>
           </dl>
+          <HostKeyHelp type={target.hostKey?.type} />
           <div className="mt-1 flex justify-end gap-2">
             <Button ref={cancel} onClick={() => setTrusting(null)}>
               취소
@@ -181,14 +190,48 @@ export function BatchResult({ method }: { method: ImportMethod }) {
   )
 }
 
+const address = ({ user, host, port }: BatchItem['draft']): string => `${user}@${host}${port !== 22 ? `:${port}` : ''}`
+
+/** 실패한 줄의 할 일. 가장 먼저 볼 것 하나를 보이고 나머지는 펼친다 */
+function Guidance({ item, method, only }: { item: BatchItem; method: ImportMethod; only: boolean }) {
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const lines = [...(item.hints ?? []), ...(item.todo ?? [])]
+  const open = chosen ?? only
+  const [first] = lines
+  return (
+    <div className="text-small text-ink-secondary">
+      {open ? (
+        <FailureGuide hints={item.hints} todo={item.todo} command={item.command} />
+      ) : (
+        first && (
+          <p className="break-words">
+            <Todo line={first} command={item.command} />
+          </p>
+        )
+      )}
+      {lines.length > 1 && (
+        <button type="button" aria-expanded={open} className="mt-1 cursor-pointer text-accent-ink underline" onClick={() => setChosen(!open)}>
+          {open ? '접기' : '자세히'}
+        </button>
+      )}
+      {method === 'ssh' && item.editable && <p className="mt-1">config를 고쳤으면 [선택으로 돌아가기]를 눌러 다시 읽어 주세요</p>}
+    </div>
+  )
+}
+
 function Outcome({
   item,
+  method,
+  only,
   onTrust,
   onAnswer,
   onRetry,
   onSave
 }: {
   item: BatchItem
+  method: ImportMethod
+  /** 실패한 것이 이 한 대뿐 */
+  only: boolean
   onTrust: () => void
   onAnswer: () => void
   onRetry: () => void
@@ -205,10 +248,23 @@ function Outcome({
   }
   if (item.state === 'saved') {
     return (
-      <span className="flex items-center gap-2">
-        <Check className="size-3.5 flex-none text-success" />
-        {item.title}
-      </span>
+      <div className="flex items-start gap-2">
+        <Check className="mt-0.5 size-3.5 flex-none text-success" />
+        <div className="min-w-0">
+          <p>{item.title}</p>
+          {item.openKey && (
+            <p className="text-small break-words text-warning">
+              키 파일을 다른 사용자도 읽을 수 있어요. 터미널의 ssh는 이런 키를 거절해요
+              {item.openKey.command && (
+                <>
+                  {' · '}
+                  <code className="text-code break-all select-text">{item.openKey.command}</code>
+                </>
+              )}
+            </p>
+          )}
+        </div>
+      </div>
     )
   }
   if (item.state === 'needs-secret') {
@@ -260,6 +316,11 @@ function Outcome({
           <Button size="sm" onClick={onRetry}>
             {item.wrongPassword ? '다시 입력' : '다시 확인'}
           </Button>
+        </div>
+      )}
+      {!trust && (
+        <div className="w-full min-w-0 pl-5.5">
+          <Guidance item={item} method={method} only={only} />
         </div>
       )}
     </div>

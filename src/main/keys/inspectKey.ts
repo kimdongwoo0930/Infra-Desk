@@ -9,6 +9,7 @@ import { fail, type Failure } from '../../shared/rules/serverRules'
 import { expandPath, inside, tildify } from '../system/paths'
 import { platform } from '../system/platform'
 import { errorCode } from '../store/jsonDoc'
+import { convertCommand, rewriteTodo } from './keyCommands'
 import { unlockKey } from './unlockKey'
 import { kdfRoundsMax, keyFileMaxBytes } from '../config/keys'
 
@@ -30,7 +31,17 @@ export function fileStamp({ dev, ino, size, mtimeNs, ctimeNs }: BigIntStats): st
 type Format = KeyInspection['format']
 
 const NOT_KEY = 'SSH 개인 키 파일이 아니에요'
-const CONVERT = 'OpenSSH 형식으로 바꿔주세요 (ssh-keygen -p -f 파일)'
+
+/** 터미널에서 바꾸면 되는 실패. short는 할 일을 뺀 까닭 */
+export interface Convertible extends Failure {
+  short: string
+  command?: string
+}
+
+function convertible(short: string, path: string, extra?: string): Convertible {
+  const command = convertCommand(path, extra)
+  return { ok: false, code: 'unsupported', message: `${short}. ${rewriteTodo(command)}`, short, ...(command && { command }) }
+}
 
 /** SSH 선 형식: 길이 4바이트 + 내용 */
 function reader(data: Buffer) {
@@ -103,7 +114,7 @@ function ppkHeader(text: string): { encrypted: boolean; blob: Buffer } {
   }
 }
 
-function formatOf(text: string): Format | Failure {
+function formatOf(text: string, path: string): Format | Failure {
   const start = text.trimStart()
   if (/^(ssh-|ecdsa-|sk-)\S+ [A-Za-z0-9+/]/.test(start) || start.startsWith('---- BEGIN SSH2 PUBLIC KEY')) {
     return fail('public-key', '공개 키(.pub)예요. 짝이 되는 개인 키 파일을 골라주세요')
@@ -115,7 +126,7 @@ function formatOf(text: string): Format | Failure {
     return fail('unsupported', '읽지 못하는 PuTTY 키예요. PuTTYgen의 Conversions → Export OpenSSH key로 바꿔주세요')
   }
   if (/^-----BEGIN (ENCRYPTED )?PRIVATE KEY-----/.test(start)) {
-    return fail('unsupported', `지원하지 않는 키 형식이에요. ${CONVERT}`)
+    return convertible('지원하지 않는 키 형식이에요', path)
   }
   return fail('not-a-key', NOT_KEY)
 }
@@ -143,9 +154,9 @@ const first = (parsed: ReturnType<typeof ssh2.utils.parseKey>): ssh2.ParsedKey |
   Array.isArray(parsed) ? parsed[0] : parsed
 
 /** passphrase를 주면 진짜로 풀어서 맞는지 확인한다 */
-async function readContents(data: Buffer, passphrase?: string, signal?: AbortSignal): Promise<Result<Contents>> {
+async function readContents(data: Buffer, path: string, passphrase?: string, signal?: AbortSignal): Promise<Result<Contents>> {
   const text = data.toString('utf8')
-  const format = formatOf(text)
+  const format = formatOf(text, path)
   if (typeof format !== 'string') return format
 
   let header: { encrypted: boolean; rounds?: number; blob: Buffer | null }
@@ -161,10 +172,7 @@ async function readContents(data: Buffer, passphrase?: string, signal?: AbortSig
   }
 
   if (header.encrypted && (header.rounds ?? 0) > kdfRoundsMax) {
-    return fail(
-      'unsupported',
-      `이 키는 암호를 푸는 횟수(${header.rounds})가 ${kdfRoundsMax}보다 많아서 쓸 수 없어요. ssh-keygen -p -a 100 -f 파일 로 줄여 주세요`
-    )
+    return convertible(`이 키는 암호를 푸는 횟수(${header.rounds})가 ${kdfRoundsMax}보다 많아서 쓸 수 없어요`, path, '-a 100 ')
   }
 
   let blob = header.blob
@@ -183,9 +191,9 @@ async function readContents(data: Buffer, passphrase?: string, signal?: AbortSig
       else key = parsed
     }
     if (!key) {
-      if (/unsupported/i.test(message)) return fail('unsupported', `지원하지 않는 방식의 키예요. ${CONVERT}`)
+      if (/unsupported/i.test(message)) return convertible('지원하지 않는 방식의 키예요', path)
       if (format === 'pem' && opensAsPem(data, header.encrypted ? passphrase : undefined)) {
-        return fail('unsupported', `지원하지 않는 방식의 키예요. ${CONVERT}`)
+        return convertible('지원하지 않는 방식의 키예요', path)
       }
       return header.encrypted
         ? fail('wrong-passphrase', '키 암호가 맞지 않아요')
@@ -258,7 +266,7 @@ export async function inspectKey(
   const { data, mode, link, dev, ino, stamp } = file.value
   const { hasFileModes, path: paths } = platform()
   try {
-    const contents = await readContents(data, passphrase, signal)
+    const contents = await readContents(data, absolute, passphrase, signal)
     if (!contents.ok) return contents
     const { key: _key, ...found } = contents.value
     return {
@@ -297,7 +305,7 @@ export async function loadKey(path: string, home: string, passphrase?: string, s
   if (!file.ok) return file
   const { data } = file.value
   try {
-    const contents = await readContents(data, passphrase, signal)
+    const contents = await readContents(data, absolute, passphrase, signal)
     if (!contents.ok) return contents
     const { encrypted, fingerprint, key } = contents.value
     if (encrypted && !passphrase) return fail('passphrase-required', '키 암호가 필요해요')

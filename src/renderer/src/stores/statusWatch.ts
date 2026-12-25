@@ -65,7 +65,9 @@ function tell({ server, status }: Change): void {
       tone: 'warning',
       icon: createElement(Lock),
       title: `${name} 서버에 로그인하지 못했어요`,
-      body: `서버는 켜져 있어요 · ${AUTH_CHECK[server.auth.kind]} 확인해 주세요`
+      body: `서버는 켜져 있어요 · ${
+        status.kind === 'auth-failed' && status.agentRefused ? '[다시 확인]을 누르고 승인 창에서 허용해 주세요' : `${AUTH_CHECK[server.auth.kind]} 확인해 주세요`
+      }`
     })
   }
 }

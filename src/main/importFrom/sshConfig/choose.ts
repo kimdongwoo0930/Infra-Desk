@@ -3,7 +3,9 @@ import { statSync } from 'node:fs'
 import { checkTarget } from '../../../shared/rules/serverRules'
 import { printable } from '../../../shared/rules/text'
 import { notServerHosts } from '../../config/importFrom'
-import { tildify } from '../../system/paths'
+import { lockCommand } from '../../keys/keyCommands'
+import { expandPath, tildify } from '../../system/paths'
+import { platform } from '../../system/platform'
 import { configPath, expandTokens, type Env } from './expand'
 import type { Resolved } from './resolve'
 import type { Blocked, ImportAuth, ImportHost } from '../../../shared/models/importFrom'
@@ -23,6 +25,19 @@ const isFile = (path: string): boolean => {
   } catch {
     return false
   }
+}
+
+/** 권한만 본다 */
+function openKeyOf(path: string, home: string): ImportHost['openKey'] {
+  const absolute = expandPath(path, home)
+  if (!absolute || !platform().hasFileModes) return undefined
+  try {
+    if ((statSync(absolute).mode & 0o077) === 0) return undefined
+  } catch {
+    return undefined
+  }
+  const command = lockCommand(absolute)
+  return command ? { command } : {}
 }
 
 interface KeyFile {
@@ -114,5 +129,16 @@ export function toHost(alias: string, found: Resolved, context: ChooseContext): 
   const port = found.port === undefined ? 22 : /^\d+$/.test(found.port) ? Number(found.port) : NaN
   const tokens = { d: context.home, h: host, n: alias, r: user, u: context.localUser }
   const blocked = blockedBy(host, port, user, alias, found)
-  return { alias, host, port, user, ...chooseAuth(found, tokens, context), ...(blocked && { blocked }) }
+  const chosen = chooseAuth(found, tokens, context)
+  const openKey = chosen.auth.kind === 'key' && !chosen.keyMissing ? openKeyOf(chosen.auth.path, context.home) : undefined
+  return {
+    alias,
+    host,
+    port,
+    user,
+    ...chosen,
+    ...(found.user === undefined && { localUser: true }),
+    ...(openKey && { openKey }),
+    ...(blocked && { blocked })
+  }
 }

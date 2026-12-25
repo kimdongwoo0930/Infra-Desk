@@ -45,5 +45,6 @@ export type ServerStatus =
    * nextCheckAt은 다음에 저절로 확인하는 때. 없으면 예약이 없다
    */
   | ({ kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused' | 'offline' | 'dropped'; nextCheckAt?: number } & Why)
-  | ({ kind: 'auth-failed'; since: number; reason: 'auth' } & Why)
+  /** agentRefused: ssh-agent가 서명하지 않았다. 승인하면 되는 것이라 다르게 말한다 */
+  | ({ kind: 'auth-failed'; since: number; reason: 'auth'; agentRefused?: boolean } & Why)
   | { kind: 'tailscale-off'; since: number }

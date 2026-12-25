@@ -6,6 +6,7 @@ import type {
   ConnectionCheck,
   DraftAuth,
   HostKey,
+  ImportHost,
   SecretKind,
   Server,
   ServerDraft,
@@ -19,6 +20,7 @@ import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 import { failureText } from '../check/text'
+import { batchFailure } from './batchFailure'
 import { batchCheckConcurrency } from '../../config/lists'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
 
@@ -67,6 +69,14 @@ export interface BatchItem {
   hostKey?: HostKey
   /** 실패했지만 확인 없이 저장할 수 있다 */
   savable: boolean
+  /** 실패했을 때 main이 준 흔한 원인과 할 일 */
+  hints?: string[]
+  todo?: string[]
+  command?: string
+  /** config의 값을 고치면 풀릴 수 있는 실패 */
+  editable?: boolean
+  /** 저장한 뒤에도 알릴 것: 키 파일의 권한이 헐겁다 */
+  openKey?: ImportHost['openKey']
 }
 
 export interface Batch {
@@ -98,6 +108,8 @@ export interface SshForm {
   error: { code: string; message: string } | null
   loading: boolean
   selected: string[] | null
+  /** 사용자가 고른 적이 있다. 없으면 다시 읽을 때 처음처럼 고른다 */
+  picked: boolean
   batch: Batch | null
 }
 
@@ -132,7 +144,7 @@ const initial = (): AddState => ({
   grab: false,
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
-  ssh: { list: null, error: null, loading: false, selected: null, batch: null },
+  ssh: { list: null, error: null, loading: false, selected: null, picked: false, batch: null },
   tailscale: { selected: null, users: {}, auths: {}, passwords: {}, errors: {}, showMobile: false, state: null, batch: null }
 })
 
@@ -480,15 +492,13 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
         saving = true
         void saveItem(method, id, item.name, checkId, '통과 · 저장했어요')
       } else if (check.result === 'failed' && step) {
-        const changed = Boolean(step.blocked)
         if (step.blocked) blocked.set(addressKey(item.draft.host, item.draft.port), step.blocked)
         const text = failureText(step)
         patchItem(method, id, item.name, {
           state: 'failed',
           title: `${STEP_MARKS[at]} ${text.title}`,
           detail: text.detail,
-          savable: !changed,
-          wrongPassword: step.reason === 'password-rejected'
+          ...batchFailure(step)
         })
         ignore(checkId)
       } else if (check.result === 'cancelled') {
@@ -523,12 +533,13 @@ async function saveItem(method: ImportMethod, id: number, name: string, checkId:
   unwatch(checkId)
 }
 
-export function startBatch(method: ImportMethod, targets: { name: string; draft: ServerDraft; offline?: boolean }[]): void {
+export function startBatch(method: ImportMethod, targets: { name: string; draft: ServerDraft; offline?: boolean; openKey?: ImportHost['openKey'] }[]): void {
   cancelBatch(method)
   const id = ++batchId
-  const items: BatchItem[] = targets.map(({ name, draft, offline = false }) => ({
+  const items: BatchItem[] = targets.map(({ name, draft, offline = false, openKey }) => ({
     name,
     draft,
+    openKey,
     offline,
     state: 'waiting',
     step: 0,
@@ -562,7 +573,7 @@ export function retryItem(method: ImportMethod, name: string): void {
   const batch = batchOf(method)
   if (!batch) return
   unwatch(batch.items.find((i) => i.name === name)?.checkId)
-  patchItem(method, batch.id, name, { checkId: undefined, state: 'waiting', step: 0, title: '', detail: '', wrongPassword: false })
+  patchItem(method, batch.id, name, { checkId: undefined, state: 'waiting', step: 0, title: '', detail: '', wrongPassword: false, hints: undefined, todo: undefined, command: undefined, editable: false })
 }
 
 export function saveAnyway(method: ImportMethod, name: string): void {

@@ -21,6 +21,10 @@ export interface ImportHost {
   auth: ImportAuth
   /** 적힌 키 파일(공개키 포함)이 없다 */
   keyMissing: boolean
+  /** config에 User가 없어서 이 컴퓨터의 사용자 이름을 넣었다 */
+  localUser?: boolean
+  /** 키 파일을 다른 사용자도 읽을 수 있다. command는 터미널에 칠 것 (앱이 실행하지 않는다) */
+  openKey?: { command?: string }
   blocked?: Blocked
 }
 

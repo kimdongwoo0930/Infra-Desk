@@ -39,3 +39,14 @@ export function importRows(hosts: ImportHost[], servers: Saved[]): ImportRow[] {
     return { host, name, state }
   })
 }
+
+/**
+ * 읽은 뒤에 골라 둘 것. 사용자가 고른 적이 있으면 그것을 남기고,
+ * 없으면 문제없이 추가할 수 있는 것을 모두 고른다 (빈 목록을 한 번 읽은 것은 고른 것이 아니다)
+ */
+export function selectionAfter(rows: ImportRow[], picked: string[] | null): string[] {
+  const addable = rows.filter((row) => row.state === 'addable')
+  return picked
+    ? picked.filter((alias) => addable.some((row) => row.host.alias === alias))
+    : addable.filter((row) => !row.host.keyMissing).map((row) => row.host.alias)
+}

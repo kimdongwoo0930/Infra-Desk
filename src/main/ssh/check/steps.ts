@@ -5,7 +5,8 @@ import type { Os } from '../../../shared/config/os'
 import type { BlockReason, CheckStep, ConnectionCheck } from '../../../shared/models/check'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { shown } from '../../../shared/rules/text'
-import { loadKey } from '../../keys/inspectKey'
+import { loadKey, type Convertible } from '../../keys/inspectKey'
+import { rewriteTodo } from '../../keys/keyCommands'
 import type { LoginAgent, SignAsking } from '../connection/agent'
 import { prepareAgent } from './agentLogin'
 import { readBanner } from '../connection/banner'
@@ -296,11 +297,19 @@ function credentials(options: CheckStepOptions, context: StepContext) {
     if (loaded.ok) state.used = typed
     if (!loaded.ok) {
       const missing = loaded.code === 'not-found'
+      // config에서 온 경로는 키 목록에 없다
+      const fromConfig = auth.kind === 'key-path'
+      if ('short' in loaded) {
+        const { short, command } = loaded as Convertible
+        return give({ state: 'failed', detail: `${short} · ${shown(path)}`, hints: [], todo: [rewriteTodo(command)], ...(command && { command }) })
+      }
       return give({
         state: 'failed',
         detail: `${loaded.message} · ${shown(path)}`,
         hints: [],
-        ...(missing && { todo: ['파일을 옮겼다면 키 목록에서 다시 골라 주세요'] }),
+        ...(missing && {
+          todo: [fromConfig ? '키 파일을 그 자리에 두거나 config의 IdentityFile을 고쳐 주세요' : '파일을 옮겼다면 키 목록에서 다시 골라 주세요']
+        }),
         ...(missing && { reason: 'key-missing' as const })
       })
     }
@@ -407,6 +416,7 @@ const authStep =
     return {
       state: 'failed',
       ...(waitingAgent && { reason: 'agent-silent' as const }),
+      ...(!waitingAgent && state.agent?.refused && result.code === 'denied' && { reason: 'agent-refused' as const }),
       ...text,
       hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
       ...(down && { down }),

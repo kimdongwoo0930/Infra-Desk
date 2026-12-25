@@ -208,7 +208,7 @@ function Box({
           ))}
         </div>
       )}
-      {box.kind === 'auth-failed' && <LoginSteps trusted={Boolean(server.hostKey)} />}
+      {box.kind === 'auth-failed' && <LoginSteps trusted={Boolean(server.hostKey)} refused={status.kind === 'auth-failed' && status.agentRefused} />}
     </section>
   )
 }
@@ -236,7 +236,7 @@ function NextCheck({ at }: { at: number | undefined }) {
   )
 }
 
-function LoginSteps({ trusted }: { trusted: boolean }) {
+function LoginSteps({ trusted, refused }: { trusted: boolean; refused?: boolean }) {
   const steps = ['주소 찾기', '포트 연결', '호스트 키', '인증']
   return (
     <>
@@ -260,7 +260,9 @@ function LoginSteps({ trusted }: { trusted: boolean }) {
         })}
       </ol>
       <p className="mt-2 text-small text-ink-muted">
-        인증 실패는 다시 시도해도 같은 결과라 자동으로 다시 확인하지 않아요. 고친 뒤 [다시 확인]을 눌러주세요
+        {refused
+          ? '승인 창이 거듭 뜨지 않게 자동으로 다시 확인하지 않아요'
+          : '인증 실패는 다시 시도해도 같은 결과라 자동으로 다시 확인하지 않아요. 고친 뒤 [다시 확인]을 눌러주세요'}
       </p>
     </>
   )

@@ -361,6 +361,8 @@ export function loginFailure(code: string, methods: string[], { kind, seconds }:
   }
 }
 
+const APPROVE = '[다시 확인]을 누르고 승인 창에서 허용하면 연결돼요'
+
 export const AGENT_FAILURE = {
   missing: (os: Os): Text => ({
     detail: 'ssh-agent를 찾지 못했어요',
@@ -373,7 +375,7 @@ export const AGENT_FAILURE = {
   }),
   empty: { detail: 'ssh-agent에 등록된 키가 없어요', hints: [], todo: ['ssh-add로 키를 넣어 주세요 (ssh-add -l로 확인)'], fix: 'method' as const },
   silent: { detail: 'ssh-agent가 응답하지 않아요', hints: ['ssh-add -l이 되는지'] },
-  refused: { detail: 'ssh-agent가 서명하지 않았어요', hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] },
+  refused: { detail: 'ssh-agent가 서명하지 않았어요', hints: [], todo: [APPROVE] },
   /** 저절로 하는 연결이 서명을 더 부탁하지 않기로 함. 화면에는 "입력 필요"로만 간다 */
   held: { detail: 'ssh-agent의 승인 창이 되풀이되지 않게 저절로 연결하지 않았어요', hints: [], todo: ['[다시 확인]을 눌러 주세요'] }
 }
@@ -400,7 +402,7 @@ export function customAgentFailure(problem: AgentProblem, path: string): Text {
     case 'empty':
       return { detail: `${name}에 등록된 키가 없어요${where}`, hints: [], fix: 'method' }
     case 'refused':
-      return { detail: `${name}가 서명하지 않았어요${where}`, hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] }
+      return { detail: `${name}가 서명하지 않았어요${where}`, hints: [], todo: [APPROVE] }
   }
 }
 

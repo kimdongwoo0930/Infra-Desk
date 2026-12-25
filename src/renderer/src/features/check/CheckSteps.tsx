@@ -130,22 +130,7 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
                     <Changed step={step} host={draft.host} saved={Boolean(onShowChanged)} />
                   ))}
                 {/* 바뀐 키 상자를 펼치면 같은 이유가 그 안에 있다 */}
-                {step.hints && step.hints.length > 0 && !(step.changedKey && !showButton) && (
-                  <ul className="mt-2 rounded-md border border-line bg-bg px-3 py-2 text-body text-ink-secondary">
-                    <li className="text-ink-muted">이럴 때 많이 막혀요</li>
-                    {step.hints.map((hint) => (
-                      <li key={hint} className="flex gap-2">
-                        <span aria-hidden="true">•</span>
-                        <span className="min-w-0 break-words">{hint}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {step.todo?.map((line) => (
-                  <p key={line} className="mt-2 text-body break-words text-ink-secondary">
-                    <Todo line={line} command={step.command} />
-                  </p>
-                ))}
+                <FailureGuide hints={step.changedKey && !showButton ? undefined : step.hints} todo={step.todo} command={step.command} />
               </div>
             </li>
           )
@@ -155,8 +140,32 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
   )
 }
 
+/** 흔한 원인과 할 일. 여러 대 확인의 줄도 같이 쓴다 */
+export function FailureGuide({ hints, todo, command }: { hints?: string[]; todo?: string[]; command?: string }) {
+  return (
+    <>
+      {hints && hints.length > 0 && (
+        <ul className="mt-2 rounded-md border border-line bg-bg px-3 py-2 text-body text-ink-secondary">
+          <li className="text-ink-muted">이럴 때 많이 막혀요</li>
+          {hints.map((hint) => (
+            <li key={hint} className="flex gap-2">
+              <span aria-hidden="true">•</span>
+              <span className="min-w-0 break-words">{hint}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {todo?.map((line) => (
+        <p key={line} className="mt-2 text-body break-words text-ink-secondary">
+          <Todo line={line} command={command} />
+        </p>
+      ))}
+    </>
+  )
+}
+
 /** 터미널에 칠 부분은 골라서 복사할 수 있게 */
-function Todo({ line, command }: { line: string; command?: string }) {
+export function Todo({ line, command }: { line: string; command?: string }) {
   const at = command ? line.indexOf(command) : -1
   if (!command || at < 0) return line
   return (
@@ -207,10 +216,7 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
         <dt className="text-small text-ink-muted">지문</dt>
         <dd className="min-w-0 text-code break-all select-text">{check.hostKey?.fingerprint}</dd>
       </dl>
-      <p className="text-small text-ink-muted">
-        서버에 들어갈 수 있는 다른 방법이 있으면, 거기서 <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(check.hostKey?.type)}</code>
-        를 실행해 같은 지문인지 확인해 주세요. 확인할 방법이 없으면 적은 주소가 내 서버가 맞는지 다시 봐 주세요.
-      </p>
+      <HostKeyHelp type={check.hostKey?.type} />
       <div className="flex gap-2">
         <Button variant="primary" icon={<Check />} onClick={() => onTrust(check.id)}>
           신뢰하고 계속
@@ -221,6 +227,16 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
   )
 }
 
+/** 지문을 직접 확인하는 방법 */
+export function HostKeyHelp({ type }: { type: string | undefined }) {
+  return (
+    <p className="text-small text-ink-muted">
+      서버에 들어갈 수 있는 다른 방법이 있으면, 거기서 <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(type)}</code>
+      를 실행해 같은 지문인지 확인해 주세요. 확인할 방법이 없으면 적은 주소가 내 서버가 맞는지 다시 봐 주세요.
+    </p>
+  )
+}
+
 /** 적은 값은 이 칸에만 있고, 보내는 즉시 지운다. 여러 대 확인의 작은 창도 같이 쓴다 */
 export function SecretForm({
   checkId,
@@ -228,14 +244,15 @@ export function SecretForm({
   message,
   retry,
   onCancel,
-  className = ASK_BOX
+  dialog
 }: {
   checkId: string
   secret: SecretKind
   message?: string
   retry?: boolean
   onCancel: () => void
-  className?: string
+  /** 작은 창 안: 버튼을 지문 창과 같은 자리(오른쪽, [취소][계속])에 */
+  dialog?: boolean
 }) {
   const [value, setValue] = useState('')
   const [remember, setRemember] = useState(secret === 'password')
@@ -251,7 +268,7 @@ export function SecretForm({
   }
 
   return (
-    <form ref={form} onSubmit={send} className={className}>
+    <form ref={form} onSubmit={send} className={dialog ? 'flex flex-col gap-2.5' : ASK_BOX}>
       <div data-focus="secret">
         <PasswordInput
           label={name}
@@ -268,11 +285,13 @@ export function SecretForm({
         checked={remember}
         onCheckedChange={setRemember}
       />
-      <div className="flex gap-2">
+      <div className={cx('flex gap-2', dialog && 'mt-1 justify-end')}>
+        {/* 작은 창에서는 [취소]가 앞 */}
+        {dialog && <Button onClick={onCancel}>취소</Button>}
         <Button type="submit" variant="primary">
           계속
         </Button>
-        <Button onClick={onCancel}>취소</Button>
+        {!dialog && <Button onClick={onCancel}>취소</Button>}
       </div>
     </form>
   )
