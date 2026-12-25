@@ -27,6 +27,8 @@ export async function practice(t: TestContext, host = '127.0.0.1') {
     sockets.add(socket)
     socket.on('error', () => {}).on('close', () => sockets.delete(socket))
     socket.write(BANNER)
+    // 읽어야 상대가 끊은 것을 안다
+    socket.resume()
   })
   await new Promise<void>((resolve) => server.listen(0, host, resolve))
   t.after(() => {
