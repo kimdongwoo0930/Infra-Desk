@@ -1,20 +1,22 @@
 // 받은 호스트 키를 믿을지 정한다. 순서: 앱이 신뢰한 지문 → known_hosts → 사용자에게 묻기
 // 연결이나 화면과 떨어진 순수 함수다. 애매하면 통과가 아니라 막는다
 import type { HostKey } from '../../shared/models/server'
-import { describeHostKey, fingerprintOf, isFingerprint, type ServerKey } from './hostKey'
+import { describeHostKey, fingerprintOf, isFingerprint, isRequested, keyNameOf, type ServerKey } from './hostKey'
 import type { KnownEntry } from './knownHosts'
 
 export type KnownVerdict =
   | { verdict: 'same' | 'revoked' | 'none' | 'other-type' }
-  /** other는 known_hosts에 있던 같은 종류의 키 */
+  /** other는 known_hosts에 있던 키. 같은 종류가 있으면 그것 */
   | { verdict: 'different'; other: Buffer }
 
 export function compareKnown(key: Pick<ServerKey, 'name' | 'blob'>, known: KnownEntry[]): KnownVerdict {
   if (known.some((e) => e.revoked && e.blob.equals(key.blob))) return { verdict: 'revoked' }
   const listed = known.filter((e) => !e.revoked)
   if (listed.some((e) => e.blob.equals(key.blob))) return { verdict: 'same' }
-  const same = listed.find((e) => e.name === key.name)
-  if (same) return { verdict: 'different', other: same.blob }
+  // 아는 종류를 먼저 달라고 하므로, 다른 종류가 온 것도 바뀐 것이다.
+  // 우리가 달라고 하지 않는 종류만 적혀 있을 때는 서버가 그 키를 줄 수 없었으니 묻는다
+  const other = listed.find((e) => e.name === key.name) ?? listed.find((e) => isRequested(e.name))
+  if (other) return { verdict: 'different', other: other.blob }
   return { verdict: listed.length > 0 ? 'other-type' : 'none' }
 }
 
@@ -65,7 +67,7 @@ export function judge(key: ServerKey, { trusted, known, confirmed }: Evidence): 
       return {
         action: 'block',
         reason: 'changed-known',
-        trusted: { type: describeHostKey(result.other)?.type ?? key.type, fingerprint: fingerprintOf(result.other) }
+        trusted: { type: describeHostKey(result.other)?.type ?? keyNameOf(result.other), fingerprint: fingerprintOf(result.other) }
       }
     case 'none':
     case 'other-type':

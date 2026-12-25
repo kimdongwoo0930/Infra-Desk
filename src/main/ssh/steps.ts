@@ -79,7 +79,8 @@ const hostKeyStep =
       socket,
       username: draft.user,
       signal,
-      algorithms: algorithmsFor([...known.map((e) => e.name), ...(trusted ? [keyNameOfLabel(trusted.type)] : [])]),
+      // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
+      algorithms: algorithmsFor(trusted ? [keyNameOfLabel(trusted.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
       hostVerifier: (blob) => {
         const key = describeHostKey(blob)
         if (!key) return false

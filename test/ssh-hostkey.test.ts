@@ -47,6 +47,23 @@ test('깨졌거나 모르는 키는 설명하지 않는다', () => {
   ]) assert.equal(describeHostKey(blob), undefined)
 })
 
+test('1024비트보다 작은 RSA 키는 받지 않는다', () => {
+  const str = (data: Buffer | string): Buffer => {
+    const body = Buffer.from(data)
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(body.length)
+    return Buffer.concat([length, body])
+  }
+  // 맨 앞 비트가 켜진 modulus에는 부호 자리 0바이트가 붙는다
+  const rsaBlob = (bits: number): Buffer => {
+    const modulus = Buffer.alloc(Math.ceil(bits / 8), 0xff)
+    modulus[0] = 0xff >> (modulus.length * 8 - bits)
+    return Buffer.concat([str('ssh-rsa'), str(Buffer.from([1, 0, 1])), str(Buffer.concat([Buffer.alloc(1), modulus]))])
+  }
+  for (const bits of [512, 768, 1023]) assert.equal(describeHostKey(rsaBlob(bits)), undefined, String(bits))
+  for (const bits of [1024, 1025]) assert.equal(describeHostKey(rsaBlob(bits))?.type, `RSA ${bits}`)
+})
+
 test('SHA-1 방식(ssh-rsa, ssh-dss)은 달라고 하지 않고, 아는 종류를 앞에 둔다', () => {
   for (const known of [[], ['ssh-rsa'], ['ssh-dss'], ['ecdsa-sha2-nistp384']]) {
     const list: string[] = algorithmsFor(known)
@@ -152,6 +169,7 @@ test('판정표: 신뢰한 지문(앱) → known_hosts → 묻기', () => {
   const differs = entry(another)
   const otherType = entry(rsa)
   const revoked = entry(mine, true)
+  const dss: KnownEntry = { line: 1, revoked: false, name: 'ssh-dss', blob: Buffer.from('dss') }
   const seen = stored(mine)
   const cases: [string, Evidence, string][] = [
     ['아무것도 없음', { known: [] }, 'ask'],
@@ -169,9 +187,12 @@ test('판정표: 신뢰한 지문(앱) → known_hosts → 묻기', () => {
     ['취소됨', { known: [revoked] }, 'block revoked'],
     ['같은 줄이 있어도 취소가 먼저', { known: [same, revoked] }, 'block revoked'],
     ['다른 키의 취소는 상관없음', { known: [entry(another, true)] }, 'ask'],
-    ['다른 종류만', { known: [otherType] }, 'ask other'],
+    ['우리가 달라는 다른 종류만', { known: [otherType] }, 'block changed-known'],
+    ['요청하지 않는 종류만', { known: [dss] }, 'ask other'],
+    ['요청하지 않는 종류와 다른 종류', { known: [dss, otherType] }, 'block changed-known'],
     ['방금 신뢰', { known: [], confirmed: seen }, 'pass user'],
-    ['방금 신뢰, 다른 종류만', { known: [otherType], confirmed: seen }, 'pass user'],
+    ['방금 신뢰, 요청하지 않는 종류만', { known: [dss], confirmed: seen }, 'pass user'],
+    ['방금 신뢰해도 다른 종류', { known: [otherType], confirmed: seen }, 'block changed-known'],
     ['그 사이 known_hosts에 생김', { known: [same], confirmed: seen }, 'pass known_hosts'],
     ['신뢰하는 사이에 달라짐', { known: [], confirmed: stored(another) }, 'block changed-while-trusting'],
     ['달라졌으면 known_hosts에 있어도 막음', { known: [same], confirmed: stored(another) }, 'block changed-while-trusting'],

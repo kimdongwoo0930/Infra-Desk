@@ -20,6 +20,14 @@ const ALGORITHMS = [
 
 export type HostKeyAlgorithm = (typeof ALGORITHMS)[number]
 
+const nameFor = (algorithm: HostKeyAlgorithm): string => (algorithm.startsWith('rsa-') ? 'ssh-rsa' : algorithm)
+
+/** 우리가 서버에 달라고 하는 종류의 키인지 (ssh-dss 같은 것은 아님) */
+export const isRequested = (keyName: string): boolean => ALGORITHMS.some((a) => nameFor(a) === keyName)
+
+/** 이보다 짧은 RSA 호스트 키는 받지 않는다 */
+const MIN_RSA_BITS = 1024
+
 /** SSH 형식의 문자열(길이 4바이트 + 내용)들. 모자라면 undefined */
 function fields(blob: Buffer, count: number): Buffer[] | undefined {
   const found: Buffer[] = []
@@ -52,7 +60,8 @@ function labelOf(blob: Buffer): string | undefined {
   const modulus = fields(blob, 3)?.[2]
   const start = modulus?.findIndex((byte) => byte !== 0) ?? -1
   if (!modulus || start < 0) return undefined
-  return `RSA ${(modulus.length - start - 1) * 8 + modulus[start]!.toString(2).length}`
+  const bits = (modulus.length - start - 1) * 8 + modulus[start]!.toString(2).length
+  return bits < MIN_RSA_BITS ? undefined : `RSA ${bits}`
 }
 
 export function describeHostKey(blob: Buffer): ServerKey | undefined {
@@ -70,6 +79,6 @@ export function keyNameOfLabel(label: string): string {
 
 /** 서버에 달라고 할 순서. 이미 아는 종류를 앞에 둔다(OpenSSH와 같음) */
 export function algorithmsFor(knownNames: string[]): HostKeyAlgorithm[] {
-  const known = (algorithm: string): boolean => knownNames.includes(algorithm.startsWith('rsa-') ? 'ssh-rsa' : algorithm)
+  const known = (algorithm: HostKeyAlgorithm): boolean => knownNames.includes(nameFor(algorithm))
   return [...ALGORITHMS.filter(known), ...ALGORITHMS.filter((a) => !known(a))]
 }

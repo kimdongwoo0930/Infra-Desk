@@ -174,21 +174,23 @@ test('아는 종류를 서버에 먼저 달라고 한다', async (t) => {
   await quiet(t, server)
 })
 
-test('known_hosts의 다섯 가지 결과', async (t) => {
+test('known_hosts의 여섯 가지 결과', async (t) => {
   const server = await sshServer(t, [KEY])
   const cases: [string, string | undefined, string, string | undefined][] = [
     ['같음', known(server.port, KEY), PASSED, 'known_hosts에 있는 지문과 같아요'],
     ['다름', known(server.port, OTHER), BLOCKED, 'known_hosts에 있는 키와 달라서 연결을 막았어요'],
     ['취소됨', known(server.port, KEY, '@revoked '), BLOCKED, 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요'],
     ['없음', undefined, ASKING, undefined],
-    ['다른 종류만', known(server.port, RSA), ASKING, undefined]
+    ['다른 종류만', known(server.port, RSA), BLOCKED, 'known_hosts에 있는 키와 달라서 연결을 막았어요'],
+    ['요청하지 않는 종류만', `[127.0.0.1]:${server.port} ssh-dss AAAAB3NzaC1kc3M=\n`, ASKING, undefined]
   ]
   for (const [name, file, expected, detail] of cases) {
     const run = begin(server.port, { home: makeHome(file) })
     const check = await run.done
     assert.equal(states(check), expected, name)
     if (detail) assert.equal(hostStep(check).detail, detail, name)
-    if (name === '다른 종류만') assert.match(hostStep(check).detail!, /다른 종류 키만/)
+    if (name === '요청하지 않는 종류만') assert.match(hostStep(check).detail!, /다른 종류 키만/)
+    if (name === '다른 종류만') assert.equal(hostStep(check).changedKey?.trusted.type, 'RSA 2048')
     if (name === '없음') assert.match(hostStep(check).detail!, /^처음 연결하는 서버/)
     if (name === '다름') assert.deepEqual(hostStep(check).changedKey?.trusted, { type: 'ED25519', fingerprint: OTHER.fingerprint })
     if (check.result === 'needs-trust') run.cancel()
@@ -196,6 +198,18 @@ test('known_hosts의 다섯 가지 결과', async (t) => {
   }
   await quiet(t, server)
   assert.deepEqual(server.seen.logins, [])
+})
+
+test('신뢰한 지문이나 살아 있는 줄의 종류를 먼저 달라고 해서, 멀쩡한 서버를 막지 않는다', async (t) => {
+  const server = await sshServer(t, [KEY, RSA])
+  // 앱은 RSA를 신뢰했고 known_hosts에는 ED25519가 있다
+  const app = await begin(server.port, { trusted: stored(RSA), home: makeHome(known(server.port, KEY)) }).done
+  assert.deepEqual([states(app), app.hostKeySource, app.hostKey?.type], [PASSED, 'app', 'RSA 2048'])
+  // 취소한 ED25519 줄과 살아 있는 RSA 줄
+  const home = makeHome(known(server.port, OTHER, '@revoked ') + known(server.port, RSA))
+  const file = await begin(server.port, { home }).done
+  assert.deepEqual([states(file), file.hostKeySource, file.hostKey?.type], [PASSED, 'known_hosts', 'RSA 2048'])
+  await quiet(t, server)
 })
 
 test('서명이 틀린 가짜 서버는 신뢰해도, known_hosts에 있어도 통과하지 못한다', async (t) => {
