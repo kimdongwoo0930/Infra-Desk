@@ -3,7 +3,7 @@
 // 시스템 설정(/etc/ssh/ssh_config)은 읽지 않는다
 import { identityFilesMax, includeDepthMax, includeVisitsMax, patternMaxChars } from '../../config/importFrom'
 import type { Clock } from './clock'
-import { expandTokens, type Env } from './expand'
+import { expandTokens, homeAsTilde, type Env } from './expand'
 import type { Line } from './lines'
 import { matchConditions, matchList } from './match'
 
@@ -91,7 +91,7 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
         for (const arg of args) {
           clock.check()
           const tokens = { h: out.hostName || alias, n: alias, d: home, r: out.user ?? localUser, u: localUser }
-          const expanded = expandTokens(arg, tokens, env)
+          const expanded = expandTokens(homeAsTilde(arg), tokens, env)
           if (expanded === null) continue
           const files = visits < includeVisitsMax ? context.include(expanded) : []
           if (files === null) visits++

@@ -55,9 +55,8 @@ function agentOf(value: string | undefined, tokens: Record<string, string>, { ho
   if (value.toLowerCase() === 'none') return { use: false }
   const variable = /^\$([A-Za-z_]\w*)$/.exec(value)
   const expanded = variable ? (env[variable[1]!] ?? null) : expandTokens(value, tokens, env)
-  // Windows의 파이프(\\.\pipe\…)는 파일 경로의 규칙을 지나지 않는다
-  const pipe = expanded && platform().os === 'windows' ? agentPipe(expanded) : null
-  const socket = pipe ?? (expanded ? configPath(expanded, home) : null)
+  // Windows의 agent는 파이프(\\.\pipe\…)뿐이다. 파일 경로는 저장해도 붙을 수 없다. 파이프는 파일 경로의 규칙을 지나지 않는다
+  const socket = !expanded ? null : platform().os === 'windows' ? agentPipe(expanded) : configPath(expanded, home)
   // 못 쓰는 값이면 다른 agent에게 묻지 않는다
   return socket ? { use: true, socket } : { use: false }
 }

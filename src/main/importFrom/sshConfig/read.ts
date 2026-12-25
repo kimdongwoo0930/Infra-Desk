@@ -8,7 +8,7 @@ import { platform } from '../../system/platform'
 import { pc } from '../../commands/pc'
 import { toHost } from './choose'
 import { createClock, TimeUp } from './clock'
-import { configPath, expandTokens, type Env } from './expand'
+import { configPath, expandTokens, homeAsTilde, type Env } from './expand'
 import { fileReader, globPaths, rootProblemText } from './files'
 import type { Line } from './lines'
 import { resolve, type ResolveContext } from './resolve'
@@ -61,7 +61,7 @@ async function namedHosts(root: File, context: ResolveContext, found: Named): Pr
         for (const arg of args) {
           await context.clock.pause()
           context.clock.check()
-          const expanded = expandTokens(arg, { d: context.home, u: context.localUser }, context.env)
+          const expanded = expandTokens(homeAsTilde(arg), { d: context.home, u: context.localUser }, context.env)
           if (expanded === null) continue
           const files = visits < includeVisitsMax ? context.include(expanded) : []
           if (files === null) visits++

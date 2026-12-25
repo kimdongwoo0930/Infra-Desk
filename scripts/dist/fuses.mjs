@@ -9,10 +9,11 @@ export const FUSES = {
   // 코드는 asar에서만 읽고, 바뀌었는지 확인한다
   [FuseV1Options.OnlyLoadAppFromAsar]: true,
   [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  // 화면은 app://로만 연다. file://에 더 주는 권한은 필요 없다
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
   // 아래는 Electron의 기본값 그대로
   [FuseV1Options.EnableCookieEncryption]: false,
   [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
-  [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
   [FuseV1Options.WasmTrapHandlers]: true
 }
 

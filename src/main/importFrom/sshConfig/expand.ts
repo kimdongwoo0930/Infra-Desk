@@ -28,6 +28,13 @@ export function expandTokens(value: string, tokens: Record<string, string>, env?
   return out
 }
 
+/**
+ * 맨 앞의 `%d/`(Windows는 `%d\\`도)는 `~/`와 같은 말이다. 홈이 네트워크에 있으면 푼 결과가 네트워크 모양이 되니,
+ * 적힌 글을 볼 때는 `~`로 바꿔 둔다
+ */
+export const homeAsTilde = (written: string): string =>
+  written.startsWith('%d/') || (platform().os === 'windows' && written.startsWith('%d\\')) ? `~${written.slice(2)}` : written
+
 /** 설정에 적힌 경로 → 절대 경로. base가 있으면 상대 경로는 거기서부터 (Include의 `~/.ssh`) */
 export function configPath(value: string, home: string, base?: string): string | null {
   if (/[\p{Cc}]/u.test(value)) return null
