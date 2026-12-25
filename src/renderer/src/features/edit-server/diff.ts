@@ -1,7 +1,7 @@
 // 서버 편집에서 고친 값과 원래 값의 비교. React와 api를 가져오지 않는다 (시험에서 바로 부른다)
 import type { DraftAuth, Server, ServerDraft, ServerStatus } from '../../../../shared/models'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
-import type { AuthKind } from '../server-form/AuthFields'
+import type { AuthKind } from '../server-form/authKind'
 
 /** 고친 칸만 담는다. 안 고친 칸은 다른 곳에서 바뀌면(그룹 옮기기) 따라간다 */
 export interface EditPatch {

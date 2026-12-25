@@ -9,9 +9,8 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { useData, whenData } from '../../stores/data'
 import { KeyDialog } from '../keys/KeyDialog'
+import type { AuthKind } from './authKind'
 import { Panel } from './parts'
-
-export type AuthKind = 'key' | 'agent' | 'password' | 'tailscale-ssh'
 
 const AUTH_HINTS = {
   agent: '이 PC의 ssh-agent나 1Password에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
