@@ -3,6 +3,7 @@ import type {
   ConnectionCheck,
   Server,
   ServerGroup,
+  ServerInfo,
   ServerOverview,
   ServerStatus,
   ServerSummary,
@@ -26,7 +27,7 @@ export interface State {
   keys: SshKey[]
   statuses: Record<string, ServerStatus>
   details: Record<string, Detail>
-  checks: Map<string, { check: ConnectionCheck; timer?: number }>
+  checks: Map<string, { check: ConnectionCheck; timer?: number; savedId?: string }>
   trustedHosts: Set<string>
   tailscaleRunning: boolean
   sshConfigMissing: boolean
@@ -40,7 +41,7 @@ export function createState(): State {
   const statuses: State['statuses'] = {}
   const details: State['details'] = {}
   for (const { id } of servers) {
-    statuses[id] = { kind: 'connected' }
+    statuses[id] = { kind: 'connected', since: now - 3 * 60 * 60_000 }
     details[id] = makeDetail(id, now)
   }
   const down = unreachable(now)
@@ -93,6 +94,15 @@ export function channel<T>(read: () => T, firstDelay = LATENCY_MS) {
 
 export const listChannel = channel<null>(() => null)
 export const statusChannel = channel(() => state.statuses)
+
+/** 진짜의 "연결할 때 읽은 것"과 같은 모양. 읽어 둔 값에서 만든다 */
+export const readInfos = (): Record<string, ServerInfo> =>
+  Object.fromEntries(
+    Object.entries(state.details).flatMap(([id, { snapshot }]) => {
+      const name = state.servers.find((s) => s.id === id)?.name
+      return snapshot && name ? [[id, { os: snapshot.facts.os, arch: snapshot.facts.arch, hostname: name, bootedAt: snapshot.facts.bootedAt }]] : []
+    })
+  )
 
 export const summaryChannel = channel(() => {
   const all: Record<string, ServerSummary> = {}

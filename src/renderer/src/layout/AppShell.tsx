@@ -19,7 +19,7 @@ import { Sidebar } from './Sidebar'
 import { StatusBar } from './StatusBar'
 import { tabLook } from './tabLook'
 import { AddServerTabStrip, ServerTabStrip } from './TabStrip'
-import { TailscaleBand } from './TailscaleBand'
+import { ConnectionBand } from './NetworkBand'
 import { TopBar } from './TopBar'
 import { centerMinPx, narrowWindowPx } from '../config/layout'
 import { DEFAULT_SETTINGS, SETTING_RANGES } from '../../../shared/config/settings'
@@ -171,7 +171,7 @@ export function AppShell() {
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
       />
-      <TailscaleBand />
+      <ConnectionBand />
       <div className="flex min-h-0 flex-1">
         {inSettings && <SettingsSidebar width={leftWidth} />}
         {leftOpen && (
@@ -280,7 +280,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
-        ...(features.serverStatus ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),
+        ...(features.metrics ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),
         ...(key ? [`${key.name} 키는 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
         ...(auth?.kind === 'password' && auth.saved ? ['저장된 비밀번호도 지워요'] : []),
         '서버와 서버의 파일은 그대로예요'

@@ -17,7 +17,6 @@ import { recoverFocus } from '../../lib/focus'
 import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
-import { seedServerCheck } from '../check/store'
 import { failureText } from '../check/text'
 import { batchCheckConcurrency } from '../../config/lists'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
@@ -305,7 +304,7 @@ export async function saveManual(checkId?: string): Promise<void> {
   const passed = Boolean(checkId) && manual.check?.result === 'ok'
   const draft = (checkId && checkedDraft) || manualDraft()
   patchManual({ saving: true, saveError: null })
-  // 저장한 뒤에는 확인 화면을 지우므로 먼저 챙긴다
+  // 저장한 뒤에는 확인 화면을 지우므로 먼저 챙긴다. 저장한 서버의 상태와 이유는 main이 이어받는다
   const finishedCheck = checkId ? manual.check : null
   const result = await api.servers.save(withGroup(draft), checkId)
   if (!result.ok) {
@@ -318,7 +317,6 @@ export async function saveManual(checkId?: string): Promise<void> {
   }
   const onScreen = viewing('manual')
   dropCheck()
-  if (finishedCheck) seedServerCheck(result.value.id, finishedCheck)
   useAdd.setState((s) => ({ manual: emptyManual(), groupIds: { ...s.groupIds, manual: null } }))
   await added(result.value, onScreen, passed ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : finishedCheck?.result === 'failed' ? '연결 확인은 통과하지 못했어요' : '연결은 확인하지 않았어요')
 }

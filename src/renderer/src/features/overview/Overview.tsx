@@ -1,4 +1,4 @@
-// 서버의 개요 탭. 어느 상태든 구성은 같다: 상태 안내 → 지표 4칸 → 2x2
+// 서버의 개요 탭. 상태 안내 → 지표 4칸 → 2x2. 값을 읽지 않는 동안(metrics 꺼짐)은 지표가 "—"이고 고스트가 없다
 import { LoaderCircle, Terminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Server, ServerSnapshot, ServerStatus } from '../../../../shared/models'
@@ -8,18 +8,17 @@ import { OffReason } from '../../components/ui/OffReason'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { recoverFocus } from '../../lib/focus'
-import { clock, duration } from '../../lib/format'
+import { clock, duration, uptime } from '../../lib/format'
 import { statusText, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
 import { openTab } from '../../stores/ui'
-import { ServerCheckBox } from '../check/ServerCheckBox'
+import { ServerStatusBox } from './ServerStatusBox'
 import { Metrics, MetricsGhost } from './Metrics'
 import { AttemptsCard, ConnectionCard, ContainersCard, DiskCard, GhostCard, PortsCard } from './Panels'
-import { AuthFailedNotice, KeyChangedNotice, UnreachableNotice } from './StatusNotice'
 import { useOverview } from './useOverview'
-import { secondMs } from '../../../../shared/config/time'
+import { minuteMs, secondMs } from '../../../../shared/config/time'
 
 const SOURCES = { manual: '직접 입력', 'ssh-config': 'ssh config', tailscale: 'Tailscale' }
 const PANELS = 'grid grid-cols-1 gap-3 @[40rem]:grid-cols-2'
@@ -29,11 +28,9 @@ export function Overview({ server }: { server: Server }) {
   const overview = useOverview(server.id)
   const checking = status.kind === 'checking'
   // 다시 확인하는 동안에는 보이던 화면 그대로 둔다
-  // 상태를 아직 읽지 않으면 지표와 안내는 "모름"이고, 연결 확인 상자가 대신 말한다
-  const live = features.serverStatus
-  const shown: ServerStatus = !live ? { kind: 'unknown' } : checking ? (settledStatus(server.id) ?? status) : status
-  const snapshot = overview?.snapshot ?? null
-  const loading = !overview || (!snapshot && (shown.kind === 'connected' || shown.kind === 'checking'))
+  const shown: ServerStatus = checking ? (settledStatus(server.id) ?? status) : status
+  const snapshot = features.metrics ? (overview?.snapshot ?? null) : null
+  const loading = features.metrics && (!overview || (!snapshot && (shown.kind === 'connected' || shown.kind === 'checking')))
   const stale = shown.kind !== 'connected' && shown.kind !== 'checking'
   const keyChanged = status.kind === 'key-changed' || shown.kind === 'key-changed'
 
@@ -41,10 +38,7 @@ export function Overview({ server }: { server: Server }) {
     <div className="@container flex flex-col gap-4 p-7">
       <Head server={server} status={status.kind} snapshot={snapshot} stale={stale} loading={loading} />
 
-      {!live && features.connectionCheck && <ServerCheckBox server={server} status={status} />}
-      {shown.kind === 'key-changed' && <KeyChangedNotice server={server} checking={checking} />}
-      {shown.kind === 'unreachable' && <UnreachableNotice server={server} status={shown} checking={checking} />}
-      {shown.kind === 'auth-failed' && <AuthFailedNotice server={server} status={shown} checking={checking} />}
+      <ServerStatusBox server={server} status={shown} checking={checking} />
 
       {loading ? (
         <>
@@ -62,20 +56,21 @@ export function Overview({ server }: { server: Server }) {
           <Metrics
             serverId={server.id}
             snapshot={snapshot}
-            history={overview.lastHour}
-            status={shown.kind === 'checking' ? 'connected' : shown.kind}
+            history={features.metrics ? (overview?.lastHour ?? []) : []}
+            // 읽지 않는 값은 "모름"이다. 그래프 자리도 비운다
+            status={!features.metrics ? 'unknown' : shown.kind === 'checking' ? 'connected' : shown.kind}
           />
           <div className={PANELS}>
             {snapshot && <DiskCard snapshot={snapshot} stale={stale} />}
             {snapshot && <PortsCard snapshot={snapshot} stale={stale} />}
-            {shown.kind === 'unreachable' ? (
-              <AttemptsCard attempts={overview.attempts} />
+            {features.metrics && shown.kind === 'unreachable' ? (
+              <AttemptsCard attempts={overview?.attempts ?? []} />
             ) : (
               snapshot && <ContainersCard server={server} snapshot={snapshot} stale={stale} />
             )}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
-          {status.kind === 'connected' && <Refreshing />}
+          {features.metrics && status.kind === 'connected' && <Refreshing />}
         </>
       )}
     </div>
@@ -106,7 +101,14 @@ function Head({
           : undefined
   const origin = [`${group} 그룹`, SOURCES[server.source]]
   if (server.source !== 'tailscale' && server.viaTailscale) origin.push('Tailscale로 연결')
+  const info = useData((s) => s.infos[server.id])
+  const now = useNow(minuteMs)
   const facts = snapshot && !loading ? snapshot.facts : null
+  // 값을 읽지 않으면 연결할 때 읽은 것만. 업타임은 연결돼 있는 동안만 맞다
+  const known =
+    !facts && info && !loading
+      ? [info.os, info.arch, status === 'connected' && info.bootedAt !== undefined ? uptime(info.bootedAt, Math.max(now, info.bootedAt)) : '']
+      : []
   const parts = facts
     ? [
         ...origin,
@@ -115,7 +117,7 @@ function Head({
         `${facts.cores}코어`,
         stale ? `${clock(snapshot!.readAt)}에 읽은 값이에요` : `업타임 ${duration(snapshot!.readAt - facts.bootedAt)}`
       ]
-    : origin
+    : [...origin, ...known.filter(Boolean)]
   const line = parts.join(' · ')
 
   return (
@@ -140,8 +142,8 @@ function Head({
         <div className="ml-auto">
           <OffReason reason={terminalOffReason(status)}>
             <Button
-              // 켤 수 없는 동안에는 연결 확인 상자의 버튼이 주 버튼이다
-              variant={features.serverStatus ? 'primary' : 'secondary'}
+              // 켤 수 없는 동안에는 상태 상자의 버튼이 주 버튼이다
+              variant={features.terminal && status === 'connected' ? 'primary' : 'secondary'}
               icon={<Terminal />}
               onClick={() => {
                 openTab(server.id, 'terminal')
@@ -163,6 +165,16 @@ function Head({
       </p>
     </header>
   )
+}
+
+/** 떠 있는 동안 ms마다 바뀌는 지금 시각 */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), ms)
+    return () => window.clearInterval(timer)
+  }, [ms])
+  return now
 }
 
 /** 처음 읽는 동안. 연결 확인 시간 제한이 지나면 오래 걸린다고 알린다 */

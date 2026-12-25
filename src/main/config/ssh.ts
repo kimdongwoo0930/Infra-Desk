@@ -63,8 +63,6 @@ export const tailscaleLoginOrigin = 'https://login.tailscale.com'
 /** 보안. 열어도 되는 경로 모양(check 모드의 /a/영문숫자). 넓히면 기기 추가 같은 화면도 열린다 */
 export const tailscaleLoginPath = /^\/a\/[A-Za-z0-9]+$/
 
-/** 로그인한 연결을 살피는 신호의 간격(ms). 늘리면 끊긴 것을 늦게 안다 */
-export const keepaliveIntervalMs = 30_000
 /** 답이 없는 신호를 이만큼 보낸 다음 차례에 끊긴 것으로 본다. 2면 끊기기까지 간격의 세 배쯤 걸린다 */
 export const keepaliveCountMax = 2
 /** 자동 연결을 한꺼번에 몇 대까지 하는지 */

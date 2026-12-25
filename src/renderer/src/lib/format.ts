@@ -23,6 +23,9 @@ export function duration(ms: number): string {
   return `${Math.max(1, Math.floor(ms / minuteMs))}분`
 }
 
+/** 켜진 시각에서 계산한다 */
+export const uptime = (bootedAt: number, now: number): string => `업타임 ${duration(now - bootedAt)}`
+
 /** 100 이상은 정수, 그 아래는 소수 한 자리 (0이면 뺀다) */
 const short = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
 

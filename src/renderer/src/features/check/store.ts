@@ -76,13 +76,6 @@ export async function trustChangedKey(serverId: string, fingerprint: string): Pr
   await follow(serverId, async () => result)
 }
 
-/** 서버 추가에서 확인하고 저장한 결과를 개요에서도 보인다 */
-export function seedServerCheck(serverId: string, check: ConnectionCheck): void {
-  if (!finished(check)) return
-  reset(serverId)
-  put(serverId, { check, at: Date.now() })
-}
-
 useData.subscribe((data, before) => {
   if (data.servers === before.servers) return
   const now = new Set(data.servers.map((s) => s.id))

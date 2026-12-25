@@ -10,6 +10,12 @@ import { legacySettingsMaxChars } from '../config/files'
 
 const VERSION = DEFAULT_SETTINGS.version
 
+/** 없던 칸만 기본값으로 채운다. 다른 값은 건드리지 않는다 */
+const addKeepalive = (old: Raw): Raw => ({
+  ...old,
+  ...(isRecord(old['servers']) && { servers: { keepaliveSec: DEFAULT_SETTINGS.servers.keepaliveSec, ...old['servers'] } })
+})
+
 export class SettingsStore {
   private readonly doc: JsonDoc<Settings>
   private readonly themePath: string
@@ -27,8 +33,8 @@ export class SettingsStore {
       parse: parseSettings,
       serialize: ({ version: _version, ...rest }) => rest,
       fallback: () => structuredClone(DEFAULT_SETTINGS),
-      // 1 → 2: 패널 폭이 생겼다
-      migrations: { 1: (old: Raw) => ({ ...salvageSettings(old) }) },
+      // 1 → 2: 패널 폭이 생겼다. 2 → 3: 연결 신호 간격이 생겼다
+      migrations: { 1: (old: Raw) => ({ ...salvageSettings(old) }), 2: addKeepalive },
       startNote: '기본값으로 시작해요',
       write
     })

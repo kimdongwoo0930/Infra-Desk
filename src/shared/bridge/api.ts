@@ -11,6 +11,7 @@ import type {
   Server,
   ServerDraft,
   ServerGroup,
+  ServerInfo,
   ServerOverview,
   ServerStatus,
   ServerSummary,
@@ -29,6 +30,8 @@ export interface InfraDeskApi {
     /** 서버·그룹·키 목록이 바뀌면 부른다. 받은 쪽이 list를 다시 읽는다 */
     changed(cb: () => void): Unsubscribe
     statuses(cb: (all: Record<string, ServerStatus>) => void): Unsubscribe
+    /** 연결할 때 읽은 OS, 아키텍처, hostname, 켜진 시각 */
+    infos(cb: (all: Record<string, ServerInfo>) => void): Unsubscribe
     /** checkId 없이 부르면 "확인 없이 저장". 통과한 확인의 id를 주면 호스트 키까지 저장한다 */
     save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>

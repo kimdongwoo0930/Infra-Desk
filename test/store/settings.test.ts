@@ -120,7 +120,7 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   const dir = tempDir()
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 1 }))
   assert.equal(open(dir).problems.length, 0)
-  assert.equal(file(dir).version, 2)
+  assert.equal(file(dir).version, 3)
   assert.equal(existsSync(join(dir, 'settings.json.v1.backup')), true)
 
   writeFileSync(join(dir, 'settings.json'), '{')
@@ -151,4 +151,30 @@ test('settings.json을 읽지 못해도 옛 설정을 다시 옮기지 않고, �
   const blocked = open(locked).store
   assert.equal(blocked.get().general.theme, 'dark')
   assert.equal(await blocked.importLegacy(JSON.stringify(DEFAULT_SETTINGS)), false)
+})
+
+test('연결 신호 간격이 없던 파일은 기본값으로 채우고 다른 값은 그대로다. 바꾸기 전 파일을 남긴다', () => {
+  const dir = tempDir()
+  const { keepaliveSec: _new, ...servers } = DEFAULT_SETTINGS.servers
+  const old = {
+    ...DEFAULT_SETTINGS,
+    version: 2,
+    general: { ...DEFAULT_SETTINGS.general, theme: 'light', leftWidth: 333 },
+    servers: { ...servers, checkTimeoutSec: 25, retryMaxMin: 40 },
+    data: { keepLogDays: 90 }
+  }
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
+  const { store, problems } = open(dir)
+  assert.equal(problems.length, 0)
+  assert.deepEqual(store.get(), { ...old, version: 3, servers: { ...old.servers, keepaliveSec: 30 } })
+  assert.equal(file(dir).servers.keepaliveSec, 30)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v2.backup'), 'utf8')).version, 2)
+})
+
+test('연결 신호 간격은 10초에서 300초', async () => {
+  const { store } = open(tempDir())
+  for (const [value, kept] of [[9, 30], [301, 30], [10, 10], [300, 300]] as const) {
+    await store.update({ servers: { keepaliveSec: 30 } })
+    assert.equal((await store.update({ servers: { keepaliveSec: value } })).servers.keepaliveSec, kept)
+  }
 })

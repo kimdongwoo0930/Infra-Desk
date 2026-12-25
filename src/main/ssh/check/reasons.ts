@@ -265,14 +265,13 @@ interface Text {
 const USER_HINT = '사용자 이름이 맞는지 (OCI의 Ubuntu는 ubuntu, Oracle Linux는 opc)'
 const AUTHORIZED = '서버의 ~/.ssh/authorized_keys에 이 키의 공개 키가 있는지'
 
-/** 서버가 받는 방식을 화면 말로 */
+/** 서버가 받는 방식을 화면 말로 한 줄에. 내 키나 비밀번호가 된다는 말로 읽히지 않게 */
 function others(methods: string[]): string[] {
-  const hints: string[] = []
-  if (methods.includes('publickey')) hints.push('이 서버는 키 파일이나 ssh-agent로 로그인할 수 있어요')
-  if (methods.includes('password') || methods.includes('keyboard-interactive')) {
-    hints.push('이 서버는 비밀번호로 로그인할 수 있어요')
-  }
-  return hints
+  const names = [
+    ...(methods.includes('publickey') ? ['키 파일', 'ssh-agent'] : []),
+    ...(methods.includes('password') || methods.includes('keyboard-interactive') ? ['비밀번호'] : [])
+  ]
+  return names.length > 0 ? [`이 서버가 받는 로그인 방식: ${names.join(', ')}`] : []
 }
 
 function denied(kind: LoginTarget['kind']): Text {

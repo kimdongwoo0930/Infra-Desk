@@ -2,8 +2,10 @@
 export interface Features {
   /** 서버 추가의 연결 확인 */
   connectionCheck: boolean
-  /** 서버 상태와 개요 값을 읽는 것 */
+  /** 서버에 자동으로 연결하고 상태를 읽는 것 */
   serverStatus: boolean
+  /** CPU·디스크·포트·컨테이너 같은 값을 읽는 것 */
+  metrics: boolean
   /** ~/.ssh/config에서 가져오기 */
   sshConfig: boolean
   /** Tailscale에서 가져오기 */
@@ -16,7 +18,8 @@ export interface Features {
 
 export const REAL_FEATURES: Features = {
   connectionCheck: true,
-  serverStatus: false,
+  serverStatus: true,
+  metrics: false,
   sshConfig: false,
   tailscale: false,
   files: false,
@@ -26,6 +29,7 @@ export const REAL_FEATURES: Features = {
 export const ALL_FEATURES: Features = {
   connectionCheck: true,
   serverStatus: true,
+  metrics: true,
   sshConfig: true,
   tailscale: true,
   files: true,

@@ -124,6 +124,8 @@ export const ITEMS: Item[] = [
   item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', '분')),
   item('servers', '연결', 'retryMax', '응답 없는 서버 다시 확인', '1분부터 시작해서 점점 늘려요. 이 시간보다 길어지지 않아요', count('servers.retryMaxMin', '분까지', '분')),
 
+  item('servers', '연결', 'keepalive', '연결 신호 간격', '연결돼 있는 서버에 이 간격으로 신호를 보내요. 두 번 답이 없으면 끊긴 것으로 봐요', count('servers.keepaliveSec', '초')),
+
   item('terminal', '화면', 'fontSize', '글자 크기', '터미널에서 ⌘+ / ⌘−로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ⌘0을 누르면 기본값으로 돌아가요', count('terminal.fontSizePx', 'px')),
   item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')),
   item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')),

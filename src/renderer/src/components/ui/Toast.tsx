@@ -33,7 +33,11 @@ export function useToasts() {
   const next = useRef(0)
   const push = useCallback((toast: Omit<ToastData, 'id'>) => {
     const id = `toast-${++next.current}`
-    setToasts((all) => [...all, { ...toast, id }])
+    // 같은 것을 두고 한 말은 쌓지 않고 그 자리에서 바꾼다
+    setToasts((all) => {
+      const at = toast.tag ? all.findIndex((t) => t.tag === toast.tag) : -1
+      return at < 0 ? [...all, { ...toast, id }] : all.map((t, i) => (i === at ? { ...toast, id } : t))
+    })
   }, [])
   const dismiss = useCallback((id: string) => {
     setToasts((all) => all.filter((t) => t.id !== id))

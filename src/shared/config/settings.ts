@@ -3,7 +3,7 @@ import type { Settings } from '../models/settings'
 
 /** 처음 켰을 때의 값. 바꿔도 이미 저장한 설정은 그대로다 */
 export const DEFAULT_SETTINGS: Settings = {
-  version: 2,
+  version: 3,
   general: {
     theme: null,
     leftPanel: true,
@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
     restoreSession: true,
     updateCheckHours: 6
   },
-  servers: { checkTimeoutSec: 10, idleCloseMin: 5, retryMaxMin: 5 },
+  servers: { checkTimeoutSec: 10, idleCloseMin: 5, retryMaxMin: 5, keepaliveSec: 30 },
   terminal: { fontSizePx: 13, useTmux: true, cleanupHours: 12, suggestTmux: true },
   files: { showHidden: true, editMaxMB: 10, downloadDir: '~/Downloads', onSameName: 'ask' },
   monitoring: { normalMin: 1, watchingSec: 5, keepDays: 7 },
@@ -29,6 +29,7 @@ export const SETTING_RANGES = {
   'servers.checkTimeoutSec': [3, 60],
   'servers.idleCloseMin': [1, 60],
   'servers.retryMaxMin': [1, 60],
+  'servers.keepaliveSec': [10, 300],
   'terminal.fontSizePx': [10, 24],
   'terminal.cleanupHours': [1, 168],
   'files.editMaxMB': [1, 100],

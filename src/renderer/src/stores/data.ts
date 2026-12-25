@@ -7,6 +7,7 @@ import type {
   Problem,
   Server,
   ServerGroup,
+  ServerInfo,
   ServerStatus,
   ServerSummary,
   Settings,
@@ -20,6 +21,7 @@ interface DataState {
   groups: ServerGroup[]
   keys: SshKey[]
   statuses: Record<string, ServerStatus>
+  infos: Record<string, ServerInfo>
   summaries: Record<string, ServerSummary>
   settings: Settings | null
   app: AppInfo | null
@@ -34,6 +36,7 @@ export const useData = create<DataState>()(() => ({
   groups: [],
   keys: [],
   statuses: {},
+  infos: {},
   summaries: {},
   settings: null,
   app: null,
@@ -61,6 +64,7 @@ export function startData(): () => void {
   const stops = [
     api.servers.changed(() => void load()),
     api.servers.statuses((statuses) => useData.setState({ statuses })),
+    api.servers.infos((infos) => useData.setState({ infos })),
     api.overview.summaries((summaries) => useData.setState({ summaries })),
     api.settings.changed((settings) => saving === 0 && useData.setState({ settings })),
     api.app.problems((problem) => useData.setState((s) => ({ problems: [...s.problems, problem] })))

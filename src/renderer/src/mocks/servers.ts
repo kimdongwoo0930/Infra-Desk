@@ -15,7 +15,7 @@ import { isOfflineDevice, isTailscaleHost, tailscaleChannel } from './importFrom
 import { keyIdForPath } from './keys'
 import { retryLater } from './retry'
 import { CHANGED_KEY_HOST, failureFor } from './rules'
-import { makeDetail, toPoint } from './seed'
+import { DOWN, makeDetail, toPoint } from './seed'
 import { getSettings } from './settings'
 import {
   delay,
@@ -26,6 +26,7 @@ import {
   setStatus,
   state,
   statusChannel,
+  readInfos,
   emitAll
 } from './store'
 import { FIRST_CHECK_MS, MINUTE } from './timing'
@@ -38,13 +39,13 @@ function statusFor(server: Server): ServerStatus {
     return { kind: 'key-changed', since: now }
   }
   if (failure === 'auth') {
-    return { kind: 'auth-failed', since: now, reason: 'auth', detail: AUTH_FAILURE[server.auth.kind].detail, hints: [] }
+    return { kind: 'auth-failed', since: now, reason: 'auth', ...AUTH_FAILURE[server.auth.kind] }
   }
   if (failure) {
     const reason = failure === 'port' ? 'timeout' : failure
-    return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE, detail: '', hints: [] }
+    return { kind: 'unreachable', since: now, reason, nextCheckAt: now + MINUTE, ...DOWN }
   }
-  return { kind: 'connected' }
+  return { kind: 'connected', since: now }
 }
 
 function connect(id: string): void {
@@ -75,6 +76,7 @@ export const servers: InfraDeskApi['servers'] = {
   },
   changed: (cb) => listChannel.subscribe(() => cb()),
   statuses: (cb) => statusChannel.subscribe(cb),
+  infos: (cb) => statusChannel.subscribe(() => cb(readInfos())),
 
   async save(draft, checkId) {
     await delay()
@@ -111,11 +113,11 @@ export const servers: InfraDeskApi['servers'] = {
     const tailscaleOff = !checked && server.viaTailscale && !state.tailscaleRunning
     const offline = !checked && !tailscaleOff && server.source === 'tailscale' && isOfflineDevice(server.host)
     const first: ServerStatus = checked
-      ? { kind: 'connected' }
+      ? { kind: 'connected', since: Date.now() }
       : tailscaleOff
         ? { kind: 'tailscale-off', since: Date.now() }
         : offline
-          ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE, detail: '', hints: [] }
+          ? { kind: 'unreachable', since: Date.now(), reason: 'timeout', nextCheckAt: Date.now() + MINUTE, ...DOWN }
           : { kind: 'checking' }
     state.servers.push(server)
     state.statuses = { ...state.statuses, [server.id]: first }

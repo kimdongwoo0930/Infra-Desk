@@ -2,7 +2,7 @@
 import { version } from '../../../../package.json'
 import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { REAL_FEATURES, type Features } from '../../../shared/config/features'
-import type { ConnectionCheck, Server, ServerStatus, ServerSummary } from '../../../shared/models'
+import type { ConnectionCheck, Server, ServerInfo, ServerStatus, ServerSummary } from '../../../shared/models'
 import { fail } from '../../../shared/rules/serverRules'
 
 export const features: Features = REAL_FEATURES
@@ -15,7 +15,7 @@ const { store } = window.api
 const none = (): (() => void) => () => {}
 const unavailable = async (message: string) => fail('unavailable', message)
 
-// 연결 상태는 아직 읽지 않는다. main이 가진 마지막 확인 결과를 보이고, 없으면 "확인 안 함".
+// 상태는 main이 정한다. main이 아직 말하지 않은 서버는 "확인 안 함".
 // 목록을 읽을 때 같이 알려서 새 서버가 "확인 중"으로 보이지 않게 한다
 const watchers = new Set<(all: Record<string, ServerStatus>) => void>()
 let statuses: Record<string, ServerStatus> = {}
@@ -29,6 +29,16 @@ store.servers.onStatuses((all) => {
   checked = all
   publish(Object.keys(statuses))
 })
+
+const infoWatchers = new Set<(all: Record<string, ServerInfo>) => void>()
+let infos: Record<string, ServerInfo> = {}
+function publishInfos(all: Record<string, ServerInfo>): void {
+  infos = all
+  infoWatchers.forEach((cb) => cb(infos))
+}
+store.servers.onInfos(publishInfos)
+// 화면을 새로 고쳐도 읽어 둔 것을 받는다
+void store.servers.infos().then(publishInfos)
 
 async function listServers(): Promise<Server[]> {
   const [servers, all] = await Promise.all([store.servers.list(), store.servers.statuses()])
@@ -54,6 +64,11 @@ export const api: InfraDeskApi = {
       watchers.add(cb)
       cb(statuses)
       return () => watchers.delete(cb)
+    },
+    infos(cb) {
+      infoWatchers.add(cb)
+      cb(infos)
+      return () => infoWatchers.delete(cb)
     },
     save: (draft, checkId) => store.servers.save(draft, checkId),
     move: (id, groupId, order) => store.servers.move(id, groupId, order),

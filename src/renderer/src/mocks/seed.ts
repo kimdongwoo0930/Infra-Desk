@@ -133,6 +133,12 @@ export function makeDetail(id: string, readAt: number, withHistory = true): Deta
   return { snapshot, base: snapshot, history, attempts: [], failures: 0 }
 }
 
+/** 응답 없음의 이유. main이 주는 글과 같은 모양 */
+export const DOWN = {
+  detail: '22번 포트에 연결할 수 없어요 · 10초 동안 응답이 없었어요',
+  hints: ['OCI라면 보안 목록(Security List)에서 22번 포트가 열려 있는지', '서버가 켜져 있고 주소가 바뀌지 않았는지']
+}
+
 export function unreachable(now: number): {
   status: ServerStatus
   readAt: number
@@ -146,7 +152,7 @@ export function unreachable(now: number): {
     text: `포트 연결 시간 초과 · 다음은 ${next}분 뒤`
   })
   return {
-    status: { kind: 'unreachable', since: readAt + MINUTE, reason: 'timeout', nextCheckAt: now + 3 * MINUTE, detail: '', hints: [] },
+    status: { kind: 'unreachable', since: readAt + MINUTE, reason: 'timeout', nextCheckAt: now + 3 * MINUTE, ...DOWN },
     readAt,
     // 최신이 앞
     attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, ok: true, text: '정상 응답 · 38ms' }],

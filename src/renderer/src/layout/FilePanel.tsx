@@ -30,7 +30,7 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
   const panel = useReturnFocus<HTMLElement>()
 
   useEffect(() => {
-    if (connected) void openTree(server.id)
+    if (connected && features.files) void openTree(server.id)
   }, [server.id, connected])
 
   return (
@@ -40,7 +40,7 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           <span className="text-body-strong">파일</span>
           <span className="text-ink-muted"> · {server.name}</span>
         </h2>
-        {connected && <IconButton size="sm" label="새로고침" icon={<RefreshCw />} onClick={() => refreshTree(server.id)} />}
+        {connected && features.files && <IconButton size="sm" label="새로고침" icon={<RefreshCw />} onClick={() => refreshTree(server.id)} />}
       </div>
       {!features.files || (status !== 'connected' && status !== 'checking') ? (
         <div className="flex flex-1 items-center justify-center">

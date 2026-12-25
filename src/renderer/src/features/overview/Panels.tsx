@@ -162,6 +162,9 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
           ? `비밀번호 · ${server.auth.saved ? '저장됨' : '연결할 때 물어요'}`
           : 'Tailscale SSH'
   const trusted = server.hostKey
+  const status = useData((s) => s.statuses[server.id])
+  const hostname = useData((s) => s.infos[server.id]?.hostname)
+  const connected = status?.kind === 'connected' ? status : undefined
   const tailscaleName = server.viaTailscale && !/^[\d.]+$|:/.test(server.host)
   const address = `${server.host}:${server.port}`
   const rows: [string, ReactNode][] = [
@@ -180,7 +183,17 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
         {server.user}
       </code>
     ],
-    ['인증', auth],
+    [
+      '인증',
+      <>
+        <span className="block truncate">{auth}</span>
+        {connected?.notes?.map((note) => (
+          <span key={note} className="block text-small whitespace-normal text-warning">
+            {note}
+          </span>
+        ))}
+      </>
+    ],
     [
       '호스트 키',
       keyChanged
@@ -190,6 +203,8 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
         : '아직 확인하지 않음'
     ]
   ]
+  if (hostname) rows.push(['hostname', <code title={hostname} className="block truncate text-code">{hostname}</code>])
+  if (connected) rows.push(['상태', `${clock(connected.since)}부터 연결됨`])
   return (
     <Card title="연결 정보">
       <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-body">

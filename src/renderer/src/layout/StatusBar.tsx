@@ -7,13 +7,12 @@ export function StatusBar() {
   const loaded = useData((s) => s.loaded)
   const servers = useData((s) => s.servers)
   const statuses = useData((s) => s.statuses)
-  const minutes = useData((s) => s.settings?.monitoring.normalMin)
+  const seconds = useData((s) => s.settings?.servers.keepaliveSec)
   const version = useData((s) => s.app?.version)
   const tabs = useUi((s) => s.tabs)
   const inSettings = useUi((s) => s.view.kind === 'settings')
 
   const counts = countStatuses(servers, statuses)
-  // 확인됨은 연결됨이 아니다
   const connected = counts.find((c) => c.kind === 'connected')?.count ?? 0
   const results = counts.filter((c) => c.kind !== 'unknown').map((c) => `${statusText[c.kind]} ${c.count}`)
   const terminals = Object.values(tabs)
@@ -37,7 +36,7 @@ export function StatusBar() {
       {window.api.testData && <span className="flex-none text-warning">시험용 데이터</span>}
       <span className="ml-auto flex flex-none gap-4">
         <span>
-          {inSettings ? '설정은 바로 저장돼요' : features.serverStatus && minutes !== undefined && `상태 ${minutes}분마다`}
+          {inSettings ? '설정은 바로 저장돼요' : features.serverStatus && seconds !== undefined && `상태 ${seconds}초마다`}
         </span>
         {version && <span>v{version}</span>}
       </span>

@@ -43,12 +43,16 @@ export interface PoolOptions extends BoardOptions {
 export interface Passed {
   connection: VerifiedConnection
   info?: ServerInfo
+  /** 로그인 단계의 주의 글 */
+  notes?: string[]
 }
 
 interface State {
   /** 연결했거나 연결해 본 때의 서버 */
   server: Server
   held?: Held
+  /** 쥔 연결의 로그인에서 나온 주의 글 */
+  notes?: string[]
   /** 돌고 있는 자동 연결 */
   auto?: AutoConnect
   /** 조용히 다시 확인하는 중인 "지문 바뀜". 지문을 통과하지 못하면 이대로 둔다 */
@@ -102,7 +106,15 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     return state
   }
 
-  function show(id: string, state: State, status: ServerStatus | undefined): void {
+  /** 쥔 연결의 "연결됨". 언제부터인지와 주의 글은 그 연결의 것이다 */
+  const connectedBy = ({ held, notes }: State & { held: Held }): ServerStatus => ({
+    kind: 'connected',
+    since: held.since,
+    ...(notes && notes.length > 0 && { notes })
+  })
+
+  function show(id: string, state: State, given: ServerStatus | undefined): void {
+    const status = given?.kind === 'connected' && state.held ? connectedBy(state as State & { held: Held }) : given
     if (status?.kind !== 'checking') state.settled = status
     board.set(id, status)
   }
@@ -254,7 +266,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       stepOptions,
       hostKeyPassed: (hostKey) => hostKeyPassed(id, hostKey),
       // 그만둔 시도의 연결은 받지 않는다
-      handOver: (connection, info) => state.auto === attempt && take(id, state, { connection, info })
+      handOver: (connection, info, notes) => state.auto === attempt && take(id, state, { connection, info, notes })
     })
     state.auto = attempt
     void attempt.done
@@ -294,15 +306,16 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   }
 
   /** 통과한 연결을 받는다. 앞의 것은 닫는다. 받지 않으면 false */
-  function take(id: string, state: State, { connection, info }: Passed): boolean {
+  function take(id: string, state: State, { connection, info, notes }: Passed): boolean {
     if (!enabled || closed || states.get(id) !== state) return false
     release(state)
     clearRetry(state)
     state.auto = state.keep = undefined
     const held: Held = hold(connection, (keyChanged) => lost(id, state, held, keyChanged))
     state.held = held
+    state.notes = notes
     board.setInfo(id, info)
-    show(id, state, { kind: 'connected' })
+    show(id, state, { kind: 'connected', since: held.since })
     return true
   }
 

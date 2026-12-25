@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Server, ServerGroup } from '../../../shared/models'
-import { api } from '../api'
+import { api, features } from '../api'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { ContextMenu } from '../components/ui/ContextMenu'
@@ -365,7 +365,7 @@ function ServerRow({
             )}
           </span>
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
-            {status === 'unknown' ? '' : status === 'connected' ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}
+            {status === 'unknown' ? '' : status === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}
           </span>
         </button>
       </ContextMenu>

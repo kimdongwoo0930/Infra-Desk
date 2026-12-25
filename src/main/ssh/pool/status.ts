@@ -12,7 +12,10 @@ function needOf({ steps }: ConnectionCheck): InputNeed | undefined {
 /** undefined면 말할 것이 없다 */
 export function statusOf(check: ConnectionCheck, run: Pick<RunningCheck, 'blocked' | 'down'>): ServerStatus | undefined {
   if (check.result === 'needs-trust') return { kind: 'trust-needed' }
-  if (check.result === 'ok') return { kind: 'connected' }
+  if (check.result === 'ok') {
+    const notes = check.steps.flatMap((s) => s.notes ?? [])
+    return { kind: 'connected', since: Date.now(), ...(notes.length > 0 && { notes }) }
+  }
   const need = needOf(check)
   if (need) return { kind: 'input-needed', need }
   if (check.result === 'running') return { kind: 'checking' }

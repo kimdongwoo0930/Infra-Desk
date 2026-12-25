@@ -5,7 +5,7 @@ import { isTailscaleHost } from './importFrom'
 import { CHANGED_KEY_HOST, failureFor, MISSING_KEY, needsTrust } from './rules'
 import { getSettings } from './settings'
 import { makeSnapshot } from './seed'
-import { delay, fail, newId, ok, state } from './store'
+import { delay, fail, newId, ok, setStatus, state } from './store'
 import { CHECK_STEP_MS, DAY } from './timing'
 
 type CheckDraft = ConnectionCheck['draft']
@@ -72,7 +72,8 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         : { state: 'ok', detail: `${port}번 포트 열림 · 38ms` }
     case 'host-key':
       check.hostKey = RECEIVED_KEY
-      if (host === CHANGED_KEY_HOST) {
+      // 저장한 서버가 "지문 바뀜"이면 확인해도 바뀐 키가 나온다
+      if (host === CHANGED_KEY_HOST || state.servers.some((s) => s.host === host && state.statuses[s.id]?.kind === 'key-changed')) {
         return {
           state: 'failed',
           detail: '전에 신뢰한 키와 달라서 연결을 막았어요',
@@ -112,6 +113,8 @@ function advance(checkId: string): void {
   if (!step) {
     check.result = 'ok'
     emit(check)
+    const { savedId } = entry
+    if (savedId) setStatus(savedId, { kind: 'connected', since: Date.now() })
     return
   }
   step.state = 'running'
@@ -150,7 +153,11 @@ export function abortChecks(): void {
 export const check: InfraDeskApi['check'] = {
   async startSaved(serverId) {
     const server = state.servers.find((s) => s.id === serverId)
-    return server ? check.start(server) : fail('not-found', '서버가 없어요')
+    if (!server) return fail('not-found', '서버가 없어요')
+    const started = await check.start(server)
+    const entry = started.ok ? state.checks.get(started.value) : undefined
+    if (entry) entry.savedId = serverId
+    return started
   },
 
   // 예시 데이터는 비밀값을 묻지 않고, 저장한 서버의 바뀐 키를 신뢰하는 흐름은 아직 흉내 내지 않는다

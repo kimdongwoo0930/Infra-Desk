@@ -122,7 +122,7 @@ test('추가: 묻기 → 신뢰 → 로그인 → 정보 → 저장하면 main�
   const saved = s.value<Server>(await s.invoke(INVOKE.serversSave, input, id))
   assert.equal(saved.hostKey?.fingerprint, HOST.fingerprint)
   assert.equal(s.onDisk()[0]!.hostKey?.fingerprint, HOST.fingerprint)
-  assert.deepEqual(s.pool.statuses(), { [saved.id]: { kind: 'connected' } })
+  assert.deepEqual(Object.entries(s.pool.statuses()).map(([id, status]) => [id, status.kind]), [[saved.id, 'connected']])
   // 저장에 쓴 확인은 없어진다
   assert.equal((await s.invoke(INVOKE.serversSave, { ...input, name: 'again' }, id)).code, 'check-expired')
 

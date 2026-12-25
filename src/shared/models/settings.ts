@@ -2,7 +2,7 @@ import type { ThemeName } from '../bridge/bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {
-  version: 2
+  version: 3
   general: {
     theme: ThemeName | null // null이면 첫 실행 화면
     leftPanel: boolean
@@ -12,7 +12,7 @@ export interface Settings {
     restoreSession: boolean
     updateCheckHours: number
   }
-  servers: { checkTimeoutSec: number; idleCloseMin: number; retryMaxMin: number }
+  servers: { checkTimeoutSec: number; idleCloseMin: number; retryMaxMin: number; keepaliveSec: number }
   terminal: { fontSizePx: number; useTmux: boolean; cleanupHours: number; suggestTmux: boolean }
   files: {
     showHidden: boolean

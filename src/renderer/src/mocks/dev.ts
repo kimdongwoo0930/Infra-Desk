@@ -33,7 +33,7 @@ const apply: Record<DevScenario, (next: State) => void> = {
   'auth-failed': (next) => {
     const server = seedAuthFailServer()
     next.servers.push(server)
-    next.statuses[server.id] = { kind: 'connected' }
+    next.statuses[server.id] = { kind: 'connected', since: Date.now() }
     next.details[server.id] = makeDetail(server.id, Date.now())
   },
   'host-key': () => {},
@@ -65,7 +65,7 @@ const later: Partial<Record<DevScenario, () => void>> = {
     setStatus('discord-bot', down.status)
   },
   'auth-failed': () =>
-    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', detail: AUTH_FAILURE.key.detail, hints: [] }),
+    setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', ...AUTH_FAILURE.key }),
   'host-key': () => setStatus('api-gateway', { kind: 'key-changed', since: Date.now() })
 }
 
@@ -84,7 +84,7 @@ function tailscaleOn(): void {
       const server = state.servers.find((s) => s.id === id)
       if (!server) continue
       // 꺼져 있는 동안 추가한 서버는 이번이 첫 확인이다
-      if (state.details[id]?.snapshot) setStatus(id, { kind: 'connected' })
+      if (state.details[id]?.snapshot) setStatus(id, { kind: 'connected', since: Date.now() })
       else firstRead(server)
     }
   }, FIRST_CHECK_MS)

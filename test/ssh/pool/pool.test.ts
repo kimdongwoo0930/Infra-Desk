@@ -213,6 +213,28 @@ test('답이 없어지면(소켓은 열린 채) 살피는 신호로 알고 다�
   assert.equal(front.open.size, 2) // 옛 것은 프록시가 반만 닫힌 채 들고 있다
 })
 
+test('연결 신호 간격은 설정의 값을 연결할 때 읽는다. 연결된 때와 주의 글이 상태에 남는다', async (t) => {
+  const ssh = await server(t, { none: true })
+  const front = await proxy(t, ssh.port)
+  let seconds = 60
+  const s = setup(t, [front.port], {
+    wrap: (data) => ({
+      ...data,
+      settings: { ...data.settings, get: () => ({ ...data.settings.get(), servers: { ...data.settings.get().servers, keepaliveSec: seconds } }) }
+    })
+  })
+  const saved = await s.save(s.draft(front.port, { password: PASSWORD }))
+  seconds = 0.06
+  const before = Date.now()
+  s.pool.start()
+  await s.is(saved.id, 'connected')
+  const status = s.status(saved.id) as Extract<ServerStatus, { kind: 'connected' }>
+  assert.ok(status.since >= before && status.since <= Date.now())
+  assert.match(status.notes?.join() ?? '', /키나 비밀번호 없이/)
+  front.freeze()
+  await until(() => ssh.logins() === 2, '다시 연결')
+})
+
 test('서버가 끊겠다고만 하고 소켓을 열어 둬도 끊긴 것으로 안다', async (t) => {
   const ssh = await server(t)
   const front = await proxy(t, ssh.port)

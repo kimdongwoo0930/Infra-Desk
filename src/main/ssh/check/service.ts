@@ -13,7 +13,8 @@ import { loginUrlIn } from '../connection/banner'
 import { draftOf, sameLogin } from './draft'
 import { startCheck, type RunningCheck } from './runner'
 import type { Recorder } from '../../log/record'
-import { checkSteps, type CheckStepOptions, type Secrets } from './steps'
+import type { Keepalive } from '../connection/client'
+import { checkSteps, keepaliveOf, type CheckStepOptions, type Secrets } from './steps'
 import type { DataService } from '../../store/dataService'
 import { addedKeepMs, checkKeepMs, checksMaxActive, checksMaxFinished } from '../../config/ssh'
 
@@ -23,6 +24,8 @@ export interface CheckDeps {
   home: () => string
   agentSocket: () => string | undefined
   log: Recorder
+  /** 테스트에서 바꾼다. 없으면 설정의 간격 */
+  keepalive?: Keepalive
   openExternal: (url: string) => Promise<void>
   /** 그 창에만 보낸다 */
   send: (owner: number, check: ConnectionCheck) => void
@@ -97,12 +100,12 @@ export function createCheckService(deps: CheckDeps) {
   const closePassed = (entry: Entry): void => takePassed(entry)?.connection.close()
 
   /** 추가 중인 서버의 통과한 연결 */
-  function keepPassed(entry: Entry, { connection, info }: Passed): boolean {
+  function keepPassed(entry: Entry, { connection, info, notes }: Passed): boolean {
     if (!pool.enabled || entry.dead) return false
     closePassed(entry)
     const timer = setTimeout(() => closePassed(entry), addedMs)
     timer.unref()
-    entry.passed = { connection, info, timer }
+    entry.passed = { connection, info, notes, timer }
     connection.onClose(() => {
       if (entry.passed?.connection === connection) closePassed(entry)
     })
@@ -230,6 +233,7 @@ export function createCheckService(deps: CheckDeps) {
       home: deps.home,
       agentSocket: deps.agentSocket,
       log: deps.log,
+      keepalive: deps.keepalive ?? keepaliveOf(data.settings.get().servers.keepaliveSec),
       key: (keyId) => data.keys.list().find((k) => k.id === keyId),
       secrets: secretsFor(() => entry)
     })
@@ -240,8 +244,8 @@ export function createCheckService(deps: CheckDeps) {
       replacing,
       adding: !server,
       serverId: server?.id,
-      handOver: (connection, info) =>
-        server ? !entry.dead && pool.adopt(server.id, { connection, info }) : keepPassed(entry, { connection, info }),
+      handOver: (connection, info, notes) =>
+        server ? !entry.dead && pool.adopt(server.id, { connection, info, notes }) : keepPassed(entry, { connection, info, notes }),
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
       // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버들의 것과 비교한다
       trusted: () => (server && data.servers.get(server.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port),

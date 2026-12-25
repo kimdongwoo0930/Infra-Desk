@@ -4,7 +4,7 @@ import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
 import { draftOf } from '../check/draft'
 import { startCheck, type CheckOptions } from '../check/runner'
-import { checkSteps, type CheckStepOptions } from '../check/steps'
+import { checkSteps, keepaliveOf, type CheckStepOptions } from '../check/steps'
 import type { DataService } from '../../store/dataService'
 import { statusOf } from './status'
 
@@ -26,6 +26,7 @@ export function autoConnect({ server, data, stepOptions, handOver, hostKeyPassed
   let browser = false
   const steps = checkSteps({
     ...stepOptions,
+    keepalive: stepOptions.keepalive ?? keepaliveOf(data.settings.get().servers.keepaliveSec),
     key: (keyId) => data.keys.list().find((k) => k.id === keyId),
     // 저장했거나 이번 실행에 기억한 것만. 없으면 단계가 needs-secret을 돌려주고 멈춘다
     secrets: {

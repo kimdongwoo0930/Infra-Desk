@@ -47,7 +47,8 @@ import {
 } from './reasons'
 import type { Answer, Step, StepContext, StepResult, Steps } from './runner'
 import { secondMs } from '../../../shared/config/time'
-import { bannersMaxPerCheck, keepaliveCountMax, keepaliveIntervalMs } from '../../config/ssh'
+import { bannersMaxPerCheck, keepaliveCountMax } from '../../config/ssh'
+import { DEFAULT_SETTINGS } from '../../../shared/config/settings'
 
 type Draft = ConnectionCheck['draft']
 
@@ -157,7 +158,7 @@ async function connectVerified(
   let seen: { key: ServerKey; judgment: Judgment } | undefined
   const result = await openVerified({
     socket,
-    keepalive: options.keepalive ?? { intervalMs: keepaliveIntervalMs, countMax: keepaliveCountMax },
+    keepalive: options.keepalive ?? keepaliveOf(DEFAULT_SETTINGS.servers.keepaliveSec),
     username: draft.user,
     signal,
     algorithms: algorithmsFor(expected.length > 0 ? [...new Set(expected.map((k) => keyNameOfLabel(k.type)))] : known.filter((e) => !e.revoked).map((e) => e.name)),
@@ -391,6 +392,9 @@ const authStep =
       ...((result.code === 'denied' || result.code === 'password-cut') && kind === 'password' && { reason: 'password-rejected' as const })
     }
   }
+
+/** 설정의 "연결 신호 간격"을 ssh2에 넘길 모양으로 */
+export const keepaliveOf = (seconds: number): Keepalive => ({ intervalMs: seconds * secondMs, countMax: keepaliveCountMax })
 
 /** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */
 const factsStep =
