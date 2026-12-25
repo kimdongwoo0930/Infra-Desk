@@ -25,6 +25,8 @@ export interface CheckStep {
   fix?: 'user' | 'port' | 'method'
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
   reason?: 'tailscale-off' | 'key-missing' | 'password-rejected' | 'agent-silent' | 'keychain-silent' | 'agent-refused'
+  /** 확인하며 키 파일을 읽었을 때의 권한. false면 문제없음 */
+  openKey?: { command?: string } | false
   /** 지문 때문에 막음 */
   blocked?: BlockReason
   /** 서버에 닿지 못한 실패. 로그인이 거절된 것과 다르다 */

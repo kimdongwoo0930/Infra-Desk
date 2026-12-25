@@ -1,4 +1,6 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
+import { expandPath } from '../../system/paths'
+import { lockCommand } from '../../keys/keyCommands'
 import { osTextFor } from '../../../shared/config/os'
 import { join } from 'node:path'
 import type { Os } from '../../../shared/config/os'
@@ -218,7 +220,7 @@ const hostKeyStep =
 function credentials(options: CheckStepOptions, context: StepContext) {
   const { draft, signal, answer } = context
   const { auth } = draft
-  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer; sent: boolean; reading: boolean } = { keyChanged: false, sent: false, reading: false }
+  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer; sent: boolean; reading: boolean; openKey?: CheckStep['openKey'] } = { keyChanged: false, sent: false, reading: false }
   const give = (stop: StepResult): undefined => void (state.stop = stop)
   const fail = (text: { detail: string; hints: string[]; todo?: string[]; fix?: CheckStep['fix']; reason?: CheckStep['reason'] }): undefined =>
     give({ state: 'failed', ...text })
@@ -315,6 +317,8 @@ function credentials(options: CheckStepOptions, context: StepContext) {
         ...(missing && { reason: 'key-missing' as const })
       })
     }
+    const command = loaded.value.tooOpen ? lockCommand(expandPath(path.trim(), home)!) : undefined
+    state.openKey = loaded.value.tooOpen ? (command ? { command } : {}) : false
     state.keyChanged = Boolean(remembered) && remembered !== loaded.value.fingerprint
     return { type: 'publickey', key: loaded.value.key }
   }
@@ -342,101 +346,109 @@ function credentials(options: CheckStepOptions, context: StepContext) {
 const viaTailscale = ({ draft, found }: StepContext): boolean =>
   draft.auth.kind === 'tailscale-ssh' || isTailscaleName(draft.host) || found.addresses.some((a) => isTailscaleName(a.address))
 
+/** 키 파일을 읽었으면 그때 본 권한을 결과에 싣는다. 통과하지 못하고 저장해도 알 수 있게 */
 const authStep =
   (options: CheckStepOptions): Step =>
   async (context) => {
-    const { draft, seconds, signal, found } = context
-    const { kind } = draft.auth
-    // 묻느라 끊었으면 다시 연결하고, 앞에서 통과한 지문과 같은지 본 뒤에 로그인한다
-    if (!found.ssh) {
-      const again = await connectVerified(options, context, context.hostKey)
-      if (again.state !== 'ok') return again
-    }
-    const ssh: VerifiedConnection = found.ssh!
-    const { state, provide } = credentials(options, context)
-    let result: LoginResult
-    let banners = 0
-    let told = false
-    let unknownLink = false
-    let bannered = false
-    try {
-      result = await ssh.login({
-        want: kind === 'password' ? 'password' : kind === 'tailscale-ssh' ? 'none' : 'publickey',
-        provide,
-        signal,
-        // 서버가 마음껏 보낼 수 있다. 앞의 몇 개만 보고, 화면에는 처음 주소 하나를 한 번만 알린다
-        onBanner: (text) => {
-          bannered = true
-          if (told || ++banners > bannersMaxPerCheck || !viaTailscale(context)) return
-          const { link, url } = readBanner(text)
-          if (url) {
-            told = true
-            context.wait({ detail: LOGIN_IN_BROWSER, loginUrl: url })
-          } else if (link) unknownLink = true
-        }
-      })
-    } finally {
-      state.agent?.close()
-    }
-    if (state.stop) return state.stop
-    if (!result.ok && state.reading && result.code !== 'cancelled') {
-      const { secretsSilent, secretsSilentHint } = osTextFor(options.os)
-      return { state: 'failed', reason: 'keychain-silent', detail: secretsSilent, hints: [secretsSilentHint] }
-    }
-    const changed = state.keyChanged ? ` · ${KEY_CHANGED}` : ''
-    if (result.ok) {
-      found.signed = result.method !== 'none' && state.agent?.approved === true
-      if (state.used) {
-        try {
-          await options.secrets.accepted?.(state.used, draft)
-        } catch {
-          // 기억하지 못해도 로그인은 됐다
-        }
-      }
-      const how = result.method !== 'none' ? LOGGED_IN.plain : kind === 'tailscale-ssh' ? LOGGED_IN.tailscale : LOGGED_IN.nothing
-      const notes = [
-        ...(how === LOGGED_IN.nothing ? [NOT_CHECKED[kind === 'password' ? 'password' : 'key']] : []),
-        ...(state.keyChanged ? [KEY_CHANGED] : [])
-      ]
-      return { state: 'ok', detail: `${how}${changed}`, ...(notes.length > 0 && { notes }) }
-    }
-    if (result.code === 'host-key-changed') {
-      return { state: 'failed', blocked: 'changed-while-trusting', ...BLOCKED['changed-while-trusting'], detail: CHANGED_DURING_LOGIN }
-    }
-    if (unknownLink && !told) return { state: 'failed', ...UNKNOWN_LOGIN_LINK }
-    // 확인 주소를 내놓고 기다리던 것은 거절이 아니다
-    if (result.code === 'closed' && result.endedFirst && bannered && !told && viaTailscale(context)) {
-      return { state: 'failed', ...tailscaleRefused(draft.user), fix: 'user' }
-    }
-    const methods = 'methods' in result ? result.methods : []
-    const target = { kind, seconds, user: draft.user }
-    let text = loginFailure(result.code, methods, target)
-    // Tailscale SSH는 없는 사용자를 끊는 것으로 알리기도 한다
-    if (kind === 'tailscale-ssh' && !told && (result.code === 'closed' || result.code === 'timeout')) {
-      text = { ...text, todo: [...(text.todo ?? []), checkUser(draft.user)] }
-    }
-    const custom = draft.auth.kind === 'agent' ? draft.auth.identityAgent : undefined
-    if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, target)
-    else if (state.agent?.held) text = AGENT_FAILURE.held
-    // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
-    else if (state.agent?.signing && result.code === 'timeout') text = custom ? customAgentFailure('silent', custom) : AGENT_FAILURE.silent
-    else if (state.agent?.refused && result.code === 'denied') text = custom ? customAgentFailure('refused', custom) : AGENT_FAILURE.refused
-    // "닿지 못함"은 저절로 다시 로그인한다. 비밀번호나 키를 보낸 뒤라면 서버가 이 PC를 막을 수 있어 넣지 않는다
-    const down = state.sent ? undefined : result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
-    // agent가 승인을 기다리는 중이었다. 다시 하면 승인 창이 또 뜬다
-    const waitingAgent =
-      Boolean(state.agent?.held) || (Boolean(state.agent?.signing || state.agent?.queued) && (result.code === 'timeout' || result.code === 'closed'))
-    return {
-      state: 'failed',
-      ...(waitingAgent && { reason: 'agent-silent' as const }),
-      ...(!waitingAgent && state.agent?.refused && result.code === 'denied' && { reason: 'agent-refused' as const }),
-      ...text,
-      hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
-      ...(down && { down }),
-      // 비밀번호를 보냈고 서버가 거절했다. 화면은 이때만 다시 넣게 한다
-      ...((result.code === 'denied' || result.code === 'password-cut') && kind === 'password' && { reason: 'password-rejected' as const })
-    }
+    const seen: { openKey?: CheckStep['openKey'] } = {}
+    const result = await loginStep(options, context, seen)
+    return (result.state === 'ok' || result.state === 'failed') && seen.openKey !== undefined ? { ...result, openKey: seen.openKey } : result
   }
+
+async function loginStep(options: CheckStepOptions, context: StepContext, seen: { openKey?: CheckStep['openKey'] }): Promise<StepResult> {
+  const { draft, seconds, signal, found } = context
+  const { kind } = draft.auth
+  // 묻느라 끊었으면 다시 연결하고, 앞에서 통과한 지문과 같은지 본 뒤에 로그인한다
+  if (!found.ssh) {
+    const again = await connectVerified(options, context, context.hostKey)
+    if (again.state !== 'ok') return again
+  }
+  const ssh: VerifiedConnection = found.ssh!
+  const { state, provide } = credentials(options, context)
+  let result: LoginResult
+  let banners = 0
+  let told = false
+  let unknownLink = false
+  let bannered = false
+  try {
+    result = await ssh.login({
+      want: kind === 'password' ? 'password' : kind === 'tailscale-ssh' ? 'none' : 'publickey',
+      provide,
+      signal,
+      // 서버가 마음껏 보낼 수 있다. 앞의 몇 개만 보고, 화면에는 처음 주소 하나를 한 번만 알린다
+      onBanner: (text) => {
+        bannered = true
+        if (told || ++banners > bannersMaxPerCheck || !viaTailscale(context)) return
+        const { link, url } = readBanner(text)
+        if (url) {
+          told = true
+          context.wait({ detail: LOGIN_IN_BROWSER, loginUrl: url })
+        } else if (link) unknownLink = true
+      }
+    })
+  } finally {
+    state.agent?.close()
+    seen.openKey = state.openKey
+  }
+  if (state.stop) return state.stop
+  if (!result.ok && state.reading && result.code !== 'cancelled') {
+    const { secretsSilent, secretsSilentHint } = osTextFor(options.os)
+    return { state: 'failed', reason: 'keychain-silent', detail: secretsSilent, hints: [secretsSilentHint] }
+  }
+  const changed = state.keyChanged ? ` · ${KEY_CHANGED}` : ''
+  if (result.ok) {
+    found.signed = result.method !== 'none' && state.agent?.approved === true
+    if (state.used) {
+      try {
+        await options.secrets.accepted?.(state.used, draft)
+      } catch {
+        // 기억하지 못해도 로그인은 됐다
+      }
+    }
+    const how = result.method !== 'none' ? LOGGED_IN.plain : kind === 'tailscale-ssh' ? LOGGED_IN.tailscale : LOGGED_IN.nothing
+    const notes = [
+      ...(how === LOGGED_IN.nothing ? [NOT_CHECKED[kind === 'password' ? 'password' : 'key']] : []),
+      ...(state.keyChanged ? [KEY_CHANGED] : [])
+    ]
+    return { state: 'ok', detail: `${how}${changed}`, ...(notes.length > 0 && { notes }) }
+  }
+  if (result.code === 'host-key-changed') {
+    return { state: 'failed', blocked: 'changed-while-trusting', ...BLOCKED['changed-while-trusting'], detail: CHANGED_DURING_LOGIN }
+  }
+  if (unknownLink && !told) return { state: 'failed', ...UNKNOWN_LOGIN_LINK }
+  // 확인 주소를 내놓고 기다리던 것은 거절이 아니다
+  if (result.code === 'closed' && result.endedFirst && bannered && !told && viaTailscale(context)) {
+    return { state: 'failed', ...tailscaleRefused(draft.user), fix: 'user' }
+  }
+  const methods = 'methods' in result ? result.methods : []
+  const target = { kind, seconds, user: draft.user }
+  let text = loginFailure(result.code, methods, target)
+  // Tailscale SSH는 없는 사용자를 끊는 것으로 알리기도 한다
+  if (kind === 'tailscale-ssh' && !told && (result.code === 'closed' || result.code === 'timeout')) {
+    text = { ...text, todo: [...(text.todo ?? []), checkUser(draft.user)] }
+  }
+  const custom = draft.auth.kind === 'agent' ? draft.auth.identityAgent : undefined
+  if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, target)
+  else if (state.agent?.held) text = AGENT_FAILURE.held
+  // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
+  else if (state.agent?.signing && result.code === 'timeout') text = custom ? customAgentFailure('silent', custom) : AGENT_FAILURE.silent
+  else if (state.agent?.refused && result.code === 'denied') text = custom ? customAgentFailure('refused', custom) : AGENT_FAILURE.refused
+  // "닿지 못함"은 저절로 다시 로그인한다. 비밀번호나 키를 보낸 뒤라면 서버가 이 PC를 막을 수 있어 넣지 않는다
+  const down = state.sent ? undefined : result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
+  // agent가 승인을 기다리는 중이었다. 다시 하면 승인 창이 또 뜬다
+  const waitingAgent =
+    Boolean(state.agent?.held) || (Boolean(state.agent?.signing || state.agent?.queued) && (result.code === 'timeout' || result.code === 'closed'))
+  return {
+    state: 'failed',
+    ...(waitingAgent && { reason: 'agent-silent' as const }),
+    ...(!waitingAgent && state.agent?.refused && result.code === 'denied' && { reason: 'agent-refused' as const }),
+    ...text,
+    hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
+    ...(down && { down }),
+    // 비밀번호를 보냈고 서버가 거절했다. 화면은 이때만 다시 넣게 한다
+    ...((result.code === 'denied' || result.code === 'password-cut') && kind === 'password' && { reason: 'password-rejected' as const })
+  }
+}
 
 /** 설정의 "연결 신호 간격"을 ssh2에 넘길 모양으로 */
 export const keepaliveOf = (seconds: number): Keepalive => ({ intervalMs: seconds * secondMs, countMax: keepaliveCountMax })

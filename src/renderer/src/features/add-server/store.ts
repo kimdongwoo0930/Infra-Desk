@@ -463,6 +463,9 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
       const at = check.steps.findIndex((s) => s.state === 'running' || s.state === 'needs-trust' || s.state === 'needs-secret' || s.state === 'failed')
       const step = check.steps[at]
       const now = batchOf(method)?.items.find((i) => i.name === item.name)
+      // 목록을 읽을 때가 아니라 확인하며 본 권한으로 알린다
+      const openKey = check.steps.find((s) => s.openKey !== undefined)?.openKey
+      if (openKey !== undefined) patchItem(method, id, item.name, { openKey: openKey || undefined })
       if (check.result === 'running') {
         if (!step) return
         if (step.loginUrl) {

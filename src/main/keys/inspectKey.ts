@@ -292,6 +292,8 @@ export async function inspectKey(
 export interface LoadedKey {
   key: ssh2.ParsedKey
   fingerprint: string
+  /** 읽을 때 본 권한: 다른 사용자도 읽을 수 있다 */
+  tooOpen: boolean
 }
 
 /**
@@ -303,14 +305,14 @@ export async function loadKey(path: string, home: string, passphrase?: string, s
   if (!absolute) return fail('not-found', '키 파일이 없어요')
   const file = await readKeyFile(absolute)
   if (!file.ok) return file
-  const { data } = file.value
+  const { data, mode } = file.value
   try {
     const contents = await readContents(data, absolute, passphrase, signal)
     if (!contents.ok) return contents
     const { encrypted, fingerprint, key } = contents.value
     if (encrypted && !passphrase) return fail('passphrase-required', '키 암호가 필요해요')
     if (!key) return fail('not-a-key', '읽지 못하는 키예요. 파일이 깨졌을 수 있어요')
-    return { ok: true, value: { key, fingerprint: fingerprint || fingerprintOf(key.getPublicSSH()) } }
+    return { ok: true, value: { key, fingerprint: fingerprint || fingerprintOf(key.getPublicSSH()), tooOpen: platform().hasFileModes && (mode & 0o077) !== 0 } }
   } finally {
     data.fill(0)
   }

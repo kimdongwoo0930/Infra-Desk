@@ -70,13 +70,14 @@ export interface Answer {
 export type Down = 'dns' | 'timeout' | 'refused'
 
 export type StepResult =
-  | { state: 'ok'; detail: string; notes?: string[]; hostKey?: HostKey; source?: TrustSource }
+  | { state: 'ok'; detail: string; notes?: string[]; openKey?: CheckStep['openKey']; hostKey?: HostKey; source?: TrustSource }
   | {
       state: 'failed'
       detail: string
       hints?: string[]
       todo?: string[]
       command?: string
+      openKey?: CheckStep['openKey']
       fix?: CheckStep['fix']
       changedKey?: CheckStep['changedKey']
       reason?: CheckStep['reason']
@@ -199,6 +200,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     delete step.todo
     delete step.command
     delete step.notes
+    delete step.openKey
     delete step.fix
     delete step.changedKey
     delete step.secret
