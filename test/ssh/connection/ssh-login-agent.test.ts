@@ -60,7 +60,7 @@ test('ssh-agent가 없음, 빈 agent, 따로 정한 agent, 서버에 없는 키'
   assert.equal(await run(socket, { kind: 'agent', identityAgent: '~/.1password/agent.sock' }), '1Password의 SSH agent에 연결하지 못했어요')
 })
 
-test('답 없는 agent와 서명하지 않는 agent에 매달리지 않는다', { skip }, async (t) => {
+test('답 없는 agent와 서명하지 않는 agent에 매달리지 않는다', async (t) => {
   const key = makeKey()
   const server = await loginServer(t, HOST, { publicKeys: [key] })
   const cases = [
@@ -97,7 +97,7 @@ test('agent의 키가 통해도 "더 필요하다"면 지원하지 않는다고 
   assert.deepEqual(server.methods(), ['none', 'publickey', 'publickey'])
 })
 
-test('답 없는 agent를 기다리는 중에 취소', { skip }, async (t) => {
+test('답 없는 agent를 기다리는 중에 취소', async (t) => {
   const agent = await fakeAgent(t, 'mute')
   const server = await loginServer(t, HOST, {})
   const run = begin(server.port, HOST, agentAuth, { agentSocket: () => agent.path })

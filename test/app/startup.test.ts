@@ -7,30 +7,44 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { APP_INDEX, assetPath, isAppUrl } from '../../src/main/app/appPath'
 import { dataFolderName, probeDir, sameFolder } from '../../src/main/app/dataFolderCheck'
+import { usePlatform } from '../../src/main/system/platform'
 import { devServer } from '../../src/shared/config/devServer'
 import { tempDir, unixModes } from '../helpers/temp'
 
-test('app:// 주소는 화면 폴더 안의 파일만 가리킨다', () => {
-  const root = '/app/out/renderer'
-  assert.equal(assetPath(root, APP_INDEX), `${root}/index.html`)
-  assert.equal(assetPath(root, 'app://infradesk/assets/a.js?v=1#x'), `${root}/assets/a.js`)
-  // URL이 먼저 정리한 ..은 폴더 안에 머문다
-  for (const url of ['app://infradesk/../../etc/passwd', 'app://infradesk/%2e%2e/%2e%2e/etc/passwd']) {
-    assert.ok(assetPath(root, url)!.startsWith(`${root}/`), url)
-  }
-  for (const url of [
-    'app://infradesk/..%2f..%2fetc%2fpasswd',
-    'app://infradesk/assets%2f..%2f..%2f..%2fsecrets.json',
-    'app://infradesk/..%5c..%5csecrets.json',
-    'app://infradesk/%00',
-    'app://infradesk/%zz',
-    'app://infradesk/',
-    'app://other/index.html',
-    'file:///etc/passwd'
-  ]) {
-    assert.equal(assetPath(root, url), null, url)
-  }
-})
+// 두 OS의 규칙을 어느 OS에서든 돌린다
+for (const [name, root, sep] of [['linux', '/app/out/renderer', '/'], ['win32', 'C:\\app\\out\\renderer', '\\']] as const) {
+  test(`app:// 주소는 화면 폴더 안의 파일만 가리킨다 (${name})`, (t) => {
+    t.after(usePlatform(name))
+    assert.equal(assetPath(root, APP_INDEX), `${root}${sep}index.html`)
+    assert.equal(assetPath(root, 'app://infradesk/assets/a.js?v=1#x'), `${root}${sep}assets${sep}a.js`)
+    // URL이 먼저 정리한 ..은 폴더 안에 머문다. 드라이브 글자와 //는 폴더 안의 이름이 되거나 거절된다
+    for (const url of [
+      'app://infradesk/../../etc/passwd',
+      'app://infradesk/%2e%2e/%2e%2e/etc/passwd',
+      'app://infradesk/C:/Windows/win.ini',
+      'app://infradesk/C%3a%2fWindows%2fwin.ini',
+      'app://infradesk/C:secret',
+      'app://infradesk/%2f%2fevil%2fshare%2fx'
+    ]) {
+      const found = assetPath(root, url)
+      assert.ok(found === null || found.startsWith(`${root}${sep}`), `${url} → ${found}`)
+    }
+    for (const url of [
+      'app://infradesk/..%2f..%2fetc%2fpasswd',
+      'app://infradesk/assets%2f..%2f..%2f..%2fsecrets.json',
+      'app://infradesk/..%5c..%5csecrets.json',
+      'app://infradesk/assets%5c..%5c..%5csecrets.json',
+      'app://infradesk/C:%5cWindows%5cwin.ini',
+      'app://infradesk/%00',
+      'app://infradesk/%zz',
+      'app://infradesk/',
+      'app://other/index.html',
+      'file:///etc/passwd'
+    ]) {
+      assert.equal(assetPath(root, url), null, url)
+    }
+  })
+}
 
 test('우리 화면의 주소만 받는다', () => {
   assert.equal(isAppUrl(APP_INDEX), true)
@@ -101,9 +115,10 @@ test('부모(개발 서버)가 사라지면 알리고, 살아 있는 동안에�
     watchParent(() => { writeFileSync(${JSON.stringify(out)}, 'gone'); process.exit(0) }, 20)
     console.log('ready')
     setTimeout(() => process.exit(1), 10000)`
+  // Windows에서는 떼어 놓지(detached) 않은 자식이 부모와 함께 죽어서, 지켜보는 것을 시험할 수 없다
   const parent = spawn(process.execPath, [
     '-e',
-    `require('node:child_process').spawn(process.execPath, ['--import', ${JSON.stringify(register)}, '--input-type=module', '-e', ${JSON.stringify(child)}], { stdio: 'inherit' })
+    `require('node:child_process').spawn(process.execPath, ['--import', ${JSON.stringify(register)}, '--input-type=module', '-e', ${JSON.stringify(child)}], { stdio: 'inherit', detached: true, windowsHide: true })
      setInterval(() => {}, 1000)`
   ])
   await once(parent.stdout, 'data')

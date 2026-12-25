@@ -5,7 +5,9 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join, posix } from 'node:path'
 import { test } from 'node:test'
 import { configPath } from '../../src/main/importFrom/sshConfig/expand'
+import { parseConfig } from '../../src/main/importFrom/sshConfig/lines'
 import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
+import { resolve } from '../../src/main/importFrom/sshConfig/resolve'
 import { inspectKey, loadKey } from '../../src/main/keys/inspectKey'
 import { readPublicKey } from '../../src/main/keys/publicKey'
 import { agentIdentity, agentPipe, checkAgentSocket } from '../../src/main/ssh/connection/agentSocket'
@@ -69,8 +71,9 @@ async function trapped(name: string, run: (calls: string[]) => Promise<void>, ov
   }
 }
 
+// 흉내가 아니라 이 OS의 규칙으로: 진짜 Windows에 mac 규칙을 씌우면 `C:\` 경로를 파일 함수에 닿기 전에 거절한다
 test('바꿔 끼운 파일 함수는 정말로 불린다', () =>
-  trapped('darwin', async (calls) => {
+  trapped(process.platform, async (calls) => {
     await inspectKey(join(tempDir(), 'evil'), '/no')
     assert.equal(calls.length, 1)
   }))
@@ -98,6 +101,18 @@ test('홈 폴더가 네트워크에 있으면 `~/`는 막지 않는다', () =>
     assert.equal(expandPath('C:/keys/id', home), 'C:\\keys\\id')
     assert.equal(expandPath('C:\\keys\\id', home), 'C:\\keys\\id')
     assert.equal(expandPath('\\keys\\id', home), null)
+  }))
+
+test('홈 폴더가 네트워크에 있으면 Include의 `%d/`도 `~/`처럼 본다', () =>
+  trapped('win32', async () => {
+    const written: string[] = []
+    const include = (value: string): [] => (written.push(value), [])
+    const context = { home: '\\\\nas\\users\\me', env: { USERPROFILE: '\\\\nas\\users\\me' }, localUser: 'me', include, clock: { check: () => {}, pause: async () => {} } }
+    const { lines } = parseConfig('Include %d/a %d\\b x/%d ${USERPROFILE}/c //evil/%n')
+    resolve('h', { path: 'config', lines }, context, new Set())
+    // 맨 앞의 것만. 환경변수로 적은 것은 푼 그대로다
+    assert.deepEqual(written, ['~/a', '~\\b', 'x/\\\\nas\\users\\me', '\\\\nas\\users\\me/c', '//evil/h'])
+    assert.equal(configPath('~/a', context.home, `${context.home}/.ssh`), '\\\\nas\\users\\me\\a')
   }))
 
 test('agent 파이프는 이 PC의 것만', () =>

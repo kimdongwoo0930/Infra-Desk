@@ -42,15 +42,16 @@ test('맥 경로', () =>
     assert.equal(samePath('/no/A', '/no/a'), false)
   }))
 
-test('Windows에서는 권한을 바꾸지 않는다', { skip: !unixModes && 'Windows에는 유닉스 파일 권한이 없음' }, () => {
+test('Windows에서는 권한을 바꾸지 않는다', () => {
   const dir = tempDir()
   chmodSync(dir, 0o755)
-  return under(usePlatform('win32', { path: posix }), () => {
+  // 진짜 Windows에서는 경로 규칙도 그대로 둔다. 흉내일 때만 posix
+  return under(usePlatform('win32', process.platform === 'win32' ? {} : { path: posix }), () => {
     ensureDir(dir)
     writeFileSync(join(dir, 'servers.json'), '{"version":1,"groups":[],"servers":[]}')
     chmodSync(join(dir, 'servers.json'), 0o644)
     serverDoc(dir).load(() => {})
-    assert.equal(statSync(dir).mode & 0o777, 0o755)
+    if (unixModes) assert.equal(statSync(dir).mode & 0o777, 0o755)
     // 옮겨 둔 파일 이름에 Windows에서 못 쓰는 글자가 없다
     for (const name of readdirSync(dir)) assert.doesNotMatch(name, /[<>:"/\\|?*]/)
   })

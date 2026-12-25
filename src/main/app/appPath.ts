@@ -1,5 +1,5 @@
 // 빌드한 화면의 전용 주소와, 주소를 화면 폴더 안의 파일로 바꾸는 것. Electron을 가져오지 않는다
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { platform } from '../system/platform'
 
 export const APP_SCHEME = 'app'
 export const APP_HOST = 'infradesk'
@@ -18,6 +18,7 @@ export function assetPath(root: string, url: string): string | null {
   }
   // 역슬래시는 Windows에서 구분자다
   if (path.includes('\\') || path.includes('\0')) return null
+  const { isAbsolute, join, relative, sep } = platform().path
   const full = join(root, path)
   const inner = relative(root, full)
   if (!inner || inner === '..' || inner.startsWith(`..${sep}`) || isAbsolute(inner)) return null

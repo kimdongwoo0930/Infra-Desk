@@ -8,11 +8,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readPublicKey } from '../../../src/main/keys/publicKey'
 import { prepareAgent, type AgentRequest } from '../../../src/main/ssh/check/agentLogin'
 import { checkAgentSocket } from '../../../src/main/ssh/connection/agentSocket'
-import { usePlatform } from '../../../src/main/system/platform'
+import { platform, usePlatform } from '../../../src/main/system/platform'
 import { countingAgent } from '../../helpers/fake-agent'
 import { authStep, begin, DENIED, LOGGED, loginServer, states } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
-import { tempDir } from '../../helpers/temp'
+import { tempDir, unixModes } from '../../helpers/temp'
 
 const skip = process.platform === 'win32'
 const HOST = makeKey()
@@ -48,17 +48,18 @@ test('Windows는 \\\\.\\pipe\\ 이름만', () => {
   }
 })
 
-test('공개키 파일: 보통 파일의 공개키만', { skip }, async () => {
+test('공개키 파일: 보통 파일의 공개키만', async () => {
   const home = tempDir()
   const key = makeKey()
   writeFileSync(join(home, 'k.pub'), `${key.line} someone\n`)
   writeFileSync(join(home, 'private'), key.private)
   writeFileSync(join(home, 'big'), `${key.line} ${'x'.repeat(20_000)}`)
   writeFileSync(join(home, 'junk'), 'hello')
-  execFileSync('mkfifo', [join(home, 'fifo')])
+  // Windows에는 mkfifo가 없다
+  if (unixModes) execFileSync('mkfifo', [join(home, 'fifo')])
   const found = await readPublicKey('~/k.pub', home)
   assert.ok(found.ok && found.value.equals(key.blob))
-  for (const [name, code] of [['private', 'not-public-key'], ['big', 'not-public-key'], ['junk', 'not-public-key'], ['fifo', 'not-public-key'], ['none', 'not-found']]) {
+  for (const [name, code] of [['private', 'not-public-key'], ['big', 'not-public-key'], ['junk', 'not-public-key'], ...(unixModes ? [['fifo', 'not-public-key']] : []), ['none', 'not-found']] as [string, string][]) {
     const result = await readPublicKey(`~/${name}`, home)
     assert.equal(!result.ok && result.code, code, name)
   }
@@ -68,7 +69,7 @@ async function prepare(more: Partial<AgentRequest>) {
   const closers: (() => void)[] = []
   let asked = 0
   const result = await prepareAgent({
-    os: 'mac',
+    os: platform().os,
     home: tempDir(),
     defaultSocket: () => (asked++, undefined),
     signal: AbortSignal.timeout(2000),
@@ -79,7 +80,7 @@ async function prepare(more: Partial<AgentRequest>) {
   return { result, asked, detail: 'failure' in result ? result.failure.detail : undefined }
 }
 
-test('공개키를 적으면 그 키만 내민다. 없으면 "agent에 이 키가 없어요"', { skip }, async (t) => {
+test('공개키를 적으면 그 키만 내민다. 없으면 "agent에 이 키가 없어요"', async (t) => {
   const [a, b, c] = [makeKey(), makeKey(), makeKey()]
   const agent = await countingAgent(t, [a, b])
   const only = await prepare({ identityAgent: agent.path, publicKey: `${b.path}.pub` })
@@ -110,7 +111,7 @@ test('따로 정한 agent가 안 되면 이유를 가려 말하고 기본 agent�
   assert.deepEqual(await of('~/.1password/agent.sock'), ['1Password의 SSH agent에 연결하지 못했어요', '1Password 설정의 개발자 메뉴에서 SSH agent를 켜 주세요'])
 })
 
-test('따로 정한 agent로 로그인한다. 거절과 답 없음은 그 agent의 말로', { skip }, async (t) => {
+test('따로 정한 agent로 로그인한다. 거절과 답 없음은 그 agent의 말로', async (t) => {
   const key = makeKey()
   const agent = await countingAgent(t, [key])
   const server = await loginServer(t, HOST, { publicKeys: [key] })

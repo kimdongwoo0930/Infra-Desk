@@ -82,7 +82,7 @@ const encrypted = (type: string, extra: string[] = []): string => {
   return path
 }
 
-test('일꾼에서 푼 키로 서명할 수 있다: ED25519, RSA, ECDSA, PEM', { skip }, async () => {
+test('일꾼에서 푼 키로 서명할 수 있다: ED25519, RSA, ECDSA, PEM', async () => {
   for (const path of [encrypted('ed25519'), encrypted('rsa', ['-b', '2048']), encrypted('ecdsa'), encrypted('rsa', ['-b', '2048', '-m', 'PEM'])]) {
     const loaded = await loadKey(path, '/', PASSPHRASE)
     assert.ok(loaded.ok, path)
@@ -96,7 +96,7 @@ test('일꾼에서 푼 키로 서명할 수 있다: ED25519, RSA, ECDSA, PEM', {
   }
 })
 
-test('푸는 동안 main은 멈추지 않고, 취소하면 바로 돌아온다', { skip }, async () => {
+test('푸는 동안 main은 멈추지 않고, 취소하면 바로 돌아온다', async () => {
   const path = encrypted('ed25519', ['-a', String(kdfRoundsMax)])
   let ticks = 0
   const timer = setInterval(() => ticks++, 10)
@@ -110,7 +110,7 @@ test('푸는 동안 main은 멈추지 않고, 취소하면 바로 돌아온다',
   assert.ok(ticks > 10, String(ticks))
 })
 
-test('푸는 횟수가 상한보다 많으면 풀지 않고 까닭을 말한다', { skip }, async () => {
+test('푸는 횟수가 상한보다 많으면 풀지 않고 까닭을 말한다', async () => {
   const path = encrypted('ed25519', ['-a', String(kdfRoundsMax + 1)])
   const started = performance.now()
   for (const result of [await loadKey(path, '/', PASSPHRASE), await inspectKey(path, '/')]) {
@@ -215,7 +215,7 @@ test('서버 정보를 읽는 동안 서버가 다른 호스트 키를 내밀면
   assert.equal(check.hostKey, undefined)
 })
 
-test('틀린 키 암호를 확인하는 동안을 알리고, 다시 묻고, 맞으면 로그인한다', { skip }, async (t) => {
+test('틀린 키 암호를 확인하는 동안을 알리고, 다시 묻고, 맞으면 로그인한다', async (t) => {
   const path = encrypted('ed25519')
   const [type, blob] = readFileSync(`${path}.pub`, 'utf8').split(' ')
   const server = await loginServer(t, HOST, { publicKeys: [{ path, private: Buffer.from(`${type} ${blob}`), blob: Buffer.from(blob!, 'base64'), line: `${type} ${blob}` } as KeyFile] })

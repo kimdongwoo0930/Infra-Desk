@@ -11,12 +11,11 @@ import { PASSWORD } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
 
-const skip = process.platform === 'win32'
 const KEYS = Array.from({ length: 4 }, () => makeKey())
 const agentAuth = { kind: 'agent' } as const
 const stopped = (kind?: string) => kind === 'input-needed' || kind === 'auth-failed'
 
-test('거절하면 같은 시도에서 다음 키를 부탁하지 않는다. 저절로도, 누른 것도, [연결 확인]도', { skip }, async (t) => {
+test('거절하면 같은 시도에서 다음 키를 부탁하지 않는다. 저절로도, 누른 것도, [연결 확인]도', async (t) => {
   const agent = await countingAgent(t, KEYS)
   agent.mode = 'refuse'
   const ssh = await server(t, { publicKeys: KEYS })
@@ -35,16 +34,21 @@ test('거절하면 같은 시도에서 다음 키를 부탁하지 않는다. 저
   assert.equal(agent.signs, 3)
 })
 
-test('같은 agent를 링크나 다른 모양의 경로로 불러도 승인 창은 하나', { skip }, async (t) => {
+test('같은 agent를 링크나 다른 모양의 경로로 불러도 승인 창은 하나', async (t) => {
   const agent = await countingAgent(t, [KEYS[0]!])
   agent.mode = 'stall'
   const ssh = await server(t, { publicKeys: [KEYS[0]!] })
-  const link = join(tempDir(), 'l.sock')
-  symlinkSync(agent.path, link)
+  // 같은 agent의 다른 모양. 맥·리눅스는 링크와 `/./`, Windows의 파이프 이름은 `/`와 대소문자를 가리지 않는다
+  let others = [agent.path.replaceAll('\\', '/'), agent.path.toUpperCase()]
+  if (process.platform !== 'win32') {
+    const link = join(tempDir(), 'l.sock')
+    symlinkSync(agent.path, link)
+    others = [link, `${dirname(agent.path)}/./c.sock`]
+  }
   const s = setup(t, [ssh.port], { agentSocket: () => agent.path })
   await s.data.settings.update({ servers: { checkTimeoutSec: 3 } })
   const ids: string[] = []
-  for (const auth of [agentAuth, { kind: 'agent', identityAgent: link }, { kind: 'agent', identityAgent: `${dirname(agent.path)}/./c.sock` }] as const) {
+  for (const auth of [agentAuth, ...others.map((identityAgent) => ({ kind: 'agent', identityAgent }) as const)]) {
     ids.push((await s.save(s.draft(ssh.port, { name: `x${ids.length}` }, auth))).id)
   }
   s.pool.start()
@@ -52,7 +56,7 @@ test('같은 agent를 링크나 다른 모양의 경로로 불러도 승인 창�
   assert.deepEqual([agent.mostOpen, agent.signs], [1, 1])
 })
 
-test('agent가 서명하지 않은 로그인은 막음을 풀지 않는다', { skip }, async (t) => {
+test('agent가 서명하지 않은 로그인은 막음을 풀지 않는다', async (t) => {
   const agent = await countingAgent(t, [KEYS[0]!])
   agent.mode = 'refuse'
   const ssh = await server(t, { publicKeys: [KEYS[0]!] })
@@ -71,7 +75,7 @@ test('agent가 서명하지 않은 로그인은 막음을 풀지 않는다', { s
   assert.equal(agent.signs, 1)
 })
 
-test('누른 표시는 남지 않는다. 눌러 둔 채 잠들었다 깨면 다시 한 번에 하나', { skip }, async (t) => {
+test('누른 표시는 남지 않는다. 눌러 둔 채 잠들었다 깨면 다시 한 번에 하나', async (t) => {
   const agent = await countingAgent(t, [KEYS[0]!])
   agent.mode = 'stall'
   let slow = true
@@ -97,7 +101,7 @@ test('누른 표시는 남지 않는다. 눌러 둔 채 잠들었다 깨면 다�
   assert.equal(agent.mostOpen, 1)
 })
 
-test('"지문 바뀜"인 agent 서버는 횟수를 다 썼어도 경고를 둔다', { skip }, async (t) => {
+test('"지문 바뀜"인 agent 서버는 횟수를 다 썼어도 경고를 둔다', async (t) => {
   const agent = await countingAgent(t, [KEYS[0]!])
   const ssh = await server(t, { publicKeys: [KEYS[0]!] })
   let network = 'a'
@@ -120,7 +124,7 @@ test('"지문 바뀜"인 agent 서버는 횟수를 다 썼어도 경고를 둔�
   assert.deepEqual([s.status(id)?.kind, ssh.logins()], ['key-changed', logins])
 })
 
-test('사용자의 확인과 저절로 하는 연결이 차례를 같이 선다. 사용자의 것이 먼저다', { skip }, async (t) => {
+test('사용자의 확인과 저절로 하는 연결이 차례를 같이 선다. 사용자의 것이 먼저다', async (t) => {
   const agent = await countingAgent(t, [KEYS[0]!])
   agent.mode = 'stall'
   const ssh = await server(t, { publicKeys: [KEYS[0]!] })

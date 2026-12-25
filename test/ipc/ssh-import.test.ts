@@ -16,8 +16,10 @@ import { countingAgent } from '../helpers/fake-agent'
 import { server, setup, until, WIN, type SetupOptions } from '../helpers/pool'
 import { PASSPHRASE, USER } from '../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../helpers/ssh-practice'
+import { unixModes } from '../helpers/temp'
 
-const skip = process.platform === 'win32'
+/** 화면에 보이는 `chmod … && ssh-keygen …`은 sh로 친다 */
+const noShell = !unixModes && 'Windows에는 chmod와 sh가 없음'
 
 async function world(t: TestContext, keys: KeyFile[], options: SetupOptions = {}) {
   const offeredOn: string[] = []
@@ -87,7 +89,7 @@ async function world(t: TestContext, keys: KeyFile[], options: SetupOptions = {}
   return { s, ssh, offeredOn, config, call, read, draft, start, begin, save, last, reach, keyIn, dotSsh }
 }
 
-test('읽고 확인하고 저장한다. 다른 창과 다시 읽은 뒤 사라진 경로는 거절한다', { skip }, async (t) => {
+test('읽고 확인하고 저장한다. 다른 창과 다시 읽은 뒤 사라진 경로는 거절한다', async (t) => {
   const key = makeKey()
   const w = await world(t, [key])
   w.keyIn('box', key)
@@ -111,26 +113,29 @@ test('읽고 확인하고 저장한다. 다른 창과 다시 읽은 뒤 사라�
   assert.equal(!stale.ok && stale.code, 'not-offered')
 })
 
-test('읽지 못하면 이유를 돌려주고, 안 보이는 글자가 든 서버는 추가할 수 없다', { skip }, async (t) => {
+test('읽지 못하면 이유를 돌려주고, 안 보이는 글자가 든 서버는 추가할 수 없다', async (t) => {
   const w = await world(t, [makeKey()])
   const missing = await w.call<Result<SshConfigList>>(INVOKE.importSshConfig, WIN)
   assert.equal(!missing.ok && missing.code, 'not-found')
   w.config(['we‮b', 'PreferredAuthentications password'])
   const [host] = (await w.read()).hosts
   assert.deepEqual([host!.alias, host!.blocked?.reason], ['web', 'invalid'])
-  chmodSync(join(w.dotSsh, 'config'), 0o622)
-  const unsafe = await w.call<Result<SshConfigList>>(INVOKE.importSshConfig, WIN)
-  assert.equal(!unsafe.ok && unsafe.code, 'unsafe')
+  // Windows에는 "다른 사용자가 고칠 수 있음"을 가르는 권한이 없다
+  if (unixModes) {
+    chmodSync(join(w.dotSsh, 'config'), 0o622)
+    const unsafe = await w.call<Result<SshConfigList>>(INVOKE.importSshConfig, WIN)
+    assert.equal(!unsafe.ok && unsafe.code, 'unsafe')
+  }
   rmSync(join(w.dotSsh, 'config'))
 })
 
-test('공개키로 고른 agent의 키 하나만 내민다. 저장하고 다시 켜서 저절로 연결해도 그대로', { skip }, async (t) => {
+test('공개키로 고른 agent의 키 하나만 내민다. 저장하고 다시 켜서 저절로 연결해도 그대로', async (t) => {
   const [first, chosen] = [makeKey(), makeKey()]
   const agent = await countingAgent(t, [first, chosen])
   const w = await world(t, [first, chosen])
   w.keyIn('pick', chosen)
   rmSync(join(w.dotSsh, 'pick'))
-  w.config(['box', `IdentityAgent ${agent.path}`, 'IdentityFile ~/.ssh/pick.pub'])
+  w.config(['box', `IdentityAgent ${agent.path.replaceAll('\\', '/')}`, 'IdentityFile ~/.ssh/pick.pub'])
   const { auth } = (await w.read()).hosts[0]!
   assert.deepEqual(auth, { kind: 'agent', identityAgent: agent.path, publicKey: '~/.ssh/pick.pub' })
 
@@ -154,7 +159,7 @@ test('공개키로 고른 agent의 키 하나만 내민다. 저장하고 다시 
   assert.deepEqual([...new Set(w.offeredOn)], [chosen.blob.toString('base64')])
 })
 
-test('같은 키를 쓰는 서버는 키 암호를 한 번만 묻는다. 신뢰한 지문을 다시 묻지 않고 이어 간다', { skip }, async (t) => {
+test('같은 키를 쓰는 서버는 키 암호를 한 번만 묻는다. 신뢰한 지문을 다시 묻지 않고 이어 간다', async (t) => {
   for (const remember of [true, false]) {
     const key = makeKey()
     const w = await world(t, [key])
@@ -174,7 +179,7 @@ test('같은 키를 쓰는 서버는 키 암호를 한 번만 묻는다. 신뢰�
   }
 })
 
-test('사용자가 고른 여러 대가 같은 agent면 서명은 한 번에 하나. 거절해도 나머지는 계속한다', { skip }, async (t) => {
+test('사용자가 고른 여러 대가 같은 agent면 서명은 한 번에 하나. 거절해도 나머지는 계속한다', async (t) => {
   const key = makeKey()
   const agent = await countingAgent(t, [key])
   agent.delayMs = 150
@@ -199,7 +204,7 @@ test('사용자가 고른 여러 대가 같은 agent면 서명은 한 번에 하
   await w.reach(next, 'ok')
 })
 
-test('config에 없는 사용자와 헐거운 키 권한은 표시해 보낸다. 명령은 빈칸과 따옴표가 든 경로에도 그대로 돈다', { skip }, async (t) => {
+test('config에 없는 사용자와 헐거운 키 권한은 표시해 보낸다. 명령은 빈칸과 따옴표가 든 경로에도 그대로 돈다', { skip: noShell }, async (t) => {
   const key = makeKey()
   const w = await world(t, [key])
   const name = "my ' $(x) key"
@@ -215,7 +220,7 @@ test('config에 없는 사용자와 헐거운 키 권한은 표시해 보낸다.
   assert.equal((await w.read()).hosts[0]!.openKey, undefined)
 })
 
-test('바꿔야 하는 형식의 키는 chmod와 ssh-keygen을 진짜 경로로 알려 주고, 그대로 치면 확인이 통과한다', { skip }, async (t) => {
+test('바꿔야 하는 형식의 키는 chmod와 ssh-keygen을 진짜 경로로 알려 주고, 그대로 치면 확인이 통과한다', { skip: noShell }, async (t) => {
   const key = makeKey()
   const w = await world(t, [key])
   const path = join(w.dotSsh, "pk cs8's")
@@ -236,7 +241,7 @@ test('바꿔야 하는 형식의 키는 chmod와 ssh-keygen을 진짜 경로로 
   assert.match(readFileSync(path, 'utf8'), /BEGIN OPENSSH PRIVATE KEY/)
 })
 
-test('config의 키 파일이 없으면 config를 고치라고 한다', { skip }, async (t) => {
+test('config의 키 파일이 없으면 config를 고치라고 한다', async (t) => {
   const w = await world(t, [makeKey()])
   w.config(['box', 'IdentityFile ~/.ssh/nothing'])
   const id = await w.begin(w.draft('box', (await w.read()).hosts[0]!.auth))
@@ -245,7 +250,7 @@ test('config의 키 파일이 없으면 config를 고치라고 한다', { skip }
   assert.deepEqual([step.reason, step.todo], ['key-missing', ['키 파일을 그 자리에 두거나 config의 IdentityFile을 고쳐 주세요']])
 })
 
-test('agent의 승인을 거절하면 [다시 확인]과 승인 창을 말한다', { skip }, async (t) => {
+test('agent의 승인을 거절하면 [다시 확인]과 승인 창을 말한다', async (t) => {
   const key = makeKey()
   const agent = await countingAgent(t, [key])
   agent.mode = 'refuse'
@@ -259,7 +264,7 @@ test('agent의 승인을 거절하면 [다시 확인]과 승인 창을 말한다
   await until(() => w.s.pool.statuses()[saved.id]?.kind === 'auth-failed', '인증 실패')
 })
 
-test('~/.ssh/config를 못 읽은 글은 조사가 맞다', { skip }, async (t) => {
+test('~/.ssh/config를 못 읽은 글은 조사가 맞다', async (t) => {
   const w = await world(t, [makeKey()])
   const message = async (): Promise<string> => {
     const result = await w.call<Result<SshConfigList>>(INVOKE.importSshConfig, WIN)
@@ -272,6 +277,7 @@ test('~/.ssh/config를 못 읽은 글은 조사가 맞다', { skip }, async (t) 
   rmSync(config, { recursive: true })
   writeFileSync(config, '#'.repeat(2_000_000), { mode: 0o600 })
   assert.equal(await message(), '~/.ssh/config 파일이 너무 커서 읽지 않았어요')
+  if (!unixModes) return
   writeFileSync(config, '')
   chmodSync(config, 0o622)
   assert.equal(await message(), '~/.ssh/config는 다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요')

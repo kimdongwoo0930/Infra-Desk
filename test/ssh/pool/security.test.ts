@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { proxy, server, setup, until, WIN } from '../../helpers/pool'
 import { PASSWORD } from '../../helpers/ssh-auth'
+import { unsentMaxBytes } from '../../../src/main/config/ssh'
 
 /** 연습 서버 쪽 연결의 속 */
 interface Inside {
@@ -124,7 +125,8 @@ test('서버가 답은 읽지 않고 답할 것만 보내면, 쌓이기 전에 �
   const ours = mine(ssh.port)[0]!
   let most = 0
   const began = performance.now()
-  while (performance.now() - began < 5000 && !ours.destroyed && ours.writableLength < 20e6) {
+  // 커널이 먼저 얼마를 받아 주는지는 OS마다 다르다(Windows는 많이 받는다). 시간이 아니라 끊길 때까지 보낸다
+  while (performance.now() - began < 90_000 && !ours.destroyed && ours.writableLength < 20e6) {
     // 살피는 신호의 답인 척
     inside._protocol.requestFailure()
     for (let i = 0; i < 500 && theirs.writableLength < 1e6; i++) inside._protocol.ping()
@@ -134,6 +136,8 @@ test('서버가 답은 읽지 않고 답할 것만 보내면, 쌓이기 전에 �
   }
   assert.ok(ours.destroyed, `끊지 않았어요. 쌓인 답 ${Math.round(most / 1e6)}MB`)
   assert.ok(most < 12e6, `쌓인 답 ${Math.round(most / 1e6)}MB`)
+  // 살피는 신호가 아니라 쌓인 양 때문에 끊긴 것
+  assert.ok(most > unsentMaxBytes / 2, `쌓이기 전에 끊겼어요. ${most}`)
   await until(() => s.status(saved.id)?.kind !== 'connected', '끊긴 상태')
 })
 

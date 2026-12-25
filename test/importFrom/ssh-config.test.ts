@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { userInfo } from 'node:os'
+import { dirname, join, posix as posixPaths } from 'node:path'
 import { test } from 'node:test'
 import { configFileMaxBytes, hostsMax } from '../../src/main/config/importFrom'
 import { configPath, expandTokens } from '../../src/main/importFrom/sshConfig/expand'
@@ -14,6 +15,7 @@ import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
 import { resolve, type Resolved } from '../../src/main/importFrom/sshConfig/resolve'
 import type { ImportHost, SshConfigList } from '../../src/shared/models/importFrom'
 import { usePlatform } from '../../src/main/system/platform'
+import { agentAt } from '../helpers/agent-path'
 import { tempDir } from '../helpers/temp'
 
 const posix = { skip: process.platform === 'win32' }
@@ -87,19 +89,20 @@ test('이름 목록: 무늬 없는 이름을 적힌 순서로, 겹치면 처음,
 })
 
 test('Match: all, host, originalhost, user, localuser와 부정', async () => {
+  const agent = process.platform === 'win32' ? agentAt('x') : { written: '/tmp/x.sock', saved: '/tmp/x.sock' }
   const config = [
     'Host a', '  HostName real.example', '  User bob',
     'Match host *.example user bob', '  Port 2001',
     'Match originalhost a,zzz localuser me', '  PubkeyAuthentication yes', '  ProxyJump none',
     'Match !originalhost a', '  Port 9',
     'Match localuser other', '  HostName wrong',
-    'Match all', '  IdentityAgent /tmp/x.sock'
+    'Match all', `  IdentityAgent ${agent.written}`
   ].join('\n')
   const found = await one(config)
-  assert.deepEqual([found.port, found.auth, found.blocked], [2001, { kind: 'agent', identityAgent: '/tmp/x.sock' }, undefined])
+  assert.deepEqual([found.port, found.auth, found.blocked], [2001, { kind: 'agent', identityAgent: agent.saved }, undefined])
 })
 
-test('Match exec는 실행하지 않고 건너뛴 것을 남긴다. 모르는 조건도. 틀린 조건이 있으면 알릴 것도 없다', posix, async () => {
+test('Match exec는 실행하지 않고 건너뛴 것을 남긴다. 모르는 조건도. 틀린 조건이 있으면 알릴 것도 없다', async () => {
   const mark = join(tempDir(), 'ran')
   const dir = home(
     [
@@ -163,15 +166,18 @@ test('인증 고르기', async () => {
   const key = (path: string, missing = false) => [{ kind: 'key', path }, missing]
   const agent = (more: object = {}, missing = false) => [{ kind: 'agent', ...more }, missing]
   const password = [{ kind: 'password' }, false]
+  // Windows에서는 파이프로. 저장하는 모양은 `\\.\pipe\…`
+  const sock = agentAt('a')
+  const op = process.platform === 'win32' ? agentAt('op') : { written: '/tmp/op.sock', saved: '/tmp/op.sock' }
 
-  assert.deepEqual(await auth('IdentityFile ~/.ssh/op.pub\nIdentityAgent ~/a.sock'), agent({ identityAgent: '~/a.sock', publicKey: '~/.ssh/op.pub' }))
+  assert.deepEqual(await auth('IdentityFile ~/.ssh/op.pub\nIdentityAgent ' + sock.written), agent({ identityAgent: sock.saved, publicKey: '~/.ssh/op.pub' }))
   assert.deepEqual(await auth('IdentityFile ~/.ssh/gone.pub'), agent({ publicKey: '~/.ssh/gone.pub' }, true))
-  assert.deepEqual(await auth('IdentityFile ~/.ssh/op\nIdentityAgent ~/a.sock'), agent({ identityAgent: '~/a.sock', publicKey: '~/.ssh/op.pub' }))
-  assert.deepEqual(await auth('IdentityFile ~/.ssh/gone\nIdentityFile ~/.ssh/work\nIdentityAgent ~/a.sock'), key('~/.ssh/work'))
+  assert.deepEqual(await auth('IdentityFile ~/.ssh/op\nIdentityAgent ' + sock.written), agent({ identityAgent: sock.saved, publicKey: '~/.ssh/op.pub' }))
+  assert.deepEqual(await auth('IdentityFile ~/.ssh/gone\nIdentityFile ~/.ssh/work\nIdentityAgent ' + sock.written), key('~/.ssh/work'))
   assert.deepEqual(await auth('IdentityFile ~/.ssh/gone\nIdentityFile ~/.ssh/other'), key('~/.ssh/gone', true))
-  assert.deepEqual(await auth('IdentityAgent ~/a.sock'), agent({ identityAgent: '~/a.sock' }))
+  assert.deepEqual(await auth('IdentityAgent ' + sock.written), agent({ identityAgent: sock.saved }))
   assert.deepEqual(await auth('IdentityAgent SSH_AUTH_SOCK'), agent())
-  assert.deepEqual(await auth('IdentityAgent $OP', files, { OP: '/tmp/op.sock' }), agent({ identityAgent: '/tmp/op.sock' }))
+  assert.deepEqual(await auth('IdentityAgent $OP', files, { OP: op.written }), agent({ identityAgent: op.saved }))
   assert.deepEqual(await auth('IdentityAgent none'), key('~/.ssh/id_ed25519'))
   assert.deepEqual(await auth('IdentityAgent none', {}), password)
   assert.deepEqual(await auth(''), key('~/.ssh/id_ed25519'))
@@ -182,6 +188,18 @@ test('인증 고르기', async () => {
     assert.deepEqual(await auth(`IdentityFile ~/.ssh/work\n${line}`), password, line)
   }
   assert.deepEqual(await auth('IdentityFile ~/.ssh/work\nPreferredAuthentications publickey,password'), key('~/.ssh/work'))
+})
+
+// 흉내: 홈은 이 OS의 임시 폴더라, 맥에서는 경로 규칙만 posix로
+test('Windows: agent는 파이프만. 파일 경로를 적으면 저장하지 않고, 다른 agent에게 대신 묻지도 않는다', async (t) => {
+  t.after(usePlatform('win32', process.platform === 'win32' ? {} : { path: posixPaths }))
+  const auth = async (lines: string, files: Record<string, string> = {}) => (await one(`Host a\n${lines}`, files)).auth
+  assert.deepEqual(await auth('IdentityAgent //./pipe/op'), { kind: 'agent', identityAgent: '\\\\.\\pipe\\op' })
+  for (const written of ['~/a.sock', '/tmp/a.sock']) {
+    assert.deepEqual(await auth(`IdentityAgent ${written}`, { id_ed25519: 'k' }), { kind: 'key', path: '~/.ssh/id_ed25519' }, written)
+    assert.deepEqual(await auth(`IdentityAgent ${written}`), { kind: 'password' }, written)
+    assert.deepEqual(await auth(`IdentityFile ~/.ssh/gone\nIdentityAgent ${written}`), { kind: 'key', path: '~/.ssh/gone' }, written)
+  }
 })
 
 test('추가할 수 없는 것은 이유를 붙여 남긴다', async () => {
@@ -301,7 +319,7 @@ function sshG(file: string, name: string): Record<string, string[]> {
   return found
 }
 
-test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: process.platform === 'win32' ? 'Windows에는 id 명령이 없음' : !hasSsh }, () => {
+test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: !hasSsh }, () => {
   const dir = tempDir()
   const included = join(dir, 'included')
   writeFileSync(included, 'Port 2400\nIdentityFile /k/included\nHost inc\n  HostName inc.example\n', { mode: 0o600 })
@@ -323,7 +341,7 @@ test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: 
   const context = {
     home: dir,
     env: {},
-    localUser: execFileSync('id', ['-un'], { encoding: 'utf8' }).trim(),
+    localUser: userInfo().username,
     include: (pattern: string) => (pattern === included ? [{ path: included, lines: parseConfig('Port 2400\nIdentityFile /k/included\nHost inc\n  HostName inc.example\n').lines }] : []),
     clock: { check: () => {}, pause: async () => {} }
   }

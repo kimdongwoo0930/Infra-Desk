@@ -1,6 +1,6 @@
 // 남이 만든 설정: 앱을 멈추게 하는 입력, 다른 서버의 설정이 섞이는 줄, 다른 키로 넓어지는 모양, 이름을 속이는 글자
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createOffered } from '../../src/main/importFrom/offered'
@@ -11,9 +11,8 @@ import { parseConfig } from '../../src/main/importFrom/sshConfig/lines'
 import { matchName } from '../../src/main/importFrom/sshConfig/match'
 import { readSshConfig, type ReadOptions } from '../../src/main/importFrom/sshConfig/read'
 import type { ImportHost, SshConfigList } from '../../src/shared/models/importFrom'
+import { agentAt } from '../helpers/agent-path'
 import { tempDir } from '../helpers/temp'
-
-const skip = process.platform === 'win32'
 
 function home(files: Record<string, string>): string {
   const dir = tempDir()
@@ -37,6 +36,7 @@ function quick(label: string, work: () => unknown): void {
 }
 
 const BIG = 1_000_000
+const SOCK = agentAt('a')
 
 test('오래 되돌아가던 입력들을 1MiB 가까이 키워도 바로 끝난다', () => {
   const spaces = ' '.repeat(BIG)
@@ -54,7 +54,7 @@ test('오래 되돌아가던 입력들을 1MiB 가까이 키워도 바로 끝난
 })
 
 // 컴퓨터가 바빠도 같게, 시간 대신 부를 때마다 1씩 가는 시계를 준다
-test('시간이 넘으면 거기까지만 보여주고 알린다. 다 못 읽은 서버는 빼고, 그동안 다른 일에 차례를 준다', { skip }, async () => {
+test('시간이 넘으면 거기까지만 보여주고 알린다. 다 못 읽은 서버는 빼고, 그동안 다른 일에 차례를 준다', async () => {
   const files = { config: Array.from({ length: 300 }, (_, i) => `Host h${i}\n`).join('') + 'Host *\n' + 'Include b\n'.repeat(256), b: 'User x\n'.repeat(50) }
   const counter = (): (() => number) => {
     let t = 0
@@ -77,13 +77,13 @@ test('시간이 넘으면 거기까지만 보여주고 알린다. 다 못 읽은
   assert.equal(globs.timedOut, true)
 })
 
-test('긴 Host 이름과 무늬는 빼고 센다. IdentityFile 3만 줄도 바로 끝난다', { skip }, async () => {
+test('긴 Host 이름과 무늬는 빼고 센다. IdentityFile 3만 줄도 바로 끝난다', async () => {
   const long = 'a'.repeat(100_000)
   const result = await list({ config: `Host ${long}\nHost *${long}b\n  User no\nHost ok\n` + Array.from({ length: 30_000 }, (_, i) => `IdentityFile k${i}\n`).join('') })
   assert.deepEqual([result.hosts.map((h) => `${h.user}@${h.alias}`), result.droppedLines, result.timedOut], [['me@ok'], 1, false])
 })
 
-test('못 읽은 Host·Match는 뒤의 설정이 앞 서버에 섞이지 않고, 못 읽은 Proxy는 거치는 것으로 본다', { skip }, async () => {
+test('못 읽은 Host·Match는 뒤의 설정이 앞 서버에 섞이지 않고, 못 읽은 Proxy는 거치는 것으로 본다', async () => {
   const other = '\n  User root\n  Port 2222\n'
   for (const line of ['Host "dev', 'Host', 'Match host "x', 'Match']) {
     const result = await list({ config: `Host prod\n  HostName 10.0.0.1\n${line}${other}` })
@@ -96,7 +96,7 @@ test('못 읽은 Host·Match는 뒤의 설정이 앞 서버에 섞이지 않고,
   }
 })
 
-test('HostName 줄을 못 읽은 서버는 Host 이름을 주소로 삼지 않고 추가할 수 없는 것으로 한다', { skip }, async () => {
+test('HostName 줄을 못 읽은 서버는 Host 이름을 주소로 삼지 않고 추가할 수 없는 것으로 한다', async () => {
   for (const line of ['HostName "10.0.0.9', 'HostName', `HostName ${'a'.repeat(5000)}`]) {
     const result = await list({ config: `Host inner\n  ${line}\n  User root\nHost other\n  HostName 10.0.0.2\n` })
     assert.deepEqual(result.hosts.map((h) => h.blocked?.reason), ['invalid', undefined], line.slice(0, 40))
@@ -104,23 +104,23 @@ test('HostName 줄을 못 읽은 서버는 Host 이름을 주소로 삼지 않�
   }
 })
 
-test('적은 키를 못 찾아도 다른 키로 넓히지 않는다', { skip }, async () => {
+test('적은 키를 못 찾아도 다른 키로 넓히지 않는다', async () => {
   const server = (name: string, ...lines: string[]) => [`Host ${name}`, ...lines].join('\n  ') + '\n'
   const dir = home({
     config:
       server('missing', 'IdentityFile ~/.ssh/work', 'IdentitiesOnly yes') +
       server('pubonly', 'IdentityFile ~/.ssh/other.pub', 'IdentitiesOnly yes') +
       server('off', 'IdentityFile ~/.ssh/other.pub', 'IdentityAgent none') +
-      server('only-agent', 'IdentityFile ~/.ssh/work', 'IdentitiesOnly yes', 'IdentityAgent ~/a.sock') +
-      server('only-picked', 'IdentityFile ~/.ssh/picked', 'IdentitiesOnly yes', 'IdentityAgent ~/a.sock') +
-      server('all-agent', 'IdentityFile ~/.ssh/work', 'IdentityAgent ~/a.sock') +
+      server('only-agent', 'IdentityFile ~/.ssh/work', 'IdentitiesOnly yes', `IdentityAgent ${SOCK.written}`) +
+      server('only-picked', 'IdentityFile ~/.ssh/picked', 'IdentitiesOnly yes', `IdentityAgent ${SOCK.written}`) +
+      server('all-agent', 'IdentityFile ~/.ssh/work', `IdentityAgent ${SOCK.written}`) +
       server('nothing'),
     id_ed25519: 'x',
     'picked.pub': 'x'
   })
   const { hosts } = await list({}, {}, dir)
   const brief = ({ alias, auth, keyMissing }: ImportHost) => [alias, auth, keyMissing]
-  const sock = join(dir, 'a.sock')
+  const sock = SOCK.saved.replace('~', dir)
   assert.deepEqual(hosts.map(brief), [
     ['missing', { kind: 'key', path: '~/.ssh/work' }, true],
     ['pubonly', { kind: 'agent', publicKey: '~/.ssh/other.pub' }, true],
@@ -132,13 +132,13 @@ test('적은 키를 못 찾아도 다른 키로 넓히지 않는다', { skip }, 
   ])
 })
 
-test('이름·사용자의 안 보이는 글자는 막는다. 경로 값은 그대로 두고 보이는 글만 뺀다', { skip }, async () => {
+test('이름·사용자의 안 보이는 글자는 막는다. 경로 값은 그대로 두고 보이는 글만 뺀다', async () => {
   const dir = home({
     config: 'Host ab\u202Etxt\n  HostName 10.0.0.1\nHost u\n  HostName 10.0.0.2\n  User ro\u202Eot\nHost p\n  HostName 10.0.0.3\n  IdentityFile ~/.ssh/k\u202Eyek\nMatch \u202Eexec x\n  User z\nInclude bad\u202Ename\n',
-    'k\u202Eyek': 'x',
-    'bad\u202Ename': 'x'
+    'k\u202Eyek': 'x'
   })
-  chmodSync(join(dir, '.ssh', 'bad\u202Ename'), 0o622)
+  // 읽지 못하는 Include. 폴더는 어느 OS에서나 읽지 못한다
+  mkdirSync(join(dir, '.ssh', 'bad\u202Ename'))
   const screen = forScreen(await list({}, {}, dir))
   assert.deepEqual(screen.hosts.map((h) => h.blocked?.reason), ['invalid', 'invalid', undefined])
   const [, , keyed] = screen.hosts

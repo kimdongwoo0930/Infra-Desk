@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash, createHmac, createCipheriv, generateKeyPairSync } from 'node:crypto'
+import { createHash, createHmac, createCipheriv, createPublicKey, generateKeyPairSync } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -30,14 +30,26 @@ const KINDS: [string, string[], string, 'openssh' | 'pem'][] = [
   ['ecpem', [], 'ECDSA 256', 'pem']
 ]
 
-/** macOS ssh-keygen의 PEM ECDSA는 ssh2가 못 읽는 모양이라, 곡선 이름을 적는 openssl로 만든다 */
+/**
+ * macOS ssh-keygen의 PEM ECDSA는 ssh2가 못 읽는 모양이라, 곡선 이름을 적는 옛 PEM으로 Node가 만든다.
+ * 한글 암호를 명령 인자로 넘기지 않아 OS마다 같다
+ */
 function makeEcPem(name: string, pass: string): void {
   const path = join(home, name)
-  execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path])
-  if (pass) execFileSync('openssl', ['ec', '-in', path, '-aes128', '-passout', `pass:${pass}`, '-out', path], { stdio: 'ignore' })
+  const { publicKey, privateKey } = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'sec1', format: 'pem', ...(pass && { cipher: 'aes-128-cbc', passphrase: pass }) }
+  })
+  writeFileSync(path, privateKey, { mode: 0o600 })
   chmodSync(path, 0o600)
-  const pub = execFileSync('ssh-keygen', ['-y', '-P', pass, '-f', path])
-  writeFileSync(`${path}.pub`, `${pub.toString().trim()} test\n`)
+  const jwk = createPublicKey(publicKey).export({ format: 'jwk' })
+  const point = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, 'base64url'), Buffer.from(jwk.y!, 'base64url')])
+  const blob = Buffer.concat(['ecdsa-sha2-nistp256', 'nistp256', point].flatMap((part) => {
+    const body = Buffer.from(part)
+    return [Buffer.from([0, 0, 0, body.length]), body]
+  }))
+  writeFileSync(`${path}.pub`, `ecdsa-sha2-nistp256 ${blob.toString('base64')} test\n`)
 }
 
 before(() => {
@@ -128,25 +140,30 @@ test('권한이 열려 있고 다운로드 폴더에 있는 것, 링크를 알�
   assert.deepEqual([linked.link, linked.path], [true, '~/link'])
 })
 
-test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰지 않는다', { skip: !unixModes && 'Windows에는 유닉스 파일 권한이 없음' }, async () => {
+test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰지 않는다', async () => {
   const other = tempDir()
   writeFileSync(join(other, 'target'), 'x', { mode: 0o644 })
   symlinkSync(join(other, 'target'), join(other, 'link'))
-  await assert.rejects(setMode(join(other, 'link'), 0o600, statSync(join(other, 'link'))))
-  assert.equal(statSync(join(other, 'target')).mode & 0o777, 0o644)
+  // Windows에는 권한과 O_NOFOLLOW가 없다. 그래서 앱도 거기서는 권한을 고치지 않는다
+  const sameMode = (path: string, mode: number): void => {
+    if (unixModes) assert.equal(statSync(path).mode & 0o777, mode, path)
+  }
+  if (unixModes) await assert.rejects(setMode(join(other, 'link'), 0o600, statSync(join(other, 'link'))))
+  sameMode(join(other, 'target'), 0o644)
 
   await ensureSshDir(other)
-  assert.equal(statSync(join(other, '.ssh')).mode & 0o777, 0o700)
+  sameMode(join(other, '.ssh'), 0o700)
   writeFileSync(join(other, '.ssh/target'), 'already')
   const id = statSync(join(other, 'target'))
   await assert.rejects(moveFile(join(other, 'target'), join(other, '.ssh/target'), id), { code: 'EEXIST' })
   assert.equal(readFileSync(join(other, '.ssh/target'), 'utf8'), 'already')
   // 검사한 파일이 아니면 옮기지도 권한을 고치지도 않는다
-  const wrong = { dev: id.dev, ino: id.ino + 1 }
+  // NTFS의 파일 번호는 1을 더해도 같은 수일 만큼 클 수 있어 디스크 번호를 바꾼다
+  const wrong = { dev: id.dev + 1, ino: id.ino }
   await assert.rejects(moveFile(join(other, 'target'), join(other, '.ssh/moved'), wrong), { code: 'ECHANGED' })
   await assert.rejects(setMode(join(other, 'target'), 0o600, wrong), { code: 'ECHANGED' })
   assert.equal(existsSync(join(other, '.ssh/moved')), false)
-  assert.equal(statSync(join(other, 'target')).mode & 0o777, 0o644)
+  sameMode(join(other, 'target'), 0o644)
   await moveFile(join(other, 'target'), join(other, '.ssh/moved'), id)
   assert.equal(existsSync(join(other, 'target')), false)
   assert.equal(readFileSync(join(other, '.ssh/moved'), 'utf8'), 'x')
@@ -259,8 +276,8 @@ test('CRLF 줄바꿈과 BOM이 있는 키도 읽는다', async () => {
 test('권한을 확인하지 않는 OS(Windows)에서는 "괜찮다"고도 "열려 있다"고도 하지 않는다', async () => {
   writeFileSync(join(home, 'open-key'), readFileSync(join(home, 'ed')))
   chmodSync(join(home, 'open-key'), 0o644)
-  // 경로는 맥 그대로 두고 권한 규칙만 바꾼다
-  const restore = usePlatform('darwin', { hasFileModes: false })
+  // 경로는 이 OS의 것을 두고 권한 규칙만 바꾼다
+  const restore = usePlatform(process.platform, { hasFileModes: false })
   try {
     const key = await get('open-key')
     assert.deepEqual([key.mode, key.tooOpen], [null, false])

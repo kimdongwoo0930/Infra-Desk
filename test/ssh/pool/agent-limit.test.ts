@@ -8,7 +8,6 @@ import { server, setup, until, type SetupOptions } from '../../helpers/pool'
 import { PASSWORD } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
 
-const skip = process.platform === 'win32'
 const KEY = makeKey()
 const auth = { kind: 'agent' } as const
 
@@ -27,7 +26,7 @@ async function world(t: TestContext, count: number, options: SetupOptions = {}) 
   return { agent, ssh, s, ids, id: ids[0]!, kinds, all, held, connected, cut }
 }
 
-test('깜빡임, 깨어남, 끊김을 섞어도 저절로는 3번까지. 누른 것은 세지 않고 처음부터 다시 센다', { skip }, async (t) => {
+test('깜빡임, 깨어남, 끊김을 섞어도 저절로는 3번까지. 누른 것은 세지 않고 처음부터 다시 센다', async (t) => {
   let network = 'a'
   let online = true
   const w = await world(t, 1, { stableMs: 0, networkKey: () => network, isOnline: () => online, addressMinMs: 30, pollMs: 20, probeMs: 100 })
@@ -70,7 +69,7 @@ test('깜빡임, 깨어남, 끊김을 섞어도 저절로는 3번까지. 누른 
   assert.equal(agent.signs, 7)
 })
 
-test('10분이 지난 것은 세지 않는다. 오래 잘 붙어 있다 끊긴 것은 바로 잇는다', { skip }, async (t) => {
+test('10분이 지난 것은 세지 않는다. 오래 잘 붙어 있다 끊긴 것은 바로 잇는다', async (t) => {
   const w = await world(t, 1, { stableMs: 0, agentWindowMs: 200 })
   w.s.pool.start()
   await w.connected(w.id)
@@ -82,7 +81,7 @@ test('10분이 지난 것은 세지 않는다. 오래 잘 붙어 있다 끊긴 �
   }
 })
 
-test('같은 agent의 서버 5대: 부탁은 한 번에 하나, 모두 연결된다', { skip }, async (t) => {
+test('같은 agent의 서버 5대: 부탁은 한 번에 하나, 모두 연결된다', async (t) => {
   const w = await world(t, 5)
   w.agent.delayMs = 80
   w.s.pool.start()
@@ -90,7 +89,7 @@ test('같은 agent의 서버 5대: 부탁은 한 번에 하나, 모두 연결된
   assert.deepEqual([w.agent.signs, w.agent.mostOpen], [5, 1])
 })
 
-test('첫 부탁에 답이 없으면 부탁은 한 번뿐이고 모두 "입력 필요". 하나를 눌러 통과하면 나머지도', { skip }, async (t) => {
+test('첫 부탁에 답이 없으면 부탁은 한 번뿐이고 모두 "입력 필요". 하나를 눌러 통과하면 나머지도', async (t) => {
   const w = await world(t, 5)
   await w.s.data.settings.update({ servers: { checkTimeoutSec: 3 } })
   w.agent.mode = 'stall'
@@ -104,7 +103,7 @@ test('첫 부탁에 답이 없으면 부탁은 한 번뿐이고 모두 "입력 �
   assert.deepEqual([w.agent.signs, w.agent.mostOpen], [6, 1])
 })
 
-test('거절해도 나머지는 창을 더 띄우지 않는다. [연결 확인]으로 통과하면 이어진다', { skip }, async (t) => {
+test('거절해도 나머지는 창을 더 띄우지 않는다. [연결 확인]으로 통과하면 이어진다', async (t) => {
   const w = await world(t, 3)
   w.agent.mode = 'refuse'
   w.s.pool.start()
@@ -134,7 +133,7 @@ async function stalled(t: TestContext, checkTimeoutSec: number) {
   return { ...w, holder }
 }
 
-test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 같이 선다', { skip }, async (t) => {
+test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 같이 선다', async (t) => {
   const w = await stalled(t, 3)
   const pressed = (w.holder + 1) % w.ids.length
   w.s.recheck(w.ids[pressed]!)
@@ -148,7 +147,7 @@ test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용
   assert.equal(w.agent.mostOpen, 1)
 })
 
-test('차례를 쥔 바로 그 서버를 누르면 옛 부탁은 끝나고 새 부탁이 나간다. 떠 있는 부탁은 하나뿐', { skip }, async (t) => {
+test('차례를 쥔 바로 그 서버를 누르면 옛 부탁은 끝나고 새 부탁이 나간다. 떠 있는 부탁은 하나뿐', async (t) => {
   // 확인 제한이 길어서, 옛 부탁이 시간이 다 되어 끝난 것은 아니다
   const w = await stalled(t, 60)
   w.s.recheck(w.ids[w.holder]!)
@@ -158,7 +157,7 @@ test('차례를 쥔 바로 그 서버를 누르면 옛 부탁은 끝나고 새 �
   assert.equal(w.agent.mostOpen, 1)
 })
 
-test('잠들면 기다리던 부탁은 나가지 않는다', { skip }, async (t) => {
+test('잠들면 기다리던 부탁은 나가지 않는다', async (t) => {
   const w = await world(t, 4)
   w.agent.mode = 'stall'
   w.s.pool.start()
@@ -173,7 +172,7 @@ test('잠들면 기다리던 부탁은 나가지 않는다', { skip }, async (t)
   assert.equal(w.agent.signs, 5)
 })
 
-test('차례를 기다리는 시간은 연결 확인의 제한에 넣지 않는다', { skip }, async (t) => {
+test('차례를 기다리는 시간은 연결 확인의 제한에 넣지 않는다', async (t) => {
   const w = await world(t, 4)
   await w.s.data.settings.update({ servers: { checkTimeoutSec: 3 } })
   w.agent.delayMs = 1200

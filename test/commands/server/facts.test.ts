@@ -13,6 +13,7 @@ import { closedPort, handles } from '../../helpers/net'
 import { begin, LOGGED, loginServer, secrets, states, PASSWORD, type Policy } from '../../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
+import { factValueMaxChars } from '../../../src/main/config/ssh'
 
 const HOST = makeKey()
 const password = { kind: 'password', saved: false } as const
@@ -180,7 +181,7 @@ test('진짜 sshd: 이 Mac의 값, 강제 명령', { skip: process.platform !== 
   const real = await run(await sshd(t, HOST, key))
   const sw = (name: string): string => execFileSync('sw_vers', [name], { encoding: 'utf8' }).trim()
   const hostname = execFileSync('uname', ['-n'], { encoding: 'utf8' }).trim()
-  assert.ok(real.detail!.startsWith(`${hostname} · ${sw('-productName')} ${sw('-productVersion')} · `), real.detail)
+  assert.ok(real.detail!.startsWith(`${hostname.slice(0, factValueMaxChars)} · ${sw('-productName')} ${sw('-productVersion')} · `), real.detail)
   assert.match(real.detail!, / · (arm64|x86_64) · 업타임 \d+(일|시간|분)$/)
   // 정해진 명령만 돌리는 서버
   for (const command of ['/usr/bin/true', '/bin/cat']) {

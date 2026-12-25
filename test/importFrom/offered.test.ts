@@ -1,7 +1,7 @@
 // 화면이 되돌려 보낸 경로는 방금 읽어 보여준 것만 받는다. 키 경로로 온 서버는 main이 키 목록에 넣는다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createOffered } from '../../src/main/importFrom/offered'
@@ -13,7 +13,6 @@ import { server, setup, until, WIN } from '../helpers/pool'
 import { PASSPHRASE } from '../helpers/ssh-auth'
 import { makeKey } from '../helpers/ssh-practice'
 
-const skip = process.platform === 'win32'
 
 const listed = (...auths: ImportAuth[]): SshConfigList => ({
   hosts: auths.map((auth, i) => ({ alias: `h${i}`, host: '127.0.0.1', port: 22, user: 'u', auth, keyMissing: false })),
@@ -55,7 +54,7 @@ async function world(t: TestContext, passphrase = '') {
   const s = setup(t, [ssh.port], { offered })
   mkdirSync(join(s.home, '.ssh'), { recursive: true })
   copyFileSync(key.path, join(s.home, '.ssh', 'box'))
-  execFileSync('chmod', ['600', join(s.home, '.ssh', 'box')])
+  chmodSync(join(s.home, '.ssh', 'box'), 0o600)
   const path = '~/.ssh/box'
   offered.remember(WIN, listed({ kind: 'key', path }))
   const draft = (name: string, more: Partial<ServerDraft> = {}): ServerDraft => s.draft(ssh.port, { name, source: 'ssh-config', ...more }, { kind: 'key-path', path })
@@ -63,7 +62,7 @@ async function world(t: TestContext, passphrase = '') {
   return { s, ssh, offered, draft, passed, key }
 }
 
-test('읽은 적 없는 키·agent 경로는 확인도 저장도 거절한다', { skip }, async (t) => {
+test('읽은 적 없는 키·agent 경로는 확인도 저장도 거절한다', async (t) => {
   const { s, offered, draft } = await world(t)
   const agent = await countingAgent(t, [makeKey()])
   const bad = [
@@ -86,7 +85,7 @@ test('읽은 적 없는 키·agent 경로는 확인도 저장도 거절한다', 
   assert.equal((await s.checks.save(WIN, bad[2]!)).ok, true)
 })
 
-test('키 경로로 확인하고 저장하면 키 목록에 하나만 들어간다. 여러 대를 함께 저장해도', { skip }, async (t) => {
+test('키 경로로 확인하고 저장하면 키 목록에 하나만 들어간다. 여러 대를 함께 저장해도', async (t) => {
   const { s, draft, passed, key, ssh } = await world(t)
   const ids = ['a', 'b', 'c'].map((name) => s.start(draft(name, { host: '127.0.0.1' })))
   // 같은 주소의 확인은 하나씩 바뀌어서 마지막 것만 남는다
@@ -107,7 +106,7 @@ test('키 경로로 확인하고 저장하면 키 목록에 하나만 들어간�
   assert.ok(ssh.connections.length > 0)
 })
 
-test('서버를 저장하지 못하면 키도 남기지 않는다', { skip }, async (t) => {
+test('서버를 저장하지 못하면 키도 남기지 않는다', async (t) => {
   const { s, draft } = await world(t)
   assert.equal((await s.checks.save(WIN, draft('  '))).ok, false)
   assert.equal((await s.checks.save(WIN, draft('n', { groupId: 'none' }))).ok, false)
@@ -115,7 +114,7 @@ test('서버를 저장하지 못하면 키도 남기지 않는다', { skip }, as
 })
 
 for (const remember of [false, true]) {
-  test(`확인 중에 물은 키 암호는 그 키의 것이 된다 (${remember ? '저장' : '켜진 동안만'})`, { skip }, async (t) => {
+  test(`확인 중에 물은 키 암호는 그 키의 것이 된다 (${remember ? '저장' : '켜진 동안만'})`, async (t) => {
     const { s, draft, passed } = await world(t, PASSPHRASE)
     const check = s.start(draft('a'))
     await until(() => s.events.some((c) => c.id === check && c.result === 'needs-secret'), '암호를 묻는다')
@@ -133,7 +132,7 @@ for (const remember of [false, true]) {
   })
 }
 
-test('암호 걸린 키를 확인 없이 저장하면 넣기만 하고, 연결할 때 묻는다', { skip }, async (t) => {
+test('암호 걸린 키를 확인 없이 저장하면 넣기만 하고, 연결할 때 묻는다', async (t) => {
   const { s, draft } = await world(t, PASSPHRASE)
   const saved = await s.checks.save(WIN, draft('a'))
   assert.ok(saved.ok, JSON.stringify(saved))
@@ -141,7 +140,7 @@ test('암호 걸린 키를 확인 없이 저장하면 넣기만 하고, 연결�
   await s.is(saved.value.id, 'input-needed')
 })
 
-test('키가 아닌 파일이면 저장하지 않는다', { skip }, async (t) => {
+test('키가 아닌 파일이면 저장하지 않는다', async (t) => {
   const { s, draft } = await world(t)
   writeFileSync(join(s.home, '.ssh', 'box'), 'hello')
   const saved = await s.checks.save(WIN, draft('a'))

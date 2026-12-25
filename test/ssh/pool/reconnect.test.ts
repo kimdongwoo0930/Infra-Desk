@@ -359,7 +359,7 @@ test('삭제, 접속 정보 변경, 앱 끄기 뒤에는 예약이 없다', asyn
   assert.equal(s.pool.scheduled(), 0)
 })
 
-test('agent가 답하지 않으면 "입력 필요"(agent)이고 저절로 다시 묻지 않는다. 확인에서도 같다', { skip: process.platform === 'win32' }, async (t) => {
+test('agent가 답하지 않으면 "입력 필요"(agent)이고 저절로 다시 묻지 않는다. 확인에서도 같다', async (t) => {
   const key = makeKey()
   // 두 경우는 서로 상관없다. 시간 제한(가장 짧게 3초)을 두 번씩 기다리니 같이 돌린다
   const run = async (mode: 'mute' | 'stall-sign'): Promise<void> => {

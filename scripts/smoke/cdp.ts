@@ -72,6 +72,17 @@ export async function attach(port: number) {
   const fill = async (selector: string, value: string): Promise<void> => {
     await until(() => evaluate<boolean>(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.focus(); el.select(); return true })()`), selector)
     await send('Input.insertText', { text: value })
+    // 글이 다른 칸으로 갔으면 여기서 말한다. 뒤의 단계에서 실패하면 까닭을 찾기 어렵다. 비밀번호는 길이만
+    const got = await evaluate<{ secret: boolean; value: string; focused: string; text: string }>(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)}), now = document.activeElement
+      const secret = el.type === 'password' || now?.type === 'password'
+      const show = (text) => secret ? String((text ?? '').length) + '글자' : JSON.stringify(text ?? '')
+      return { secret, value: el.value, text: show(el.value), focused: (now?.closest('[data-field]')?.dataset.field ?? now?.tagName) + ' 칸에 ' + show(now?.value) }
+    })()`)
+    if (got.value !== value) {
+      const wanted = got.secret ? `${value.length}글자` : JSON.stringify(value)
+      throw new Error(`${selector}에 ${wanted}를 적었는데 그 칸은 ${got.text}이고, 포커스는 ${got.focused}이에요`)
+    }
   }
 
   const has = (text: string): Promise<boolean> => evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`)

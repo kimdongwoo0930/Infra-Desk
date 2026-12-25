@@ -7,9 +7,10 @@ import { expandTokens } from '../../src/main/importFrom/sshConfig/expand'
 import { parseConfig } from '../../src/main/importFrom/sshConfig/lines'
 import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
 import type { ImportHost, SshConfigList } from '../../src/shared/models/importFrom'
+import { agentAt } from '../helpers/agent-path'
 import { tempDir } from '../helpers/temp'
 
-const skip = process.platform === 'win32'
+const SOCK = agentAt('a').written
 
 async function read(config: string, keys: string[] = []): Promise<SshConfigList & { home: string }> {
   const home = tempDir()
@@ -23,12 +24,12 @@ async function read(config: string, keys: string[] = []): Promise<SshConfigList 
 
 const shape = (h: ImportHost) => [h.alias, h.auth.kind === 'agent' ? (h.auth.publicKey ?? '모든 키') : h.auth.kind === 'key' ? h.auth.path : '비밀번호', h.blocked?.reason]
 
-test('IdentitiesOnly yes는 어떤 길로도 agent의 모든 키가 되지 않는다', { skip }, async () => {
+test('IdentitiesOnly yes는 어떤 길로도 agent의 모든 키가 되지 않는다', async () => {
   const only = ['Host a', '  HostName 1.1.1.1', '  IdentitiesOnly yes']
   const config = (...more: string[]) => [...only, ...more].join('\n')
   const first = async (text: string, keys: string[] = []) => shape((await read(text, keys)).hosts[0]!)
 
-  for (const agent of [[], ['  IdentityAgent ~/a.sock']]) {
+  for (const agent of [[], [`  IdentityAgent ${SOCK}`]]) {
     assert.deepEqual(await first(config(...agent), ['id_ed25519', 'id_ed25519.pub']), ['a', '~/.ssh/id_ed25519', undefined])
     assert.deepEqual(await first(config(...agent), ['id_rsa.pub']), ['a', '~/.ssh/id_rsa.pub', undefined])
     assert.deepEqual(await first(config(...agent)), ['a', '', 'invalid'])
@@ -39,14 +40,14 @@ test('IdentitiesOnly yes는 어떤 길로도 agent의 모든 키가 되지 않�
   assert.deepEqual(await first(config('  IdentityFile ~/.ssh/w.pub', '  IdentityAgent none'), ['id_ed25519']), ['a', '~/.ssh/w.pub', undefined])
 })
 
-test('어느 키를 쓸지 정하는 줄을 못 읽었으면 추가할 수 없다. 다른 서버의 것은 상관없다', { skip }, async () => {
+test('어느 키를 쓸지 정하는 줄을 못 읽었으면 추가할 수 없다. 다른 서버의 것은 상관없다', async () => {
   for (const line of ['IdentityFile "~/.ssh/work', 'IdentityAgent "~/a.sock', 'IdentitiesOnly', `IdentityAgent ~/${'a'.repeat(5000)}`]) {
     const { hosts } = await read(`Host a\n  HostName 1.1.1.1\n  ${line}\nHost b\n  HostName 1.1.1.2\n`, ['id_ed25519'])
     assert.deepEqual(hosts.map((h) => h.blocked?.reason), ['invalid', undefined], line.slice(0, 40))
   }
 })
 
-test('따옴표로 감싼 키워드는 읽고, 무엇인지 모르는 줄부터는 앞 서버에 붙이지 않는다', { skip }, async () => {
+test('따옴표로 감싼 키워드는 읽고, 무엇인지 모르는 줄부터는 앞 서버에 붙이지 않는다', async () => {
   const quoted = await read('Host prod\n  HostName 10.0.0.1\n"Host" dev\n  User root\n  "Port"=2222\n')
   assert.deepEqual(quoted.hosts.map((h) => [h.alias, h.user, h.port]), [['prod', 'me', 22], ['dev', 'root', 2222]])
   for (const line of ['Host\u00a0dev', '"Host dev', '=x']) {
@@ -65,7 +66,7 @@ const blockedOf = async (lines: string[]) => (await read(lines.join('\n'))).host
 const bad = (alias: string) => [alias, 'invalid', BAD_LINE]
 const fine = (alias: string) => [alias, undefined, undefined]
 
-test('모르는 줄이 있는 블록의 서버는 추가할 수 없다. 뒤의 ProxyJump가 빠진 채 바로 접속하지 않는다', { skip }, async () => {
+test('모르는 줄이 있는 블록의 서버는 추가할 수 없다. 뒤의 ProxyJump가 빠진 채 바로 접속하지 않는다', async () => {
   const after = ['  ProxyJump b', '  IdentitiesOnly yes', '  IdentityFile ~/.ssh/work']
   const b = ['Host b', '  HostName 10.0.0.2']
   // ssh -G: Bad configuration option: foo-bar
@@ -76,7 +77,7 @@ test('모르는 줄이 있는 블록의 서버는 추가할 수 없다. 뒤의 P
   assert.deepEqual(await blockedOf(['Foo-Bar 1', 'IdentitiesOnly yes', 'Host a', ...b]), [bad('a'), bad('b')])
 })
 
-test('IgnoreUnknown에 맞는 줄은 그 줄만 건너뛴다. 앞에 나온 것만, 맞는 블록의 첫 값만', { skip }, async () => {
+test('IgnoreUnknown에 맞는 줄은 그 줄만 건너뛴다. 앞에 나온 것만, 맞는 블록의 첫 값만', async () => {
   const host = ['Host a', '  HostName 10.0.0.1']
   const rest = ['  Foo-Bar 1', '  ProxyJump b']
   const jump = [['a', 'jump', '다른 서버를 거쳐 접속하는 서버예요']]
@@ -94,7 +95,7 @@ test('IgnoreUnknown에 맞는 줄은 그 줄만 건너뛴다. 앞에 나온 것�
   assert.deepEqual(await blockedOf(['IgnoreUnknown !foo-bar,foo-*', ...host, '  Foo-Bar 1']), [bad('a')])
 })
 
-test('깨진 Host·Match 줄은 어느 블록의 시작인지 몰라, 그 설정을 읽는 모든 서버를 막는다', { skip }, async () => {
+test('깨진 Host·Match 줄은 어느 블록의 시작인지 몰라, 그 설정을 읽는 모든 서버를 막는다', async () => {
   const unknownBlock = (alias: string) => [alias, 'invalid', 'config에 읽지 못한 Host·Match 줄이 있어요. 그 줄을 고쳐 주세요']
   const before = ['Host a', '  HostName 10.0.0.1', 'Host b', '  HostName 10.0.0.2']
   // ssh -G: Bad configuration option. 뒤의 ProxyJump는 모든 서버의 것이었을 수 있다
@@ -119,7 +120,7 @@ test('깨진 Host·Match 줄은 어느 블록의 시작인지 몰라, 그 설정
   assert.deepEqual(await blockedOf(['IgnoreUnknown host*', ...before, 'Host\u00a0*']), [fine('a'), fine('b')])
 })
 
-test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상한 안에 끝난다', { skip }, async () => {
+test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상한 안에 끝난다', async () => {
   const from = performance.now()
   assert.equal(expandTokens('%h'.repeat(250_000), { h: 'b'.repeat(4000) }), null)
   const long = 'a'.repeat(64_000)
@@ -131,7 +132,7 @@ test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상
   assert.ok(performance.now() - from < 20_000, `${Math.round(performance.now() - from)}ms`)
 })
 
-test('따옴표가 안 닫히거나 값이 없는 Host·Match, host·match로 시작하는 모르는 키워드도 깨진 블록 줄이다', { skip }, async () => {
+test('따옴표가 안 닫히거나 값이 없는 Host·Match, host·match로 시작하는 모르는 키워드도 깨진 블록 줄이다', async () => {
   const unknownBlock = (alias: string) => [alias, 'invalid', 'config에 읽지 못한 Host·Match 줄이 있어요. 그 줄을 고쳐 주세요']
   const before = ['Host a', '  HostName 10.0.0.1', 'Host b', '  HostName 10.0.0.2']
   // ssh -G: invalid quotes / no argument after keyword / keyword host empty argument / Bad configuration option

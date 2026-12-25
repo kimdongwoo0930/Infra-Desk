@@ -8,7 +8,6 @@ import { countingAgent } from '../../helpers/fake-agent'
 import { server, setup, until, WIN } from '../../helpers/pool'
 import { makeKey } from '../../helpers/ssh-practice'
 
-const skip = process.platform === 'win32'
 const KEYS = Array.from({ length: 4 }, () => makeKey())
 const auth = { kind: 'agent' } as const
 
@@ -45,7 +44,7 @@ async function stalledAgent(t: TestContext) {
   return agent
 }
 
-test('차례를 기다리던 연결에 두 번 부탁시켜도, 끝난 뒤에 다른 확인이 서명한다', { skip }, async (t) => {
+test('차례를 기다리던 연결에 두 번 부탁시켜도, 끝난 뒤에 다른 확인이 서명한다', async (t) => {
   const agent = await stalledAgent(t)
   const good = await server(t, { publicKeys: KEYS })
   const bad = await server(t, pushy(2, 400))
@@ -66,7 +65,7 @@ test('차례를 기다리던 연결에 두 번 부탁시켜도, 끝난 뒤에 �
   assert.equal(agent.mostOpen, 1)
 })
 
-test('저절로 하는 연결: 서명이 끝나기 전에 또 부탁시켜도 창은 하나', { skip }, async (t) => {
+test('저절로 하는 연결: 서명이 끝나기 전에 또 부탁시켜도 창은 하나', async (t) => {
   const agent = await stalledAgent(t)
   const bad = await server(t, pushy(3))
   const s = setup(t, [bad.port], { agentSocket: () => agent.path })
@@ -77,7 +76,7 @@ test('저절로 하는 연결: 서명이 끝나기 전에 또 부탁시켜도 �
   assert.deepEqual([agent.signs, agent.mostOpen], [1, 1])
 })
 
-test('사용자의 확인: 서명이 끝나기 전에 또 부탁시켜도 창은 하나', { skip }, async (t) => {
+test('사용자의 확인: 서명이 끝나기 전에 또 부탁시켜도 창은 하나', async (t) => {
   const agent = await stalledAgent(t)
   const bad = await server(t, pushy(3))
   const s = setup(t, [bad.port], { agentSocket: () => agent.path })
