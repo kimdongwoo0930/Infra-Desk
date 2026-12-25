@@ -1,6 +1,7 @@
 // 개발 때만 바꿀 수 있는 것들. 패키징한 앱은 환경변수를 보지 않는다
 import { isAbsolute, join } from 'node:path'
 import { app } from 'electron'
+import { DATA_FOLDERS, dataFolderName } from '../app/dataFolderCheck'
 
 /** `npm run dev:mock`: 화면이 예시 데이터를 쓴다 */
 export const MOCK = import.meta.env.DEV && import.meta.env.MODE === 'mock'
@@ -16,11 +17,11 @@ function override(name: string): string | undefined {
 
 const dataDirOverride = override('INFRADESK_DATA_DIR')
 
-// 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않는 이름. 예시 데이터는 폴더도 따로 쓴다
-export const normalDataDir = (): string => join(app.getPath('appData'), 'InfraDesk-App')
+/** 진짜 데이터가 있는 폴더: 설치한 앱의 것과 개발 실행의 것. 시험용 암호화로는 둘 다 쓸 수 없다 */
+export const realDataDirs = (): string[] => [DATA_FOLDERS.installed, DATA_FOLDERS.dev].map((name) => join(app.getPath('appData'), name))
 
 export const userDataDir = (): string =>
-  dataDirOverride ?? (MOCK ? join(app.getPath('appData'), 'InfraDesk-App-mock') : normalDataDir())
+  dataDirOverride ?? join(app.getPath('appData'), dataFolderName(app.isPackaged, MOCK))
 
 /** 시험용으로 켰으면 사용자의 키체인에 항목을 만들지 않는다. 배포한 앱에서는 켜지지 않는다 */
 export const useTestCipher = (): boolean => !app.isPackaged && dataDirOverride !== undefined

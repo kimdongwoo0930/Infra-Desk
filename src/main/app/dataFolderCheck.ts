@@ -6,6 +6,15 @@ import { ensureDir, errorCode, reasonOf } from '../store/jsonDoc'
 import { writeProbeBytes } from '../config/files'
 
 /**
+ * 데이터 폴더 이름. 설치한 앱과 개발 실행은 키체인 항목이 달라 서로의 비밀값을 못 읽고,
+ * 개발 중인 새 형식이 평소 데이터를 바꾸면 안 돼서 나눈다. 예전 Swing 앱의 "InfraDesk"와도 다르게
+ */
+export const DATA_FOLDERS = { installed: 'InfraDesk-App', dev: 'InfraDesk-App-dev', mock: 'InfraDesk-App-mock' } as const
+
+export const dataFolderName = (packaged: boolean, mock: boolean): string =>
+  DATA_FOLDERS[packaged ? 'installed' : mock ? 'mock' : 'dev']
+
+/**
  * 데이터 폴더를 만들고 실제로 써 본다. 못 쓰면 이유를 돌려준다.
  * 잠금을 부르기 전에 해야 "이미 켜져 있음"과 구분된다
  */

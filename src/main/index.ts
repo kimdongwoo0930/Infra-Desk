@@ -17,7 +17,7 @@ import { registerAppScheme, serveApp } from './app/appProtocol'
 import { titleBarOverlay, windowChrome } from './app/windowChrome'
 import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
-import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
+import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
 import { platform, shownOs } from './system/platform'
 import { watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
@@ -33,7 +33,7 @@ function refuseToStart(why: string): never {
 
 const dataDir = userDataDir()
 // 시험용 암호화로 평소 데이터를 건드리지 않게
-if (useTestCipher() && sameFolder(dataDir, normalDataDir())) {
+if (useTestCipher() && realDataDirs().some((real) => sameFolder(dataDir, real))) {
   refuseToStart(`시험용으로 켤 때는 평소 쓰는 데이터 폴더를 쓸 수 없어요.\n다른 폴더를 정해주세요: ${dataDir}`)
 }
 // 잠금보다 먼저. 폴더에 못 쓰는 것과 이미 켜져 있는 것은 다르다

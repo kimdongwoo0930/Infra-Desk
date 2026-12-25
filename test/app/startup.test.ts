@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { APP_INDEX, assetPath, isAppUrl } from '../../src/main/app/appPath'
-import { probeDir, sameFolder } from '../../src/main/app/dataFolderCheck'
+import { dataFolderName, probeDir, sameFolder } from '../../src/main/app/dataFolderCheck'
 import { devServer } from '../../src/shared/config/devServer'
 import { tempDir } from '../helpers/temp'
 
@@ -53,6 +53,13 @@ test('데이터 폴더에 쓸 수 없으면 이유를 말하고, 쓸 수 있으�
   chmodSync(join(root, 'closed'), 0o500)
   assert.match(probeDir(join(root, 'closed', 'data'))!, /권한/)
   chmodSync(join(root, 'closed'), 0o700)
+})
+
+test('설치한 앱, 개발 실행, 예시는 데이터 폴더가 다르다', () => {
+  assert.deepEqual(
+    [dataFolderName(true, false), dataFolderName(false, false), dataFolderName(false, true)],
+    ['InfraDesk-App', 'InfraDesk-App-dev', 'InfraDesk-App-mock']
+  )
 })
 
 test('링크, 대소문자, 끝의 /가 달라도 같은 폴더로 본다', () => {
