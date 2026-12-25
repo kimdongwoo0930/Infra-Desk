@@ -50,6 +50,17 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, offered
     return result
   }
 
+  /** 창마다 도는 읽기. 하나만 돌린다 */
+  const reading = new Map<number, Promise<Result<SshConfigList>>>()
+  async function readFor(owner: number): Promise<Result<SshConfigList>> {
+    const remember = offered.opener(owner)
+    const read = await readSshConfig()
+    if (!read.ok) return read
+    const list = forScreen(read.value)
+    remember(list)
+    return { ok: true, value: list }
+  }
+
   return (owner) => ({
     [INVOKE.settingsGet]: () => data.settings.get(),
     [INVOKE.settingsUpdate]: async (patch) => {
@@ -129,12 +140,13 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, offered
     },
     [INVOKE.problemsTake]: () => takeProblems(),
     // 화면이 보낸 값은 보지 않는다
-    [INVOKE.importSshConfig]: async () => {
-      const read = await readSshConfig()
-      if (!read.ok) return read
-      const list = forScreen(read.value)
-      offered.remember(owner, list)
-      return { ok: true, value: list }
+    [INVOKE.importSshConfig]: () => {
+      let running = reading.get(owner)
+      if (!running) {
+        running = readFor(owner).finally(() => reading.delete(owner))
+        reading.set(owner, running)
+      }
+      return running
     }
   })
 }

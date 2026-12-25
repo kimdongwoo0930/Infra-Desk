@@ -2,9 +2,10 @@
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, statSync, type Stats } from 'node:fs'
 import { errorCode } from '../../store/jsonDoc'
 import { platform } from '../../system/platform'
-import { configFileMaxBytes, configFilesMax, configTotalMaxBytes } from '../../config/importFrom'
-import { parseLines, type Line } from './lines'
-import { matchPattern } from './match'
+import { configFileMaxBytes, configFilesMax, configTotalMaxBytes, globPatternMaxChars } from '../../config/importFrom'
+import { parseConfig, type Line } from './lines'
+import { matchName } from './match'
+import type { Clock } from './clock'
 import type { FileProblem, UnreadFile } from '../../../shared/models/importFrom'
 
 export const PROBLEM_TEXT: Record<FileProblem, string> = {
@@ -33,6 +34,7 @@ export function fileReader(uid: number | undefined) {
   const unread: UnreadFile[] = []
   let count = 0
   let total = 0
+  let dropped = 0
 
   function read(path: string): Loaded {
     let fd: number | undefined
@@ -51,7 +53,9 @@ export function fileReader(uid: number | undefined) {
       if (length === buffer.length) return 'too-large'
       count++
       total += length
-      return parseLines(buffer.toString('utf8', 0, length))
+      const parsed = parseConfig(buffer.toString('utf8', 0, length))
+      dropped += parsed.dropped
+      return parsed.lines
     } catch (error) {
       return problemOf(error)
     } finally {
@@ -61,6 +65,8 @@ export function fileReader(uid: number | undefined) {
 
   return {
     unread,
+    /** 읽은 파일들에서 쓰지 못한 줄의 수 */
+    dropped: (): number => dropped,
     load(path: string): Loaded {
       let found = cache.get(path)
       if (found === undefined) {
@@ -76,42 +82,32 @@ export function fileReader(uid: number | undefined) {
 
 const hasWildcard = (part: string): boolean => /[*?[]/.test(part)
 
-/** `[abc]`, `[a-z]`, `[!a]`까지. `*`와 `?`만 있으면 matchPattern과 같다 */
-function matchName(name: string, pattern: string): boolean {
-  if (!pattern.includes('[')) return matchPattern(name, pattern)
-  const source = pattern.replace(/\[([!^]?)([^\]]+)\]|([*?])|([\s\S])/g, (_all, not: string, set: string, wild: string, char: string) =>
-    set ? `[${not ? '^' : ''}${set.replace(/\\/g, '\\\\')}]` : wild ? (wild === '*' ? '.*' : '.') : char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  )
-  try {
-    return new RegExp(`^${source}$`, 's').test(name)
-  } catch {
-    return false
-  }
-}
-
 /** 절대 경로의 무늬에 맞는 경로. glob(3)처럼 이름순이고 `*`는 점으로 시작하는 이름을 빼놓는다. 무늬가 없으면 그대로 */
-export function globPaths(pattern: string): string[] {
+export function globPaths(pattern: string, clock?: Clock): string[] {
   const { path } = platform()
   if (!hasWildcard(pattern)) return [pattern]
   const root = path.parse(pattern).root
   let found = [root]
   for (const part of pattern.slice(root.length).split(path.sep).filter(Boolean)) {
+    // 파일 이름은 255자까지다. 그보다 훨씬 긴 무늬는 맞춰 보지 않는다
+    if (part.length > globPatternMaxChars) return []
     if (!hasWildcard(part)) {
       found = found.map((dir) => path.join(dir, part))
       continue
     }
-    found = found.flatMap((dir) => {
+    const next: string[] = []
+    for (const dir of found) {
+      clock?.check()
       try {
-        return readdirSync(dir)
-          .filter((name) => (part.startsWith('.') || !name.startsWith('.')) && matchName(name, part))
-          .sort()
-          .map((name) => path.join(dir, name))
+        const names = readdirSync(dir).filter((name) => (part.startsWith('.') || !name.startsWith('.')) && matchName(name, part))
+        for (const name of names.sort()) next.push(path.join(dir, name))
       } catch {
-        return []
+        // 폴더가 아니거나 읽지 못하면 넘어간다
       }
-    })
-    // 더 펼쳐도 읽지 않는다
-    found = found.slice(0, configFilesMax + 1)
+      // 더 펼쳐도 읽지 않는다
+      if (next.length > configFilesMax) break
+    }
+    found = next.slice(0, configFilesMax + 1)
   }
   return found
 }

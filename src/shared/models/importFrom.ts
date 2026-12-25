@@ -41,4 +41,8 @@ export interface SshConfigList {
   unread: UnreadFile[]
   /** 이름이 너무 많아서 뒤를 뺐다 */
   truncated: boolean
+  /** 쓰지 못하고 버린 줄과 이름의 수 */
+  droppedLines: number
+  /** 시간이 너무 걸려 뒤는 읽지 못했다 */
+  timedOut: boolean
 }

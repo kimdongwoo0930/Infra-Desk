@@ -1,16 +1,20 @@
 // Host 무늬(* ? !)와 Match 조건. 명령은 어떤 것도 실행하지 않는다
 
-/** `*`와 `?`. 되돌아가기가 마지막 `*` 하나뿐이라 긴 무늬에도 오래 걸리지 않는다 */
-export function matchPattern(value: string, pattern: string): boolean {
+/** 글자 하나와 맞춰 보는 것. 별은 null */
+type Token = ((char: string) => boolean) | null
+
+/** 되돌아가기가 마지막 `*` 하나뿐이라 긴 무늬에도 오래 걸리지 않는다 */
+function matchTokens(value: string, tokens: Token[]): boolean {
   let v = 0
   let p = 0
   let star = -1
   let mark = 0
   while (v < value.length) {
-    if (pattern[p] === '*') {
+    const token = tokens[p]
+    if (token === null) {
       star = p++
       mark = v
-    } else if (pattern[p] === '?' || pattern[p] === value[v]) {
+    } else if (token?.(value[v]!)) {
       p++
       v++
     } else if (star >= 0) {
@@ -18,8 +22,46 @@ export function matchPattern(value: string, pattern: string): boolean {
       v = ++mark
     } else return false
   }
-  while (pattern[p] === '*') p++
-  return p === pattern.length
+  while (tokens[p] === null) p++
+  return p === tokens.length
+}
+
+const literal = (c: string): Token => (c === '*' ? null : c === '?' ? () => true : (char) => char === c)
+
+/** `*`와 `?` */
+export const matchPattern = (value: string, pattern: string): boolean => matchTokens(value, [...pattern.split('')].map(literal))
+
+/** `[abc]`, `[a-z]`, `[!a]`의 안 */
+function oneOf(body: string): Token {
+  const not = body[0] === '!' || body[0] === '^'
+  const ranges: [string, string][] = []
+  for (let i = not ? 1 : 0; i < body.length; i++) {
+    if (body[i + 1] === '-' && i + 2 < body.length) {
+      ranges.push([body[i]!, body[i + 2]!])
+      i += 2
+    } else ranges.push([body[i]!, body[i]!])
+  }
+  return (char) => ranges.some(([from, to]) => char >= from && char <= to) !== not
+}
+
+/** 파일 이름의 무늬. `[ ]`까지 */
+export function matchName(name: string, pattern: string): boolean {
+  const tokens: Token[] = []
+  const lastClose = pattern.lastIndexOf(']')
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]!
+    if (c === '[' && i < lastClose) {
+      const first = pattern[i + 1] === '!' || pattern[i + 1] === '^' ? i + 2 : i + 1
+      const close = pattern.indexOf(']', first)
+      if (close > first) {
+        tokens.push(oneOf(pattern.slice(i + 1, close)))
+        i = close
+        continue
+      }
+    }
+    tokens.push(literal(c))
+  }
+  return matchTokens(name, tokens)
 }
 
 /** 무늬 여럿. `!무늬`에 맞으면 다른 것이 맞아도 아니다 */

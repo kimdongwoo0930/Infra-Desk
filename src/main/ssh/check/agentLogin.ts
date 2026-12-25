@@ -1,5 +1,6 @@
 // 로그인에 쓸 agent를 준비한다: 어느 agent인지, 붙을 수 있는지, 어느 키를 내밀지
 import type { Os } from '../../../shared/config/os'
+import { shown } from '../../../shared/rules/text'
 import { readPublicKey } from '../../keys/publicKey'
 import { abandon } from '../connection/abort'
 import { LoginAgent, type SignAsking } from '../connection/agent'
@@ -40,7 +41,7 @@ export async function prepareAgent({ os, home, identityAgent, publicKey, default
   let only: Buffer | undefined
   if (publicKey) {
     const read = await abandon(readPublicKey(publicKey, home), signal)
-    if (!read.ok) return { failure: { detail: `${read.message} · ${publicKey}`, hints: [], fix: 'method' } }
+    if (!read.ok) return { failure: { detail: `${read.message} · ${shown(publicKey)}`, hints: [], fix: 'method' } }
     only = read.value
   }
 

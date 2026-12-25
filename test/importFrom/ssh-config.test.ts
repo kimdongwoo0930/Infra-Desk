@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { configFileMaxBytes, hostsMax } from '../../src/main/config/importFrom'
 import { configPath, expandTokens } from '../../src/main/importFrom/sshConfig/expand'
 import { fileReader } from '../../src/main/importFrom/sshConfig/files'
-import { parseLines } from '../../src/main/importFrom/sshConfig/lines'
+import { parseConfig } from '../../src/main/importFrom/sshConfig/lines'
 import { toHost } from '../../src/main/importFrom/sshConfig/choose'
 import { matchList, matchPattern } from '../../src/main/importFrom/sshConfig/match'
 import { readSshConfig } from '../../src/main/importFrom/sshConfig/read'
@@ -45,14 +45,16 @@ const brief = (hosts: ImportHost[]) => hosts.map((h) => `${h.alias} ${h.user}@${
 
 test('낱말: 대소문자, =, 따옴표, 빈칸, #, CRLF, BOM, 역슬래시', () => {
   const text = '\uFEFF  HostName=a\r\nPORT = 22 # 주석\r\n\t"x"\n# Host no\nIdentityFile "~/내 키/id a"\nUser a#b\nUser \'q "w"\'\nProxyCommand ssh\\ x %h\nIdentityFile C:\\Users\\me\\k\nHost "닫지 않음\nPort\n'
-  assert.deepEqual(parseLines(text), [
+  assert.deepEqual(parseConfig(text).lines, [
     { keyword: 'hostname', args: ['a'] },
     { keyword: 'port', args: ['22'] },
     { keyword: 'identityfile', args: ['~/내 키/id a'] },
     { keyword: 'user', args: ['a#b'] },
     { keyword: 'user', args: ['q "w"'] },
     { keyword: 'proxycommand', args: ['ssh x', '%h'] },
-    { keyword: 'identityfile', args: ['C:\\Users\\me\\k'] }
+    { keyword: 'identityfile', args: ['C:\\Users\\me\\k'] },
+    // 못 읽은 Host는 아무것도 맞지 않는 블록이 된다
+    { keyword: 'host', args: [] }
   ])
 })
 
@@ -313,12 +315,13 @@ test('ssh -G와 같다: hostname, port, user, identityfile, proxyjump', { skip: 
   ].join('\n')
   const file = join(dir, 'config')
   writeFileSync(file, config, { mode: 0o600 })
-  const lines = parseLines(config)
+  const { lines } = parseConfig(config)
   const context = {
     home: dir,
     env: {},
     localUser: execFileSync('id', ['-un'], { encoding: 'utf8' }).trim(),
-    include: (pattern: string) => (pattern === included ? [{ path: included, lines: parseLines('Port 2400\nIdentityFile /k/included\nHost inc\n  HostName inc.example\n') }] : [])
+    include: (pattern: string) => (pattern === included ? [{ path: included, lines: parseConfig('Port 2400\nIdentityFile /k/included\nHost inc\n  HostName inc.example\n').lines }] : []),
+    clock: { check: () => {}, pause: async () => {} }
   }
   for (const name of ['web-1', 'web-db', 'mini', '192.168.0.10', 'upper', 'none', 'solo', 'withinc', 'inc', 'unknown', 'UPPER']) {
     const theirs = sshG(file, name)

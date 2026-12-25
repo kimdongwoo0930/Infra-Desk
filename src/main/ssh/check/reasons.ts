@@ -1,4 +1,5 @@
 // 연결 확인이 실패한 이유를 사용자가 읽을 글과 안내로 바꾼다. 글은 여기에만 둔다
+import { shown } from '../../../shared/rules/text'
 import { isOnePassword } from '../../../shared/rules/agentName'
 import type { Os } from '../../../shared/config/os'
 import { addressKind, type AddressKind } from '../../../shared/rules/serverRules'
@@ -383,7 +384,7 @@ export type AgentProblem = 'missing' | 'unsafe' | 'silent' | 'empty' | 'refused'
 export function customAgentFailure(problem: AgentProblem, path: string): Text {
   const onePassword = isOnePassword(path)
   const name = onePassword ? '1Password의 SSH agent' : '적어 둔 ssh-agent'
-  const where = onePassword ? '' : ` · ${path}`
+  const where = onePassword ? '' : ` · ${shown(path)}`
   const turnOn = '1Password 설정의 개발자 메뉴에서 SSH agent를 켜 주세요'
   switch (problem) {
     case 'missing':
@@ -391,7 +392,7 @@ export function customAgentFailure(problem: AgentProblem, path: string): Text {
         ? { detail: `${name}에 연결하지 못했어요`, hints: [], todo: [turnOn], fix: 'method' }
         : { detail: `${name}의 소켓이 없어요${where}`, hints: ['그 agent를 쓰는 앱이 켜져 있는지'], fix: 'method' }
     case 'unsafe':
-      return { detail: `${name}의 경로는 쓸 수 없어요 · ${path}`, hints: ['내 소켓(Windows는 \\\\.\\pipe\\ 이름)만 써요'], fix: 'method' }
+      return { detail: `${name}의 경로는 쓸 수 없어요 · ${shown(path)}`, hints: ['내 소켓(Windows는 \\\\.\\pipe\\ 이름)만 써요'], fix: 'method' }
     case 'silent':
       return onePassword
         ? { detail: `${name}에 연결하지 못했어요`, hints: [], todo: [turnOn] }
@@ -403,6 +404,6 @@ export function customAgentFailure(problem: AgentProblem, path: string): Text {
   }
 }
 
-export const agentKeyMissing = (path: string): Text => ({ detail: `agent에 이 키가 없어요 · ${path}`, hints: [], fix: 'method' })
+export const agentKeyMissing = (path: string): Text => ({ detail: `agent에 이 키가 없어요 · ${shown(path)}`, hints: [], fix: 'method' })
 
 export const UNKNOWN_KEY: Text = { detail: '키 목록에 없는 키예요', hints: [], todo: ['키를 다시 골라 주세요'] }

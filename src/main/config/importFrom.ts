@@ -12,8 +12,18 @@ export const includeDepthMax = 16
 export const includeVisitsMax = 256
 /** 목록에 담는 서버 이름의 수. 늘리면 해석하는 시간이 늘어난다 */
 export const hostsMax = 1000
-/** 이름을 이만큼 해석할 때마다 다른 일에 차례를 준다. 늘리면 화면의 응답이 더 오래 밀린다 */
-export const hostsPerTurn = 20
+/** config를 읽고 해석하는 시간의 상한(ms). 넘으면 거기까지만 보여준다. 늘리면 이상한 설정이 main을 더 오래 붙잡는다 */
+export const readBudgetMs = 3_000
+/** 읽는 동안 이만큼 지날 때마다 다른 일에 차례를 준다. 늘리면 화면의 응답이 더 오래 밀린다 */
+export const readTurnMs = 20
+/** 이보다 긴 Host 이름은 뺀다. 주소는 255자까지다 */
+export const aliasMaxChars = 255
+/** 이보다 긴 Host 무늬는 맞춰 보지 않는다. 긴 이름과 만나면 맞춰 보는 데 오래 걸린다 */
+export const patternMaxChars = 1024
+/** 이보다 긴 Include 무늬(폴더 하나의 몫)는 펼치지 않는다 */
+export const globPatternMaxChars = 1024
+/** 서버 하나에 쌓는 IdentityFile의 수 */
+export const identityFilesMax = 100
 
 /** git으로만 접속하는 곳. 서버로 추가하지 않는다 */
 export const notServerHosts: readonly string[] = [

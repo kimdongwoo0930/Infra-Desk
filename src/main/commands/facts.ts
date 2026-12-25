@@ -1,5 +1,5 @@
 // 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
-import { printable } from '../system/printable'
+import { printable } from '../../shared/rules/text'
 import type { Command } from './run'
 import { daySec, hourSec, minuteSec } from '../../shared/config/time'
 import { factValueMaxChars } from '../config/ssh'

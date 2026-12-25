@@ -19,6 +19,9 @@ const pair = ({ identityAgent, publicKey }: { identityAgent?: string; publicKey?
 
 export function createOffered() {
   const byOwner = new Map<number, Offer>()
+  /** 창을 닫거나 새로 고친 횟수 */
+  const eras = new Map<number, number>()
+  const era = (owner: number): number => eras.get(owner) ?? 0
 
   return {
     /** readSshConfig의 결과. 그 창의 앞의 것은 버린다. 추가할 수 없는 서버의 것은 담지 않는다 */
@@ -37,8 +40,20 @@ export function createOffered() {
       if (auth.kind !== 'agent' || (auth.identityAgent === undefined && auth.publicKey === undefined)) return true
       return byOwner.get(owner)?.agents.has(pair(auth)) === true
     },
-    forget: (owner: number): void => void byOwner.delete(owner),
-    clear: (): void => byOwner.clear()
+    /** 읽기를 시작할 때 부른다. 돌려준 함수는 그 창이 아직 살아 있을 때만 적는다 */
+    opener(owner: number): (list: SshConfigList) => void {
+      const started = era(owner)
+      return (list) => {
+        if (era(owner) === started) this.remember(owner, list)
+      }
+    },
+    forget(owner: number): void {
+      eras.set(owner, era(owner) + 1)
+      byOwner.delete(owner)
+    },
+    clear(): void {
+      for (const owner of byOwner.keys()) this.forget(owner)
+    }
   }
 }
 

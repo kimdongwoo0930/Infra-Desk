@@ -1,6 +1,6 @@
 // `tailscale status --json`의 출력 → 화면에 보일 것만. 어떤 값도 믿지 않는다.
 // 사람의 정보(`User`, 이메일, tailnet의 Name)는 읽지 않는다
-import { printable } from '../../system/printable'
+import { printable } from '../../../shared/rules/text'
 import { isIPv4 } from 'node:net'
 import { nameMaxChars } from '../../../shared/config/limits'
 import { isTailscaleName } from '../../../shared/rules/serverRules'

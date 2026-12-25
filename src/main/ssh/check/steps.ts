@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Os } from '../../../shared/config/os'
 import type { BlockReason, CheckStep, ConnectionCheck } from '../../../shared/models/check'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
+import { shown } from '../../../shared/rules/text'
 import { loadKey } from '../../keys/inspectKey'
 import type { LoginAgent, SignAsking } from '../connection/agent'
 import { prepareAgent } from './agentLogin'
@@ -297,7 +298,7 @@ function credentials(options: CheckStepOptions, context: StepContext) {
       const missing = loaded.code === 'not-found'
       return give({
         state: 'failed',
-        detail: `${loaded.message} · ${path}`,
+        detail: `${loaded.message} · ${shown(path)}`,
         hints: [],
         ...(missing && { todo: ['파일을 옮겼다면 키 목록에서 다시 골라 주세요'] }),
         ...(missing && { reason: 'key-missing' as const })

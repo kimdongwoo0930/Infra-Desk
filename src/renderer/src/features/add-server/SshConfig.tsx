@@ -3,6 +3,7 @@ import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useEffect, type MouseEvent, type ReactNode } from 'react'
 import type { DraftAuth, ImportHost, SshConfigList } from '../../../../shared/models'
 import { agentLabel } from '../../../../shared/rules/agentName'
+import { shown } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
@@ -52,7 +53,7 @@ function draftAuth(auth: ImportHost['auth']): DraftAuth {
 }
 
 const authText = (auth: ImportHost['auth']): string =>
-  auth.kind === 'key' ? `키 · ${auth.path}` : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
+  auth.kind === 'key' ? `키 · ${shown(auth.path)}` : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
 
 /** 읽지 못한 이유마다 할 일이 다르다 */
 function ReadError({ code, message }: { code: string; message: string }) {
@@ -91,8 +92,8 @@ function ReadError({ code, message }: { code: string; message: string }) {
 }
 
 /** 빼거나 읽지 않은 것. 없으면 아무것도 없다 */
-function Skipped({ skippedMatches, unread, truncated }: Omit<SshConfigList, 'hosts'>) {
-  if (!skippedMatches.length && !unread.length && !truncated) return null
+function Skipped({ skippedMatches, unread, truncated, droppedLines, timedOut }: Omit<SshConfigList, 'hosts'>) {
+  if (!skippedMatches.length && !unread.length && !truncated && !droppedLines && !timedOut) return null
   const file = ({ path, message }: SshConfigList['unread'][number]): string => `${path} · ${message}`
   return (
     <div className="flex flex-col gap-1 border-t border-line px-4.5 py-2.5 text-small text-ink-muted">
@@ -108,7 +109,9 @@ function Skipped({ skippedMatches, unread, truncated }: Omit<SshConfigList, 'hos
           </ul>
         </details>
       )}
+      {droppedLines > 0 && <p>config의 {droppedLines}줄은 읽지 못해서 뺐어요</p>}
       {truncated && <p>서버가 너무 많아서 뒤의 것은 뺐어요</p>}
+      {timedOut && <p>읽는 데 너무 오래 걸려서 뒤는 읽지 못했어요</p>}
     </div>
   )
 }
@@ -184,7 +187,7 @@ export function SshConfig() {
               { header: '사용자' },
               { header: '인증' }
             ]}
-            rows={rows.map((row) => {
+            rows={rows.map((row, index) => {
               const { host, name, state } = row
               const usable = state === 'addable'
               const cell = (children: ReactNode, className?: string) => (
@@ -197,7 +200,8 @@ export function SshConfig() {
               )
               const note = state === 'blocked' ? host.blocked!.message : state === 'added' ? '이미 추가됨' : null
               return {
-                id: host.alias,
+                // 못 쓰는 이름은 빼고 나면 겹칠 수 있다
+                id: `${index} ${host.alias}`,
                 disabled: !usable,
                 cells: [
                   cell(
@@ -245,7 +249,7 @@ export function SshConfig() {
             })}
           />
         </div>
-        <Skipped skippedMatches={list.skippedMatches} unread={list.unread} truncated={list.truncated} />
+        <Skipped {...list} />
         <footer className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4.5 py-3">
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="text-label text-ink-secondary">

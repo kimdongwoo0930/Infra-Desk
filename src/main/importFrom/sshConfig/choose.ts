@@ -1,6 +1,7 @@
 // 해석한 설정 → 화면에 보일 서버 하나: 인증 고르기와 추가할 수 없는 이유
 import { statSync } from 'node:fs'
 import { checkTarget } from '../../../shared/rules/serverRules'
+import { printable } from '../../../shared/rules/text'
 import { notServerHosts } from '../../config/importFrom'
 import { tildify } from '../../system/paths'
 import { configPath, expandTokens, type Env } from './expand'
@@ -63,17 +64,21 @@ function chooseAuth(found: Resolved, tokens: Record<string, string>, context: Ch
   const withAgent = (publicKey?: string, missing = false) =>
     plain({ kind: 'agent', ...(agent.socket && { identityAgent: agent.socket }), ...(publicKey && { publicKey }) }, missing)
 
+  const only = ['yes', 'true'].includes(found.identitiesOnly?.toLowerCase() ?? '')
   // 1. 공개키를 적었거나, 비밀 키 파일은 없고 agent를 따로 정했다
   if (files[0]?.public && agent.use) return withAgent(files[0].path, !files[0].exists)
   const privates = files.filter((f) => !f.public)
   const existing = privates.find((f) => f.exists)
   if (!existing && named) {
     const publicKey = files.map((f) => (f.public ? f.path : `${f.path}.pub`)).find((p) => isFile(configPath(p, context.home) ?? ''))
-    return withAgent(publicKey)
+    // IdentitiesOnly인데 적은 키를 못 찾으면 agent의 다른 키로 넓히지 않는다
+    if (publicKey || !only || files.length === 0) return withAgent(publicKey)
   }
   // 2. 키 파일
   if (existing) return plain({ kind: 'key', path: existing.path })
-  if (privates[0]) return plain({ kind: 'key', path: privates[0].path }, true)
+  // 적은 키가 있으면 다른 키로 바꾸지 않는다
+  const written = privates[0] ?? files[0]
+  if (written) return plain({ kind: 'key', path: written.path }, true)
   // 3, 4. 아무것도 적지 않았으면 기본 키, 그다음 기본 agent
   if (!none) {
     const path = DEFAULT_KEYS.map((name) => `${context.home}/.ssh/${name}`).find(isFile)
@@ -82,12 +87,21 @@ function chooseAuth(found: Resolved, tokens: Record<string, string>, context: Ch
   return agent.use ? withAgent() : plain({ kind: 'password' })
 }
 
+/** 안 보이거나 글의 방향을 바꾸는 글자. 이름이 다른 것처럼 보이게 할 수 있다 */
+const isHidden = (value: string): boolean => value !== printable(value)
+
 function blockedBy(host: string, port: number, user: string, alias: string, found: Resolved): Blocked | undefined {
   if (user.toLowerCase() === 'git' || notServerHosts.includes(host.replace(/\.$/, ''))) {
     return { reason: 'not-a-server', message: '서버가 아니라서 뺐어요' }
   }
   if (found.hostName === null) return { reason: 'invalid', message: 'HostName에 쓸 수 없는 표시가 있어요' }
-  const wrong = /[\p{Cc}]/u.test(alias) ? '이름에 쓸 수 없는 글자가 있어요' : checkTarget({ host, user, port })?.message
+  const wrong = isHidden(alias)
+    ? '이름에 쓸 수 없는 글자가 있어요'
+    : isHidden(user)
+      ? '사용자에 쓸 수 없는 글자가 있어요'
+      : isHidden(host)
+        ? '주소에 쓸 수 없는 글자가 있어요'
+        : checkTarget({ host, user, port })?.message
   if (wrong) return { reason: 'invalid', message: Number.isNaN(port) ? '포트가 숫자가 아니에요' : wrong }
   if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') return { reason: 'jump', message: '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요' }
   return undefined

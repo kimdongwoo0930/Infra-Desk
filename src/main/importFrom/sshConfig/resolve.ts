@@ -1,7 +1,8 @@
 // 이름 하나의 최종 설정. ssh_config(5)처럼 먼저 나온 값이 이기고 IdentityFile만 쌓인다.
 // StrictHostKeyChecking과 UserKnownHostsFile은 일부러 따르지 않는다. 앱은 늘 지문을 확인한다.
 // 시스템 설정(/etc/ssh/ssh_config)은 읽지 않는다
-import { includeDepthMax, includeVisitsMax } from '../../config/importFrom'
+import { identityFilesMax, includeDepthMax, includeVisitsMax, patternMaxChars } from '../../config/importFrom'
+import type { Clock } from './clock'
 import { configPath, expandTokens, type Env } from './expand'
 import type { Line } from './lines'
 import { matchConditions, matchList } from './match'
@@ -29,6 +30,7 @@ export interface ResolveContext {
   localUser: string
   /** Include의 무늬 → 읽은 파일들. 없거나 못 읽은 파일은 빠진다 */
   include: (pattern: string) => { path: string; lines: Line[] }[]
+  clock: Clock
 }
 
 const SINGLE = {
@@ -42,7 +44,8 @@ const SINGLE = {
 
 export function resolve(alias: string, root: { path: string; lines: Line[] }, context: ResolveContext, skipped: Set<string>): Resolved {
   const out: Resolved = { identityFiles: [] }
-  const { home, env, localUser } = context
+  const { home, env, localUser, clock } = context
+  const identities = new Set<string>()
   const sshDir = `${home}/.ssh`
   let visits = 0
   const stack = new Set<string>()
@@ -53,14 +56,17 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
     for (const { keyword, args } of file.lines) {
       const value = args[0]!
       if (keyword === 'host') {
-        active = !never && matchList(alias, args)
+        clock.check()
+        active = !never && matchList(alias, args.filter((name) => name.length <= patternMaxChars))
       } else if (keyword === 'match') {
+        clock.check()
         const found = matchConditions(args, { alias, host: out.hostName || alias, user: out.user ?? localUser, localUser })
         if (found.skipped !== undefined && !never) skipped.add(found.skipped)
         active = !never && found.matched
       } else if (keyword === 'include') {
         if (depth >= includeDepthMax) continue
         for (const arg of args) {
+          clock.check()
           const tokens = { h: out.hostName || alias, n: alias, d: home, r: out.user ?? localUser, u: localUser }
           const expanded = expandTokens(arg, tokens, env)
           const pattern = expanded === null ? null : configPath(expanded, home, sshDir)
@@ -76,7 +82,10 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
       } else if (keyword === 'hostname') {
         if (out.hostName === undefined) out.hostName = expandTokens(value, { h: alias })
       } else if (keyword === 'identityfile') {
-        if (!out.identityFiles.includes(value)) out.identityFiles.push(value)
+        if (identities.size < identityFilesMax && !identities.has(value)) {
+          identities.add(value)
+          out.identityFiles.push(value)
+        }
       } else if (keyword === 'proxyjump' || keyword === 'proxycommand') {
         if (out.proxy === undefined) [out.proxy, out.proxyKind] = [args.join(' '), keyword]
       } else if (Object.hasOwn(SINGLE, keyword)) {

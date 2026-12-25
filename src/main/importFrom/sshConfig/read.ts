@@ -1,11 +1,11 @@
 // ~/.ssh/config를 읽어 서버 목록을 만든다. 읽기만 하고, 설정에 적힌 명령은 실행하지 않는다
 import { userInfo } from 'node:os'
-import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { Result } from '../../../shared/models/result'
 import { fail } from '../../../shared/rules/serverRules'
-import { hostsMax, hostsPerTurn, includeDepthMax, includeVisitsMax } from '../../config/importFrom'
+import { aliasMaxChars, hostsMax, includeDepthMax, includeVisitsMax, readBudgetMs, readTurnMs } from '../../config/importFrom'
 import { platform } from '../../system/platform'
 import { toHost } from './choose'
+import { createClock, TimeUp } from './clock'
 import { configPath, expandTokens, type Env } from './expand'
 import { fileReader, globPaths, PROBLEM_TEXT } from './files'
 import type { Line } from './lines'
@@ -19,6 +19,8 @@ export interface ReadOptions {
   localUser?: string
   /** 파일 주인을 비교할 번호. Windows에는 없다 */
   uid?: number
+  /** 읽는 데 쓰는 시간의 상한(ms) */
+  budgetMs?: number
 }
 
 interface File {
@@ -26,83 +28,124 @@ interface File {
   lines: Line[]
 }
 
-/** Host 줄에 무늬 없이 적힌 이름들을 줄마다 묶어서, 적힌 순서로 */
-function namedHosts(root: File, context: ResolveContext): string[][] {
-  const lines: string[][] = []
+interface Named {
+  /** 줄마다 묶어서, 적힌 순서로 */
+  lines: string[][]
+  /** 너무 길어서 뺀 이름의 수 */
+  skipped: number
+}
+
+/** Host 줄에 무늬 없이 적힌 이름들. 시간이 지나면 거기까지 found에 남는다 */
+async function namedHosts(root: File, context: ResolveContext, found: Named): Promise<void> {
   const seen = new Set<string>()
   const stack = new Set<string>()
   let visits = 0
-  const walk = (file: File, depth: number): void => {
+  const walk = async (file: File, depth: number): Promise<void> => {
     stack.add(file.path)
     for (const { keyword, args } of file.lines) {
+      context.clock.check()
       if (keyword === 'host') {
-        const names = args.filter((name) => name && !/[*?!]/.test(name) && !seen.has(name) && Boolean(seen.add(name)))
-        if (names.length > 0) lines.push(names)
+        const names = args.filter((name) => {
+          if (!name || /[*?!]/.test(name) || seen.has(name)) return false
+          seen.add(name)
+          if (name.length <= aliasMaxChars) return true
+          found.skipped++
+          return false
+        })
+        if (names.length > 0) found.lines.push(names)
       } else if (keyword === 'include' && depth < includeDepthMax) {
         for (const arg of args) {
+          await context.clock.pause()
+          context.clock.check()
           const expanded = expandTokens(arg, { d: context.home, u: context.localUser }, context.env)
           const pattern = expanded === null ? null : configPath(expanded, context.home, `${context.home}/.ssh`)
           if (pattern === null) continue
           for (const next of context.include(pattern)) {
             if (stack.has(next.path) || visits >= includeVisitsMax) continue
             visits++
-            walk(next, depth + 1)
+            await walk(next, depth + 1)
           }
         }
       }
     }
     stack.delete(file.path)
   }
-  walk(root, 0)
-  return lines
+  await walk(root, 0)
 }
 
-export async function readSshConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.() }: ReadOptions): Promise<Result<SshConfigList>> {
+export async function readSshConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.(), budgetMs = readBudgetMs }: ReadOptions): Promise<Result<SshConfigList>> {
   const path = platform().path.join(home, '.ssh', 'config')
   const files = fileReader(uid)
   const lines = files.load(path)
   if (lines === 'missing') return fail('not-found', '~/.ssh/config 파일이 없어요')
   if (typeof lines === 'string') return fail(lines, `~/.ssh/config ${PROBLEM_TEXT[lines]}`)
 
+  // 이름을 모으는 데는 절반까지만. 모은 이름을 해석할 시간을 남긴다
+  const gathering = createClock(budgetMs / 2, readTurnMs)
+  const clock = createClock(budgetMs, readTurnMs)
+  let current = gathering
   const globbed = new Map<string, File[]>()
   const include = (pattern: string): File[] => {
     let found = globbed.get(pattern)
     if (!found) {
-      found = globPaths(pattern).flatMap((file) => {
+      found = []
+      for (const file of globPaths(pattern, current)) {
+        current.check()
         const loaded = files.load(file)
-        return typeof loaded === 'string' ? [] : [{ path: file, lines: loaded }]
-      })
+        if (typeof loaded !== 'string') found.push({ path: file, lines: loaded })
+      }
       globbed.set(pattern, found)
     }
     return found
   }
-  const context: ResolveContext = { home, env, localUser, include }
+  const context: ResolveContext = { home, env, localUser, include, clock: gathering }
   const root = { path, lines }
   const skipped = new Set<string>()
   const hosts: SshConfigList['hosts'] = []
+  const named: Named = { lines: [], skipped: 0 }
   let done = 0
   let truncated = false
+  let timedOut = false
+  /** 시간이 지난 것만 삼키고 알린다 */
+  const inTime = async (work: () => Promise<void>): Promise<void> => {
+    try {
+      await work()
+    } catch (error) {
+      if (!(error instanceof TimeUp)) throw error
+      timedOut = true
+    }
+  }
+  await inTime(() => namedHosts(root, context, named))
+
+  current = context.clock = clock
   const one = async (alias: string) => {
-    if (++done % hostsPerTurn === 0) await nextTurn()
+    done++
+    await clock.pause()
+    clock.check()
     return toHost(alias, resolve(alias, root, context, skipped), context)
   }
 
-  for (const [first, ...rest] of namedHosts(root, context)) {
-    if (done >= hostsMax) {
-      truncated = true
-      break
-    }
-    const main = await one(first!)
-    hosts.push(main)
-    // `Host mini 192.168.0.10`처럼 같은 서버를 부르는 다른 이름은 뺀다
-    for (const alias of rest) {
+  await inTime(async () => {
+    for (const [first, ...rest] of named.lines) {
       if (done >= hostsMax) {
         truncated = true
         break
       }
-      const other = await one(alias)
-      if (other.host !== main.host || other.port !== main.port || other.user !== main.user) hosts.push(other)
+      const main = await one(first!)
+      hosts.push(main)
+      // `Host mini 192.168.0.10`처럼 같은 서버를 부르는 다른 이름은 뺀다
+      for (const alias of rest) {
+        if (done >= hostsMax) {
+          truncated = true
+          break
+        }
+        const other = await one(alias)
+        if (other.host !== main.host || other.port !== main.port || other.user !== main.user) hosts.push(other)
+      }
     }
+  })
+  return {
+    ok: true,
+    value: { hosts, skippedMatches: [...skipped], unread: files.unread, droppedLines: files.dropped() + named.skipped, truncated, timedOut }
   }
-  return { ok: true, value: { hosts, skippedMatches: [...skipped], unread: files.unread, truncated } }
 }

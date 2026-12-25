@@ -19,7 +19,9 @@ const listed = (...auths: ImportAuth[]): SshConfigList => ({
   hosts: auths.map((auth, i) => ({ alias: `h${i}`, host: '127.0.0.1', port: 22, user: 'u', auth, keyMissing: false })),
   skippedMatches: [],
   unread: [],
-  truncated: false
+  droppedLines: 0,
+  truncated: false,
+  timedOut: false
 })
 
 test('창마다, 다시 읽으면 바뀐다. 추가할 수 없는 서버의 것은 담지 않고 수에 상한', () => {
