@@ -308,11 +308,22 @@ test('큰 파일과 많은 이름: main을 오래 붙잡지 않는다', async (t
 
 const hasSsh = spawnSync('ssh', ['-V']).status === 0
 
+/** ssh에 넘기는 환경. 사용자의 agent 같은 것은 빼고, Windows의 ssh가 돌려면 필요한 것만 더한다 */
+const SSH_ENV = Object.fromEntries(
+  ['PATH', ...(process.platform === 'win32' ? ['SystemRoot', 'SystemDrive', 'windir', 'ProgramData', 'USERPROFILE', 'USERNAME', 'TEMP', 'TMP'] : [])].map((name) => [name, process.env[name]])
+)
+
 /** 접속하지 않고 설정만 찍는다. 부르는 파일에 exec가 없고 Include는 절대 경로뿐이어야 한다 */
 function sshG(file: string, name: string): Record<string, string[]> {
-  const out = execFileSync('ssh', ['-G', '-F', file, name], { encoding: 'utf8', env: { PATH: process.env['PATH'] }, stdio: ['ignore', 'pipe', 'ignore'] })
+  const ssh = (args: string[]) => spawnSync('ssh', args, { encoding: 'utf8', env: SSH_ENV })
+  const run = ssh(['-G', '-F', file, name])
+  if (run.status !== 0) {
+    // 까닭과 어느 ssh인지. CI의 기록만 보고 알 수 있게
+    const where = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['ssh'], { encoding: 'utf8' }).stdout
+    assert.fail(`ssh -G가 ${run.status ?? run.error ?? run.signal}로 끝났어요\n${ssh(['-v', '-G', '-F', file, name]).stderr}\n${ssh(['-V']).stderr}${where}`)
+  }
   const found: Record<string, string[]> = {}
-  for (const line of out.split('\n')) {
+  for (const line of run.stdout.split(/\r?\n/)) {
     const space = line.indexOf(' ')
     ;(found[line.slice(0, space)] ??= []).push(line.slice(space + 1))
   }

@@ -90,12 +90,17 @@ async function main(): Promise<void> {
 
   if (windows) {
     const full = (): Promise<boolean> => first.evaluate('window.innerWidth === screen.width && window.innerHeight === screen.height')
+    /** --window-controls가 지금 차지하는 너비 */
+    const controlsWidth = (): Promise<number> =>
+      first.evaluate(`(() => { const el = document.body.appendChild(document.createElement('div')); el.style.width = 'var(--window-controls)'; const width = el.offsetWidth; el.remove(); return width })()`)
     await step('F11로 전체 화면', async () => {
       pressKeys(app!.pid!, '{F11}')
       await until(full, '전체 화면', 10_000)
       await shoot('3-fullscreen')
+      await until(async () => (await controlsWidth()) === 0, '전체 화면에서 창 버튼 자리 0', 10_000)
       pressKeys(app!.pid!, '{F11}')
       await until(async () => !(await full()), '전체 화면 끝', 10_000)
+      await until(async () => (await controlsWidth()) > 0, '창 모드에서 창 버튼 자리', 10_000)
     })
     const folded = (): Promise<boolean> => first.evaluate(`Boolean(document.querySelector('[aria-label="서버 목록 펴기"]'))`)
     await step('Ctrl+B로 왼쪽 목록 접고 펴기', async () => {
