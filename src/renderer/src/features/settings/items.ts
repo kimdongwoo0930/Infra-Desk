@@ -1,7 +1,7 @@
 // 설정 화면의 항목 목록. 화면, 찾기, "바꾼 값" 표시를 모두 여기서 만든다. 새 설정은 한 줄 더한다
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
 import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/config/settings'
-import { osText } from '../../lib/osText'
+import { keyText, osText } from '../../lib/osText'
 
 export const NOT_YET = '아직 할 수 없어요'
 
@@ -103,8 +103,8 @@ const always: Control = { kind: 'always' }
 
 export const ITEMS: Item[] = [
   item('general', '화면', 'theme', '테마', '처음 켤 때 고른 테마예요. 언제든 바꿀 수 있어요', { kind: 'theme', key: 'general.theme' }),
-  item('general', '화면', 'leftPanel', '왼쪽 서버 목록', '⌘B로 접고 펼 수 있어요', toggle('general.leftPanel')),
-  item('general', '화면', 'rightPanel', '오른쪽 파일 패널', '⌥⌘B로 접고 펼 수 있어요', toggle('general.rightPanel')),
+  item('general', '화면', 'leftPanel', '왼쪽 서버 목록', `${keyText('toggleLeft')}로 접고 펼 수 있어요`, toggle('general.leftPanel')),
+  item('general', '화면', 'rightPanel', '오른쪽 파일 패널', `${keyText('toggleRight')}로 접고 펼 수 있어요`, toggle('general.rightPanel')),
   item('general', '시작', 'restore', '앱을 다시 켜면 하던 화면 이어가기', '아직 할 수 없어요. 터미널이 생기면 켤 수 있어요', {
     kind: 'switch',
     key: 'general.restoreSession',
@@ -126,7 +126,7 @@ export const ITEMS: Item[] = [
 
   item('servers', '연결', 'keepalive', '연결 신호 간격', '연결돼 있는 서버에 이 간격으로 신호를 보내요. 끊긴 것은 간격의 세 배쯤 뒤에 알아요. 바꾸면 다음에 연결할 때부터 써요', count('servers.keepaliveSec', '초')),
 
-  item('terminal', '화면', 'fontSize', '글자 크기', '터미널에서 ⌘+ / ⌘−로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ⌘0을 누르면 기본값으로 돌아가요', count('terminal.fontSizePx', 'px')),
+  item('terminal', '화면', 'fontSize', '글자 크기', `터미널에서 ${keyText('fontBigger')} / ${keyText('fontSmaller')}로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ${keyText('fontReset')}을 누르면 기본값으로 돌아가요`, count('terminal.fontSizePx', 'px')),
   item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')),
   item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')),
   item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')),
@@ -200,7 +200,15 @@ function choices(item: Item, context: Context): string[] {
   return []
 }
 
-const squash = (value: string): string => value.replace(/\s+/g, '').toLowerCase()
+const MODIFIERS: Record<string, string> = { '⌘': 'ctrl+', '⌥': 'alt+', '⇧': 'shift+' }
+
+/** 띄어쓰기와 대소문자를 없애고, 단축키는 `⌥⌘B`와 `Ctrl+Alt+B`가 같은 글이 되게 */
+const squash = (value: string): string =>
+  value
+    .replace(/\s+/g, '')
+    .toLowerCase()
+    .replace(/[⌘⌥⇧]/g, (mark) => MODIFIERS[mark]!)
+    .replace(/(?:(?:ctrl|alt|shift)\+)+/g, (run) => `${run.split('+').filter(Boolean).sort().join('+')}+`)
 
 /** 이름, 설명, 묶음, 분류, 선택지와 키 이름에서 띄어쓰기를 무시하고 찾는다 */
 export function search(query: string, context: Context): Item[] {

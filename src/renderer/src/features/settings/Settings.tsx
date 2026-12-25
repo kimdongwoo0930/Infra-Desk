@@ -16,12 +16,13 @@ import { Row, type ButtonAction } from './Row'
 import { SEARCH_ID } from './SettingsSidebar'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
-/** Esc: 메뉴·확인 창 → 숫자 되돌리기(각자 처리) → 찾기 글자 지우기 → 나가기. ⌘F: 찾기 */
+/** Esc: 메뉴·확인 창 → 숫자 되돌리기(각자 처리) → 찾기 글자 지우기 → 나가기. ⌘F(맥이 아니면 Ctrl+F): 찾기 */
 function useSettingsKeys(): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || isComposing(event) || dialogOpen()) return
-      if (event.metaKey && !event.altKey && !event.shiftKey && !event.ctrlKey && event.code === 'KeyF') {
+      const [main, other] = window.api.os === 'mac' ? [event.metaKey, event.ctrlKey] : [event.ctrlKey, event.metaKey]
+      if (main && !other && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
         event.preventDefault()
         const input = document.getElementById(SEARCH_ID) as HTMLInputElement | null
         input?.focus()

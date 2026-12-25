@@ -15,6 +15,9 @@ import { App } from './App'
 const nonce = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content
 if (nonce) setNonce(nonce)
 
+// 창 버튼 자리와 스크롤 막대는 맥과 그 밖으로만 나눈다 (styles/index.css)
+document.documentElement.dataset.os = window.api.os === 'mac' ? 'mac' : 'other'
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

@@ -29,6 +29,7 @@ import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
 import { useReturnFocus } from '../lib/focus'
 import { useOnline } from '../lib/online'
+import { keyText } from '../lib/osText'
 import { shownKind, statusLabel, statusOf, terminalOffReason } from '../lib/status'
 import { serversInGroup, useData } from '../stores/data'
 import {
@@ -304,13 +305,13 @@ function ServerRow({
       type: 'item',
       label: '터미널 열기',
       icon: <Terminal />,
-      shortcut: '⌘T',
+      shortcut: keyText('newTerminal'),
       disabled: terminalOffReason(status) !== undefined,
       note: terminalOffReason(status),
       onSelect: () => openTab(server.id, 'terminal')
     },
     { type: 'separator' },
-    { type: 'item', label: '편집', icon: <PenLine />, shortcut: window.api.os === 'mac' ? '⌘E' : 'Ctrl+E', onSelect: () => openEdit(server.id) },
+    { type: 'item', label: '편집', icon: <PenLine />, shortcut: keyText('editServer'), onSelect: () => openEdit(server.id) },
     {
       type: 'sub',
       label: '그룹 옮기기',

@@ -7,9 +7,12 @@ import {
   RightPanelOpenIcon
 } from '../components/ui/icons'
 import { useOnline } from '../lib/online'
+import { keyText } from '../lib/osText'
 import { countStatuses } from '../lib/status'
+import { cx } from '../components/ui/cx'
 import { useData } from '../stores/data'
 import { Logo } from './Logo'
+import { TitleBar, titleBarStart } from './TitleBar'
 
 export interface TopBarProps {
   leftOpen: boolean
@@ -34,11 +37,10 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
       : found.map((c) => `${c.label} ${c.count}`)
 
   return (
-    <header className="flex h-header-height flex-none items-center gap-2 border-b border-line bg-surface [-webkit-app-region:drag]">
+    <TitleBar>
       {/* 양옆이 같은 폭을 가져야 찾기 칸이 창 가운데에 온다 */}
       <div className="min-w-max flex-1 basis-0">
-        {/* 왼쪽 여백은 맥 창 버튼 자리 */}
-        <div className="flex items-center gap-2 pl-24">
+        <div className={cx('flex items-center gap-2', titleBarStart)}>
           <Logo />
           <span className="text-heading">InfraDesk</span>
           <IconButton
@@ -54,7 +56,7 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
       </div>
 
       {/* 자리가 모자라면 줄어들고, 더 모자라면 아이콘만 남는다 */}
-      <label className="@container flex h-control-sm w-115 min-w-9 items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
+      <label className="@container flex h-control-sm w-115 min-w-9 other-os:w-[min(28.75rem,calc(100vw-42rem))] items-center gap-2 rounded-md border border-line bg-surface-input px-2.5 text-ink-muted opacity-45 [-webkit-app-region:no-drag]">
         <Search className="size-3.5 flex-none" />
         <input
           type="text"
@@ -63,11 +65,11 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
           placeholder="서버, 파일, 명령어 찾기"
           className="min-w-0 flex-1 bg-transparent text-body placeholder:text-ink-muted @max-[9rem]:hidden"
         />
-        <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption @max-[9rem]:hidden">⌘K</kbd>
+        <kbd className="flex-none rounded-sm border border-line px-1.5 text-caption @max-[9rem]:hidden">{keyText('quickFind')}</kbd>
       </label>
 
-      <div className="min-w-11 flex-1 basis-0">
-        <div className="flex items-center justify-end gap-3 pr-4">
+      <div className="min-w-11 flex-1 basis-0 other-os:min-w-[calc(var(--window-controls)+4rem)]">
+        <div className="flex items-center justify-end gap-3 pr-[calc(var(--window-controls)+1rem)]">
           {/* 자리가 모자라면 뒤의 개수부터 통째로 숨긴다 */}
           <p title={counts.join(' · ')} className="flex h-5 min-w-0 flex-wrap justify-end overflow-hidden text-body text-ink-secondary">
             {/* 첫 개수도 잘리지 않고 다음 줄로 넘어가게 하는 빈 칸 */}
@@ -90,6 +92,6 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
           />
         </div>
       </div>
-    </header>
+    </TitleBar>
   )
 }

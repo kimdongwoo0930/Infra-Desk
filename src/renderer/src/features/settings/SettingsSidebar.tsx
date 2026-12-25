@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import { cx } from '../../components/ui/cx'
+import { keyText } from '../../lib/osText'
 import { closeSettings, showSettings, useUi } from '../../stores/ui'
 import { SECTIONS, type SectionId } from './items'
 
@@ -73,7 +74,7 @@ export function SettingsSidebar({ width }: { width: number }) {
           onChange={(event) => useUi.setState({ settingsQuery: event.target.value })}
           className="min-w-0 flex-1 bg-transparent text-body text-ink outline-hidden placeholder:text-ink-muted"
         />
-        <kbd className="flex-none text-caption">⌘F</kbd>
+        <kbd className="flex-none text-caption">{keyText('findSetting')}</kbd>
       </label>
       <ul aria-label="설정 분류" className="flex flex-col gap-0.5" onKeyDown={move}>
         {SECTIONS.map(({ id, label }) => {

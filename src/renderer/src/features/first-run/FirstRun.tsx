@@ -5,6 +5,7 @@ import type { ThemeName } from '../../../../shared/bridge/bridge'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { ToastStack } from '../../components/ui/Toast'
+import { TitleBar, titleBarStart } from '../../layout/TitleBar'
 import { Logo, LogoTile } from '../../layout/Logo'
 import { recoverFocus } from '../../lib/focus'
 import { changeSettings, useData } from '../../stores/data'
@@ -37,11 +38,10 @@ export function FirstRun() {
 
   return (
     <div className="flex h-screen flex-col">
-      {/* 왼쪽 여백은 맥 창 버튼 자리 */}
-      <header className="flex h-header-height flex-none items-center gap-2 border-b border-line bg-surface pl-24 [-webkit-app-region:drag]">
+      <TitleBar className={titleBarStart}>
         <Logo />
         <span className="text-heading">InfraDesk</span>
-      </header>
+      </TitleBar>
       <main className="flex min-h-0 flex-1 overflow-auto p-6">
         <form onSubmit={submit} className="m-auto flex w-full max-w-180 flex-col gap-7">
           <div className="flex flex-col items-center gap-2 text-center">

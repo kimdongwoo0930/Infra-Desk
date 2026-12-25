@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { FirstRun } from './features/first-run/FirstRun'
 import { AppShell } from './layout/AppShell'
+import { TitleBar } from './layout/TitleBar'
 import { startData, useData } from './stores/data'
 
 // 빌드한 앱에서는 이 가져오기가 통째로 빠진다
@@ -28,8 +29,7 @@ export function App() {
   if (Gallery && gallery) {
     return (
       <div className="flex h-screen flex-col">
-        {/* 맥 창 버튼 자리 */}
-        <div className="h-header-height flex-none border-b border-line bg-surface [-webkit-app-region:drag]" />
+        <TitleBar />
         <main className="relative flex-1 overflow-auto p-6">
           <Suspense>
             <Gallery onClose={() => setGallery(false)} />

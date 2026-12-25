@@ -4,6 +4,7 @@ import {
   Trash2, TrendingUp, X, Box
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { keyText, osText } from '../lib/osText'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -67,9 +68,9 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
 
   const say = (text: string) => () => setLog(text)
   const menu: MenuEntry[] = [
-    { type: 'item', label: '터미널 열기', icon: <Terminal />, shortcut: '⌘T', onSelect: say('터미널 열기') },
+    { type: 'item', label: '터미널 열기', icon: <Terminal />, shortcut: keyText('newTerminal'), onSelect: say('터미널 열기') },
     { type: 'separator' },
-    { type: 'item', label: '편집', icon: <PenLine />, shortcut: '⌘E', onSelect: say('편집') },
+    { type: 'item', label: '편집', icon: <PenLine />, shortcut: keyText('editServer'), onSelect: say('편집') },
     {
       type: 'sub',
       label: '그룹 옮기기',
@@ -148,7 +149,7 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
           />
           <Checkbox label="꺼진 상태" checked={false} disabled onCheckedChange={() => {}} />
           <Checkbox label="꺼진 켬" checked disabled onCheckedChange={() => {}} />
-          <Checkbox label="키체인에 저장" hint="끄면 앱을 켜 둔 동안만 기억해요" checked={savePass} onCheckedChange={setSavePass} />
+          <Checkbox label={osText.savePassphrase} hint="끄면 앱을 켜 둔 동안만 기억해요" checked={savePass} onCheckedChange={setSavePass} />
         </Row>
       </Section>
 
@@ -326,7 +327,7 @@ export default function Gallery({ onClose }: { onClose: () => void }) {
       >
         <TextInput label="파일" mono defaultValue="~/Downloads/oci-db.key" />
         <PasswordInput label="키 암호 (passphrase)" revealLabel="누르는 동안 암호 보기" />
-        <Checkbox label="키체인에 저장" hint="끄면 앱을 켜 둔 동안만 기억해요" checked={savePass} onCheckedChange={setSavePass} />
+        <Checkbox label={osText.savePassphrase} hint="끄면 앱을 켜 둔 동안만 기억해요" checked={savePass} onCheckedChange={setSavePass} />
         <Select label="그룹" value={group} onValueChange={setGroup} options={groupOptions} />
         <TextInput label="이름" defaultValue="oci-db" />
       </Modal>
