@@ -236,3 +236,32 @@ export async function inspectKey(path: string, home: string, passphrase?: string
     data.fill(0)
   }
 }
+
+export interface LoadedKey {
+  key: ssh2.ParsedKey
+  fingerprint: string
+}
+
+/**
+ * 로그인에 쓸 개인 키를 읽는다. 읽은 버퍼는 바로 지운다. 돌려준 키는 부른 쪽이 로그인하고 버린다.
+ * 암호가 걸렸는데 안 주면 'passphrase-required'
+ */
+export async function loadKey(path: string, home: string, passphrase?: string): Promise<Result<LoadedKey>> {
+  const absolute = expandPath(path.trim(), home)
+  if (!absolute) return fail('not-found', '키 파일이 없어요')
+  const file = await readKeyFile(absolute)
+  if (!file.ok) return file
+  const { data } = file.value
+  try {
+    const contents = readContents(data, passphrase)
+    if (!contents.ok) return contents
+    const { encrypted, fingerprint } = contents.value
+    if (encrypted && !passphrase) return fail('passphrase-required', '키 암호가 필요해요')
+    const parsed = ssh2.utils.parseKey(data, encrypted ? passphrase : undefined)
+    const key = Array.isArray(parsed) ? parsed[0] : parsed
+    if (!key || key instanceof Error) return fail('not-a-key', '읽지 못하는 키예요. 파일이 깨졌을 수 있어요')
+    return { ok: true, value: { key, fingerprint: fingerprint || fingerprintOf(key.getPublicSSH()) } }
+  } finally {
+    data.fill(0)
+  }
+}

@@ -1,0 +1,79 @@
+// ssh-agent. 이 PC의 기본 것만 쓴다. 서버로 넘기는 기능(forward)은 켜지 않는다
+import type { Socket } from 'node:net'
+import ssh2 from 'ssh2'
+import type { Os } from '../../shared/os'
+import { sha2Only } from './sha2'
+
+export const WINDOWS_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
+
+/** 없으면 undefined */
+export const defaultAgentSocket = (os: Os, env: NodeJS.ProcessEnv): string | undefined =>
+  os === 'windows' ? WINDOWS_AGENT_PIPE : env['SSH_AUTH_SOCK'] || undefined
+
+/**
+ * 키 목록을 먼저 한 번 받아 두고 그것으로 로그인한다. 없음과 0개를 가려서 말하려는 것.
+ * 연 연결은 모두 기억해서 close()에서 닫는다. 답이 없는 agent에 매달려 있지 않게
+ */
+export class LoginAgent extends ssh2.OpenSSHAgent {
+  private readonly streams = new Set<Socket>()
+  private keys: ssh2.ParsedKey[] = []
+  private closed = false
+  /** 서명을 부탁하고 답을 기다리는 중 */
+  signing = false
+  /** agent가 서명을 거절함 (1Password에서 허용하지 않은 경우 등) */
+  refused = false
+  /** 서버가 SHA-1 서명만 받아서 서명하지 않음 */
+  sha1Only = false
+
+  override getStream(callback: Parameters<ssh2.OpenSSHAgent['getStream']>[0]): void {
+    super.getStream((error, stream) => {
+      const socket = stream as Socket | undefined
+      if (socket) {
+        if (this.closed) {
+          socket.destroy()
+          return callback(new Error('closed'))
+        }
+        this.streams.add(socket)
+        socket.on('error', () => {}).once('close', () => this.streams.delete(socket))
+      }
+      callback(error, stream)
+    })
+  }
+
+  /** agent가 가진 키. 연결할 수 없으면 던진다 */
+  list(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      super.getIdentities((error, keys) => {
+        if (error || !keys) return reject(error ?? new Error('no keys'))
+        this.keys = keys as ssh2.ParsedKey[]
+        resolve(keys.length)
+      })
+    })
+  }
+
+  override getIdentities(callback: Parameters<ssh2.OpenSSHAgent['getIdentities']>[0]): void {
+    callback(undefined, this.keys)
+  }
+
+  // ssh2는 (키, 내용, { hash }, 콜백)으로 부른다
+  override sign(...args: unknown[]): boolean {
+    const [key, data, options, done] = args as [ssh2.ParsedKey, Buffer, { hash?: string }, (error?: Error | null, signature?: Buffer) => void]
+    if (!sha2Only(key.type, options.hash)) {
+      this.sha1Only = true
+      done(new Error('sha1'))
+      return false
+    }
+    this.signing = true
+    super.sign(key, data, options as never, (error, signature) => {
+      this.signing = false
+      if (error) this.refused = true
+      done(error, signature)
+    })
+    return true
+  }
+
+  close(): void {
+    this.closed = true
+    for (const stream of this.streams) stream.destroy()
+  }
+}
