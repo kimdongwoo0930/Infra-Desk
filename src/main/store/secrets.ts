@@ -205,13 +205,15 @@ export class SecretStore {
   ): Promise<string | undefined> {
     if (!this.has(id)) return undefined
     const sealed = this.doc.data.entries[id]!
+    // 암호문과 같은 때에 본다. 푸는 사이에 다른 부름이 묶으면 이 옛 글의 자리가 unbound에서 빠진다
+    const unbound = this.doc.data.unbound?.includes(id) ?? false
     let text: string | undefined
     try {
       text = await this.cipher.decrypt(Buffer.from(sealed, 'base64'))
     } catch {
       // 아래에서 못 쓰는 것으로 친다
     }
-    const old = text !== undefined && ![BOUND, KEY_HEAD].some((h) => text.startsWith(h)) && this.doc.data.unbound?.includes(id)
+    const old = text !== undefined && ![BOUND, KEY_HEAD].some((h) => text.startsWith(h)) && unbound
     const value = text === undefined ? undefined : old ? text : text.startsWith(head) ? unpack(text) : undefined
     if (value === undefined) {
       // 그사이 새로 저장했으면 새것은 못 쓰는 것이 아니다
