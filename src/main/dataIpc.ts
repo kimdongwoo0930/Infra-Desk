@@ -9,7 +9,7 @@ import { createHandlers } from './ipc/handlers'
 import { tildify } from './paths'
 import { platform } from './platform'
 import { safeStorageCipher } from './safeStorageCipher'
-import { sendToWindows } from './send'
+import { sendTo, sendToWindows } from './send'
 import { defaultAgentSocket } from './ssh/agent'
 import { createData, type DataService } from './store/dataService'
 import { testCipher } from './store/testCipher'
@@ -36,7 +36,7 @@ export function createStore(onSettings: () => void) {
     home: homeDir,
     agentSocket: () => defaultAgentSocket(platform().os, process.env),
     openExternal: (url) => shell.openExternal(url),
-    send: (owner, check) => webContents.fromId(owner)?.send(EVENTS.checkChanged, check),
+    send: (owner, check) => sendTo(webContents.fromId(owner), EVENTS.checkChanged, check),
     statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     report

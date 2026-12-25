@@ -104,7 +104,16 @@ export function createCheckService(deps: CheckDeps) {
     if (!status && !statuses[id]) return
     const { [id]: _old, ...rest } = statuses
     statuses = status ? { ...rest, [id]: status } : rest
-    deps.statusesChanged(structuredClone(statuses))
+    notify(() => deps.statusesChanged(structuredClone(statuses)))
+  }
+
+  /** 화면에 알리기. 창이 닫히는 중이라 실패해도 정리와 다음 항목은 이어서 한다 */
+  function notify(send: () => void): void {
+    try {
+      send()
+    } catch (error) {
+      console.error('화면에 알리지 못했어요', error)
+    }
   }
 
   const mine = (owner: number, id: string): Entry | undefined => {
@@ -114,14 +123,14 @@ export function createCheckService(deps: CheckDeps) {
 
   /** 확인을 끝내고 잊는다 */
   function drop(id: string, entry: Entry): void {
-    if (entry.server && !entry.finished) {
-      setStatus(entry.server.id, entry.latest?.result === 'needs-trust' ? { kind: 'trust-needed' } : entry.before)
-    }
+    const { server, finished, latest, before } = entry
+    // 비밀값과 연결부터 정리하고, 상태는 마지막에 알린다
     entry.dead = true
     entry.password = entry.remembered = undefined
     clearTimeout(entry.timer)
     entries.delete(id)
     entry.run.cancel()
+    if (server && !finished) setStatus(server.id, latest?.result === 'needs-trust' ? { kind: 'trust-needed' } : before)
   }
 
   const dropWhere = (match: (entry: Entry) => boolean): void => {
@@ -135,12 +144,14 @@ export function createCheckService(deps: CheckDeps) {
       if (server) {
         // 지문이 통과한 때 바로 저장한다. 그 뒤 로그인이 실패해도
         if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) persist(server.id, check.hostKey)
+      }
+      if (check.result === 'ok' || check.result === 'failed') finish(id, entry)
+      if (server) {
         const status = check.result === 'running' || check.result === 'needs-secret' ? { kind: 'checking' as const } : statusOf(entry)
         setStatus(server.id, status ?? entry.before)
       }
-      if (check.result === 'ok' || check.result === 'failed') finish(id, entry)
     }
-    deps.send(entry.owner, check)
+    notify(() => deps.send(entry.owner, check))
   }
 
   function finish(id: string, entry: Entry): void {
@@ -154,7 +165,7 @@ export function createCheckService(deps: CheckDeps) {
 
   function persist(serverId: string, hostKey: HostKey): void {
     void data.servers.setHostKey(serverId, hostKey).then((result) => {
-      if (result.ok && result.value) deps.dataChanged()
+      if (result.ok && result.value) notify(deps.dataChanged)
     })
   }
 

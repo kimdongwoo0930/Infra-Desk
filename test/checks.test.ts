@@ -522,3 +522,30 @@ test('한 서버에 하나씩, 진행 중인 수의 한도, 끝난 것은 잠깐
   assert.equal(!late.ok && late.code, 'check-expired')
   await quiet(t, ssh)
 })
+
+test('화면에 알리다 오류가 나도 여러 확인을 모두 끊고 비운다', async (t) => {
+  let broken = false
+  const s = setup(t, {
+    statusesChanged: () => {
+      if (broken) throw new TypeError('Object has been destroyed')
+    }
+  })
+  t.mock.method(console, 'error', () => {})
+  const servers = []
+  const ids: string[] = []
+  for (const name of ['a', 'b', 'c']) {
+    const practice = await server(t)
+    const saved = s.value(await s.data.servers.save(draft(practice.port, passwordAuth, { name })))
+    servers.push(practice)
+    ids.push(s.value(s.checks.startSaved(WIN, saved.id)))
+    await s.until(ids.at(-1)!, 'needs-trust')
+  }
+
+  broken = true
+  s.checks.cancelOwner(WIN)
+  await sleep(100)
+  assert.deepEqual(servers.map((practice) => practice.sockets.size), [0, 0, 0])
+  // 비워졌으면 번호로 더는 다룰 수 없다
+  for (const id of ids) assert.equal(s.checks.trustChangedKey(WIN, id, 'x').ok, false)
+  assert.deepEqual(Object.values(s.checks.statuses()).map((status) => status.kind), ['trust-needed', 'trust-needed', 'trust-needed'])
+})
