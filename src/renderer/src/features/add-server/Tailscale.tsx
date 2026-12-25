@@ -19,7 +19,7 @@ import { tailscaleReadMs } from '../../config/importFrom'
 import { useData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
-import { blockedLabel } from './blockedLabel'
+import { blockedLabel, ownerNote } from './blockedLabel'
 import { RowNote } from './RowNote'
 import { GroupSelect } from './GroupSelect'
 import { afterRead, deviceRows, type DeviceRow } from './tailscaleRows'
@@ -231,6 +231,7 @@ export function Tailscale() {
                 const auth = authOf(ip, auths, keys)
                 const needsPassword = on && !device.ssh && auth === 'password'
                 const note = row.state === 'blocked' ? blockedLabel(device.blocked!) : row.state === 'added' ? { label: '이미 추가됨' } : null
+                const owner = ownerNote(device.owner)
                 return (
                   <Fragment key={ip}>
                     <tr
@@ -244,6 +245,7 @@ export function Tailscale() {
                       <td className={cx(cellClass, 'h-11')}>
                         <span className="flex max-w-44 flex-col items-start gap-0.5">
                           <span className="font-semibold break-all">{name}</span>
+                          {owner && <RowNote {...owner} />}
                           {note && <RowNote {...note} />}
                           {can && row.name !== name && (
                             <span title={row.name} className="max-w-full truncate text-small text-ink-muted">

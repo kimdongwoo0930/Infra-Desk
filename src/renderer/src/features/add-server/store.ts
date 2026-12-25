@@ -138,7 +138,7 @@ const initial = (): AddState => ({
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
   ssh: { list: null, error: null, loading: false, selected: null, picked: false, batch: null },
-  tailscale: { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, showHidden: false, batch: null }
+  tailscale: { list: null, stale: false, selected: [], picked: false, users: {}, auths: {}, passwords: {}, errors: {}, seen: null, showHidden: false, batch: null }
 })
 
 export const useAdd = create<AddState>()(initial)

@@ -15,6 +15,9 @@ const object = (value: unknown): Raw | undefined => (typeof value === 'object' &
 const clean = (value: unknown, max = nameMaxChars): string =>
   typeof value === 'string' ? printable(value.slice(0, 1024)).trim().slice(0, max) : ''
 
+/** 정한 글자로만 된 것만. 화면이 같은 기기인지 보는 데에만 쓴다 */
+const nodeId = (value: unknown): string => (typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value) ? value.slice(0, 64) : '')
+
 const OS: Record<string, string> = { linux: 'Linux', macos: 'macOS', windows: 'Windows', ios: 'iOS', android: 'Android', tvos: 'tvOS' }
 const MOBILE = new Set(['iOS', 'Android', 'tvOS'])
 
@@ -27,7 +30,7 @@ const BLOCKED = {
 interface Found {
   self: boolean
   dns: string
-  device: Omit<TailscaleImportDevice, 'name' | 'blocked' | 'addresses'>
+  device: Omit<TailscaleImportDevice, 'name' | 'blocked' | 'addresses' | 'dns' | 'owner'>
   host: string
 }
 
@@ -51,6 +54,7 @@ function deviceOf(value: unknown, self: boolean): Found | undefined {
     host,
     device: {
       ip,
+      id: nodeId(raw['ID']),
       os: name,
       online,
       // 모르면 0001년으로 온다
@@ -80,7 +84,8 @@ function devicesOf(root: Raw, tailnet: string): TailscaleImportDevice[] {
       const name = count.get(short(item).toLowerCase())! > 1 && dns ? dns : short(item)
       const addresses = [device.ip, ...(dns ? [dns] : []), ...(dns && own(item) ? [dns.split('.')[0]!] : [])]
       const reason: keyof typeof BLOCKED | undefined = self ? 'this-device' : device.mobile ? 'mobile' : device.os === 'Windows' ? 'windows' : undefined
-      return { self, value: { name, addresses, ...device, ...(reason && { blocked: { reason, message: BLOCKED[reason] } }) } }
+      const owner: TailscaleImportDevice['owner'] = own(item) ? 'mine' : dns && tailnet ? 'shared' : 'unknown'
+      return { self, value: { name, addresses, dns, owner, ...device, ...(reason && { blocked: { reason, message: BLOCKED[reason] } }) } }
     })
     .sort((a, b) => Number(b.self) - Number(a.self) || a.value.name.localeCompare(b.value.name))
     .map((item) => item.value)

@@ -56,6 +56,12 @@ export interface TailscaleImportDevice {
   name: string
   /** 100.64.0.0/10의 IPv4. 화면은 기기를 이것으로 구분한다 */
   ip: string
+  /** Tailscale의 StableNodeID. 없거나 정한 글자가 아니면 빈 값 */
+  id: string
+  /** MagicDNS 전체 이름. 없으면 빈 값 */
+  dns: string
+  /** 내 tailnet의 것인지, 남이 나눠 준 것인지. 전체 이름이 없으면 모른다 */
+  owner: 'mine' | 'shared' | 'unknown'
   /** 이 기기로 가는 주소들(IP, MagicDNS 전체 이름, 내 tailnet의 것이면 짧은 이름). "이미 추가됨"을 본다 */
   addresses: string[]
   /** Linux, macOS, Windows, iOS, Android, tvOS. 모르는 것은 온 글 그대로 */
