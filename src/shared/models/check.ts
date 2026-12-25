@@ -1,7 +1,10 @@
 import type { HostKey, ServerDraft } from './server'
 
 export type CheckStepId = 'dns' | 'port' | 'host-key' | 'auth' | 'facts'
-export type CheckStepState = 'waiting' | 'running' | 'needs-trust' | 'ok' | 'failed' | 'skipped'
+export type CheckStepState = 'waiting' | 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'skipped'
+
+/** 물어야 하는 것. 답은 화면 → main으로만 간다 */
+export type SecretKind = 'password' | 'passphrase'
 
 export interface CheckStep {
   id: CheckStepId
@@ -10,6 +13,10 @@ export interface CheckStep {
   hints?: string[]
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
   reason?: 'tailscale-off' | 'key-missing'
+  /** needs-secret일 때 */
+  secret?: SecretKind
+  /** Tailscale SSH가 브라우저 확인을 기다리는 중. https://login.tailscale.com/ 주소만 */
+  loginUrl?: string
   /** 전에 신뢰한 키와 다름(trustedAt이 없으면 known_hosts의 키나 방금 보여준 키). 이때는 신뢰할 수도 저장할 수도 없다 */
   changedKey?: { trusted: HostKey & { trustedAt?: number }; received: HostKey }
 }
@@ -22,7 +29,7 @@ export interface ConnectionCheck {
   hostKey?: HostKey
   /** 지문을 어디서 신뢰했는지: 앱에 저장한 것, known_hosts, 방금 사용자 */
   hostKeySource?: 'app' | 'known_hosts' | 'user'
-  result: 'running' | 'needs-trust' | 'ok' | 'failed' | 'cancelled'
+  result: 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'cancelled'
 }
 
 export interface SshConfigHost {

@@ -199,3 +199,119 @@ export const HOST_KEY_PASSED = {
   known_hosts: 'known_hosts에 있는 지문과 같아요',
   user: '확인해 주신 지문과 같아요'
 }
+
+// 로그인
+
+export const SECRET_ASK = { password: '비밀번호를 넣어 주세요', passphrase: '키 암호를 넣어 주세요' }
+export const SECRET_WRONG = { password: '비밀번호를 넣어 주세요', passphrase: '키 암호가 맞지 않아요' }
+export const STORED_PASSPHRASE_WRONG = '저장한 키 암호가 맞지 않아요. 다시 넣어 주세요'
+export const LOGIN_IN_BROWSER = '브라우저에서 로그인해 주세요'
+export const KEY_CHANGED = '키 파일이 추가할 때와 달라졌어요'
+
+export const LOGGED_IN = {
+  plain: '로그인했어요',
+  tailscale: '로그인했어요 · Tailscale SSH',
+  nothing: '로그인했어요 · 서버가 키나 비밀번호 없이 받아줬어요'
+}
+
+export interface LoginTarget {
+  /** 고른 방식 */
+  kind: 'key' | 'key-path' | 'agent' | 'password' | 'tailscale-ssh'
+  seconds: number
+}
+
+interface Text {
+  detail: string
+  hints: string[]
+}
+
+const USER_HINT = '사용자 이름이 맞는지 (OCI의 Ubuntu는 ubuntu, Oracle Linux는 opc)'
+const AUTHORIZED = '서버의 ~/.ssh/authorized_keys에 이 키의 공개 키가 있는지'
+
+/** 서버가 받는 방식을 화면 말로 */
+function others(methods: string[]): string[] {
+  const hints: string[] = []
+  if (methods.includes('publickey')) hints.push('이 서버는 키 파일이나 ssh-agent로 로그인할 수 있어요')
+  if (methods.includes('password') || methods.includes('keyboard-interactive')) {
+    hints.push('이 서버는 비밀번호로 로그인할 수 있어요')
+  }
+  return hints
+}
+
+function denied(kind: LoginTarget['kind']): Text {
+  switch (kind) {
+    case 'password':
+      return {
+        detail: '비밀번호나 사용자 이름이 맞지 않아요',
+        hints: [USER_HINT, '여러 번 틀리면 서버가 이 PC를 막을 수 있어요 (fail2ban 등)']
+      }
+    case 'agent':
+      return {
+        detail: '서버가 ssh-agent의 키를 받아주지 않았어요',
+        hints: ['ssh-add -l에 이 서버의 키가 보이는지', AUTHORIZED, USER_HINT]
+      }
+    case 'tailscale-ssh':
+      return {
+        detail: 'Tailscale SSH로 로그인하지 못했어요',
+        hints: ['서버에서 tailscale set --ssh를 실행했는지', 'tailnet ACL의 ssh 규칙이 이 사용자를 허용하는지']
+      }
+    default:
+      return { detail: '서버가 이 키를 받아주지 않았어요', hints: [AUTHORIZED, USER_HINT] }
+  }
+}
+
+/** code는 login.ts의 LoginResult */
+export function loginFailure(code: string, methods: string[], { kind, seconds }: LoginTarget): Text {
+  switch (code) {
+    case 'denied':
+      return denied(kind)
+    case 'not-accepted': {
+      if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: [...denied(kind).hints, ...others(methods)] }
+      const what = kind === 'password' ? '비밀번호' : '키'
+      const hints = others(methods)
+      return {
+        detail: `이 서버는 ${what} 로그인을 받지 않아요`,
+        hints: hints.length > 0 ? hints : ['서버의 SSH 설정(sshd_config)에서 허용한 로그인 방식을 확인해 주세요']
+      }
+    }
+    case 'partial':
+      return { detail: '이 서버는 로그인을 두 번 확인해요. 추가 인증은 아직 지원하지 않아요', hints: [] }
+    case 'password-change':
+      return {
+        detail: '서버가 비밀번호를 바꾸라고 해요. 앱에서 바꾸는 것은 아직 지원하지 않아요',
+        hints: ['터미널에서 한 번 접속해 비밀번호를 바꾼 뒤 다시 해 주세요']
+      }
+    case 'keyboard-extra':
+      return { detail: '서버가 비밀번호 말고 다른 것도 물어봐요. 2단계 인증은 아직 지원하지 않아요', hints: [] }
+    case 'too-many':
+      return {
+        detail: '로그인을 너무 여러 번 시도했다며 서버가 연결을 끊었어요',
+        hints: ['ssh-agent에 키가 많으면 이 서버는 키 파일을 골라 주세요 (ssh-add -l로 개수 확인)']
+      }
+    case 'rsa-sha1':
+      return { detail: '이 서버는 RSA 키를 오래된 SHA-1 방식으로만 받아요', hints: ['ED25519 키를 써 주세요'] }
+    case 'timeout':
+      return { detail: `${seconds}초 안에 로그인이 끝나지 않았어요`, hints: ['서버가 바쁘지 않은지'] }
+    case 'untrusted':
+      return { detail: '서버를 확인하지 못해 로그인 정보를 보내지 않았어요', hints: ['처음부터 다시 확인해 주세요'] }
+    default:
+      return { detail: '로그인하는 동안 서버가 연결을 끊었어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+  }
+}
+
+export const AGENT_FAILURE = {
+  missing: (os: Os): Text => ({
+    detail: 'ssh-agent를 찾지 못했어요',
+    hints: [
+      os === 'windows'
+        ? 'Windows의 OpenSSH Authentication Agent 서비스가 켜져 있는지'
+        : '터미널에서 ssh-add -l이 되는지'
+    ]
+  }),
+  empty: { detail: 'ssh-agent에 등록된 키가 없어요', hints: ['ssh-add로 키를 넣어 주세요 (ssh-add -l로 확인)'] },
+  silent: { detail: 'ssh-agent가 응답하지 않아요', hints: ['ssh-add -l이 되는지'] },
+  refused: { detail: 'ssh-agent가 서명하지 않았어요', hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] },
+  custom: { detail: '따로 정한 ssh-agent(1Password 등)는 아직 쓸 수 없어요', hints: ['키 파일이나 기본 ssh-agent를 써 주세요'] }
+}
+
+export const UNKNOWN_KEY: Text = { detail: '키 목록에 없는 키예요', hints: ['키를 다시 골라 주세요'] }

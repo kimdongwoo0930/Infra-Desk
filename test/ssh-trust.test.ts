@@ -5,12 +5,11 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeHostKey } from '../src/main/ssh/hostKey'
 import { startCheck, type CheckOptions } from '../src/main/ssh/runner'
-import { checkSteps } from '../src/main/ssh/steps'
 import type { ConnectionCheck } from '../src/shared/models/check'
 import type { ServerDraft } from '../src/shared/models/server'
 import { fakeSsh, MSG } from './fakeSsh'
 import { closedPort, handles, practice } from './net'
-import { makeHome, makeKey, sshServer, type KeyFile } from './ssh-practice'
+import { beforeLogin, makeHome, makeKey, sshServer, type KeyFile } from './ssh-practice'
 
 const KEY = makeKey('ed25519')
 const OTHER = makeKey('ed25519')
@@ -33,7 +32,7 @@ function begin(port: number, extra: Partial<CheckOptions> & { home?: string } = 
   const seen: ConnectionCheck[] = []
   const running = startCheck({
     draft: { ...draft, port },
-    steps: checkSteps({ os: 'mac', home: () => extra.home ?? makeHome() }),
+    steps: beforeLogin(() => extra.home ?? makeHome()),
     timeoutSec: 5,
     onChange: (c) => seen.push(c),
     ...extra

@@ -1,6 +1,6 @@
 // 연결 확인의 단계를 차례로 돌린다. 어떻게 끝나든, 지문을 묻느라 멈춰도 연 연결과 타이머를 남기지 않는다
 import { randomUUID } from 'node:crypto'
-import type { CheckStep, CheckStepId, ConnectionCheck } from '../../shared/models/check'
+import type { CheckStep, CheckStepId, ConnectionCheck, SecretKind } from '../../shared/models/check'
 import type { HostKey, ServerDraft } from '../../shared/models/server'
 import { timeoutReason } from './abort'
 import type { VerifiedConnection } from './client'
@@ -30,13 +30,43 @@ export interface StepContext {
   trusted?: TrustedKey
   /** 사용자에게 보여주고 신뢰를 받은 지문 */
   confirmed?: HostKey
+  /** 이 확인에서 통과한 지문. 다시 연결하면 이것과 같아야 한다 */
+  hostKey?: HostKey
+  /** 물어서 받은 답 */
+  answer?: Answer
+  /** 단계 상태를 바꿔 알리고, 시간 제한 없이 기다린다. 취소는 그대로 된다 */
+  wait(shown: { detail: string; loginUrl: string }): void
   /** 확인이 끝나거나 멈출 때 닫을 것. 이미 끝났으면 바로 닫는다 */
   keep(close: () => void): void
 }
 
+export interface Answer {
+  secret: SecretKind
+  value: string
+  remember: boolean
+}
+
 export type StepResult =
   | { state: 'ok'; detail: string; hostKey?: HostKey; source?: TrustSource }
-  | { state: 'failed'; detail: string; hints?: string[]; changedKey?: CheckStep['changedKey'] }
+  | {
+      state: 'failed'
+      detail: string
+      hints?: string[]
+      changedKey?: CheckStep['changedKey']
+      reason?: CheckStep['reason']
+      /** 서버를 믿을 수 없게 됨. 앞에서 통과한 지문도 저장하지 않는다 */
+      untrusted?: boolean
+    }
+  /** 비밀번호나 키 암호를 묻고 멈춘다. answer() 뒤에 같은 단계를 다시 돌린다 */
+  | {
+      state: 'needs-secret'
+      detail: string
+      secret: SecretKind
+      /** 서버에 가지 않고 이 PC에서 맞는지 본다 */
+      verify?: (value: string) => Promise<boolean>
+      /** 틀렸을 때 보일 글 */
+      wrong: string
+    }
   /** 사용자에게 지문을 묻고 멈춘다. trust() 뒤에 같은 단계를 다시 돌린다 */
   | { state: 'needs-trust'; detail: string; hostKey: HostKey }
 
@@ -63,6 +93,8 @@ export interface RunningCheck {
   done: Promise<ConnectionCheck>
   /** 보여준 지문을 신뢰하고 이어 간다. 지문을 묻는 중이 아니면 아무것도 하지 않고 undefined */
   trust(): Promise<ConnectionCheck> | undefined
+  /** 물은 것에 답한다. 묻는 중이 아니면 undefined. remember는 저장하기 */
+  answer(value: string, remember?: boolean): Promise<ConnectionCheck> | undefined
   cancel(): void
 }
 
@@ -89,6 +121,10 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
   let phase: 'running' | 'paused' | 'finished' = 'running'
   let closers: (() => void)[] = []
   let confirmed: HostKey | undefined
+  // 답은 단계에만 건네고 check에는 넣지 않는다
+  let answer: Answer | undefined
+  let asked: { verify?: (value: string) => Promise<boolean>; wrong: string } | undefined
+  let untrusted = false
   let current: AbortController | undefined
   let cancelled = false
 
@@ -116,6 +152,8 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     step.state = 'running'
     delete step.detail
     delete step.hints
+    delete step.changedKey
+    delete step.secret
     emit()
     // 알림을 받은 쪽이 바로 취소했을 수 있다
     if (cancelled) return false
@@ -129,6 +167,14 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         found,
         trusted,
         confirmed,
+        hostKey: check.hostKey && { ...check.hostKey },
+        answer,
+        wait: ({ detail, loginUrl }) => {
+          if (opened !== closers || cancelled || controller.signal.aborted || step.state !== 'running') return
+          clearTimeout(timer)
+          Object.assign(step, { detail, loginUrl })
+          emit()
+        },
         // 그 구간이 이미 끝났으면 바로 닫는다
         keep: (closer) => (opened === closers && phase === 'running' ? void opened.push(closer) : close(closer))
       }
@@ -139,9 +185,18 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     } finally {
       clearTimeout(timer)
     }
+    delete step.loginUrl
     if (cancelled) return false
-    const { hostKey, source, ...fields } = result as StepResult & { hostKey?: HostKey; source?: TrustSource }
+    const { hostKey, source, verify, wrong, untrusted: distrust, ...fields } = result as StepResult & {
+      hostKey?: HostKey
+      source?: TrustSource
+      verify?: (value: string) => Promise<boolean>
+      wrong?: string
+      untrusted?: boolean
+    }
     Object.assign(step, fields)
+    if (result.state === 'needs-secret') asked = { verify, wrong: wrong! }
+    if (distrust) untrusted = true
     if (hostKey) check.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint }
     if (source) check.hostKeySource = source
     return result.state === 'ok'
@@ -151,6 +206,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
   const release = (): void => {
     const open = closers
     closers = []
+    answer = undefined
     for (const closer of open) close(closer)
     delete found.connection
     delete found.ssh
@@ -161,13 +217,14 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     const passed = check.steps.every((s): boolean => s.state === 'ok')
     check.result = cancelled ? 'cancelled' : passed ? 'ok' : 'failed'
     // 지문을 통과하지 못했으면 저장할 값이 없다
-    if (cancelled || check.steps.find((s) => s.id === 'host-key')?.state !== 'ok') {
+    if (cancelled || untrusted || check.steps.find((s) => s.id === 'host-key')?.state !== 'ok') {
       delete check.hostKey
       delete check.hostKeySource
     }
     for (const step of check.steps) {
       if (step.state !== 'ok' && step.state !== 'failed') {
         step.state = 'skipped'
+        delete step.secret
         if (cancelled) {
           delete step.detail
           delete step.hints
@@ -192,16 +249,19 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     } finally {
       release()
     }
-    if (!cancelled && check.steps.some((s) => s.state === 'needs-trust')) {
-      phase = 'paused'
-      check.result = 'needs-trust'
-      // 알림을 받은 쪽이 바로 trust()를 불러도 돌려주는 값은 묻는 모습이다
-      const asking = structuredClone(check)
-      emit()
-      return asking
-    }
+    const paused = check.steps.find((s) => s.state === 'needs-trust' || s.state === 'needs-secret')
+    if (!cancelled && paused) return pause(paused.state === 'needs-trust' ? 'needs-trust' : 'needs-secret')
     finish()
     return structuredClone(check)
+  }
+
+  const pause = (result: 'needs-trust' | 'needs-secret'): ConnectionCheck => {
+    phase = 'paused'
+    check.result = result
+    // 알림을 받은 쪽이 바로 답해도 돌려주는 값은 묻는 모습이다
+    const asking = structuredClone(check)
+    emit()
+    return asking
   }
 
   return {
@@ -209,11 +269,35 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     // 부른 쪽이 손잡이를 받은 뒤에 시작한다
     done: Promise.resolve().then(run),
     trust() {
-      if (phase !== 'paused' || !check.hostKey) return undefined
+      if (phase !== 'paused' || check.result !== 'needs-trust' || !check.hostKey) return undefined
       phase = 'running'
       confirmed = { ...check.hostKey }
       check.result = 'running'
       return Promise.resolve().then(run)
+    },
+    answer(value, remember = false) {
+      const step = check.steps.find((s) => s.state === 'needs-secret')
+      if (phase !== 'paused' || check.result !== 'needs-secret' || !step?.secret) return undefined
+      const secret = step.secret
+      const { verify, wrong } = asked!
+      phase = 'running'
+      return (async () => {
+        await Promise.resolve()
+        let right = value.length > 0
+        // 틀린 키 암호는 연결하지 않고 바로 다시 묻는다
+        if (right && verify) right = await verify(value).catch(() => false)
+        if (cancelled) {
+          finish()
+          return structuredClone(check)
+        }
+        if (!right) {
+          step.detail = wrong
+          return pause('needs-secret')
+        }
+        answer = { secret, value, remember }
+        check.result = 'running'
+        return run()
+      })()
     },
     cancel() {
       if (phase === 'finished' || cancelled) return

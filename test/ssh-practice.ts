@@ -5,6 +5,8 @@ import type { AddressInfo, Socket } from 'node:net'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import ssh2 from 'ssh2'
+import { checkSteps, type CheckStepOptions } from '../src/main/ssh/steps'
+import type { Steps } from '../src/main/ssh/runner'
 import { tempDir } from './temp'
 
 export interface KeyFile {
@@ -67,4 +69,17 @@ export async function sshServer(t: TestContext, keys: KeyFile[], options: { port
   }
   t.after(stop)
   return { port: (net.address() as AddressInfo).port, seen, sockets, clients, stop }
+}
+
+/** 로그인 정보가 하나도 없는 설정. 사용자의 agent와 키를 쓰지 않는다 */
+export const NO_LOGIN: Pick<CheckStepOptions, 'secrets' | 'key' | 'agentSocket'> = {
+  secrets: { password: async () => undefined, passphrase: async () => undefined },
+  key: () => undefined,
+  agentSocket: () => undefined
+}
+
+/** 로그인 앞의 단계만 */
+export function beforeLogin(home: () => string): Steps {
+  const { auth: _auth, ...steps } = checkSteps({ os: 'mac', home, ...NO_LOGIN })
+  return steps
 }

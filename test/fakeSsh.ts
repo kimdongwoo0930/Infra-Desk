@@ -88,6 +88,8 @@ export async function fakeSsh(t: TestContext, { hostKey, signer, burst }: FakeOp
   /** 클라이언트가 보낸 메시지 번호 */
   const received: number[] = []
   const sockets = new Set<Socket>()
+  /** 클라이언트가 보낸 바이트 (복호화한 것 포함) */
+  const sent: Buffer[] = []
   const server = createServer((socket) => {
     sockets.add(socket)
     socket.on('error', () => {}).on('close', () => sockets.delete(socket))
@@ -106,6 +108,7 @@ export async function fakeSsh(t: TestContext, { hostKey, signer, burst }: FakeOp
     const accept = Buffer.concat([Buffer.from([MSG.SERVICE_ACCEPT]), str('ssh-userauth')])
 
     const handle = (payload: Buffer): void => {
+      sent.push(Buffer.from(payload))
       const type = payload[0]!
       received.push(type)
       if (type === MSG.KEXINIT) clientInit = Buffer.from(payload)
@@ -136,6 +139,7 @@ export async function fakeSsh(t: TestContext, { hostKey, signer, burst }: FakeOp
     }
 
     socket.on('data', (data) => {
+      sent.push(data)
       buffer = Buffer.concat([buffer, data])
       if (clientIdent === undefined) {
         const end = buffer.indexOf('\r\n')
@@ -162,5 +166,5 @@ export async function fakeSsh(t: TestContext, { hostKey, signer, burst }: FakeOp
     for (const socket of sockets) socket.destroy()
     server.close()
   })
-  return { port: (server.address() as AddressInfo).port, received, sockets, blob, publicKey: hostKey ?? pair.publicKey }
+  return { port: (server.address() as AddressInfo).port, received, sent, sockets, blob, publicKey: hostKey ?? pair.publicKey }
 }

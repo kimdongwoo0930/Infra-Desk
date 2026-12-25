@@ -1,27 +1,60 @@
-// 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인까지
+// 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인까지
 import { join } from 'node:path'
-import { openVerified } from './client'
+import type { ConnectionCheck } from '../../shared/models/check'
+import { isTailscaleName } from '../../shared/serverRules'
+import { loadKey } from '../keys/inspectKey'
+import { abandon } from './abort'
+import { LoginAgent } from './agent'
+import { loginUrlIn } from './banner'
+import { openVerified, type VerifiedConnection } from './client'
 import { connectPort, type Dial } from './connect'
 import { algorithmsFor, describeHostKey, keyNameOfLabel, type ServerKey } from './hostKey'
 import { judge, type Judgment } from './judge'
 import { readKnownHosts } from './knownHosts'
+import type { Credential, LoginResult, ProvideMethod } from './login'
 import { resolveHost, type Lookup } from './lookup'
 import {
+  AGENT_FAILURE,
   BLOCKED,
   handshakeFailure,
   HOST_KEY_ASK,
   HOST_KEY_ASK_OTHER_TYPE,
   HOST_KEY_PASSED,
   INVALID_HOST,
+  KEY_CHANGED,
+  LOGGED_IN,
+  LOGIN_IN_BROWSER,
+  loginFailure,
   portFailure,
+  SECRET_ASK,
+  SECRET_WRONG,
+  STORED_PASSPHRASE_WRONG,
+  UNKNOWN_KEY,
   type PortTarget
 } from './reasons'
-import type { Step, StepContext, StepResult, Steps } from './runner'
+import type { Answer, Step, StepContext, StepResult, Steps } from './runner'
+
+type Draft = ConnectionCheck['draft']
+
+export interface Secrets {
+  /** 방금 적었거나 저장해 둔 것. 없으면 묻는다 */
+  password(draft: Draft): Promise<string | undefined>
+  /** 이번 실행에 기억했거나 저장한 키 암호 */
+  passphrase(key: { keyId?: string; path: string }): Promise<string | undefined>
+  /** 물어서 받은 값으로 로그인이 됐을 때. remember면 저장(조각 5), 아니면 앱이 켜진 동안만 */
+  accepted?(answer: Answer, draft: Draft): void | Promise<void>
+}
 
 export interface CheckStepOptions {
   os: PortTarget['os']
   /** 홈 폴더. 앱에서는 env.ts의 homeDir (테스트 홈을 따른다) */
   home: () => string
+  /** 로그인 정보. 서버가 그 방식을 받겠다고 한 뒤에만 부른다 */
+  secrets: Secrets
+  /** 키 목록의 키. 없는 id면 undefined */
+  key: (keyId: string) => { path: string; fingerprint: string } | undefined
+  /** 앱에서는 agent.ts의 defaultAgentSocket */
+  agentSocket: () => string | undefined
   /** 테스트에서 바꿔 끼운다 */
   lookup?: Lookup
   dial?: Dial
@@ -59,55 +92,193 @@ const portStep =
   (context) =>
     openPort(options, context)
 
+/**
+ * 지문을 통과한 SSH 연결을 만든다. 소켓이 없으면 포트부터 다시 연결한다.
+ * confirmed가 있으면 그 지문일 때만 통과한다
+ */
+async function connectVerified(
+  options: CheckStepOptions,
+  context: StepContext,
+  confirmed: StepContext['confirmed']
+): Promise<StepResult> {
+  const { draft, seconds, signal, found, keep, trusted } = context
+  const path = join(options.home(), '.ssh', 'known_hosts')
+  const known = await readKnownHosts(path, draft.host, draft.port, signal)
+  if (!found.connection) {
+    const opened = await openPort(options, context)
+    if (opened.state !== 'ok') return opened
+  }
+  const socket = found.connection!.release()
+  delete found.connection
+  if (socket.destroyed) return { state: 'failed', ...handshakeFailure('closed', seconds) }
+
+  let seen: { key: ServerKey; judgment: Judgment } | undefined
+  const result = await openVerified({
+    socket,
+    username: draft.user,
+    signal,
+    // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
+      algorithms: algorithmsFor(trusted ? [keyNameOfLabel(trusted.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
+    hostVerifier: (blob) => {
+      const key = describeHostKey(blob)
+      if (!key) return false
+      seen = { key, judgment: judge(key, { trusted, known, confirmed }) }
+      return seen.judgment.action === 'pass'
+    }
+  })
+  if (result.ok) keep(result.connection.close)
+
+  const judgment = seen?.judgment
+  const hostKey = seen && { type: seen.key.type, fingerprint: seen.key.fingerprint }
+  if (judgment?.action === 'block') {
+    const { reason, trusted: before } = judgment
+    return {
+      state: 'failed',
+      untrusted: true,
+      ...BLOCKED[reason],
+      ...(before && { changedKey: { trusted: before, received: hostKey! } })
+    }
+  }
+  if (judgment?.action === 'ask') {
+    const detail = judgment.otherTypeKnown ? HOST_KEY_ASK_OTHER_TYPE : HOST_KEY_ASK
+    return { state: 'needs-trust', detail, hostKey: hostKey! }
+  }
+  if (!result.ok) return { state: 'failed', ...handshakeFailure(result.code, seconds) }
+  if (!judgment) return { state: 'failed', ...handshakeFailure('unknown', seconds) }
+  found.ssh = result.connection
+  return { state: 'ok', detail: HOST_KEY_PASSED[judgment.source], hostKey, source: judgment.source }
+}
+
 const hostKeyStep =
   (options: CheckStepOptions): Step =>
-  async (context) => {
-    const { draft, seconds, signal, found, keep, trusted, confirmed } = context
-    const path = join(options.home(), '.ssh', 'known_hosts')
-    const known = await readKnownHosts(path, draft.host, draft.port, signal)
-    // 지문을 묻느라 끊었으면 포트부터 다시 연결한다
-    if (!found.connection) {
-      const opened = await openPort(options, context)
-      if (opened.state !== 'ok') return opened
-    }
-    const socket = found.connection!.release()
-    delete found.connection
-    if (socket.destroyed) return { state: 'failed', ...handshakeFailure('closed', seconds) }
+  (context) =>
+    connectVerified(options, context, context.confirmed)
 
-    let seen: { key: ServerKey; judgment: Judgment } | undefined
-    const result = await openVerified({
-      socket,
-      username: draft.user,
-      signal,
-      // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
-      algorithms: algorithmsFor(trusted ? [keyNameOfLabel(trusted.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
-      hostVerifier: (blob) => {
-        const key = describeHostKey(blob)
-        if (!key) return false
-        seen = { key, judgment: judge(key, { trusted, known, confirmed }) }
-        return seen.judgment.action === 'pass'
+/** 서버가 그 방식을 받겠다고 한 뒤에 로그인 정보를 준비한다. 못 하면 stop에 화면에 보일 결과를 둔다 */
+function credentials(options: CheckStepOptions, context: StepContext) {
+  const { draft, signal, answer } = context
+  const { auth } = draft
+  const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer } = { keyChanged: false }
+  const give = (stop: StepResult): undefined => void (state.stop = stop)
+  const fail = (text: { detail: string; hints: string[] }): undefined => give({ state: 'failed', ...text })
+  const ask = (secret: Answer['secret'], detail = SECRET_ASK[secret], verify?: (value: string) => Promise<boolean>): undefined =>
+    give({ state: 'needs-secret', secret, detail, verify, wrong: SECRET_WRONG[secret] })
+
+  async function password(): Promise<Credential | undefined> {
+    const typed = answer?.secret === 'password' ? answer : undefined
+    const value = typed?.value ?? (await options.secrets.password(draft))
+    if (!value) return ask('password')
+    state.used = typed
+    return { type: 'password', password: value }
+  }
+
+  async function agent(identityAgent: string | undefined): Promise<Credential | undefined> {
+    if (identityAgent) return fail(AGENT_FAILURE.custom)
+    const socket = options.agentSocket()
+    if (!socket) return fail(AGENT_FAILURE.missing(options.os))
+    const found = (state.agent = new LoginAgent(socket))
+    context.keep(() => found.close())
+    try {
+      if ((await abandon(found.list(), signal)) === 0) return fail(AGENT_FAILURE.empty)
+    } catch {
+      return fail(signal.aborted ? AGENT_FAILURE.silent : AGENT_FAILURE.missing(options.os))
+    }
+    return { type: 'agent', agent: found }
+  }
+
+  async function keyFile(path: string, keyId: string | undefined, remembered: string | undefined): Promise<Credential | undefined> {
+    const home = options.home()
+    const typed = answer?.secret === 'passphrase' ? answer : undefined
+    let loaded = await loadKey(path, home)
+    if (!loaded.ok && loaded.code === 'passphrase-required') {
+      const verify = async (value: string): Promise<boolean> => (await loadKey(path, home, value)).ok
+      const passphrase = typed?.value ?? (await options.secrets.passphrase({ keyId, path }))
+      if (!passphrase) return ask('passphrase', SECRET_ASK.passphrase, verify)
+      loaded = await loadKey(path, home, passphrase)
+      if (!loaded.ok && loaded.code === 'wrong-passphrase') {
+        return ask('passphrase', typed ? SECRET_WRONG.passphrase : STORED_PASSPHRASE_WRONG, verify)
       }
-    })
-    if (result.ok) keep(result.connection.close)
+      state.used = typed
+    }
+    if (!loaded.ok) {
+      const missing = loaded.code === 'not-found'
+      return give({
+        state: 'failed',
+        detail: `${loaded.message} · ${path}`,
+        hints: missing ? ['파일을 옮겼다면 키 목록에서 다시 골라 주세요'] : [],
+        ...(missing && { reason: 'key-missing' as const })
+      })
+    }
+    state.keyChanged = Boolean(remembered) && remembered !== loaded.value.fingerprint
+    return { type: 'publickey', key: loaded.value.key }
+  }
 
-    const judgment = seen?.judgment
-    const hostKey = seen && { type: seen.key.type, fingerprint: seen.key.fingerprint }
-    if (judgment?.action === 'block') {
-      const { reason, trusted: before } = judgment
-      return { state: 'failed', ...BLOCKED[reason], ...(before && { changedKey: { trusted: before, received: hostKey! } }) }
+  async function provide(method: ProvideMethod): Promise<Credential | undefined> {
+    if (method === 'password') return password()
+    if (auth.kind === 'agent') return agent(auth.identityAgent)
+    if (auth.kind === 'key-path') return keyFile(auth.path, undefined, undefined)
+    if (auth.kind !== 'key') return undefined
+    const known = options.key(auth.keyId)
+    return known ? keyFile(known.path, auth.keyId, known.fingerprint) : fail(UNKNOWN_KEY)
+  }
+
+  return { state, provide }
+}
+
+/** 받는 쪽이 Tailscale인지. 브라우저 확인 주소는 여기서만 받는다 */
+const viaTailscale = ({ draft, found }: StepContext): boolean =>
+  draft.auth.kind === 'tailscale-ssh' || isTailscaleName(draft.host) || found.addresses.some((a) => isTailscaleName(a.address))
+
+const authStep =
+  (options: CheckStepOptions): Step =>
+  async (context) => {
+    const { draft, seconds, signal, found } = context
+    const { kind } = draft.auth
+    // 묻느라 끊었으면 다시 연결하고, 앞에서 통과한 지문과 같은지 본 뒤에 로그인한다
+    if (!found.ssh) {
+      const again = await connectVerified(options, context, context.hostKey)
+      if (again.state !== 'ok') return again
     }
-    if (judgment?.action === 'ask') {
-      const detail = judgment.otherTypeKnown ? HOST_KEY_ASK_OTHER_TYPE : HOST_KEY_ASK
-      return { state: 'needs-trust', detail, hostKey: hostKey! }
+    const ssh: VerifiedConnection = found.ssh!
+    const { state, provide } = credentials(options, context)
+    let result: LoginResult
+    try {
+      result = await ssh.login({
+        want: kind === 'password' ? 'password' : kind === 'tailscale-ssh' ? 'none' : 'publickey',
+        provide,
+        signal,
+        onBanner: (text) => {
+          const url = viaTailscale(context) ? loginUrlIn(text) : undefined
+          if (url) context.wait({ detail: LOGIN_IN_BROWSER, loginUrl: url })
+        }
+      })
+    } finally {
+      state.agent?.close()
     }
-    if (!result.ok) return { state: 'failed', ...handshakeFailure(result.code, seconds) }
-    if (!judgment) return { state: 'failed', ...handshakeFailure('unknown', seconds) }
-    found.ssh = result.connection
-    return { state: 'ok', detail: HOST_KEY_PASSED[judgment.source], hostKey, source: judgment.source }
+    if (state.stop) return state.stop
+    const changed = state.keyChanged ? ` · ${KEY_CHANGED}` : ''
+    if (result.ok) {
+      if (state.used) {
+        try {
+          await options.secrets.accepted?.(state.used, draft)
+        } catch {
+          // 기억하지 못해도 로그인은 됐다
+        }
+      }
+      const how = result.method !== 'none' ? LOGGED_IN.plain : kind === 'tailscale-ssh' ? LOGGED_IN.tailscale : LOGGED_IN.nothing
+      return { state: 'ok', detail: `${how}${changed}` }
+    }
+    const methods = 'methods' in result ? result.methods : []
+    let text = loginFailure(result.code, methods, { kind, seconds })
+    if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, { kind, seconds })
+    else if (state.agent?.signing) text = AGENT_FAILURE.silent
+    else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
+    return { state: 'failed', ...text, hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints }
   }
 
 export const checkSteps = (options: CheckStepOptions): Steps => ({
   dns: dnsStep(options),
   port: portStep(options),
-  'host-key': hostKeyStep(options)
+  'host-key': hostKeyStep(options),
+  auth: authStep(options)
 })

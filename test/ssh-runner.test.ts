@@ -8,6 +8,7 @@ import { checkSteps, type CheckStepOptions } from '../src/main/ssh/steps'
 import type { ConnectionCheck } from '../src/shared/models/check'
 import type { ServerDraft } from '../src/shared/models/server'
 import { BANNER, closedPort, fakeNet, firstData, handles, practice, v4 } from './net'
+import { NO_LOGIN } from './ssh-practice'
 
 const draft: ServerDraft = {
   name: 'box',
@@ -21,7 +22,7 @@ const draft: ServerDraft = {
 }
 /** 지문 확인 앞의 두 단계만 */
 function network(extra: Partial<CheckStepOptions> = {}): Steps {
-  const { dns, port } = checkSteps({ os: 'mac', home: () => '/nonexistent', ...extra })
+  const { dns, port } = checkSteps({ os: 'mac', home: () => '/nonexistent', ...NO_LOGIN, ...extra })
   return { dns, port }
 }
 const states = (check: ConnectionCheck): string => check.steps.map((s) => s.state).join(' ')

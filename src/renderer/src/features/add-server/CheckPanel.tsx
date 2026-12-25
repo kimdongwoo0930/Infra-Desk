@@ -22,6 +22,7 @@ const STATE_NAMES: Record<CheckStep['state'], string> = {
   waiting: '기다림',
   running: '진행 중',
   'needs-trust': '확인 필요',
+  'needs-secret': '입력 필요',
   ok: '통과',
   failed: '실패',
   skipped: '건너뜀'

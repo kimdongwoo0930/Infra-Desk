@@ -8,9 +8,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startCheck } from '../src/main/ssh/runner'
-import { checkSteps } from '../src/main/ssh/steps'
 import { closedPort } from './net'
-import { makeHome, makeKey } from './ssh-practice'
+import { beforeLogin, makeHome, makeKey } from './ssh-practice'
 import { tempDir } from './temp'
 
 const SSHD = '/usr/sbin/sshd'
@@ -40,7 +39,7 @@ test('진짜 sshd: 세 종류의 키로 묻고, 신뢰하면 통과하고, 로�
     }
     const run = startCheck({
       draft: { name: 'sshd', groupId: 'g', host: '127.0.0.1', port, user: 'infradesk-probe-user', auth: { kind: 'password', saved: false }, source: 'manual' },
-      steps: checkSteps({ os: 'mac', home: () => makeHome() }),
+      steps: beforeLogin(() => makeHome()),
       timeoutSec: 10
     })
     const asking = await run.done
