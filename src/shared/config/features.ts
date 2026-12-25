@@ -20,7 +20,7 @@ export const REAL_FEATURES: Features = {
   connectionCheck: true,
   serverStatus: true,
   metrics: false,
-  sshConfig: false,
+  sshConfig: true,
   tailscale: false,
   files: false,
   terminal: false

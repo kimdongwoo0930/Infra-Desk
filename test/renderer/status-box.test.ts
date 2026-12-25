@@ -96,3 +96,11 @@ test('"지문 바뀜": 전과 다른 키만 이유 묶음이 있고, 나머지�
     assert.deepEqual([box.title, box.detail, box.groups, box.actions[0]?.id], [why.detail, why.todo[0], [], 'recheck'], reason)
   }
 })
+
+test('ssh-agent의 "입력 필요"는 승인을 받지 못한 것과 횟수를 다 쓴 것을 다르게 말한다', () => {
+  const unapproved = boxOf(key, { kind: 'input-needed', need: 'agent' })!
+  const spent = boxOf(key, { kind: 'input-needed', need: 'agent', limit: { signs: 3, minutes: 10 } })!
+  assert.match(unapproved.detail, /승인을 받지 못했어요/)
+  assert.match(spent.detail, /10분에 3번/)
+  assert.deepEqual([unapproved, spent].map((box) => box.actions[0]!.id), ['recheck', 'recheck'])
+})

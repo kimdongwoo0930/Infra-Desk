@@ -65,11 +65,9 @@ function ReadError({ code, message }: { code: string; message: string }) {
         description={
           code === 'not-found'
             ? '~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요'
-            : code === 'unsafe'
-              ? '다른 사용자가 고칠 수 있는 파일은 읽지 않아요. 터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
-              : code === 'denied'
-                ? '파일을 읽을 권한이 없어요. 터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
-                : '직접 입력으로도 추가할 수 있어요'
+            : command
+              ? '터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
+              : '직접 입력으로도 추가할 수 있어요'
         }
         action={
           <div className="flex flex-col items-center gap-3">
