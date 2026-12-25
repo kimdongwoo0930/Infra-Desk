@@ -13,7 +13,14 @@ export interface CheckStep {
   id: CheckStepId
   state: CheckStepState
   detail?: string
+  /** 실패했을 때 흔한 원인 */
   hints?: string[]
+  /** 실패했을 때 할 일. 원인과 섞지 않는다 */
+  todo?: string[]
+  /** 통과했지만 알아야 하는 것. 접힌 결과에도 남긴다 */
+  notes?: string[]
+  /** [입력 고치기]가 갈 칸. 없으면 단계를 보고 고른다 */
+  fix?: 'user' | 'port' | 'method'
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
   reason?: 'tailscale-off' | 'key-missing' | 'password-rejected'
   /** 지문 때문에 막음 */

@@ -57,11 +57,13 @@ export interface Answer {
 export type Down = 'dns' | 'timeout' | 'refused'
 
 export type StepResult =
-  | { state: 'ok'; detail: string; hostKey?: HostKey; source?: TrustSource }
+  | { state: 'ok'; detail: string; notes?: string[]; hostKey?: HostKey; source?: TrustSource }
   | {
       state: 'failed'
       detail: string
       hints?: string[]
+      todo?: string[]
+      fix?: CheckStep['fix']
       changedKey?: CheckStep['changedKey']
       reason?: CheckStep['reason']
       /** 지문 때문에 막음. 서버를 믿을 수 없으니 앞에서 통과한 지문도 저장하지 않는다 */
@@ -172,6 +174,9 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
     step.state = 'running'
     delete step.detail
     delete step.hints
+    delete step.todo
+    delete step.notes
+    delete step.fix
     delete step.changedKey
     delete step.secret
     delete step.retry
@@ -260,6 +265,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         if (cancelled) {
           delete step.detail
           delete step.hints
+          delete step.todo
         }
       }
     }

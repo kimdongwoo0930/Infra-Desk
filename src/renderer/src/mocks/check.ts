@@ -49,7 +49,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
   switch (id) {
     case 'dns':
       if (!state.tailscaleRunning && (check.draft.source === 'tailscale' || isTailscaleHost(host))) {
-        return { state: 'failed', reason: 'tailscale-off', detail: 'Tailscale이 꺼져 있어요', hints: ['Tailscale을 켜고 다시 확인해 주세요'] }
+        return { state: 'failed', reason: 'tailscale-off', detail: 'Tailscale이 꺼져 있어요', todo: ['Tailscale을 켜고 다시 확인해 주세요'] }
       }
       return failure === 'dns'
         ? { state: 'failed', down: true, detail: '주소를 찾을 수 없어요', hints: ['주소에 오타가 없는지', 'Tailscale 이름이면 Tailscale이 켜져 있는지'] }
@@ -92,7 +92,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
         : { state: 'ok', detail: '신뢰한 키와 같아요' }
     case 'auth':
       if (auth.kind === 'key-path' && auth.path === MISSING_KEY) {
-        return { state: 'failed', reason: 'key-missing', detail: `키 파일이 없어요 · ${auth.path}`, hints: ['파일을 옮겼다면 config의 IdentityFile을 고쳐 주세요'] }
+        return { state: 'failed', reason: 'key-missing', detail: `키 파일이 없어요 · ${auth.path}`, todo: ['파일을 옮겼다면 config의 IdentityFile을 고쳐 주세요'] }
       }
       return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind], ...(auth.kind === 'password' && { reason: 'password-rejected' as const }) } : { state: 'ok', detail: '로그인했어요' }
     case 'facts': {

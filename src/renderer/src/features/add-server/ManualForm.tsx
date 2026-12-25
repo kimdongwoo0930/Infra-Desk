@@ -40,7 +40,8 @@ export function ManualForm() {
   // 오류가 있거나 확인에서 돌아오면 그 칸으로
   useEffect(() => {
     if (!focus) return
-    focusField(form.current?.querySelector(`[data-field=${focus}]`))
+    // 인증 방식은 고른 것으로
+    focusField(form.current?.querySelector(`[data-field=${focus}]`), focus === 'method' ? '[data-state=checked]' : undefined)
     patchManual({ focus: null })
   }, [focus])
 
@@ -103,13 +104,14 @@ export function ManualForm() {
             mono
             value={manual.user}
             error={errors.user}
+            hint="Ubuntu는 ubuntu, Oracle Linux는 opc"
             onChange={(event) => edit('user', { user: event.target.value })}
           />
         </div>
       </Panel>
 
       <Panel title="인증">
-        <div>
+        <div data-field="method">
           <SegmentedControl
             label="인증 방식"
             value={manual.authKind}

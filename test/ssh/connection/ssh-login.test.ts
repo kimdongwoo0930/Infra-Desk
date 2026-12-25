@@ -57,7 +57,7 @@ test('비밀번호를 안 받는 서버에는 보내지도 묻지도 않는다',
   const check = await begin(server.port, HOST, password, { secrets: vault.source }).done
   assert.equal(states(check), DENIED)
   assert.equal(authStep(check).detail, '이 서버는 비밀번호 로그인을 받지 않아요')
-  assert.deepEqual(authStep(check).hints, ['이 서버는 키 파일이나 ssh-agent로 로그인할 수 있어요'])
+  assert.deepEqual(authStep(check).todo, ['이 서버는 키 파일이나 ssh-agent로 로그인할 수 있어요'])
   assert.deepEqual([server.methods(), vault.asked], [['none'], []])
   await quiet(t, server)
 })

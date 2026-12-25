@@ -186,7 +186,7 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
         {found && (
           <>
-            <ul tabIndex={-1} data-results aria-live="polite" className="divide-y divide-line rounded-md border border-line bg-bg">
+            <ul tabIndex={-1} data-results aria-live="polite" className="divide-y divide-line rounded-md border border-line bg-bg outline-none">
               <Line icon={<Check className="text-success" />}>
                 {FORMATS[found.format]} 개인 키 · {found.type} ·{' '}
                 {found.fingerprint ? (

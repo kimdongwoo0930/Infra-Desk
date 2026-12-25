@@ -9,6 +9,7 @@ export interface Failure<Reason extends string> {
   reason: Reason
   detail: string
   hints: string[]
+  todo?: string[]
 }
 
 /** 안내가 달라지는 주소의 종류 */
@@ -28,11 +29,13 @@ export function addressKind(host: string, address: string): AddressKind {
 export const INVALID_HOST: Failure<'invalid'> = {
   reason: 'invalid',
   detail: '-로 시작하는 주소나 사용자로는 연결하지 않아요',
-  hints: ['주소와 사용자 앞의 -를 지워 주세요']
+  hints: [],
+  todo: ['주소와 사용자 앞의 -를 지워 주세요']
 }
 
 export const CANCELLED = { reason: 'cancelled' as const, detail: '취소했어요', hints: [] as string[] }
 
+const LATER = '잠시 뒤에 다시 해 주세요'
 const NETWORK_HINTS = ['이 컴퓨터가 인터넷에 연결돼 있는지', 'DNS 설정이나 VPN이 이름 찾기를 막고 있지 않은지']
 
 /** code는 dns.lookup의 오류 코드. 시간 초과는 'ETIMEDOUT' */
@@ -83,12 +86,14 @@ export function portFailure(code: string, { host, address, port, seconds, os }: 
     const hints = unreachableHints(kind, address)
     // macOS에서 이 권한이 꺼진 앱은 같은 네트워크의 기기에 "가는 길 없음"으로 실패한다.
     // Apple 문서에 오류 코드는 없어서 단정하지 않는다
-    if (os === 'mac' && code === 'EHOSTUNREACH' && kind === 'lan') {
-      hints.unshift(
-        '"로컬 네트워크" 권한이 꺼져 있어서일 수 있어요. 시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 InfraDesk를 켜 주세요'
-      )
+    const permission = os === 'mac' && code === 'EHOSTUNREACH' && kind === 'lan'
+    if (permission) hints.unshift('"로컬 네트워크" 권한이 꺼져 있어서일 수 있어요')
+    return {
+      reason: 'unreachable',
+      detail: '서버까지 가는 길이 없어요',
+      hints,
+      ...(permission && { todo: ['시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 InfraDesk를 켜 주세요'] })
     }
-    return { reason: 'unreachable', detail: '서버까지 가는 길이 없어요', hints }
   }
   // 모르는 코드는 화면에 그대로 보이지 않는다
   return { reason: 'unknown', detail: `${port}번 포트에 연결하지 못했어요`, hints: silentHints(kind, port) }
@@ -143,20 +148,21 @@ function unreachableHints(kind: AddressKind, address: string): string[] {
 }
 
 /** code는 client.ts의 HandshakeFailure ('rejected'와 'cancelled'는 따로) */
-export function handshakeFailure(code: string, seconds: number): { detail: string; hints: string[] } {
+export function handshakeFailure(code: string, seconds: number): Text & { fix?: 'port' } {
   const port = 'SSH 포트 번호가 맞는지 (보통 22번이에요)'
   switch (code) {
     case 'not-ssh':
-      return { detail: '이 포트는 SSH 서버가 아니에요', hints: [port] }
+      return { detail: '이 포트는 SSH 서버가 아니에요', hints: [port], fix: 'port' }
     case 'closed-early':
       return {
         detail: '서버가 인사말을 보내기 전에 연결을 끊었어요',
-        hints: ['접속이 많거나 잠깐 막혔을 수 있어요. 잠시 뒤에 다시 해 주세요', '로그인에 여러 번 실패하면 서버가 막기도 해요 (fail2ban 등)', port]
+        hints: ['접속이 많거나 잠깐 막혔을 수 있어요', '로그인에 여러 번 실패하면 서버가 막기도 해요 (fail2ban 등)', port],
+        todo: [LATER]
       }
     case 'silent':
       return { detail: `${seconds}초 동안 서버가 아무 응답도 하지 않았어요`, hints: [port, '서버가 너무 바쁘지 않은지'] }
     case 'stalled':
-      return { detail: `${seconds}초 안에 서버와 암호 연결을 맺지 못했어요`, hints: ['네트워크가 느리면 설정에서 연결 확인 시간 제한을 늘려 주세요'] }
+      return { detail: `${seconds}초 안에 서버와 암호 연결을 맺지 못했어요`, hints: ['네트워크가 느릴 수 있어요'], todo: ['설정에서 연결 확인 시간 제한을 늘려 주세요'] }
     case 'no-common':
       return {
         detail: '서버와 서로 맞는 암호 방식이 없어요',
@@ -165,12 +171,13 @@ export function handshakeFailure(code: string, seconds: number): { detail: strin
     case 'bad-signature':
       return {
         detail: '서버가 이 키의 주인인지 확인되지 않아 연결을 막았어요',
-        hints: ['누군가 연결을 가로챘을 수 있어요. 다른 네트워크에서 다시 확인해 주세요']
+        hints: ['누군가 연결을 가로챘을 수 있어요'],
+        todo: ['다른 네트워크에서 다시 확인해 주세요']
       }
     case 'closed':
-      return { detail: '서버가 연결을 끊었어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+      return { detail: '서버가 연결을 끊었어요', hints: [], todo: [LATER] }
     default:
-      return { detail: '서버와 암호 연결을 맺지 못했어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+      return { detail: '서버와 암호 연결을 맺지 못했어요', hints: [], todo: [LATER] }
   }
 }
 
@@ -180,14 +187,16 @@ const CHANGED_HINTS = ['서버를 다시 설치했거나 주소가 다른 서버
 export const BLOCKED = {
   'changed-app': { detail: '전에 신뢰한 키와 달라서 연결을 막았어요', hints: CHANGED_HINTS },
   'changed-known': { detail: 'known_hosts에 있는 키와 달라서 연결을 막았어요', hints: CHANGED_HINTS },
-  revoked: { detail: 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', hints: ['서버 관리자에게 새 키를 확인해 주세요'] },
+  revoked: { detail: 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', hints: [], todo: ['서버 관리자에게 새 키를 확인해 주세요'] },
   'stored-broken': {
     detail: '저장된 지문의 형식이 잘못돼서 연결을 막았어요',
-    hints: ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요']
+    hints: [],
+    todo: ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요']
   },
   'changed-while-trusting': {
     detail: '신뢰하는 사이에 서버의 지문이 달라져서 연결을 막았어요',
-    hints: ['처음부터 다시 확인해 주세요', ...CHANGED_HINTS]
+    hints: CHANGED_HINTS,
+    todo: ['처음부터 다시 확인해 주세요']
   }
 }
 
@@ -212,9 +221,16 @@ export const KEY_CHANGED = '키 파일이 추가할 때와 달라졌어요'
 export const UNLOCKING = '키 암호를 확인하는 중이에요'
 export const UNKNOWN_LOGIN_LINK: Text = {
   detail: '서버가 브라우저 확인을 요청했는데 주소를 알아볼 수 없어요',
-  hints: ['터미널에서 한 번 연결해 주세요']
+  hints: [],
+  todo: ['터미널에서 한 번 연결해 주세요']
 }
 export const CHANGED_DURING_LOGIN = '로그인하는 동안 서버의 지문이 달라져서 연결을 막았어요'
+
+/** 서버가 아무것도 받지 않고 들여보냈다. 고른 것이 맞는지는 모른다 */
+export const NOT_CHECKED = {
+  password: '서버가 키나 비밀번호 없이 받아줬어요. 비밀번호가 맞는지는 확인하지 않았어요',
+  key: '서버가 키나 비밀번호 없이 받아줬어요. 고른 키가 맞는지는 확인하지 않았어요'
+}
 
 export const LOGGED_IN = {
   plain: '로그인했어요',
@@ -230,7 +246,11 @@ export interface LoginTarget {
 
 interface Text {
   detail: string
+  /** 흔한 원인 */
   hints: string[]
+  /** 할 일 */
+  todo?: string[]
+  fix?: 'user' | 'port' | 'method'
 }
 
 const USER_HINT = '사용자 이름이 맞는지 (OCI의 Ubuntu는 ubuntu, Oracle Linux는 opc)'
@@ -256,7 +276,7 @@ function denied(kind: LoginTarget['kind']): Text {
     case 'agent':
       return {
         detail: '서버가 ssh-agent의 키를 받아주지 않았어요',
-        hints: ['ssh-add -l에 이 서버의 키가 보이는지', AUTHORIZED, USER_HINT]
+        hints: [USER_HINT, 'ssh-add -l에 이 서버의 키가 보이는지', AUTHORIZED]
       }
     case 'tailscale-ssh':
       return {
@@ -264,7 +284,7 @@ function denied(kind: LoginTarget['kind']): Text {
         hints: ['서버에서 tailscale set --ssh를 실행했는지', 'tailnet ACL의 ssh 규칙이 이 사용자를 허용하는지']
       }
     default:
-      return { detail: '서버가 이 키를 받아주지 않았어요', hints: [AUTHORIZED, USER_HINT] }
+      return { detail: '서버가 이 키를 받아주지 않았어요', hints: [USER_HINT, AUTHORIZED] }
   }
 }
 
@@ -272,14 +292,15 @@ function denied(kind: LoginTarget['kind']): Text {
 export function loginFailure(code: string, methods: string[], { kind, seconds }: LoginTarget): Text {
   switch (code) {
     case 'denied':
-      return denied(kind)
+      return { ...denied(kind), fix: 'user' }
     case 'not-accepted': {
-      if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: [...denied(kind).hints, ...others(methods)] }
+      if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: denied(kind).hints, todo: others(methods) }
       const what = kind === 'password' ? '비밀번호' : '키'
       const hints = others(methods)
       return {
         detail: `이 서버는 ${what} 로그인을 받지 않아요`,
-        hints: hints.length > 0 ? hints : ['서버의 SSH 설정(sshd_config)에서 허용한 로그인 방식을 확인해 주세요']
+        hints: [],
+        todo: hints.length > 0 ? hints : ['서버의 SSH 설정(sshd_config)에서 허용한 로그인 방식을 확인해 주세요']
       }
     }
     case 'partial':
@@ -287,39 +308,42 @@ export function loginFailure(code: string, methods: string[], { kind, seconds }:
     case 'password-change':
       return {
         detail: '서버가 비밀번호를 바꾸라고 해요. 앱에서 바꾸는 것은 아직 지원하지 않아요',
-        hints: ['터미널에서 한 번 접속해 비밀번호를 바꾼 뒤 다시 해 주세요']
+        hints: [],
+        todo: ['터미널에서 한 번 접속해 비밀번호를 바꾼 뒤 다시 해 주세요']
       }
     case 'keyboard-extra':
       return { detail: '서버가 비밀번호 말고 다른 것도 물어봐요. 2단계 인증은 아직 지원하지 않아요', hints: [] }
     case 'too-many':
       return {
         detail: '로그인을 너무 여러 번 시도했다며 서버가 연결을 끊었어요',
-        hints: ['ssh-agent에 키가 많으면 이 서버는 키 파일을 골라 주세요 (ssh-add -l로 개수 확인)']
+        hints: ['ssh-agent에 키가 많으면 서버가 끊을 수 있어요 (ssh-add -l로 개수 확인)'],
+        todo: ['이 서버는 키 파일을 골라 주세요']
       }
     case 'rsa-sha1':
-      return { detail: '이 서버는 RSA 키를 오래된 SHA-1 방식으로만 받아요', hints: ['ED25519 키를 써 주세요'] }
+      return { detail: '이 서버는 RSA 키를 오래된 SHA-1 방식으로만 받아요', hints: [], todo: ['ED25519 키를 써 주세요'] }
     case 'timeout':
       return { detail: `${seconds}초 안에 로그인이 끝나지 않았어요`, hints: ['서버가 바쁘지 않은지'] }
     case 'untrusted':
-      return { detail: '서버를 확인하지 못해 로그인 정보를 보내지 않았어요', hints: ['처음부터 다시 확인해 주세요'] }
+      return { detail: '서버를 확인하지 못해 로그인 정보를 보내지 않았어요', hints: [], todo: ['처음부터 다시 확인해 주세요'] }
     default:
-      return { detail: '로그인하는 동안 서버가 연결을 끊었어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+      return { detail: '로그인하는 동안 서버가 연결을 끊었어요', hints: [], todo: [LATER] }
   }
 }
 
 export const AGENT_FAILURE = {
   missing: (os: Os): Text => ({
     detail: 'ssh-agent를 찾지 못했어요',
+    fix: 'method',
     hints: [
       os === 'windows'
         ? 'Windows의 OpenSSH Authentication Agent 서비스가 켜져 있는지'
         : '터미널에서 ssh-add -l이 되는지'
     ]
   }),
-  empty: { detail: 'ssh-agent에 등록된 키가 없어요', hints: ['ssh-add로 키를 넣어 주세요 (ssh-add -l로 확인)'] },
+  empty: { detail: 'ssh-agent에 등록된 키가 없어요', hints: [], todo: ['ssh-add로 키를 넣어 주세요 (ssh-add -l로 확인)'], fix: 'method' as const },
   silent: { detail: 'ssh-agent가 응답하지 않아요', hints: ['ssh-add -l이 되는지'] },
   refused: { detail: 'ssh-agent가 서명하지 않았어요', hints: ['키 사용을 묻는 창이 떴다면 허용했는지'] },
-  custom: { detail: '따로 정한 ssh-agent(1Password 등)는 아직 쓸 수 없어요', hints: ['키 파일이나 기본 ssh-agent를 써 주세요'] }
+  custom: { detail: '따로 정한 ssh-agent(1Password 등)는 아직 쓸 수 없어요', hints: [], todo: ['키 파일이나 기본 ssh-agent를 써 주세요'], fix: 'method' as const }
 }
 
-export const UNKNOWN_KEY: Text = { detail: '키 목록에 없는 키예요', hints: ['키를 다시 골라 주세요'] }
+export const UNKNOWN_KEY: Text = { detail: '키 목록에 없는 키예요', hints: [], todo: ['키를 다시 골라 주세요'] }

@@ -45,7 +45,7 @@ function Body({ server, status, entry }: { server: Server; status: ServerStatus;
           title="호스트 키가 달라서 연결을 막았어요"
           detail="다시 확인하면 바뀐 키를 볼 수 있어요"
           action={
-            <Button variant="primary" icon={<RefreshCw />} onClick={() => start()}>
+            <Button variant="primary" icon={<RefreshCw />} data-check-start onClick={() => start()}>
               다시 확인
             </Button>
           }
@@ -60,7 +60,7 @@ function Body({ server, status, entry }: { server: Server; status: ServerStatus;
         title={known ? `지난 확인 결과: ${statusText[status.kind]}` : '아직 연결을 확인하지 않았어요'}
         detail={known ? '다시 확인하면 단계별 결과를 볼 수 있어요' : '주소, 포트, 지문, 로그인을 차례로 확인해요'}
         action={
-          <Button variant="primary" onClick={() => start()}>
+          <Button variant="primary" data-check-start onClick={() => start()}>
             연결 확인
           </Button>
         }
@@ -86,11 +86,11 @@ function Body({ server, status, entry }: { server: Server; status: ServerStatus;
       />
       {check?.result === 'failed' && (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button variant={rejected || changed ? 'secondary' : 'primary'} icon={<RefreshCw />} onClick={() => start()}>
+          <Button variant={rejected || changed ? 'secondary' : 'primary'} icon={<RefreshCw />} data-check-start onClick={() => start()}>
             다시 확인
           </Button>
           {rejected && (
-            <Button variant="primary" icon={<KeyRound />} onClick={() => start(true)}>
+            <Button variant="primary" icon={<KeyRound />} data-check-start onClick={() => start(true)}>
               비밀번호 다시 입력
             </Button>
           )}
@@ -119,6 +119,7 @@ function Passed({ check, at, onAgain }: { check: ConnectionCheck; at: number | u
     if (!document.activeElement || document.activeElement === document.body) line.current?.focus()
   }, [])
   const facts = check.steps.find((s) => s.id === 'facts')?.detail
+  const notes = check.steps.flatMap((s) => s.notes ?? [])
   return (
     <Line
       heading={line}
@@ -126,8 +127,9 @@ function Passed({ check, at, onAgain }: { check: ConnectionCheck; at: number | u
       tone="bg-success-soft text-success"
       title={`연결을 확인했어요${at ? ` · ${clock(at)}` : ''}`}
       detail={facts}
+      notes={notes}
       action={
-        <Button icon={<RefreshCw />} onClick={onAgain}>
+        <Button icon={<RefreshCw />} data-check-start onClick={onAgain}>
           다시 확인
         </Button>
       }
@@ -141,6 +143,7 @@ function Line({
   tone,
   title,
   detail,
+  notes,
   action
 }: {
   heading?: React.Ref<HTMLHeadingElement>
@@ -148,6 +151,7 @@ function Line({
   tone: string
   title: string
   detail?: string
+  notes?: string[]
   action: ReactNode
 }) {
   return (
@@ -156,10 +160,15 @@ function Line({
         {icon}
       </span>
       <div className="min-w-0 flex-1 basis-60">
-        <h2 ref={heading} tabIndex={-1} className="rounded-sm text-body-strong">
+        <h2 ref={heading} tabIndex={-1} className="text-body-strong outline-none">
           {title}
         </h2>
         {detail && <p className="text-small break-words text-ink-secondary">{detail}</p>}
+        {notes?.map((note) => (
+          <p key={note} className="text-small break-words text-warning">
+            {note}
+          </p>
+        ))}
       </div>
       <div className="ml-auto">{action}</div>
     </section>

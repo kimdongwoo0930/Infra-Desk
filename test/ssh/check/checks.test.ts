@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createCheckService, type CheckDeps } from '../../../src/main/ssh/check/service'
 import { createHandlers } from '../../../src/main/ipc/handlers'
+import { NOT_CHECKED } from '../../../src/main/ssh/check/reasons'
 import { createData } from '../../../src/main/store/dataService'
 import type { Cipher } from '../../../src/main/store/secrets'
 import { testCipher } from '../../../src/main/store/testCipher'
@@ -597,4 +598,46 @@ test('비밀번호가 거절됐다는 표시는 서버가 정말 거절했을 �
     const done = await s.until(s.value(s.checks.startSaved(WIN, saved.id)), 'failed', 'ok')
     assert.equal(done.steps.find((v) => v.id === 'auth')?.reason, expected)
   }
+})
+
+test('비밀번호를 기다리는 동안 "입력 필요", 그만두면 확인 전 상태, 저장해도 옮기지 않는다', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t)
+  const saved = s.value(await s.data.servers.save(draft(ssh.port)))
+  const id = s.value(s.checks.startSaved(WIN, saved.id))
+  await s.until(id, 'needs-trust')
+  s.checks.trust(WIN, id)
+  await s.until(id, 'needs-secret')
+  assert.deepEqual(s.checks.statuses()[saved.id], { kind: 'input-needed' })
+  s.checks.cancel(WIN, id)
+  assert.equal(s.checks.statuses()[saved.id], undefined)
+
+  const adding = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'web-2' })))
+  await s.until(adding, 'needs-trust', 'needs-secret')
+  s.checks.trust(WIN, adding)
+  await s.until(adding, 'needs-secret')
+  const second = s.value(await s.checks.save(WIN, draft(ssh.port, passwordAuth, { name: 'web-2' }), adding))
+  assert.equal(s.checks.statuses()[second.id], undefined)
+  await quiet(t, ssh)
+})
+
+test('아무것도 주지 않고 로그인되면 확인하지 않았다고 남긴다', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t, HOST, { none: true })
+  const id = s.value(s.checks.start(WIN, draft(ssh.port)))
+  await s.until(id, 'needs-trust')
+  s.checks.trust(WIN, id)
+  const done = await s.until(id, 'ok')
+  assert.deepEqual(done.steps[3]!.notes, [NOT_CHECKED.password])
+  await quiet(t, ssh)
+})
+
+test('[입력 고치기]가 갈 칸: 비밀번호가 거절되면 사용자', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t)
+  const id = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { password: 'wrong' })))
+  await s.until(id, 'needs-trust')
+  s.checks.trust(WIN, id)
+  assert.equal((await s.until(id, 'failed')).steps[3]!.fix, 'user')
+  await quiet(t, ssh)
 })

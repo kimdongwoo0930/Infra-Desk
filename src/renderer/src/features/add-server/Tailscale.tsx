@@ -123,7 +123,7 @@ export function Tailscale() {
 
   if (!state.running) {
     return (
-      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface">
+      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
         <EmptyState
           icon={<TailscaleIcon />}
           title="Tailscale이 꺼져 있어요"

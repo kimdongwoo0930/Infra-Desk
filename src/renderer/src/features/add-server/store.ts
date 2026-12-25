@@ -22,7 +22,7 @@ import { batchCheckConcurrency } from '../../config/lists'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
 
 export type AuthKind = 'key' | 'agent' | 'password' | 'tailscale-ssh'
-export type Field = 'name' | 'group' | 'host' | 'port' | 'user' | 'password' | 'key'
+export type Field = 'name' | 'group' | 'host' | 'port' | 'user' | 'method' | 'password' | 'key'
 
 export interface Manual {
   name: string
@@ -191,7 +191,7 @@ export function selectedKey(keyId: string): string {
   return (keys.find((k) => k.id === keyId) ?? keys[0])?.id ?? ''
 }
 
-const FIELD_ORDER: Field[] = ['name', 'group', 'host', 'port', 'user', 'password', 'key']
+const FIELD_ORDER: Field[] = ['name', 'group', 'host', 'port', 'user', 'method', 'password', 'key']
 
 function validate(): Manual['errors'] {
   const { manual } = useAdd.getState()

@@ -34,7 +34,7 @@ export function failureText(step: CheckStep): { title: string; detail: string } 
 /** 화면 읽기 프로그램에 알릴 지금 모습 */
 export function announce(check: ConnectionCheck | null | undefined): string {
   if (!check) return ''
-  if (check.result === 'ok') return '연결 확인을 모두 통과했어요'
+  if (check.result === 'ok') return ['연결 확인을 모두 통과했어요', ...check.steps.flatMap((s) => s.notes ?? [])].join(' · ')
   const at = check.steps.findIndex((s) => ['running', 'needs-trust', 'needs-secret', 'failed'].includes(s.state))
   const step = check.steps[at]
   if (!step) return ''

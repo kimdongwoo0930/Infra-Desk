@@ -31,9 +31,13 @@ function useStepFocus(check: ConnectionCheck | null) {
   const key = `${result} ${login}`
 
   useEffect(() => {
-    const lost = !document.activeElement || document.activeElement === document.body
-    // 다른 곳을 누르고 돌아온 화면은 포커스를 빼앗지 않는다. 같은 모습이면 다시 옮기지 않는다
-    if (!lost && (seen.current === null || seen.current === key)) {
+    const active = document.activeElement
+    const lost = !active || active === document.body
+    // 확인 상자 안, 이 확인을 시작한 버튼, 아무 데도 아닌 때만 옮긴다. 다른 칸에 적는 글자를 가져오면
+    // 그 글이 비밀번호로 서버에 갈 수 있다. 화면 읽기에는 알림(announce)으로 전한다
+    const ours = lost || Boolean(root.current?.contains(active)) || active.hasAttribute('data-check-start')
+    // 같은 모습이면 다시 옮기지 않는다
+    if (!ours || (!lost && seen.current === key)) {
       seen.current = key
       return
     }
@@ -59,7 +63,7 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
   return (
     <section ref={root} aria-label="연결 확인" className="rounded-lg border border-line bg-surface px-5 py-4">
       <header className="flex flex-wrap items-center gap-2 pb-2">
-        <h2 tabIndex={-1} data-focus="title" className="rounded-sm text-heading">
+        <h2 tabIndex={-1} data-focus="title" className="text-heading outline-none">
           연결 확인
         </h2>
         {result === 'failed' ? (
@@ -99,7 +103,7 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
               key={step.id}
               tabIndex={step.state === 'failed' ? -1 : undefined}
               data-focus={step.state === 'failed' ? 'failed' : undefined}
-              className="flex gap-3 rounded-sm py-3"
+              className="flex gap-3 py-3 outline-none"
             >
               <StepMark state={step.state} number={index + 1} />
               <div className="min-w-0 flex-1">
@@ -126,7 +130,8 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
                   ) : (
                     <Changed step={step} />
                   ))}
-                {step.hints && step.hints.length > 0 && (
+                {/* 바뀐 키 상자를 펼치면 같은 이유가 그 안에 있다 */}
+                {step.hints && step.hints.length > 0 && !(step.changedKey && !showButton) && (
                   <ul className="mt-2 rounded-md border border-line bg-bg px-3 py-2 text-body text-ink-secondary">
                     <li className="text-ink-muted">이럴 때 많이 막혀요</li>
                     {step.hints.map((hint) => (
@@ -137,6 +142,11 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
                     ))}
                   </ul>
                 )}
+                {step.todo?.map((line) => (
+                  <p key={line} className="mt-2 text-body break-words text-ink-secondary">
+                    {line}
+                  </p>
+                ))}
               </div>
             </li>
           )
@@ -176,7 +186,7 @@ const ASK_BOX = 'mt-2 flex flex-col gap-2.5 rounded-md border border-accent bg-b
 function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; message?: string; onTrust: (id: string) => void; onCancel: () => void }) {
   return (
     <div className={ASK_BOX}>
-      <p tabIndex={-1} data-focus="trust" className="rounded-sm text-body">
+      <p tabIndex={-1} data-focus="trust" className="text-body outline-none">
         {message}
       </p>
       <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1">
@@ -187,7 +197,7 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
       </dl>
       <p className="text-small text-ink-muted">
         서버에 들어갈 수 있는 다른 방법이 있으면, 거기서 <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(check.hostKey?.type)}</code>
-        를 실행해 같은 지문인지 확인해 주세요.
+        를 실행해 같은 지문인지 확인해 주세요. 확인할 방법이 없으면 적은 주소가 내 서버가 맞는지 다시 봐 주세요.
       </p>
       <div className="flex gap-2">
         <Button variant="primary" icon={<Check />} onClick={() => onTrust(check.id)}>

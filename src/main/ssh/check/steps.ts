@@ -1,6 +1,6 @@
 // 진짜로 확인하는 단계. 지금은 주소 찾기, 포트 연결, 지문 확인, 로그인, 서버 정보
 import { join } from 'node:path'
-import type { ConnectionCheck } from '../../../shared/models/check'
+import type { CheckStep, ConnectionCheck } from '../../../shared/models/check'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { loadKey } from '../../keys/inspectKey'
 import { abandon } from '../connection/abort'
@@ -27,6 +27,7 @@ import {
   INVALID_HOST,
   KEY_CHANGED,
   LOGGED_IN,
+  NOT_CHECKED,
   LOGIN_IN_BROWSER,
   loginFailure,
   portFailure,
@@ -71,9 +72,9 @@ export interface CheckStepOptions {
 const dnsStep =
   ({ lookup }: CheckStepOptions): Step =>
   async ({ draft, seconds, signal, found }) => {
-    if (draft.user.startsWith('-')) return { state: 'failed', detail: INVALID_HOST.detail, hints: INVALID_HOST.hints }
+    if (draft.user.startsWith('-')) return { state: 'failed', detail: INVALID_HOST.detail, hints: INVALID_HOST.hints, todo: INVALID_HOST.todo }
     const result = await resolveHost(draft.host, { signal, seconds, lookup })
-    if (!result.ok) return { state: 'failed', detail: result.detail, hints: result.hints, down: 'dns' }
+    if (!result.ok) return { state: 'failed', detail: result.detail, hints: result.hints, todo: result.todo, down: 'dns' }
     found.addresses = result.addresses
     return { state: 'ok', detail: result.detail }
   }
@@ -85,8 +86,8 @@ async function openPort(
 ): Promise<StepResult> {
   const result = await connectPort(found.addresses, port, { signal, dial, staggerMs })
   if (!result.ok) {
-    const { detail, hints } = portFailure(result.code, { host, address: result.address, port, seconds, os })
-    return { state: 'failed', detail, hints, down: result.code === 'timeout' ? 'timeout' : 'refused' }
+    const { detail, hints, todo } = portFailure(result.code, { host, address: result.address, port, seconds, os })
+    return { state: 'failed', detail, hints, ...(todo && { todo }), down: result.code === 'timeout' ? 'timeout' : 'refused' }
   }
   const { connection } = result
   keep(connection.close)
@@ -171,7 +172,7 @@ function credentials(options: CheckStepOptions, context: StepContext) {
   const { auth } = draft
   const state: { stop?: StepResult; agent?: LoginAgent; keyChanged: boolean; used?: Answer } = { keyChanged: false }
   const give = (stop: StepResult): undefined => void (state.stop = stop)
-  const fail = (text: { detail: string; hints: string[] }): undefined => give({ state: 'failed', ...text })
+  const fail = (text: { detail: string; hints: string[]; todo?: string[]; fix?: CheckStep['fix'] }): undefined => give({ state: 'failed', ...text })
   const ask = (
     secret: Answer['secret'],
     detail = SECRET_ASK[secret],
@@ -235,7 +236,8 @@ function credentials(options: CheckStepOptions, context: StepContext) {
       return give({
         state: 'failed',
         detail: `${loaded.message} · ${path}`,
-        hints: missing ? ['파일을 옮겼다면 키 목록에서 다시 골라 주세요'] : [],
+        hints: [],
+        ...(missing && { todo: ['파일을 옮겼다면 키 목록에서 다시 골라 주세요'] }),
         ...(missing && { reason: 'key-missing' as const })
       })
     }
@@ -304,7 +306,11 @@ const authStep =
         }
       }
       const how = result.method !== 'none' ? LOGGED_IN.plain : kind === 'tailscale-ssh' ? LOGGED_IN.tailscale : LOGGED_IN.nothing
-      return { state: 'ok', detail: `${how}${changed}` }
+      const notes = [
+        ...(how === LOGGED_IN.nothing ? [NOT_CHECKED[kind === 'password' ? 'password' : 'key']] : []),
+        ...(state.keyChanged ? [KEY_CHANGED] : [])
+      ]
+      return { state: 'ok', detail: `${how}${changed}`, ...(notes.length > 0 && { notes }) }
     }
     if (result.code === 'host-key-changed') {
       return { state: 'failed', blocked: 'changed-while-trusting', ...BLOCKED['changed-while-trusting'], detail: CHANGED_DURING_LOGIN }

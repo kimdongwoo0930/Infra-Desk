@@ -52,7 +52,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
     <>
       <section aria-label="확인 결과" className="overflow-hidden rounded-lg border border-line bg-surface">
         <header className="flex flex-wrap items-center gap-2 px-4.5 pt-4 pb-2.5">
-          <h2 ref={heading} tabIndex={-1} className="rounded-sm text-heading">
+          <h2 ref={heading} tabIndex={-1} className="text-heading outline-none">
             확인 결과
           </h2>
           {summary && <Badge tone={failed ? 'warning' : asking.length ? 'accent' : 'success'}>{summary}</Badge>}

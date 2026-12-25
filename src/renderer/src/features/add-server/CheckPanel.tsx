@@ -2,14 +2,15 @@
 import { useEffect, useRef } from 'react'
 import { useData } from '../../stores/data'
 import { Button } from '../../components/ui/Button'
-import type { CheckStep, CheckStepId, DraftAuth } from '../../../../shared/models'
+import type { CheckStep, DraftAuth } from '../../../../shared/models'
 import { CheckSteps } from '../check/CheckSteps'
 import { announce } from '../check/text'
 import { authLabel } from './authLabel'
 import { editInput, groupOf, manualDraft, saveManual, startCheck, trustHost, useAdd, type Field } from './store'
 
-/** 실패한 단계에서 고칠 만한 칸 */
-function fixField(step: CheckStepId, auth: DraftAuth['kind']): Field {
+/** 실패한 단계에서 고칠 만한 칸. main이 원인을 알면 그 칸 */
+function fixField({ id: step, fix }: CheckStep, auth: DraftAuth['kind']): Field {
+  if (fix) return fix
   if (step === 'auth') return auth === 'password' ? 'password' : auth === 'key' ? 'key' : 'user'
   return ({ dns: 'host', port: 'port', 'host-key': 'host', facts: 'name' } as const)[step]
 }
@@ -35,7 +36,7 @@ export function CheckPanel() {
     if (saveError) again.current?.focus()
   }, [saveError])
 
-  const back = (): void => editInput(failed ? fixField(failed.id, draft.auth.kind) : null)
+  const back = (): void => editInput(failed ? fixField(failed, draft.auth.kind) : null)
   const groupName = groups.find((g) => g.id === groupOf(draft.groupId))?.name
 
   return (
@@ -76,7 +77,7 @@ export function CheckPanel() {
                   확인 없이 저장
                 </Button>
               )}
-              <Button ref={again} variant="primary" onClick={() => void startCheck()}>
+              <Button ref={again} variant="primary" data-check-start onClick={() => void startCheck()}>
                 다시 확인
               </Button>
             </>

@@ -91,7 +91,7 @@ export function SshConfig() {
 
   if (error) {
     return (
-      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface">
+      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
         <EmptyState
           title={error}
           description="~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요"
