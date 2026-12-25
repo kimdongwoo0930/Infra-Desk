@@ -8,6 +8,8 @@ export interface Line {
   args: string[]
   /** 읽지 못한 줄의 자리에 남긴 것. 그 키워드가 적혀 있었다는 것만 안다 */
   broken?: true
+  /** 무엇인지 모르는 줄. 적힌 키워드(소문자). keyword와 args는 비어 있다 */
+  unknown?: string
 }
 
 const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t'
@@ -91,10 +93,10 @@ export function parseConfig(text: string): Parsed {
       written = line.slice(start, at)
     }
     const keyword = written.toLowerCase()
-    // 무엇인지 모르는 줄은 새 블록의 시작일 수 있다. 뒤의 설정을 앞 서버에 붙이지 않는다
+    // IgnoreUnknown에 맞는지는 서버마다 달라서 여기서 정하지 않는다
     if (!KEYWORD.test(keyword)) {
       dropped++
-      lines.push({ keyword: 'host', args: [] })
+      lines.push({ keyword: '', args: [], unknown: keyword })
       continue
     }
     at = skipSpaces(line, at)

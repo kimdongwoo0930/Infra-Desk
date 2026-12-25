@@ -26,6 +26,8 @@ export interface Resolved {
   unreadableHost?: boolean
   /** 어느 키를 쓸지 정하는 줄을 읽지 못했다 */
   unreadableKey?: boolean
+  /** 이 서버에 맞는 블록에 무엇인지 모르는 줄이 있다 */
+  unreadableLine?: boolean
 }
 
 export interface ResolveContext {
@@ -52,14 +54,22 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
   const identities = new Set<string>()
   const sshDir = `${home}/.ssh`
   let visits = 0
+  /** OpenSSH처럼 맞는 블록에서 먼저 나온 값 하나. 그 뒤의 줄에만 쓴다 */
+  let ignored: string[] | undefined
   const stack = new Set<string>()
 
   /** never: 맞지 않는 블록 안에서 Include한 파일. 그 안의 Host와 Match는 켜지지 않는다 */
   function walk(file: { path: string; lines: Line[] }, active: boolean, never: boolean, depth: number): void {
     stack.add(file.path)
-    for (const { keyword, args, broken } of file.lines) {
+    for (const { keyword, args, broken, unknown } of file.lines) {
       const value = args[0]!
-      if (keyword === 'host') {
+      if (unknown !== undefined) {
+        clock.check()
+        if (ignored && matchList(unknown, ignored, () => clock.check())) continue
+        if (active) out.unreadableLine = true
+        // 새 블록의 시작일 수 있다. 뒤의 설정을 이 서버에 붙이지 않는다
+        active = false
+      } else if (keyword === 'host') {
         clock.check()
         active = !never && matchList(alias, args.filter((name) => name.length <= patternMaxChars), () => clock.check())
       } else if (keyword === 'match') {
@@ -83,6 +93,10 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
         }
       } else if (!active) {
         continue
+      } else if (keyword === 'ignoreunknown') {
+        // 긴 무늬만 빼면 `!무늬`가 사라져 넓어진다. 하나라도 길면 아무것도 건너뛰지 않는다
+        const patterns = value.toLowerCase().split(',')
+        ignored ??= patterns.some((p) => p.length > patternMaxChars) ? [] : patterns
       } else if (broken) {
         if (keyword === 'hostname') out.unreadableHost = true
         else out.unreadableKey = true
