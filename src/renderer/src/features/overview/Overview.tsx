@@ -9,7 +9,8 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration, uptime } from '../../lib/format'
-import { statusText, terminalOffReason } from '../../lib/status'
+import { useOnline } from '../../lib/online'
+import { shownKind, statusText, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
@@ -90,13 +91,15 @@ function Head({
   stale: boolean
   loading: boolean
 }) {
+  const online = useOnline()
+  const badge = shownKind(status, online)
   const group = useData((s) => s.groups.find((g) => g.id === server.groupId)?.name ?? '')
   const tone =
-    status === 'connected'
+    badge === 'connected'
       ? 'success'
-      : status === 'auth-failed' || status === 'trust-needed' || status === 'input-needed'
+      : badge === 'auth-failed' || badge === 'trust-needed' || badge === 'input-needed'
         ? 'warning'
-        : status === 'key-changed'
+        : badge === 'key-changed'
           ? 'danger'
           : undefined
   const origin = [`${group} 그룹`, SOURCES[server.source]]
@@ -130,14 +133,14 @@ function Head({
         <Badge
           tone={tone}
           icon={
-            status === 'checking' ? (
+            badge === 'checking' && online ? (
               <LoaderCircle aria-hidden="true" className="size-3 text-accent-ink motion-safe:animate-spin" />
             ) : tone ? undefined : (
-              <StatusDot status={status} label={statusText[status]} decorative />
+              <StatusDot status={badge} label={statusText[badge]} decorative />
             )
           }
         >
-          {statusText[status]}
+          {statusText[badge]}
         </Badge>
         <div className="ml-auto">
           <OffReason reason={terminalOffReason(status)}>

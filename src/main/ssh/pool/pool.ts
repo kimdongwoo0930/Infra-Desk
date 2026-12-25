@@ -4,7 +4,7 @@
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerInfo, ServerStatus } from '../../../shared/models/status'
 import { sameLogin } from '../check/draft'
-import { CHANGED_WHILE_CONNECTED, DROPPED, OFFLINE, RECONNECTED } from '../check/reasons'
+import { CHANGED_WHILE_CONNECTED, DROPPED, DROPPED_TWICE, OFFLINE, RECONNECTED } from '../check/reasons'
 import type { CheckStepOptions } from '../check/steps'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
@@ -19,7 +19,9 @@ import {
   stableConnectionMs,
   wakeGraceMs,
   wakeProbeMs,
-  addressChangeMinMs
+  addressChangeMinMs,
+  dropQuickMs,
+  lostGraceMs
 } from '../../config/ssh'
 
 export interface PoolOptions extends BoardOptions {
@@ -36,6 +38,8 @@ export interface PoolOptions extends BoardOptions {
   addressMinMs?: number
   maxConnecting?: number
   stableMs?: number
+  lostMs?: number
+  quickDropMs?: number
   probeMs?: number
   pollMs?: number
 }
@@ -69,6 +73,12 @@ interface State {
   retries: number
   /** 다음에 다시 해 볼 예약 */
   timer?: NodeJS.Timeout
+  /** 서버가 끊은 뒤 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
+  graceUntil?: number
+  /** 거듭 끊겨서 멈춘 적이 있고 아직 오래 붙어 있지 못했다. 처음 끊긴 때 */
+  flapping?: number
+  /** flapping인 서버가 다시 붙은 뒤 오래 붙어 있는지 재는 예약 */
+  steady?: NodeJS.Timeout
 }
 
 /** 지문을 통과해야 나오는 상태 */
@@ -88,7 +98,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 /** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었다 */
 const retryable = (status: ServerStatus | undefined): boolean => !status || status.kind === 'unreachable' || status.kind === 'connected'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -119,9 +129,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   }
 
   /** 쥔 연결의 "연결됨". 언제부터인지와 주의 글은 그 연결의 것이다 */
-  const connectedBy = ({ held, notes }: State & { held: Held }): ServerStatus => ({
+  const connectedBy = ({ held, notes, flapping }: State & { held: Held }): ServerStatus => ({
     kind: 'connected',
     since: held.since,
+    ...(flapping !== undefined && { unsteady: true }),
     ...(notes && notes.length > 0 && { notes })
   })
 
@@ -164,8 +175,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     checkNetwork()
     if (!online) return show(id, state, offline())
     // 'dropped'는 로그인까지 한 뒤의 끊김이다. 유예로 거듭하면 몇 초마다 로그인하게 된다
-    if (status.reason !== 'dropped' && Date.now() < graceUntil) {
-      // 막 깨어났거나 네트워크가 막 돌아왔다. 잠깐 뒤에 다시 하고, 그동안은 보이던 것을 둔다
+    if (status.reason !== 'dropped' && Date.now() < Math.max(graceUntil, state.graceUntil ?? 0)) {
+      // 막 깨어났거나 네트워크가 막 돌아왔거나 서버가 막 끊었다. 잠깐 뒤에 다시 하고, 그동안은 보이던 것을 둔다
       board.failedAt(id, status.since)
       // 네트워크가 돌아온 뒤에는 "네트워크가 없어요"를 남기지 않는다
       const { settled } = state
@@ -343,6 +354,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     const { held } = state
     if (!held) return
     state.held = undefined
+    clearTimeout(state.steady)
     ended(state, held)
     held.close()
   }
@@ -353,16 +365,26 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     release(state)
     clearRetry(state)
     state.auto = state.keep = undefined
-    const held: Held = hold(connection, (keyChanged) => lost(id, state, held, keyChanged))
+    const held: Held = hold(connection, (keyChanged, lasted, silent) => lost(id, state, held, keyChanged, lasted, silent))
     state.held = held
     state.notes = notes
+    state.graceUntil = undefined
+    clearTimeout(state.steady)
+    if (state.flapping !== undefined) {
+      state.steady = setTimeout(() => {
+        state.flapping = undefined
+        if (state.held === held && !state.checking) show(id, state, connectedBy(state as State & { held: Held }))
+      }, stableMs)
+      state.steady.unref()
+    }
     board.setInfo(id, info)
     show(id, state, { kind: 'connected', since: held.since })
     return true
   }
 
-  function lost(id: string, state: State, held: Held, keyChanged: boolean): void {
+  function lost(id: string, state: State, held: Held, keyChanged: boolean, lasted: number, silent: boolean): void {
     state.held = undefined
+    clearTimeout(state.steady)
     ended(state, held)
     const at = Date.now()
     // 다른 키를 내밀어 끊긴 것은 다시 시도하지 않는다
@@ -372,13 +394,22 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       else show(id, state, status)
       return
     }
-    board.lost(id, at)
+    // 오래 붙어 있은 적이 없으면 "언제부터"는 처음 끊긴 때 그대로
+    if (lasted >= stableMs) state.flapping = undefined
+    board.lost(id, state.flapping ?? at)
     // 확인이 도는 중이면 그 결과를 따른다. 그만두면 그때 다시 연결한다. 잠든 동안의 것은 깨어나서 한다
     if (state.checking || asleep) return
     checkNetwork()
     if (!online) return show(id, state, offline())
-    if (state.quickRetried) return settle(id, state, { kind: 'unreachable', since: at, reason: 'dropped', ...DROPPED })
+    if (state.quickRetried) {
+      state.graceUntil = undefined
+      state.flapping ??= at
+      const why = lasted < quickDropMs ? DROPPED : DROPPED_TWICE
+      return settle(id, state, { kind: 'unreachable', since: state.flapping, reason: 'dropped', ...why })
+    }
     state.quickRetried = true
+    // 답이 없어서 끊긴 것은 이미 신호를 여러 번 기다렸다
+    state.graceUntil = silent ? undefined : at + lostMs
     connect(id)
   }
 
@@ -451,6 +482,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       if (!state) return
       clearRetry(state)
       stopAuto(id, state)
+      state.graceUntil = undefined
       if (!state.checking) state.before = state.settled
       state.checking = true
       board.set(id, { kind: 'checking' })
@@ -518,6 +550,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
           state.server = now
           state.quickRetried = false
           state.retries = 0
+          state.graceUntil = state.flapping = undefined
           state.settled = undefined
           board.forget(id)
           connect(id)

@@ -182,7 +182,8 @@ test('서버가 끊으면 한 번 다시 연결한다. 곧 또 끊으면 멈추�
 
 test('끊기고 다시 연결하지 못하면 끊긴 때부터 "응답 없음". 다시 해 봐도 그때 그대로', async (t) => {
   const ssh = await server(t)
-  const s = setup(t, [ssh.port])
+  // 서버가 끊은 뒤의 유예는 reconnect.test.ts에서 본다
+  const s = setup(t, [ssh.port], { lostMs: 0 })
   const saved = await s.save(s.draft(ssh.port, { password: PASSWORD }))
   s.pool.start()
   await s.is(saved.id, 'connected')

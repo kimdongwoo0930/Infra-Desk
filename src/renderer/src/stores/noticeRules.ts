@@ -11,14 +11,17 @@ export interface Seen {
   offline?: boolean
 }
 
-export function judge(seen: Seen, status: ServerStatus): { seen: Seen; tell: boolean } {
+/** holds: 앞에 띄운 알림이 아직 맞아서 거두지 않는다 */
+export function judge(seen: Seen, status: ServerStatus): { seen: Seen; tell: boolean; holds?: boolean } {
   const { kind } = status
   if (kind !== 'connected' && kind !== 'unreachable' && kind !== 'auth-failed' && kind !== 'key-changed') return { seen, tell: false }
   // 내 네트워크 탓은 띠가 말한다. 거기서 돌아온 것도 알리지 않는다
   if (status.kind === 'unreachable' && status.reason === 'offline') return { seen: { ...seen, offline: true }, tell: false }
   if (seen.offline && kind === 'connected') return { seen: { noted: kind }, tell: false }
+  // 거듭 끊기던 서버는 오래 붙어 있은 뒤에 돌아왔다고 한다
+  if (status.kind === 'connected' && status.unsteady && seen.noted === 'unreachable') return { seen, tell: false, holds: true }
   const next: Seen = { noted: kind }
-  if (seen.noted === kind) return { seen: next, tell: false }
+  if (seen.noted === kind) return { seen: next, tell: false, holds: kind === 'unreachable' }
   // 앱을 켠 뒤 첫 결과는 알리지 않는다. 바뀐 지문은 처음이어도 알린다
   return { seen: next, tell: seen.noted !== undefined || kind === 'key-changed' }
 }

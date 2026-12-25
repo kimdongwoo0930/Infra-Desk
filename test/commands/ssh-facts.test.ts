@@ -120,22 +120,31 @@ test('끝나지 않는 명령과 아주 긴 출력', async (t) => {
   const forever: Policy = { exec: (_command, channel) => void channel.on('close', () => closed++) }
   const started = Date.now()
   assert.equal(await facts(t, forever, 1), FACTS_UNREAD)
-  assert.ok(Date.now() - started < 4000)
-  const flood: Policy = {
-    exec: (_command, channel) => {
-      const chunk = Buffer.alloc(32 * 1024, 'x')
-      const pour = (): void => {
-        if (channel.destroyed || !channel.writable) return
-        channel.write(chunk, () => setImmediate(pour))
-      }
-      channel.on('error', () => {})
-      pour()
-    }
-  }
+  const waited = Date.now() - started
+  assert.ok(waited < 4000, `걸린 시간 ${waited}ms`)
+  const port = await floodServer(t)
   const before = Date.now()
-  assert.equal(await facts(t, flood), FACTS_UNREAD)
-  assert.ok(Date.now() - before < 4000, '크기 제한이 시간 제한보다 먼저')
+  const check = await begin(port, HOST, password, { secrets: secrets({ password: PASSWORD }).source, timeoutSec: 5 }).done
+  const took = Date.now() - before
+  // 끊긴 것은 쏟는 서버가 조금 늦게 안다
+  for (let i = 0; i < 100 && handles() > 1; i++) await sleep(20)
+  assert.deepEqual([check.result, states(check), check.steps[4]!.detail], ['ok', LOGGED, FACTS_UNREAD])
+  assert.ok(took < 4000, `크기 제한이 시간 제한보다 먼저. 걸린 시간 ${took}ms`)
 })
+
+async function floodServer(t: TestContext): Promise<number> {
+  const script = join(import.meta.dirname, '../helpers/flood-server.mjs')
+  const child = spawn(process.execPath, [script, HOST.path, PASSWORD], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const exited = new Promise((resolve) => child.once('exit', resolve))
+  t.after(async () => {
+    child.kill()
+    await exited
+  })
+  return new Promise((resolve, reject) => {
+    child.once('exit', (code) => reject(new Error(`쏟는 서버가 켜지지 않았어요: ${code}`)))
+    child.stdout.once('data', (data) => resolve(Number(String(data).trim())))
+  })
+}
 
 const SSHD = '/usr/sbin/sshd'
 

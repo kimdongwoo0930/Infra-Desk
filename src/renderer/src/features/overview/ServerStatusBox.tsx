@@ -58,7 +58,13 @@ export function ServerStatusBox({ server, status, checking }: { server: Server; 
   const closeDialog = (): void => {
     setWanted(false)
     // 창이 포커스를 돌려줄 곳이 사라졌으면 상자의 제목으로
-    window.setTimeout(() => lost() && heading()?.focus(), 50)
+    window.setTimeout(() => {
+      if (!lost()) return
+      const next = heading()
+      if (next) next.focus()
+      // 상자까지 사라졌으면 다른 길과 같은 곳으로
+      else recoverFocus()
+    }, 50)
   }
 
   // 창을 연 사이에 저절로 지문을 통과했으면(네트워크가 돌아옴) 옛 키를 묻는 창은 닫는다

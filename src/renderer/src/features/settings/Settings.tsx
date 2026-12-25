@@ -7,7 +7,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { isComposing } from '../../components/ui/ime'
 import { dialogOpen } from '../../lib/focus'
 import { osText } from '../../lib/osText'
-import { useData, whenData } from '../../stores/data'
+import { refreshUsage, useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
 import { ITEMS, SECTIONS, search, secretCounts, type Context, type Item } from './items'
@@ -103,6 +103,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
   /** 지우는 중에는 확인 창을 다시 열지 않는다 */
   const clearing = useRef(false)
   useSettingsKeys()
+  useEffect(() => void refreshUsage(), [])
 
   // 분류를 바꾸거나 찾으면 맨 위부터
   useLayoutEffect(() => {

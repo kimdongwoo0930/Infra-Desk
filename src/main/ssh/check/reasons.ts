@@ -234,6 +234,9 @@ export const UNKNOWN_LOGIN_LINK: Text = {
 /** 네트워크가 돌아왔지만 곧바로 또 바뀐 것이라 잠깐 뒤에 확인한다 */
 export const RECONNECTED = { detail: '네트워크가 방금 다시 연결돼서 잠시 뒤에 확인해요', hints: [] as string[] }
 
+/** 붙어 있다가 짧은 사이에 거듭 끊겼다 */
+export const DROPPED_TWICE = { detail: '짧은 사이에 두 번 끊겼어요', hints: ['네트워크가 불안정하거나 서버가 다시 시작하는 중일 수 있어요'] }
+
 export const OFFLINE = { detail: '이 컴퓨터가 네트워크에 연결돼 있지 않아요', hints: [] as string[] }
 export const DROPPED = {
   detail: '연결되자마자 서버가 끊어요',

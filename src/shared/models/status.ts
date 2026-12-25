@@ -33,7 +33,8 @@ export type ServerStatus =
   /** 연결 확인이 비밀번호, 키 암호, 브라우저 로그인을 기다리는 중. 메모리에만 */
   | { kind: 'input-needed'; need: InputNeed }
   /** since는 지금 쥔 연결을 맺은 때. notes는 통과했지만 알아야 하는 로그인 단계의 글 */
-  | { kind: 'connected'; since: number; notes?: string[] }
+  /** unsteady: 거듭 끊기던 서버가 다시 붙었고 아직 오래 붙어 있지 못했다. 알림만 미룬다 */
+  | { kind: 'connected'; since: number; notes?: string[]; unsteady?: true }
   /** 지문을 묻는 중이거나 묻다 그만둠. 아직 로그인하지 않았다 */
   | { kind: 'trust-needed' }
   /** 전에 신뢰한 지문(또는 known_hosts)과 달라서 막음 */

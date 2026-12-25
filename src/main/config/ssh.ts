@@ -69,6 +69,10 @@ export const keepaliveCountMax = 2
 export const autoConnectMax = 8
 /** 연결이 이만큼(ms) 유지된 뒤에 끊기면 다시 바로 연결한다. 그보다 빨리 또 끊기면 멈춘다 */
 export const stableConnectionMs = 60_000
+/** 서버가 끊은 연결은 이 시간(ms) 동안 graceRetryMs마다 다시 해 보고 "응답 없음"으로 정한다. 로그인 정보를 보내지 않은 실패에만 */
+export const lostGraceMs = 15_000
+/** 로그인하고 이 시간(ms) 안에 끊기면 "연결되자마자" 끊긴 것이다 */
+export const dropQuickMs = 5_000
 /** 추가 중인 서버의 연결을 저장을 기다리며 두는 시간(ms) */
 export const addedKeepMs = 30_000
 /** 잠에서 깨거나 네트워크가 돌아온 뒤 이 시간(ms) 동안의 실패는 "응답 없음"으로 바꾸지 않는다 */

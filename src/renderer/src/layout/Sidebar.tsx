@@ -26,7 +26,8 @@ import { isComposing } from '../components/ui/ime'
 import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
 import { useReturnFocus } from '../lib/focus'
-import { statusOf, statusText, terminalOffReason } from '../lib/status'
+import { useOnline } from '../lib/online'
+import { shownKind, statusOf, statusText, terminalOffReason } from '../lib/status'
 import { serversInGroup, useData } from '../stores/data'
 import {
   closeTab,
@@ -269,6 +270,8 @@ function ServerRow({
 }) {
   const status = useData((s) => statusOf(s.statuses, server.id))
   const cpu = useData((s) => s.summaries[server.id]?.cpuPercent)
+  // 점과 글만. 메뉴와 이름 색은 쥔 연결을 따른다
+  const shown = shownKind(status, useOnline())
   const groups = useData((s) => s.groups)
   const view = useUi((s) => s.view)
   const serverTabs = useUi((s) => s.tabs[server.id])
@@ -355,7 +358,7 @@ function ServerRow({
             drag?.serverId === server.id && 'opacity-45'
           )}
         >
-          <StatusDot status={status} label={statusText[status]} decorative />
+          <StatusDot status={shown} label={statusText[shown]} decorative />
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
               {server.name}
@@ -365,7 +368,7 @@ function ServerRow({
             )}
           </span>
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
-            {status === 'unknown' ? '' : status === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[status]}
+            {shown === 'unknown' ? '' : shown === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[shown]}
           </span>
         </button>
       </ContextMenu>

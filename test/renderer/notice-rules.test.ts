@@ -38,3 +38,14 @@ test('내 네트워크가 끊긴 것과 거기서 돌아온 것은 알리지 않
   assert.deepEqual(told(connected, down, offline, down), ['unreachable'])
   assert.deepEqual(told(connected, offline, connected, down), ['unreachable'])
 })
+
+test('거듭 끊기던 서버가 다시 붙은 것은 알리지 않고 앞의 알림을 둔다. 보통 서버는 돌아오면 바로 알린다', () => {
+  const unsteady: ServerStatus = { kind: 'connected', since: 0, unsteady: true }
+  assert.deepEqual(told(connected, down, unsteady, down, unsteady, down), ['unreachable'])
+  assert.deepEqual(told(connected, down, unsteady, connected), ['unreachable', 'connected'])
+  assert.deepEqual(told(connected, down, connected), ['unreachable', 'connected'])
+  const noted = judge(judge({}, connected).seen, down).seen
+  assert.equal(judge(noted, unsteady).holds, true)
+  assert.equal(judge(noted, down).holds, true)
+  assert.ok(!judge(noted, connected).holds)
+})

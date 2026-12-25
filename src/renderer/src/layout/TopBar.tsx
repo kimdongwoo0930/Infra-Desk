@@ -6,6 +6,7 @@ import {
   RightPanelClosedIcon,
   RightPanelOpenIcon
 } from '../components/ui/icons'
+import { useOnline } from '../lib/online'
 import { countStatuses, statusText } from '../lib/status'
 import { useData } from '../stores/data'
 import { Logo } from './Logo'
@@ -24,7 +25,8 @@ export interface TopBarProps {
 export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onToggleLeft, onToggleRight }: TopBarProps) {
   const servers = useData((s) => s.servers)
   const statuses = useData((s) => s.statuses)
-  const found = countStatuses(servers, statuses)
+  const online = useOnline()
+  const found = countStatuses(servers, statuses, online)
   // 상태를 아직 읽지 않으면 대수만
   const counts =
     found.length === 1 && found[0]!.kind === 'unknown'

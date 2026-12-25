@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { retryDelayMs } from '../../../src/main/ssh/pool/retry'
+import { judge, type Seen } from '../../../src/renderer/src/stores/noticeRules'
 import type { ServerStatus } from '../../../src/shared/models/status'
 import { fakeAgent } from '../../helpers/fake-agent'
 import { closedPort } from '../../helpers/net'
@@ -80,6 +81,12 @@ test('응답 없음이면 간격을 늘리며 다시 연결하고, 연결이 1�
   assert.equal(s.pool.scheduled(), 0)
   clock.tick(MIN + 1000)
   await ssh.stop()
+  // 서버가 끊은 것이라 15초쯤 3초마다 해 본 뒤에 정한다
+  for (let i = 0; i < 5; i++) {
+    await clock.idle()
+    assert.equal(down().kind, 'checking')
+    clock.tick(3000)
+  }
   await next(1)
 })
 
@@ -401,10 +408,10 @@ test('키 암호를 넣으면 같은 키를 기다리던 서버를 이어서 연
   const ids: string[] = []
   for (const [i, auth] of [first, first, second].entries()) ids.push((await s.save(s.draft(servers[i]!.port, {}, auth))).id)
   s.pool.start()
-  for (const id of ids) await s.is(id, 'input-needed')
+  for (const id of ids) await until(() => s.status(id)?.kind === 'input-needed', '입력 필요', 20_000)
 
   const check = s.recheck(ids[0]!)
-  await until(() => s.events.some((c) => c.id === check && c.result === 'needs-secret'), '물음')
+  await until(() => s.events.some((c) => c.id === check && c.result === 'needs-secret'), '물음', 20_000)
   s.checks.answer(WIN, check, PASSPHRASE, false)
   await s.is(ids[0]!, 'connected')
   await s.is(ids[1]!, 'connected')
@@ -463,4 +470,150 @@ test('미루는 동안 [다시 확인]과 깨어나기는 바로 한다', async 
   s.pool.sleep()
   s.pool.wake()
   await s.is(b.id, 'connected')
+})
+
+/** 1분 넘게 붙어 있던 서버를 끊는다 */
+async function longUp(t: TestContext) {
+  const port = await closedPort()
+  const ssh = await server(t, {}, HOST, port)
+  const clock = fakeClock(t)
+  const s = setup(t, [port])
+  const saved = await s.save(s.draft(port, { password: PASSWORD }))
+  s.pool.start()
+  await clock.wait(() => s.status(saved.id)?.kind === 'connected', '연결')
+  clock.tick(2 * MIN)
+  const from = s.history.length
+  /** 서버가 끊은 뒤에 보인 상태 */
+  const shown = (): string[] => [...new Set(s.history.slice(from).map((all) => all[saved.id]!.kind))]
+  /** ms 동안 3초씩 흘린다 */
+  const pass = async (ms: number): Promise<void> => {
+    for (let gone = 0; gone < ms; gone += 3000) {
+      await clock.idle()
+      clock.tick(3000)
+    }
+    await clock.idle()
+  }
+  return { s, ssh, port, clock, id: saved.id, shown, pass }
+}
+
+test('붙어 있던 서버가 끊기고 몇 초 뒤 돌아오면 "응답 없음"이 되지 않는다', async (t) => {
+  const { s, ssh, port, clock, id, shown, pass } = await longUp(t)
+  await ssh.stop()
+  await pass(6000)
+  assert.equal(s.status(id)?.kind, 'checking')
+  const back = await server(t, {}, HOST, port)
+  await pass(3000)
+  await clock.wait(() => s.status(id)?.kind === 'connected', '다시 연결')
+  assert.deepEqual(shown(), ['checking', 'connected'])
+  assert.equal(back.logins(), 1)
+})
+
+test('15초쯤 지나도 안 돌아오면 끊긴 때부터 "응답 없음"', async (t) => {
+  const { s, ssh, id, shown, pass } = await longUp(t)
+  const at = Date.now()
+  await ssh.stop()
+  await pass(12_000)
+  assert.deepEqual(shown(), ['checking'])
+  await pass(9000)
+  const down = s.status(id) as Down
+  assert.deepEqual([down.kind, down.reason, down.since], ['unreachable', 'refused', at])
+})
+
+test('로그인까지 한 뒤의 실패는 거듭하지 않는다', async (t) => {
+  const { s, ssh, port, id, pass } = await longUp(t)
+  await ssh.stop()
+  const changed = await server(t, { password: 'changed' }, HOST, port)
+  await pass(15_000)
+  assert.equal(s.status(id)?.kind, 'auth-failed')
+  assert.equal(changed.logins(), 1)
+})
+
+test('신호에 답이 없어서 끊긴 것은 유예 없이 "응답 없음"', async (t) => {
+  const ssh = await server(t)
+  const front = await proxy(t, ssh.port)
+  const s = setup(t, [front.port], { keepalive: { intervalMs: 100, countMax: 1 }, stableMs: 50 })
+  const saved = await s.save(s.draft(front.port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'connected')
+  await sleep(100)
+  front.freeze()
+  front.shut()
+  // 유예가 있으면 15초 동안 "확인 중"이다
+  await s.is(saved.id, 'unreachable')
+})
+
+test('붙어 있다가 짧은 사이에 두 번 끊기면 "연결되자마자"라고 하지 않고, 다시 해 본 진짜 이유로 바뀐다', async (t) => {
+  const ssh = await server(t)
+  const s = setup(t, [ssh.port], { quickDropMs: 100 })
+  const saved = await s.save(s.draft(ssh.port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'connected')
+  await sleep(200)
+  ssh.connections[0]!.end()
+  await until(() => ssh.connections.length === 2 && s.status(saved.id)?.kind === 'connected', '한 번 다시')
+  await sleep(200)
+  ssh.connections[1]!.end()
+  await s.is(saved.id, 'unreachable')
+  const down = s.status(saved.id) as Down
+  assert.deepEqual(
+    [down.reason, down.detail, down.hints],
+    ['dropped', '짧은 사이에 두 번 끊겼어요', ['네트워크가 불안정하거나 서버가 다시 시작하는 중일 수 있어요']]
+  )
+  await ssh.stop()
+  s.pool.recheck(saved.id)
+  await until(() => (s.status(saved.id) as Down)?.reason === 'refused', '진짜 이유')
+  assert.equal((s.status(saved.id) as Down).since, down.since)
+})
+
+test('붙자마자 30초 만에 끊는 서버: 5분 30초 동안 알림은 하나이고 "부터"는 처음 때. 1분을 넘기면 돌아왔다고 한다', async (t) => {
+  const ssh = await server(t)
+  const clock = fakeClock(t)
+  const s = setup(t, [ssh.port])
+  const saved = await s.save(s.draft(ssh.port, { password: PASSWORD }))
+  const now = () => s.status(saved.id)
+  let read = 0
+  let seen: Seen = {}
+  const told: string[] = []
+  /** 화면이 받은 상태를 알림 규칙에 차례로 넣는다 */
+  const notices = (): string[] => {
+    for (const all of s.history.slice(read)) {
+      const status = all[saved.id]
+      if (!status || status.kind === 'checking') continue
+      const verdict = judge(seen, status)
+      seen = verdict.seen
+      if (verdict.tell) told.push(status.kind)
+    }
+    read = s.history.length
+    return told
+  }
+  const up = () => clock.wait(() => now()?.kind === 'connected', '연결')
+  s.pool.start()
+  const began = Date.now()
+  await up()
+  const since = new Set<number>()
+  while (Date.now() - began < 5.5 * MIN) {
+    const status = now()!
+    if (status.kind === 'connected') {
+      const count = ssh.connections.length
+      clock.tick(30_000)
+      ssh.connections.at(-1)!.end()
+      await clock.wait(() => (ssh.connections.length > count && now()?.kind === 'connected') || now()?.kind === 'unreachable', '끊김')
+    } else {
+      const down = status as Down
+      since.add(down.since)
+      clock.tick(down.nextCheckAt! - Date.now())
+      await up()
+    }
+  }
+  assert.deepEqual(notices(), ['unreachable'])
+  assert.equal(since.size, 1)
+  // 이번에는 끊지 않는다
+  if (now()!.kind !== 'connected') {
+    clock.tick((now() as Down).nextCheckAt! - Date.now())
+    await up()
+  }
+  assert.equal((now() as { unsteady?: true }).unsteady, true)
+  clock.tick(MIN)
+  await clock.wait(() => !(now() as { unsteady?: true }).unsteady, '오래 붙어 있음')
+  assert.deepEqual(notices(), ['unreachable', 'connected'])
 })

@@ -36,6 +36,8 @@ export interface VerifiedConnection {
   channel(command: string): Promise<ClientChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
+  /** 살피는 신호에 답이 없어서 끊었다 */
+  wentSilent(): boolean
   /** 연결이 끊기면(우리가 닫아도) 한 번 부른다. 이미 끊겼으면 곧 부른다 */
   onClose(listener: () => void): void
   /** 로그인한 연결에 신호를 하나 보낸다. 시간 안에 답이 없으면 끊는다 */
@@ -88,6 +90,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       resolve?.(reply)
     }
     let listeners: (() => void)[] = []
+    let silent = false
     let authenticated = false
     const drop = (serverEnded = false): void => {
       const first = !lost
@@ -142,13 +145,17 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           }
         }),
       keyChanged: () => rejected,
+      wentSilent: () => silent,
       onClose(listener) {
         if (lost) queueMicrotask(listener)
         else listeners.push(listener)
       },
       probe(timeoutMs) {
         if (!authenticated || lost) return
-        const timer = setTimeout(() => close(), timeoutMs)
+        const timer = setTimeout(() => {
+          silent = true
+          close()
+        }, timeoutMs)
         // ssh2에는 답을 알려주는 ping이 없다. 살피는 신호와 같은 줄에 선다. 연결이 닫혀도 불린다
         const internal = client as unknown as { _protocol: { ping(): void }; _callbacks: (() => void)[] }
         try {
@@ -205,7 +212,11 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         // 서명하지 못한 것은 연결의 문제가 아니다. ssh2가 다음 것을 시도한다
         if (error.level === 'agent' || error.level === 'client-authentication') return
         // code가 2(protocol error)인 것은 서버가 로그인 도중에 끊으며 보낸 것. OpenSSH는 시도가 너무 많으면 이렇게 끊는다
-        if (done) return drop(error.code === 2)
+        if (done) {
+          // ssh2의 client-timeout은 로그인 뒤에는 살피는 신호에 답이 없는 것뿐이다
+          if (error.level === 'client-timeout') silent = true
+          return drop(error.code === 2)
+        }
         // 글은 ssh2가 스스로 만든 것(handshake)만 본다. 서버가 끊으며 보낸 글도 message로 온다
         const ours = error.level === 'handshake' ? error.message : ''
         if (rejected) fail('rejected')

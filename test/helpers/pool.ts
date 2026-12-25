@@ -24,8 +24,8 @@ export const password = { kind: 'password', saved: false } as const
 
 export const FACTS = '@@infradesk:begin\nkernel=Linux\nrelease=6.8\narch=aarch64\nhostname=practice-box\nuptime=3600.5 1\n@@infradesk:end\n'
 
-export async function until(what: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 500; i++) {
+export async function until(what: () => boolean, label: string, ms = 5000): Promise<void> {
+  for (let i = 0; i < ms / 10; i++) {
     if (what()) return
     await sleep(10)
   }
@@ -70,10 +70,16 @@ export async function proxy(t: TestContext, port: number) {
     for (const socket of open) socket.destroy()
     front.close()
   })
-  return { port: (front.address() as AddressInfo).port, open, freeze: () => open.forEach((s) => frozen.add(s)) }
+  return {
+    port: (front.address() as AddressInfo).port,
+    open,
+    freeze: () => open.forEach((s) => frozen.add(s)),
+    /** 새 연결을 받지 않는다. 지금 연결은 그대로 둔다 */
+    shut: () => void front.close()
+  }
 }
 
-export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs'>> {
+export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs'>> {
   agentSocket?: () => string | undefined
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
@@ -98,6 +104,8 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     enabled: options.enabled ?? true,
     maxConnecting: options.maxConnecting,
     stableMs: options.stableMs,
+    lostMs: options.lostMs,
+    quickDropMs: options.quickDropMs,
     isOnline: options.isOnline,
     networkKey: options.networkKey,
     addressMinMs: options.addressMinMs,

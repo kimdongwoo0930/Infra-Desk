@@ -163,7 +163,8 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
           : 'Tailscale SSH'
   const trusted = server.hostKey
   const status = useData((s) => s.statuses[server.id])
-  const hostname = useData((s) => s.infos[server.id]?.hostname)
+  const info = useData((s) => s.infos[server.id])
+  const hostname = info?.hostname
   const connected = status?.kind === 'connected' ? status : undefined
   const tailscaleName = server.viaTailscale && !/^[\d.]+$|:/.test(server.host)
   const address = `${server.host}:${server.port}`
@@ -205,6 +206,7 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
   ]
   if (hostname) rows.push(['hostname', <code title={hostname} className="block truncate text-code">{hostname}</code>])
   if (connected) rows.push(['상태', `${clock(connected.since)}부터 연결됨`])
+  if (connected && !info) rows.push(['서버 정보', <span className="whitespace-normal">서버 정보는 읽지 못했어요</span>])
   return (
     <Card title="연결 정보">
       <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-body">

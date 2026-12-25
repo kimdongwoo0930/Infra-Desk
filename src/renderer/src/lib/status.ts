@@ -1,7 +1,9 @@
 import { features } from '../api'
+import { shownKind } from './shownKind'
 import type { Server, ServerStatus } from '../../../shared/models'
 
 export type StatusKind = ServerStatus['kind']
+export { shownKind }
 
 export const statusText: Record<StatusKind, string> = {
   connected: '연결됨',
@@ -25,11 +27,12 @@ export const statusOf = (statuses: Record<string, ServerStatus>, id: string): St
 /** 0인 것은 뺀다 */
 export function countStatuses(
   servers: Server[],
-  statuses: Record<string, ServerStatus>
+  statuses: Record<string, ServerStatus>,
+  online = true
 ): { kind: StatusKind; count: number }[] {
   return ORDER.map((kind) => ({
     kind,
-    count: servers.filter((s) => statusOf(statuses, s.id) === kind).length
+    count: servers.filter((s) => shownKind(statusOf(statuses, s.id), online) === kind).length
   })).filter((item) => item.count > 0)
 }
 

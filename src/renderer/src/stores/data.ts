@@ -44,6 +44,9 @@ export const useData = create<DataState>()(() => ({
   problems: []
 }))
 
+/** 명령 기록처럼 알림 없이 늘어나는 것이 있어서, 보여주기 전에 다시 센다 */
+export const refreshUsage = (): Promise<void> => api.data.usage().then((usage) => useData.setState({ usage }))
+
 export function startData(): () => void {
   let latest = 0
   const load = async (): Promise<void> => {

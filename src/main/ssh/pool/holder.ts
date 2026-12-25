@@ -10,8 +10,8 @@ export interface Held {
   close(): void
 }
 
-/** onLost는 우리가 닫지 않았는데 끊겼을 때 한 번. lasted는 쥐고 있던 시간(ms) */
-export function hold(connection: VerifiedConnection, onLost: (keyChanged: boolean, lasted: number) => void): Held {
+/** onLost는 우리가 닫지 않았는데 끊겼을 때 한 번. lasted는 쥐고 있던 시간(ms), silent는 답이 없어서 끊은 것 */
+export function hold(connection: VerifiedConnection, onLost: (keyChanged: boolean, lasted: number, silent: boolean) => void): Held {
   const since = Date.now()
   let closed = false
   connection.onClose(() => {
@@ -19,7 +19,7 @@ export function hold(connection: VerifiedConnection, onLost: (keyChanged: boolea
     closed = true
     // 서버가 끊겠다고만 하고 소켓을 열어 둔 경우에 남지 않게
     connection.close()
-    onLost(connection.keyChanged(), Date.now() - since)
+    onLost(connection.keyChanged(), Date.now() - since, connection.wentSilent())
   })
   return {
     since,
