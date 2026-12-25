@@ -30,3 +30,19 @@ export const notServerHosts: readonly string[] = [
   'git.sr.ht',
   'hf.co'
 ]
+
+/** tailscale 명령이 답하기를 기다리는 시간(ms). 보통 수십 ms에 답한다 */
+export const tailscaleTimeoutMs = 5_000
+/** tailscale 명령의 출력 상한(바이트). 넘으면 읽지 못한 것으로 본다. 줄이면 기기가 많은 tailnet을 읽지 못한다 */
+export const tailscaleOutputMaxBytes = 4 * 1024 * 1024
+/** 목록에 담는 기기 수 */
+export const tailscaleDevicesMax = 500
+
+/**
+ * tailscale 실행 파일을 찾는 자리. PATH는 믿지 않는다. 앞의 것부터 있는 것을 쓴다.
+ * Windows는 `%ProgramFiles%` 아래의 `Tailscale\tailscale.exe`
+ */
+export const tailscalePaths = {
+  mac: ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale'],
+  linux: ['/usr/bin/tailscale']
+} as const

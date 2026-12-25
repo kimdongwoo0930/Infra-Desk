@@ -11,7 +11,7 @@ import { homeDir, MOCK, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
 import { tildify } from '../system/paths'
 import { platform } from '../system/platform'
-import { isOnline, networkKey } from '../system/network'
+import { isOnline, networkKey, tailscaleUp } from '../system/network'
 import { safeStorageCipher } from '../store/safeStorageCipher'
 import { sendTo, sendToWindows } from './send'
 import { defaultAgentSocket } from '../ssh/connection/agent'
@@ -46,6 +46,7 @@ export function createServices(onSettings: () => void) {
     log: commandLog,
     os: platform().os,
     home: homeDir,
+    tailscaleOn: tailscaleUp,
     agentSocket: () => defaultAgentSocket(platform().os, process.env)
   }
   const pool = createPool({

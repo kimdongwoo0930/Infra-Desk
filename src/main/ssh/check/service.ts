@@ -24,6 +24,8 @@ export interface CheckDeps {
   home: () => string
   agentSocket: () => string | undefined
   log: Recorder
+  tailscaleOn?: CheckStepOptions['tailscaleOn']
+  lookup?: CheckStepOptions['lookup']
   /** 테스트에서 바꾼다. 없으면 설정의 간격 */
   keepalive?: Keepalive
   openExternal: (url: string) => Promise<void>
@@ -233,6 +235,8 @@ export function createCheckService(deps: CheckDeps) {
       home: deps.home,
       agentSocket: deps.agentSocket,
       log: deps.log,
+      tailscaleOn: deps.tailscaleOn,
+      lookup: deps.lookup,
       keepalive: deps.keepalive ?? keepaliveOf(data.settings.get().servers.keepaliveSec),
       key: (keyId) => data.keys.list().find((k) => k.id === keyId),
       secrets: secretsFor(() => entry)

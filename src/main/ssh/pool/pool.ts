@@ -3,6 +3,7 @@
 // "응답 없음"만 간격을 두고 다시 한다. 잠자기와 네트워크 소식은 밖에서 받는다 (Electron을 가져오지 않는다)
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerInfo, ServerStatus } from '../../../shared/models/status'
+import { isTailscaleName } from '../../../shared/rules/serverRules'
 import { sameLogin } from '../check/draft'
 import { CHANGED_WHILE_CONNECTED, DROPPED, DROPPED_TWICE, OFFLINE, RECONNECTED } from '../check/reasons'
 import type { CheckStepOptions } from '../check/steps'
@@ -83,6 +84,8 @@ interface State {
   flapping?: number
   /** flapping인 서버가 다시 붙은 뒤 오래 붙어 있는지 재는 예약 */
   steady?: NodeJS.Timeout
+  /** Tailscale이 켜진 것을 보고 마지막으로 다시 연결한 때 */
+  reattachedAt?: number
 }
 
 /** 지문을 통과해야 나오는 상태 */
@@ -99,8 +102,9 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
   return keep
 }
 
-/** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었다 */
-const retryable = (status: ServerStatus | undefined): boolean => !status || status.kind === 'unreachable' || status.kind === 'connected'
+/** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었거나, Tailscale이 꺼져 있었다 */
+const retryable = (status: ServerStatus | undefined): boolean =>
+  !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
 export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
@@ -121,6 +125,9 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let wokeUntil = 0
   /** 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
   let graceUntil = 0
+  /** 깨어나거나 네트워크가 돌아온 뒤 이때까지는 "Tailscale 꺼짐"이라고 하지 않는다. Tailscale은 몇 초 늦게 붙는다 */
+  let attachUntil = 0
+  const tailscaleOn = stepOptions.tailscaleOn ?? (() => true)
   let poll: NodeJS.Timeout | undefined
 
   function stateOf(id: string): State | undefined {
@@ -177,6 +184,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
    */
   function settle(id: string, state: State, status: ServerStatus | undefined): void {
     clearRetry(state)
+    if (status?.kind === 'tailscale-off' && enabled && Date.now() < attachUntil) {
+      board.set(id, { kind: 'checking' })
+      return later(state, graceRetryMs, () => connect(id))
+    }
     if (status?.kind !== 'unreachable' || !enabled) return show(id, state, status)
     checkNetwork()
     if (!online) return show(id, state, offline())
@@ -217,8 +228,23 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     checkNetwork()
     if (!online) return
     // 너무 자주 바뀌면 다음 차례에 본다. 그때까지 seenKey는 그대로라 놓치지 않는다
-    if (deferred || networkKey() === seenKey || performance.now() - resumedAt < addressMinMs) return
-    resume()
+    if (!deferred && networkKey() !== seenKey && performance.now() - resumedAt >= addressMinMs) resume(false, false)
+    reattach()
+  }
+
+  /**
+   * Tailscale이 켜졌으면 "Tailscale 꺼짐"인 서버를 바로 다시 연결한다. 로그인을 보낸 적이 없어 30초를 기다리지 않고,
+   * 깜빡이는 때를 위해 서버마다 그 간격에 한 번. 막 켜져 길이 덜 열렸을 수 있어 잠깐은 실패를 거듭 본다
+   */
+  function reattach(): void {
+    if (!tailscaleOn()) return
+    for (const [id, state] of states) {
+      if (state.settled?.kind !== 'tailscale-off' || state.checking || state.auto || state.timer || waiting.has(id)) continue
+      if (performance.now() - (state.reattachedAt ?? -Infinity) < addressMinMs) continue
+      state.reattachedAt = performance.now()
+      state.graceUntil = Date.now() + lostMs
+      connect(id)
+    }
   }
 
   function cancelDeferred(): void {
@@ -260,11 +286,13 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
    * 잠에서 깨거나 네트워크가 바뀐 뒤. 쥔 연결은 살피고, 응답 없던 서버는 바로 다시 한다.
    * "지문 바뀜"은 화면을 둔 채 한 번 다시 확인한다. 저장한 지문과 같을 때만 로그인까지 간다
    */
-  function resume(late = false): void {
+  function resume(late = false, returned = true): void {
     cancelDeferred()
     resumedAt = performance.now()
     seenKey = networkKey()
     graceUntil = Date.now() + wakeGraceMs
+    // 주소만 바뀐 것(Tailscale을 끈 것도)은 꺼짐을 바로 말한다
+    if (returned) attachUntil = graceUntil
     for (const [id, state] of states) {
       if (state.checking) continue
       // 미뤄 둔 차례에는 돌아온 뒤 시작한 연결을 끊지 않는다. 로그인이 두 번 간다
@@ -412,6 +440,11 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     if (state.checking || asleep) return
     checkNetwork()
     if (!online) return show(id, state, offline())
+    // Tailscale을 꺼서 끊긴 것은 서버가 끊은 것으로 치지 않는다
+    if (isTailscaleName(state.server.host) && !tailscaleOn()) {
+      state.graceUntil = undefined
+      return settle(id, state, { kind: 'tailscale-off', since: at })
+    }
     if (state.quickRetried) {
       state.graceUntil = undefined
       state.flapping ??= at

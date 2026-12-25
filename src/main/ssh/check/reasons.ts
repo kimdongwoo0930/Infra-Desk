@@ -237,6 +237,9 @@ export const RECONNECTED = { detail: '네트워크가 방금 다시 연결돼서
 /** 붙어 있다가 짧은 사이에 거듭 끊겼다 */
 export const DROPPED_TWICE = { detail: '짧은 사이에 두 번 끊겼어요', hints: ['네트워크가 불안정하거나 서버가 다시 시작하는 중일 수 있어요'] }
 
+/** Tailscale로 가는 주소인데 이 컴퓨터의 Tailscale이 꺼져 있다. 이름도 찾기 전에 끝낸다 */
+export const TAILSCALE_OFF = { detail: 'Tailscale이 꺼져 있어요', todo: ['Tailscale을 켜고 다시 확인해 주세요'] }
+
 export const OFFLINE = { detail: '이 컴퓨터가 네트워크에 연결돼 있지 않아요', hints: [] as string[] }
 export const DROPPED = {
   detail: '연결되자마자 서버가 끊어요',

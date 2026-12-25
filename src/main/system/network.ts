@@ -2,6 +2,7 @@
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 // 통째로 가져온다. 시험에서는 Electron이 없어도 아래의 주소 판정을 불러올 수 있어야 한다
 import * as electron from 'electron'
+import { isTailscaleName } from '../../shared/rules/serverRules'
 
 /** false면 네트워크가 아예 없다. true가 인터넷이 된다는 뜻은 아니다 */
 export const isOnline = (): boolean => electron.net.isOnline()
@@ -28,3 +29,10 @@ export function addressKey(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): str
 }
 
 export const networkKey = (): string => addressKey(networkInterfaces())
+
+/** Tailscale이 나눠 주는 주소(100.64.0.0/10, fd7a:115c:a1e0::/48)를 가진 인터페이스가 있으면 켜진 것이다 */
+export const hasTailscale = (interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): boolean =>
+  Object.values(interfaces).some((list) => list?.some(({ internal, address }) => !internal && isTailscaleName(address)))
+
+/** 프로그램을 부르지 않고 본다 */
+export const tailscaleUp = (): boolean => hasTailscale(networkInterfaces())

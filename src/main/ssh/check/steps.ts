@@ -27,6 +27,7 @@ import {
   CHANGED_DURING_FACTS,
   CHANGED_DURING_LOGIN,
   FACTS_UNREAD,
+  TAILSCALE_OFF,
   handshakeFailure,
   HOST_KEY_ASK,
   HOST_KEY_ASK_OTHER_TYPE,
@@ -78,12 +79,16 @@ export interface CheckStepOptions {
   keepalive?: Keepalive
   /** 서버에서 실행한 명령을 적는 곳 */
   log: Recorder
+  /** 이 컴퓨터의 Tailscale이 켜져 있는지. 없으면 보지 않는다 */
+  tailscaleOn?: () => boolean
 }
 
 const dnsStep =
-  ({ lookup }: CheckStepOptions): Step =>
+  ({ lookup, tailscaleOn }: CheckStepOptions): Step =>
   async ({ draft, seconds, signal, found }) => {
     if (draft.user.startsWith('-')) return { state: 'failed', detail: INVALID_HOST.detail, hints: INVALID_HOST.hints, todo: INVALID_HOST.todo }
+    // 꺼진 Tailscale의 주소는 기다려 봐야 닿지 않는다
+    if (tailscaleOn && isTailscaleName(draft.host) && !tailscaleOn()) return { state: 'failed', reason: 'tailscale-off', ...TAILSCALE_OFF, down: 'dns' }
     const result = await resolveHost(draft.host, { signal, seconds, lookup })
     if (!result.ok) return { state: 'failed', detail: result.detail, hints: result.hints, todo: result.todo, down: 'dns' }
     found.addresses = result.addresses
