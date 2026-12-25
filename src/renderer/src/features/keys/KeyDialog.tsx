@@ -52,6 +52,13 @@ export function KeyDialog({ onClose, onAdded }: { onClose: () => void; onAdded: 
   const shown = useRef('')
   const twin = useData((s) => s.keys.find((k) => found?.fingerprint && k.fingerprint === found.fingerprint))
   const adding = useRef(false)
+  // 추가하는 중에 창을 닫으면 main에서 푸는 것도 그만둔다
+  useEffect(
+    () => () => {
+      if (adding.current) void api.keys.cancelAdd()
+    },
+    []
+  )
 
   const focusError = (field: keyof Errors): void => {
     requestAnimationFrame(() => focusField(form.current?.querySelector(`[data-field=${field}]`), 'input'))

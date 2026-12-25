@@ -61,6 +61,8 @@ export const keys: InfraDeskApi['keys'] = {
     return result ? ok(result) : fail('not-found', '키 파일이 없어요')
   },
 
+  async cancelAdd() {},
+
   async add(input) {
     await delay()
     const found = inspectPath(input.path)

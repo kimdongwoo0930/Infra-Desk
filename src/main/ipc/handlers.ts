@@ -96,8 +96,9 @@ export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDa
     [INVOKE.keysInspect]: (path) => (isText(path) ? data.keys.inspect(path) : invalid()),
     [INVOKE.keysAdd]: (value) => {
       const input = parseKeyInput(value)
-      return input ? changed(data.keys.add(input)) : invalid()
+      return input ? changed(data.keys.add(input, owner)) : invalid()
     },
+    [INVOKE.keysCancelAdd]: () => data.keys.cancelAdd(owner),
     [INVOKE.keysPickFile]: () => pickKeyFile(),
 
     [INVOKE.dataUsage]: () => data.usage(),

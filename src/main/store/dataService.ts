@@ -1,6 +1,6 @@
 // main이 가진 원본: 설정, 서버·그룹, 키 목록, 비밀값. 바꾸는 일은 한 줄로 선다. Electron을 가져오지 않는다
 import { randomUUID } from 'node:crypto'
-import { rmdir } from 'node:fs/promises'
+import { rmdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DataUsage } from '../../shared/models/app'
 import type { KeyInput, KeyInspection, SshKey } from '../../shared/models/keys'
@@ -10,7 +10,7 @@ import type { Settings } from '../../shared/models/settings'
 import * as rules from '../../shared/rules/serverRules'
 import { fail, sameName, type Failure, type ServerData } from '../../shared/rules/serverRules'
 import { ensureSshDir, moveFile, setMode, sshTarget } from '../keys/fixKey'
-import { inspectKey } from '../keys/inspectKey'
+import { inspectKey, type Inspected } from '../keys/inspectKey'
 import { expandPath, samePath, tildify } from '../system/paths'
 import { ensureDir, errorCode, reasonOf, type Report, type WriteText } from './jsonDoc'
 import { keyDoc } from './keyData'
@@ -146,7 +146,40 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     return { ok: true, value: structuredClone(server) }
   }
 
-  async function addKey(input: KeyInput): Promise<Result<SshKey>> {
+  /** 푸는 중인 키 추가. 창이 닫히거나 창에서 취소하면 그만둔다 */
+  const adding = new Map<number, AbortController>()
+  const cancelAdd = (owner: number): void => adding.get(owner)?.abort()
+
+  const CANCELLED_ADD = (): Failure => fail('cancelled', '키 추가를 취소했어요')
+
+  /** 암호를 푸는 동안 다른 저장이 기다리지 않게, 검사는 저장 줄 밖에서 한다 */
+  async function addKey(input: KeyInput, owner: number): Promise<Result<SshKey>> {
+    cancelAdd(owner)
+    const controller = new AbortController()
+    adding.set(owner, controller)
+    try {
+      const checked = await checkNewKey(input, controller.signal)
+      if (controller.signal.aborted) return CANCELLED_ADD()
+      if (!checked.ok) return checked
+      return await change(async () => (controller.signal.aborted ? CANCELLED_ADD() : saveKey(input, checked.value)))
+    } finally {
+      if (adding.get(owner) === controller) adding.delete(owner)
+    }
+  }
+
+  /** 이름과 자리가 겹치는지. 검사할 때와 저장할 때 두 번 본다 */
+  function keyTaken(name: string, paths: string[]): Failure | undefined {
+    if (keys.data.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
+    if (keys.data.keys.some((k) => paths.some((path) => samePath(expandPath(k.path, home) ?? '', path)))) {
+      return fail('duplicate-path', '이미 추가한 키 파일이에요')
+    }
+    return undefined
+  }
+
+  async function checkNewKey(
+    input: KeyInput,
+    signal: AbortSignal
+  ): Promise<Result<{ name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected }>> {
     const passphrase = input.passphrase && input.passphrase.length <= secretMaxChars ? input.passphrase : undefined
     let inspected = await inspectKey(input.path, home)
     if (!inspected.ok) return inspected
@@ -155,25 +188,35 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     const name = input.name.trim()
     if (!name) return fail('invalid-name', '이름을 넣어주세요')
     if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
-    if (keys.data.keys.some((k) => sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
-
     if (input.moveToSsh && !found.inDownloads) {
       return fail('not-downloads', '다운로드 폴더에 있는 키만 옮겨요')
     }
-    const move = input.moveToSsh
-    const target = move ? sshTarget(found.absolute, home) : found.absolute
-    const taken = [found.absolute, target]
-    if (keys.data.keys.some((k) => taken.some((path) => samePath(expandPath(k.path, home) ?? '', path)))) {
-      return fail('duplicate-path', '이미 추가한 키 파일이에요')
-    }
+    const target = input.moveToSsh ? sshTarget(found.absolute, home) : found.absolute
+    const taken = keyTaken(name, [found.absolute, target])
+    if (taken) return taken
 
     if (found.encrypted) {
       if (!passphrase) return fail('passphrase-required', '키 암호를 넣어주세요')
       // 진짜로 풀어 봐야 맞는지 안다
-      inspected = await inspectKey(input.path, home, passphrase)
+      inspected = await inspectKey(input.path, home, passphrase, signal)
       if (!inspected.ok) return inspected
     }
-    const { type, fingerprint, encrypted, mode, link } = inspected.value
+    return { ok: true, value: { name, passphrase, target, found, opened: inspected.value } }
+  }
+
+  async function saveKey(
+    input: KeyInput,
+    { name, passphrase, target, found, opened }: { name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected }
+  ): Promise<Result<SshKey>> {
+    const taken = keyTaken(name, [found.absolute, target])
+    if (taken) return taken
+    // 푸는 사이에 다른 파일로 바뀌었으면 검사한 것이 아니다
+    const now = await stat(found.absolute).catch(() => undefined)
+    if (!now || now.dev !== opened.dev || now.ino !== opened.ino) {
+      return fail('key-changed', '확인하는 사이에 키 파일이 바뀌었어요. 다시 해 주세요')
+    }
+    const move = input.moveToSsh
+    const { type, fingerprint, encrypted, mode, link } = opened
 
     const fixMode = input.fixMode && found.tooOpen
     if ((fixMode || move) && link) {
@@ -334,7 +377,9 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         const { absolute: _absolute, dev: _dev, ino: _ino, ...inspection } = result.value
         return { ok: true, value: inspection }
       },
-      add: (input: KeyInput) => change(() => addKey(input))
+      /** owner는 부른 창. 같은 창의 앞선 추가는 그만둔다 */
+      add: (input: KeyInput, owner = 0) => addKey(input, owner),
+      cancelAdd
     },
 
     /** main 안에서만 쓴다. 값을 화면으로 돌려주는 길은 없다 */

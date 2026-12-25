@@ -51,6 +51,7 @@ const store: DataBridge = {
     list: call(INVOKE.keysList),
     inspect: call(INVOKE.keysInspect),
     add: call(INVOKE.keysAdd),
+    cancelAdd: call(INVOKE.keysCancelAdd),
     pickFile: call(INVOKE.keysPickFile)
   },
   data: {

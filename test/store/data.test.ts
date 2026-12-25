@@ -380,3 +380,17 @@ test('겹쳐 부른 저장은 모두 남는다', async () => {
   await data.idle()
   assert.equal(open().servers.list().length, 12)
 })
+
+test('오래 푸는 키를 추가하는 동안 다른 저장은 기다리지 않고, 그만두면 저장하지 않는다', async () => {
+  const s = setup()
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-a', '200', '-f', join(s.home, 'slow'), '-N', PASSPHRASE])
+  const data = s.open()
+  const input = { path: '~/slow', name: 'slow', passphrase: PASSPHRASE, savePassphrase: false, fixMode: false, moveToSsh: false }
+  let settled = false
+  const adding = data.keys.add(input, 1).finally(() => (settled = true))
+  await data.settings.update({ general: { theme: 'light' } })
+  assert.equal(settled, false)
+  data.keys.cancelAdd(1)
+  assert.equal(((await adding) as { code: string }).code, 'cancelled')
+  assert.deepEqual(data.keys.list(), [])
+})

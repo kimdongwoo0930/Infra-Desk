@@ -168,6 +168,7 @@ async function readContents(data: Buffer, passphrase?: string, signal?: AbortSig
       const unlocked = await unlockKey(data, passphrase!, signal)
       if (unlocked.ok) key = unlocked.key
       else if (unlocked.reason === 'stopped') return fail('timeout', '시간 안에 키 암호를 풀지 못했어요')
+      else if (unlocked.reason === 'crashed') return fail('key-check-failed', '키를 확인하지 못했어요. 다시 해 주세요')
       else message = unlocked.message
     } else {
       const parsed = first(ssh2.utils.parseKey(data))
@@ -232,7 +233,12 @@ async function inDownloads(absolute: string, downloads: string): Promise<boolean
   }
 }
 
-export async function inspectKey(path: string, home: string, passphrase?: string): Promise<Result<Inspected>> {
+export async function inspectKey(
+  path: string,
+  home: string,
+  passphrase?: string,
+  signal?: AbortSignal
+): Promise<Result<Inspected>> {
   const absolute = expandPath(path.trim(), home)
   if (!absolute) {
     const start = platform().os === 'windows' ? 'C:\\ 같은 드라이브' : '/'
@@ -243,7 +249,7 @@ export async function inspectKey(path: string, home: string, passphrase?: string
   const { data, mode, link, dev, ino } = file.value
   const { hasFileModes, path: paths } = platform()
   try {
-    const contents = await readContents(data, passphrase)
+    const contents = await readContents(data, passphrase, signal)
     if (!contents.ok) return contents
     const { key: _key, ...found } = contents.value
     return {

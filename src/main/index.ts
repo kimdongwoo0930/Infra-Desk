@@ -145,9 +145,12 @@ app.on('web-contents-created', (_event, contents) => {
     if (event.url !== contents.getURL()) event.preventDefault()
   })
   contents.on('will-attach-webview', (event) => event.preventDefault())
-  // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인은 볼 사람이 없다
+  // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인과 키 추가는 볼 사람이 없다
   const { id } = contents
-  const cancelChecks = (): void => services.checks.cancelOwner(id)
+  const cancelChecks = (): void => {
+    services.checks.cancelOwner(id)
+    services.data.keys.cancelAdd(id)
+  }
   contents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) cancelChecks()
   })

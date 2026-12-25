@@ -43,6 +43,7 @@ export const INVOKE = {
   keysList: 'keys:list',
   keysInspect: 'keys:inspect',
   keysAdd: 'keys:add',
+  keysCancelAdd: 'keys:cancel-add',
   keysPickFile: 'keys:pick-file',
   dataUsage: 'data:usage',
   dataClearSecrets: 'data:clear-secrets',
@@ -103,6 +104,7 @@ export interface DataBridge {
     list(): Promise<SshKey[]>
     inspect(path: string): Promise<Result<KeyInspection>>
     add(input: KeyInput): Promise<Result<SshKey>>
+    cancelAdd(): Promise<void>
     pickFile(): Promise<string | null>
   }
   data: {

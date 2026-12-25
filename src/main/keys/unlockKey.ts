@@ -22,14 +22,22 @@ try {
     for (const symbol of Object.getOwnPropertySymbols(key)) fields[symbol.description] = key[symbol]
     answer = { type: key.type, comment: key.comment, fields }
   }
-} catch {}
+} catch {
+  // 키나 암호의 탓인지 모른다
+  answer = { crashed: true }
+}
 data.fill(0)
 parentPort.postMessage(answer)
 `
 
-type Answer = { error: string } | { type: string; comment: string; fields: Record<string, unknown> }
+type Answer = { error: string } | { crashed: true } | { type: string; comment: string; fields: Record<string, unknown> }
 
-export type Unlocked = { ok: true; key: ssh2.ParsedKey } | { ok: false; reason: 'error'; message: string } | { ok: false; reason: 'stopped' }
+export type Unlocked =
+  | { ok: true; key: ssh2.ParsedKey }
+  | { ok: false; reason: 'error'; message: string }
+  /** 일꾼이 답하지 못하고 끝남. 암호가 맞는지 모른다 */
+  | { ok: false; reason: 'crashed' }
+  | { ok: false; reason: 'stopped' }
 
 /** 일꾼이 돌려준 조각을 담을 빈 키. 키의 모양(prototype과 symbol)은 ssh2만 안다 */
 let sample: ssh2.ParsedKey | undefined
@@ -51,10 +59,16 @@ function rebuild({ type, comment, fields }: Extract<Answer, { type: string }>): 
 export function unlockKey(data: Buffer, passphrase: string, signal?: AbortSignal): Promise<Unlocked> {
   if (signal?.aborted) return Promise.resolve({ ok: false, reason: 'stopped' })
   return new Promise((resolve) => {
-    const worker = new Worker(WORKER, {
-      eval: true,
-      workerData: { ssh2: createRequire(import.meta.url).resolve('ssh2'), data: new Uint8Array(data), passphrase }
-    })
+    let worker: Worker
+    try {
+      worker = new Worker(WORKER, {
+        eval: true,
+        workerData: { ssh2: createRequire(import.meta.url).resolve('ssh2'), data: new Uint8Array(data), passphrase }
+      })
+    } catch {
+      // 일꾼을 만들지 못할 만큼 모자란 때
+      return resolve({ ok: false, reason: 'crashed' })
+    }
     const done = (result: Unlocked): void => {
       signal?.removeEventListener('abort', stop)
       void worker.terminate()
@@ -64,9 +78,16 @@ export function unlockKey(data: Buffer, passphrase: string, signal?: AbortSignal
     signal?.addEventListener('abort', stop, { once: true })
     worker
       .once('message', (answer: Answer) =>
-        done('error' in answer ? { ok: false, reason: 'error', message: answer.error } : { ok: true, key: rebuild(answer) })
+        done(
+          'crashed' in answer
+            ? { ok: false, reason: 'crashed' }
+            : 'error' in answer
+              ? { ok: false, reason: 'error', message: answer.error }
+              : { ok: true, key: rebuild(answer) }
+        )
       )
-      .once('error', () => done({ ok: false, reason: 'error', message: '' }))
-      .once('exit', () => done({ ok: false, reason: 'error', message: '' }))
+      // Node는 'exit'를 알리기 전에 남은 'message'를 먼저 건넨다. 여기까지 왔으면 답이 없는 것이다
+      .once('error', () => done({ ok: false, reason: 'crashed' }))
+      .once('exit', () => done({ ok: false, reason: 'crashed' }))
   })
 }
