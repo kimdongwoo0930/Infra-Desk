@@ -3,13 +3,15 @@
 
 /* 맥이 아닌 OS. main.tsx가 <html data-os>를 적는다 */
 @custom-variant other-os (&:where([data-os='other'] *));
+/* 전체 화면. 창 버튼(맥의 신호등도)이 없다 */
+@custom-variant no-window-controls (&:where([data-no-window-controls] *));
 
 :root {
   --window-controls: 0px;
 }
 
 /* OS가 창 버튼을 오른쪽 위에 겹쳐 그린다. 그 폭만큼 비운다. 전체 화면에서는 titlebar-area-*가 없어져
-   아래의 대신값이 쓰이니, main.tsx가 적는 data-no-window-controls로 0 */
+   아래의 대신값이 쓰이니, main이 알려 준 때 적는 data-no-window-controls로 0 */
 :root[data-os='other'] {
   --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
 }

@@ -14,7 +14,8 @@ import { IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
-import { titleBarOverlay, windowChrome } from './app/windowChrome'
+import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
+import { sendTo } from './ipc/send'
 import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
@@ -111,7 +112,8 @@ function applyTheme(next: ThemeName): void {
 
 function handleTheme(): void {
   ipcMain.on(IPC.initialTheme, (event) => {
-    event.returnValue = fromOurWindow(event) ? { theme, os: shownOs(app.isPackaged), testData: useTestCipher() } : null
+    const fullScreen = BrowserWindow.fromWebContents(event.sender)?.isFullScreen() === true
+    event.returnValue = fromOurWindow(event) ? { theme, os: shownOs(app.isPackaged), testData: useTestCipher(), fullScreen } : null
   })
   ipcMain.on(IPC.setTheme, (event, next: unknown, remember: unknown) => {
     if (!fromOurWindow(event)) return
@@ -142,6 +144,7 @@ function createWindow(): void {
   })
 
   window.once('ready-to-show', () => window.show())
+  watchFullScreen(window, (fullScreen) => sendTo(window.webContents, IPC.fullScreen, fullScreen))
 
   void window.loadURL(DEV_URL ?? APP_INDEX)
 }

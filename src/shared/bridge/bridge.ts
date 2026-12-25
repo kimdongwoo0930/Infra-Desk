@@ -16,7 +16,9 @@ export const IPC = {
   setTheme: 'theme:set',
   initialTheme: 'theme:initial',
   copyText: 'clipboard:write-text',
-  menuCommand: 'menu:command'
+  menuCommand: 'menu:command',
+  /** main이 화면에: 창이 전체 화면인지 */
+  fullScreen: 'window:full-screen'
 } as const
 
 /** 화면이 부르고 main이 답하는 것. 여기 있는 채널만 열려 있다 */
@@ -172,4 +174,6 @@ export interface PreloadBridge {
   /** 주소처럼 짧은 글을 클립보드에 넣는다. 비밀값은 보내지 않는다 */
   copyText(text: string): void
   onMenuCommand(cb: (command: MenuCommand) => void): () => void
+  /** 창이 전체 화면인지. 지금 값으로 바로 한 번 부르고, 바뀔 때마다 부른다 */
+  onFullScreen(cb: (fullScreen: boolean) => void): () => void
 }

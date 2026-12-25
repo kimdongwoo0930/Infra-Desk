@@ -3,6 +3,7 @@ import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadB
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
 import { exposeDevBridge } from './dev'
+import { fullScreenFeed } from './fullScreen'
 
 // 채널 이름은 여기서 정한다. 화면이 채널을 골라 부르는 함수는 내놓지 않는다
 const call =
@@ -81,7 +82,10 @@ const store: DataBridge = {
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다
-const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os; testData: boolean } | null
+const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os; testData: boolean; fullScreen: boolean } | null
+
+const fullScreen = fullScreenFeed(initial?.fullScreen)
+ipcRenderer.on(IPC.fullScreen, (_event, value: unknown) => fullScreen.set(value))
 
 // renderer에 허용할 것만 여기에 더한다
 const bridge: PreloadBridge = {
@@ -97,7 +101,8 @@ const bridge: PreloadBridge = {
     }
     ipcRenderer.on(IPC.menuCommand, listener)
     return () => ipcRenderer.removeListener(IPC.menuCommand, listener)
-  }
+  },
+  onFullScreen: fullScreen.on
 }
 
 contextBridge.exposeInMainWorld('api', bridge)
