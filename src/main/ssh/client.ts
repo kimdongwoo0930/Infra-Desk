@@ -40,6 +40,18 @@ export type HandshakeFailure =
 
 export type Handshake = { ok: true; connection: VerifiedConnection } | { ok: false; code: HandshakeFailure }
 
+/**
+ * 키 교환 방식은 이것만. diffie-hellman-*은 Electron의 암호 라이브러리에서
+ * 확인하기 전의 서버가 앱 전체를 몇 초씩 멈추게 할 수 있다
+ */
+const KEX = [
+  'curve25519-sha256',
+  'curve25519-sha256@libssh.org',
+  'ecdh-sha2-nistp256',
+  'ecdh-sha2-nistp384',
+  'ecdh-sha2-nistp521'
+] as const
+
 /** 접속을 받지 않겠다고 SSH 서버가 인사말 대신 보내는 말 */
 const REFUSAL = /MaxStartups|Not allowed at this time|Too many/i
 
@@ -89,10 +101,12 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       .on('handshake', () => {
         handshaken = true
       })
-      .on('error', (error: Error) => {
+      .on('error', (error: Error & { level?: string }) => {
+        // 글은 ssh2가 스스로 만든 것(handshake)만 본다. 서버가 끊으며 보낸 글도 message로 온다
+        const ours = error.level === 'handshake' ? error.message : ''
         if (rejected) fail('rejected')
-        else if (/no matching/i.test(error.message)) fail('no-common')
-        else if (/signature|does not match negotiated/i.test(error.message)) fail('bad-signature')
+        else if (/no matching/i.test(ours)) fail('no-common')
+        else if (/signature|does not match negotiated/i.test(ours)) fail('bad-signature')
         else ended()
       })
       .on('end', ended)
@@ -105,7 +119,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         sock: socket,
         username,
         readyTimeout: 0, // 시간은 진행기가 잰다
-        algorithms: { serverHostKey: algorithms },
+        algorithms: { serverHostKey: algorithms, kex: [...KEX] },
         // 처음에 통과한 키만. 키를 다시 바꿀 때(rekey)도 같은 키여야 한다
         hostVerifier: (key: Buffer): boolean => {
           let trusted = false

@@ -35,13 +35,14 @@ export function makeHome(knownHosts?: string): string {
 }
 
 /** 연결 수와 로그인 요청을 세는 SSH 서버 */
-export async function sshServer(t: TestContext, keys: KeyFile[], options: { port?: number; hostKeyAlgorithms?: string[] } = {}) {
+export async function sshServer(t: TestContext, keys: KeyFile[], options: { port?: number; hostKeyAlgorithms?: string[]; debug?: (line: string) => void } = {}) {
   const sockets = new Set<Socket>()
   const seen = { connections: 0, logins: [] as string[] }
   const clients: ssh2.Connection[] = []
   const server = new ssh2.Server(
     {
       hostKeys: keys.map((k) => k.private),
+      ...(options.debug && { debug: options.debug }),
       ...(options.hostKeyAlgorithms && { algorithms: { serverHostKey: options.hostKeyAlgorithms as never } })
     },
     (client) => {

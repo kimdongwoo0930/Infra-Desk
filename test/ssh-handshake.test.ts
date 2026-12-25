@@ -97,6 +97,33 @@ test('키를 다시 바꿀 때도 처음 통과한 키만 받는다', async (t) 
   result.connection.close()
 })
 
+test('키 교환 방식은 허용 목록만 내민다 (처음과 rekey)', async (t) => {
+  const offers: string[] = []
+  const server = await sshServer(t, [makeKey()], {
+    debug: (line) => {
+      // ssh2의 서버는 줄 앞에 연결 번호를 붙인다
+      const offer = /Handshake: \(remote\) KEX method: (.*)$/.exec(line)?.[1]
+      if (offer) offers.push(offer)
+    }
+  })
+  const result = await open(server.port, () => true)
+  assert.ok(result.ok)
+  await new Promise<void>((resolve) => server.clients[0]!.rekey(() => resolve()))
+  result.connection.close()
+  assert.equal(offers.length, 2)
+  for (const offer of offers) {
+    // ext-info-c와 kex-strict는 방식이 아니라 ssh2가 붙이는 표시다
+    assert.deepEqual(offer.split(',').filter((name) => !/^(ext-info-c|kex-strict-)/.test(name)), [
+      'curve25519-sha256',
+      'curve25519-sha256@libssh.org',
+      'ecdh-sha2-nistp256',
+      'ecdh-sha2-nistp384',
+      'ecdh-sha2-nistp521'
+    ])
+    assert.match(offer, /kex-strict-c-v00@openssh\.com/)
+  }
+})
+
 test('SHA-1 ssh-rsa만 주는 서버는 연결하지 않는다', async (t) => {
   const server = await sshServer(t, [makeKey('rsa', 2048)], { hostKeyAlgorithms: ['ssh-rsa'] })
   let asked = 0
@@ -122,7 +149,21 @@ async function rude(t: TestContext, behave: (socket: Socket) => void): Promise<n
   return (server.address() as AddressInfo).port
 }
 
+/** 암호를 맺기 전에 SSH_MSG_DISCONNECT를 보낸다. 글은 서버 마음대로다 */
+function disconnect(socket: Socket, text: string): void {
+  const u32 = (n: number): Buffer => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])
+  const desc = Buffer.from(text)
+  // 번호 1, 이유 2(protocol error), 글, 언어
+  const payload = Buffer.concat([Buffer.from([1]), u32(2), u32(desc.length), desc, u32(0)])
+  let pad = 8 - ((5 + payload.length) % 8)
+  if (pad < 4) pad += 8
+  socket.write('SSH-2.0-rude\r\n')
+  socket.write(Buffer.concat([u32(1 + payload.length + pad), Buffer.from([pad]), payload, Buffer.alloc(pad)]))
+}
+
 const CASES: [string, (socket: Socket) => void, string][] = [
+  ['끊으며 방식이 안 맞는 척', (s) => disconnect(s, 'Handshake failed: no matching host key format'), 'closed'],
+  ['끊으며 서명이 틀린 척', (s) => disconnect(s, 'Handshake failed: signature verification failed'), 'closed'],
   ['웹 서버', (s) => s.once('data', () => s.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')), 'not-ssh'],
   ['말없이 있는 웹 서버', (s) => s.write('220 ready\r\n'), 'not-ssh'],
   ['아무 말 없음', () => {}, 'silent'],
