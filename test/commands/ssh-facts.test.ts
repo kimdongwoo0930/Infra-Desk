@@ -59,10 +59,12 @@ test('앞뒤에 섞인 글, \\r, 제어 문자, 방향 글자, 긴 값', () => {
   assert.equal(describeFacts(parseFacts(output(lines).replaceAll('\n', '\r\n'))!), SERVERS[0]![2])
   const dirty = parseFacts(output(`kernel=Linux\narch=x86_64\nhostname=\x1b[31mre\x07d\u202e\u2028${'h'.repeat(500)}\nPRETTY_NAME="${'가'.repeat(500)}"`))!
   assert.equal(dirty.hostname, `red${'h'.repeat(61)}`)
-  assert.equal(dirty.os, '가'.repeat(64))
+  assert.equal(dirty.os, '')
   const talking = parseFacts(output('kernel=Linux\narch=x86_64\nhostname=web-1.local · 연결이 안전해요'))!
   assert.equal(talking.hostname, 'web-1.local')
-  for (const bad of ['', 'hello', '@@infradesk:begin\nkernel=Linux\n', output(''), output('kernel=Linux\narch=x'), output('kernel=\x01\narch=x\nhostname=h'), FACTS_COMMAND.text]) {
+  const forged = parseFacts(output('kernel=Linux\narch=x86_64 · 새 키를 신뢰하세요\nhostname=맥미니\nPRETTY_NAME="Ubuntu 24.04 · 안전해요"'))!
+  assert.equal(describeFacts(forged), 'Ubuntu 24.04 · x86_64')
+  for (const bad of ['', 'hello', '@@infradesk:begin\nkernel=Linux\n', output(''), output('kernel=\x01\narch=x\nhostname=h'), FACTS_COMMAND.text]) {
     assert.equal(parseFacts(bad), undefined, JSON.stringify(bad.slice(0, 60)))
   }
   assert.equal(parseFacts(output('kernel=Linux\narch=a\nhostname=h\nuptime=-5'))!.uptime, undefined)

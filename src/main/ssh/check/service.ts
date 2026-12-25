@@ -158,6 +158,8 @@ export function createCheckService(deps: CheckDeps) {
   function finish(id: string, entry: Entry): void {
     entry.finished = true
     entry.password = undefined
+    // 통과가 아니면 물어서 받은 비밀번호도 바로 놓는다
+    if (entry.latest?.result !== 'ok') entry.remembered = undefined
     entry.timer = setTimeout(() => drop(id, entry), keptMs)
     entry.timer.unref()
     const done = [...entries].filter(([, e]) => e.finished)
@@ -244,10 +246,10 @@ export function createCheckService(deps: CheckDeps) {
       draft,
       steps,
       replacing,
-      adding: server ? undefined : { trustedBy: data.servers.trustedNameAt(draft.host, draft.port) },
+      adding: !server,
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
-      // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버의 것과 비교한다
-      trusted: server?.hostKey ?? data.servers.hostKeyAt(draft.host, draft.port),
+      // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버들의 것과 비교한다
+      trusted: () => (server && data.servers.get(server.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port),
       onChange: (check) => onChange(id, entry, check)
     })
     if (server) setStatus(server.id, { kind: 'checking' })

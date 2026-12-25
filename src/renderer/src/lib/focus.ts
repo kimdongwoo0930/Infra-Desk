@@ -9,6 +9,16 @@ const fallback = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('[data-home]') ??
   document.querySelector<HTMLElement>('[data-settings-back]')
 
+/**
+ * 확인이 저절로 진행되며 포커스를 옮겨도 되는 때: 아무 데도 없거나, root 안이거나, 그 일을 시작한 버튼(data-check-start).
+ * 다른 칸에 적는 글자를 가져오면 그 글이 비밀번호로 서버에 갈 수 있다
+ */
+export function mayTakeFocus(root: Element | null): boolean {
+  if (lost()) return true
+  const active = document.activeElement!
+  return Boolean(root?.contains(active)) || active.hasAttribute('data-check-start')
+}
+
 /** 칸으로 갈 때. 이름표와 오류 글까지 보이게 칸 전체를 화면에 들인 뒤 포커스를 준다 */
 export function focusField(field: Element | null | undefined, control = 'input, button'): void {
   if (!field) return

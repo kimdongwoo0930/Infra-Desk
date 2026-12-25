@@ -20,7 +20,8 @@ import {
   AGENT_FAILURE,
   BLOCKED,
   forgetKnownKey,
-  seeSavedServer,
+  seeSavedServers,
+  differsFrom,
   CHANGED_DURING_FACTS,
   CHANGED_DURING_LOGIN,
   FACTS_UNREAD,
@@ -117,9 +118,9 @@ export function forgetCommand(host: string, port: number, os: Os): string | unde
 }
 
 /** 서버 추가에서 막혔을 때 나갈 길 */
-function addingTodo(reason: BlockReason, os: Os, { draft, adding }: StepContext): { todo?: string[]; command?: string } {
+function addingTodo(reason: BlockReason, os: Os, { draft, adding }: StepContext, servers?: string[]): { todo?: string[]; command?: string } {
   if (!adding) return {}
-  if (reason === 'changed-app' && adding.trustedBy) return { todo: [seeSavedServer(adding.trustedBy)] }
+  if (reason === 'changed-app' && servers) return { todo: [seeSavedServers(servers)] }
   if (reason !== 'changed-known') return {}
   const command = forgetCommand(draft.host, draft.port, os)
   return { todo: [forgetKnownKey(command)], ...(command && { command }) }
@@ -136,7 +137,7 @@ async function connectVerified(
 ): Promise<StepResult> {
   const { draft, seconds, signal, found, keep, trusted, replacing } = context
   // 판정이 보는 것과 같은 근거의 종류를 먼저 달라고 한다. 아니면 멀쩡한 서버가 바뀐 것으로 보인다
-  const expected = replacing ?? trusted
+  const expected = [replacing ?? trusted ?? []].flat()
   const path = join(options.home(), '.ssh', 'known_hosts')
   const known = await readKnownHosts(path, draft.host, draft.port, signal)
   if (!found.connection) {
@@ -152,7 +153,7 @@ async function connectVerified(
     socket,
     username: draft.user,
     signal,
-    algorithms: algorithmsFor(expected ? [keyNameOfLabel(expected.type)] : known.filter((e) => !e.revoked).map((e) => e.name)),
+    algorithms: algorithmsFor(expected.length > 0 ? [...new Set(expected.map((k) => keyNameOfLabel(k.type)))] : known.filter((e) => !e.revoked).map((e) => e.name)),
     hostVerifier: (blob) => {
       const key = describeHostKey(blob)
       if (!key) return false
@@ -165,13 +166,14 @@ async function connectVerified(
   const judgment = seen?.judgment
   const hostKey = seen && { type: seen.key.type, fingerprint: seen.key.fingerprint }
   if (judgment?.action === 'block') {
-    const { reason, trusted: before } = judgment
+    const { reason, trusted: before, servers } = judgment
     return {
       state: 'failed',
       blocked: reason,
       ...BLOCKED[reason],
-      ...addingTodo(reason, options.os, context),
-      ...(before && { changedKey: { trusted: before, received: hostKey! } })
+      ...(servers && { detail: differsFrom(servers) }),
+      ...addingTodo(reason, options.os, context, servers),
+      ...(before && { changedKey: { trusted: before, received: hostKey!, ...(servers && { servers }) } })
     }
   }
   if (judgment?.action === 'ask') {
@@ -355,7 +357,7 @@ const authStep =
       hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
       ...(down && { down }),
       // 비밀번호를 보냈고 서버가 거절했다. 화면은 이때만 다시 넣게 한다
-      ...(result.code === 'denied' && kind === 'password' && { reason: 'password-rejected' as const })
+      ...((result.code === 'denied' || result.code === 'password-cut') && kind === 'password' && { reason: 'password-rejected' as const })
     }
   }
 

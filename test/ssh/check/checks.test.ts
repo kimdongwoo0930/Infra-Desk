@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createCheckService, type CheckDeps } from '../../../src/main/ssh/check/service'
 import { createHandlers } from '../../../src/main/ipc/handlers'
-import { forgetKnownKey, handshakeFailure, NOT_CHECKED, seeSavedServer } from '../../../src/main/ssh/check/reasons'
+import { differsFrom, forgetKnownKey, handshakeFailure, NOT_CHECKED, seeSavedServers } from '../../../src/main/ssh/check/reasons'
 import { forgetCommand } from '../../../src/main/ssh/check/steps'
 import { createData } from '../../../src/main/store/dataService'
 import type { Cipher } from '../../../src/main/store/secrets'
@@ -675,7 +675,7 @@ test('추가 중에 앱이 신뢰한 키와 달라 막히면 그 키를 가진 �
   const changed = await server(t, OTHER, {}, port)
   const id = s.value(s.checks.start(WIN, draft(port, passwordAuth, { name: 'new' })))
   const step = (await s.until(id, 'failed')).steps[2]!
-  assert.deepEqual([step.blocked, step.todo, step.command], ['changed-app', [seeSavedServer('옛 서버')], undefined])
+  assert.deepEqual([step.blocked, step.todo, step.command], ['changed-app', [seeSavedServers(['옛 서버'])], undefined])
   await quiet(t, changed)
 })
 
@@ -695,4 +695,70 @@ test('[입력 고치기]가 갈 칸: 받지 않는 방식은 인증 방식', asy
   assert.equal((await s.until(id, 'failed')).steps[3]!.fix, 'method')
   assert.equal(handshakeFailure('silent', 1).fix, 'port')
   await quiet(t, ssh)
+})
+
+test('지문을 묻는 사이에 같은 주소에서 다른 지문을 신뢰하면 [신뢰하고 계속]과 저장이 막힌다', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t, OTHER)
+  const a = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { name: 'A', password: PASSWORD })))
+  const b = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { name: 'B', password: PASSWORD })))
+  const asking = s.value(s.checks.startSaved(WIN, b.id))
+  await s.until(asking, 'needs-trust')
+  const adding = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'new', password: PASSWORD })))
+  await s.until(adding, 'needs-trust')
+  await s.data.servers.setHostKey(a.id, { type: 'ED25519', fingerprint: HOST.fingerprint })
+  s.checks.trust(WIN, asking)
+  const blocked = (await s.until(asking, 'failed')).steps[2]!
+  assert.deepEqual([blocked.blocked, blocked.changedKey?.servers, blocked.detail], ['changed-app', ['A'], differsFrom(['A'])])
+  s.checks.trust(WIN, adding)
+  await s.until(adding, 'failed')
+  assert.equal(ssh.attempts.filter((x) => x.password).length, 0)
+  await quiet(t, ssh)
+})
+
+test('같은 주소의 지문이 서로 다르면 막고, 이름이 적힌 서버를 풀면 추가도 지문 없는 서버도 통과한다', async (t) => {
+  const s = setup(t)
+  const ssh = await server(t)
+  const fresh = { type: 'ED25519', fingerprint: HOST.fingerprint }
+  const stale = { type: 'ED25519', fingerprint: OTHER.fingerprint }
+  const ids: string[] = []
+  for (const name of ['옛', '새', '없음']) ids.push(s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { name }))).id)
+  await s.data.servers.setHostKey(ids[0]!, stale)
+  await s.data.servers.setHostKey(ids[1]!, fresh)
+  const none = s.value(s.checks.startSaved(WIN, ids[2]!))
+  assert.deepEqual((await s.until(none, 'failed')).steps[2]!.changedKey?.servers, ['옛'])
+  const add = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'new' })))
+  assert.deepEqual((await s.until(add, 'failed')).steps[2]!.todo, [seeSavedServers(['옛'])])
+
+  const old = s.value(s.checks.startSaved(WIN, ids[0]!))
+  const step = (await s.until(old, 'failed')).steps[2]!
+  assert.equal(step.changedKey?.servers, undefined)
+  const trusting = s.value(s.checks.trustChangedKey(WIN, old, HOST.fingerprint))
+  await s.until(trusting, 'needs-secret')
+  await s.data.idle()
+  const again = s.value(s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'new' })))
+  assert.equal((await s.until(again, 'needs-secret')).steps[2]!.state, 'ok')
+  await quiet(t, ssh)
+})
+
+test('비밀번호를 보낸 뒤 서버가 끊으면 다시 넣게 하고 "인증 실패"', async (t) => {
+  const s = setup(t)
+  let sent = 0
+  const ssh = await server(t, HOST, {
+    onConnection: (connection) =>
+      connection.on('authentication', (context) => {
+        if (context.method !== 'password') return
+        sent++
+        ;(connection as unknown as { _protocol: { disconnect(reason: number): void } })._protocol.disconnect(2)
+        connection.end()
+      })
+  })
+  const saved = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { password: 'wrong' })))
+  const id = s.value(s.checks.startSaved(WIN, saved.id))
+  await s.until(id, 'needs-trust')
+  s.checks.trust(WIN, id)
+  const step = (await s.until(id, 'failed')).steps[3]!
+  assert.deepEqual([step.reason, step.fix, step.down], ['password-rejected', 'user', undefined])
+  assert.equal(s.checks.statuses()[saved.id]!.kind, 'auth-failed')
+  assert.equal(sent, 1)
 })

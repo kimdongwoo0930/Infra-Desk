@@ -11,7 +11,7 @@ import { PasswordInput } from '../../components/ui/PasswordInput'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
-import { focusField } from '../../lib/focus'
+import { focusField, mayTakeFocus } from '../../lib/focus'
 import { osText } from '../../lib/osText'
 import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
@@ -50,8 +50,8 @@ export function ManualForm() {
   // 오류가 있거나 확인에서 돌아오면 그 칸으로
   useEffect(() => {
     if (!focus) return
-    // 인증 방식은 고른 것으로
-    focusField(form.current?.querySelector(`[data-field=${focus}]`), focus === 'method' ? '[data-state=checked]' : undefined)
+    // 저장이 늦게 실패해 돌아온 때, 다른 칸에 적고 있으면 가져오지 않는다. 인증 방식은 고른 것으로
+    if (mayTakeFocus(form.current)) focusField(form.current?.querySelector(`[data-field=${focus}]`), focus === 'method' ? '[data-state=checked]' : undefined)
     patchManual({ focus: null })
   }, [focus])
 

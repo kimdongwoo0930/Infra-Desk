@@ -38,6 +38,10 @@ export interface Facts {
 const clean = (text: string): string =>
   [...text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')].slice(0, factValueMaxChars).join('').trim()
 
+const NAME = /^[A-Za-z0-9._-]*/
+const OS_NAME = /^[A-Za-z0-9 ._()/+-]*/
+const upTo = (allowed: RegExp, text: string): string => allowed.exec(text)![0].trim()
+
 /** 표시 사이의 글만 본다. 셸이 앞뒤에 찍는 글(.bashrc의 echo 등)은 버린다. 못 읽으면 undefined */
 export function parseFacts(stdout: string): Facts | undefined {
   const from = stdout.lastIndexOf(BEGIN)
@@ -50,13 +54,13 @@ export function parseFacts(stdout: string): Facts | undefined {
   }
   const value = (key: string): string => clean(found.get(key) ?? '')
   const kernel = value('kernel')
-  // 서버가 결과 줄에 문장을 끼워 넣지 못하게 이름에 쓰는 글자까지만
-  const hostname = /^[A-Za-z0-9._-]*/.exec(value('hostname'))![0]
-  const arch = value('arch')
-  if (!kernel || !hostname || !arch) return undefined
+  // 서버가 결과 줄에 문장을 끼워 넣지 못하게 정한 글자까지만. hostname이 한글이면 그것만 뺀다
+  const hostname = upTo(NAME, value('hostname'))
+  const arch = upTo(NAME, value('arch'))
+  if (!kernel || !arch) return undefined
 
   const pretty = clean((found.get('PRETTY_NAME') ?? '').trim().replace(/^(["'])(.*)\1$/, '$2'))
-  const os = value('mac') || pretty || clean(`${kernel} ${value('release')}`)
+  const os = upTo(OS_NAME, value('mac') || pretty || clean(`${kernel} ${value('release')}`))
 
   const boot = /sec = (\d+)/.exec(value('boot'))?.[1]
   const seconds = found.has('uptime')
@@ -75,4 +79,4 @@ function duration(seconds: number): string {
 }
 
 export const describeFacts = ({ hostname, os, arch, uptime }: Facts): string =>
-  [hostname, os, arch, ...(uptime === undefined ? [] : [`업타임 ${duration(uptime)}`])].join(' · ')
+  [hostname, os, arch, ...(uptime === undefined ? [] : [`업타임 ${duration(uptime)}`])].filter(Boolean).join(' · ')

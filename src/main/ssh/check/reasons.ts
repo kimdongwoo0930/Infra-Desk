@@ -207,7 +207,12 @@ export const forgetKnownKey = (command: string | undefined): string =>
     : '서버를 다시 설치한 게 맞다면 ~/.ssh/known_hosts에서 이 서버의 옛 키를 지운 뒤 다시 확인해 주세요'
 
 /** 서버 추가에서 앱이 신뢰한 키와 달라 막혔을 때 */
-export const seeSavedServer = (name: string): string => `저장된 서버 '${name}'의 개요에서 [바뀐 키 보기]로 확인해 주세요`
+export const seeSavedServers = (names: string[]): string => `저장된 서버 ${quoted(names)}의 개요에서 [바뀐 키 보기]로 확인해 주세요`
+
+const quoted = (names: string[]): string => names.map((name) => `'${name}'`).join(', ')
+
+/** 같은 주소의 다른 서버에서 신뢰한 키와 다를 때 */
+export const differsFrom = (names: string[]): string => `${quoted(names)} 서버에서 신뢰한 키와 달라서 연결을 막았어요`
 
 export const FACTS_UNREAD = '서버 정보는 읽지 못했어요'
 
@@ -324,6 +329,12 @@ export function loginFailure(code: string, methods: string[], { kind, seconds }:
       }
     case 'keyboard-extra':
       return { detail: '서버가 비밀번호 말고 다른 것도 물어봐요. 2단계 인증은 아직 지원하지 않아요', hints: [] }
+    case 'password-cut':
+      return {
+        detail: '비밀번호를 보낸 뒤 서버가 연결을 끊었어요. 비밀번호가 틀렸을 수 있어요',
+        hints: [USER_HINT, '여러 번 틀리면 서버가 이 PC를 막을 수 있어요 (fail2ban 등)'],
+        fix: 'user'
+      }
     case 'too-many':
       return {
         detail: '로그인을 너무 여러 번 시도했다며 서버가 연결을 끊었어요',

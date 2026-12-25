@@ -53,6 +53,8 @@ export type LoginResult =
         | 'password-change'
         | 'keyboard-extra'
         | 'too-many'
+        /** 비밀번호를 보냈더니 서버가 거절하지 않고 끊었다 */
+        | 'password-cut'
         | 'rsa-sha1'
         | 'closed'
         | 'stopped'
@@ -105,6 +107,7 @@ async function login(wire: Wire, { want, provide, signal }: LoginPlan): Promise<
         return { ok: false, code: 'password-change' }
       case 'closed':
         // agent의 키를 차례로 쓰는 도중에 서버가 끊은 것은 시도가 너무 많아서다
+        if (reply.serverEnded && (method === 'password' || method === 'keyboard-interactive')) return { ok: false, code: 'password-cut' }
         return { ok: false, code: usingAgent && reply.serverEnded ? 'too-many' : 'closed' }
       case 'unusable':
         return refusedSha1 ? { ok: false, code: 'rsa-sha1' } : { ok: false, code: 'denied', methods }

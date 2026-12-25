@@ -25,7 +25,11 @@ export function compareKnown(key: Pick<ServerKey, 'name' | 'blob'>, known: Known
 export type TrustSource = 'app' | 'known_hosts' | 'user'
 
 /** 앱에 저장한 지문. trustedAt은 known_hosts에서 온 것에는 없다 */
-export type TrustedKey = HostKey & { trustedAt?: number }
+export type TrustedKey = HostKey & {
+  trustedAt?: number
+  /** 자기 것이 아니라 같은 주소의 다른 서버에서 빌려 온 지문이면 그 서버의 이름 */
+  server?: string
+}
 
 export type { BlockReason }
 
@@ -37,11 +41,13 @@ export type Judgment =
       reason: BlockReason
       /** 무엇과 달랐는지 */
       trusted?: TrustedKey
+      /** 지문이 다른 저장된 서버들 */
+      servers?: string[]
     }
 
 export interface Evidence {
-  /** 앱이 신뢰한 지문. 있으면 이것과만 비교한다 */
-  trusted?: TrustedKey
+  /** 앱이 신뢰한 지문. 있으면 이것과만 비교한다. 여럿이면 모두 같아야 통과다 */
+  trusted?: TrustedKey | TrustedKey[]
   known: KnownEntry[]
   /** 방금 사용자에게 보여주고 신뢰를 받은 지문 */
   confirmed?: HostKey
@@ -61,11 +67,16 @@ export function judge(key: ServerKey, { trusted, known, confirmed, replacing }: 
       ? { action: 'pass', source: 'user' }
       : { action: 'block', reason: 'changed-while-trusting', trusted: { ...replacing } }
   }
-  if (trusted) {
-    if (!isFingerprint(trusted.fingerprint)) return { action: 'block', reason: 'stored-broken' }
-    return trusted.fingerprint === key.fingerprint
-      ? { action: 'pass', source: 'app' }
-      : { action: 'block', reason: 'changed-app', trusted: { ...trusted } }
+  const stored = [trusted ?? []].flat()
+  if (stored.length > 0) {
+    const differing = stored.filter((t) => t.fingerprint !== key.fingerprint)
+    const [first] = differing
+    if (!first) return { action: 'pass', source: 'app' }
+    // 빌려 온 깨진 지문은 "다름"으로 본다. 그래야 이 서버에서 새로 신뢰할 수 있다
+    if (!first.server && !isFingerprint(first.fingerprint)) return { action: 'block', reason: 'stored-broken' }
+    const { server: _server, ...shown } = first
+    const servers = differing.flatMap((t) => t.server ?? [])
+    return { action: 'block', reason: 'changed-app', trusted: shown, ...(servers.length > 0 && { servers }) }
   }
   const result = compareKnown(key, known)
   switch (result.verdict) {

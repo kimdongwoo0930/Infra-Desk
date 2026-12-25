@@ -8,7 +8,7 @@ import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
 import { cx } from '../../components/ui/cx'
 import { PasswordInput } from '../../components/ui/PasswordInput'
-import { dialogOpen } from '../../lib/focus'
+import { dialogOpen, mayTakeFocus } from '../../lib/focus'
 import { CHANGE_REASONS, failureText, hostKeyFile, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
 
 export interface CheckStepsProps {
@@ -33,11 +33,8 @@ function useStepFocus(check: ConnectionCheck | null) {
   useEffect(() => {
     const active = document.activeElement
     const lost = !active || active === document.body
-    // 확인 상자 안, 이 확인을 시작한 버튼, 아무 데도 아닌 때만 옮긴다. 다른 칸에 적는 글자를 가져오면
-    // 그 글이 비밀번호로 서버에 갈 수 있다. 화면 읽기에는 알림(announce)으로 전한다
-    const ours = lost || Boolean(root.current?.contains(active)) || active.hasAttribute('data-check-start')
-    // 같은 모습이면 다시 옮기지 않는다
-    if (!ours || (!lost && seen.current === key)) {
+    // 옮기지 않을 때도 화면 읽기에는 알림(announce)으로 전한다. 같은 모습이면 다시 옮기지 않는다
+    if (!mayTakeFocus(root.current) || (!lost && seen.current === key)) {
       seen.current = key
       return
     }

@@ -36,7 +36,12 @@ export interface CheckStep {
   /** Tailscale SSH가 브라우저 확인을 기다리는 중. https://login.tailscale.com/ 주소만 */
   loginUrl?: string
   /** 전에 신뢰한 키와 다름(trustedAt이 없으면 known_hosts의 키나 방금 보여준 키). 이때는 신뢰할 수도 저장할 수도 없다 */
-  changedKey?: { trusted: HostKey & { trustedAt?: number }; received: HostKey }
+  changedKey?: {
+    trusted: HostKey & { trustedAt?: number }
+    received: HostKey
+    /** 같은 주소의 저장된 서버 중 지문이 다른 것. 자기 지문과 비교했으면 없다 */
+    servers?: string[]
+  }
 }
 
 export interface ConnectionCheck {

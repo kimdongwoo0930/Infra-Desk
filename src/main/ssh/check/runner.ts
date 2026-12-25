@@ -33,7 +33,7 @@ export interface StepContext {
   signal: AbortSignal
   found: Found
   /** 앱이 이 서버에 저장한 지문 */
-  trusted?: TrustedKey
+  trusted?: TrustedKey | TrustedKey[]
   /** 사용자에게 보여주고 신뢰를 받은 지문 */
   confirmed?: HostKey
   /** 바뀐 키 대신 신뢰하기로 한 지문 */
@@ -42,17 +42,12 @@ export interface StepContext {
   hostKey?: HostKey
   /** 물어서 받은 답 */
   answer?: Answer
-  /** 서버 추가의 확인이면. 개요가 없어서 막혔을 때 할 일을 글로 알려야 한다 */
-  adding?: Adding
+  /** 서버 추가의 확인. 개요가 없어서 막혔을 때 할 일을 글로 알려야 한다 */
+  adding?: boolean
   /** 단계 상태를 바꿔 알리고, 시간 제한 없이 기다린다. 취소는 그대로 된다 */
   wait(shown: { detail: string; loginUrl: string }): void
   /** 확인이 끝나거나 멈출 때 닫을 것. 이미 끝났으면 바로 닫는다 */
   keep(close: () => void): void
-}
-
-export interface Adding {
-  /** 이 주소의 지문을 신뢰한 저장된 서버의 이름 */
-  trustedBy?: string
 }
 
 export interface Answer {
@@ -108,9 +103,10 @@ export interface CheckOptions {
   onChange?: (check: ConnectionCheck) => void
   id?: string
   /** 저장한 서버를 확인할 때 그 서버의 지문 */
-  trusted?: TrustedKey
+  /** 함수면 단계를 돌릴 때마다 다시 읽는다. 묻는 사이에 신뢰 기록이 바뀔 수 있다 */
+  trusted?: TrustedKey | TrustedKey[] | (() => TrustedKey | TrustedKey[] | undefined)
   replacing?: HostKey
-  adding?: Adding
+  adding?: boolean
 }
 
 export interface RunningCheck {
@@ -204,7 +200,7 @@ export function startCheck({ draft: input, steps, timeoutSec, onChange, id = ran
         seconds: timeoutSec,
         signal: controller.signal,
         found,
-        trusted,
+        trusted: typeof trusted === 'function' ? trusted() : trusted,
         confirmed,
         replacing,
         adding,

@@ -63,11 +63,12 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
   const done: Result<void> = { ok: true, value: undefined }
 
-  /** 이 주소·포트의 지문을 가장 나중에 신뢰한 서버 */
-  const trustedAt = (host: string, port: number): Server | undefined =>
+  /** 같은 주소·포트로 저장한 서버들의 지문. 가장 최근에 신뢰한 것부터, 서버 이름과 함께 */
+  const trustedKeysAt = (host: string, port: number): (NonNullable<Server['hostKey']> & { server: string })[] =>
     listServers()
       .filter((s) => s.hostKey && rules.sameAddress(s, { host, port }))
-      .sort((a, b) => b.hostKey!.trustedAt - a.hostKey!.trustedAt)[0]
+      .map((s) => ({ ...s.hostKey!, server: s.name }))
+      .sort((a, b) => b.trustedAt - a.trustedAt)
 
   /** 알리고 실패로 돌려준다. 화면이 실패를 따로 보여주지 않는 일에 쓴다 */
   const refuse = (code: string, title: string, body: string): Failure => {
@@ -129,6 +130,11 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       auth = draftAuth
     }
 
+    // 확인한 뒤 저장하는 사이에 같은 주소에서 다른 지문을 신뢰했을 수 있다
+    if (hostKey && trustedKeysAt(draft.host, draft.port).some((k) => k.fingerprint !== hostKey.fingerprint)) {
+      return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+    }
+
     const next = structuredClone(servers.data)
     const server: Server = {
       ...rest,
@@ -167,7 +173,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       const checked = await checkNewKey(input, controller.signal)
       if (controller.signal.aborted) return CANCELLED_ADD()
       if (!checked.ok) return checked
-      return await change(async () => (controller.signal.aborted ? CANCELLED_ADD() : saveKey(input, checked.value)))
+      return await change(async () => (controller.signal.aborted ? CANCELLED_ADD() : saveKey(input, checked.value, controller.signal)))
     } finally {
       if (adding.get(owner) === controller) adding.delete(owner)
     }
@@ -212,7 +218,8 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
   async function saveKey(
     input: KeyInput,
-    { name, passphrase, target, found, opened }: { name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected }
+    { name, passphrase, target, found, opened }: { name: string; passphrase?: string; target: string; found: Inspected; opened: Inspected },
+    signal: AbortSignal
   ): Promise<Result<SshKey>> {
     const taken = keyTaken(name, [found.absolute, target])
     if (taken) return taken
@@ -223,6 +230,8 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     if (now !== opened.stamp || found.stamp !== opened.stamp) {
       return fail('key-changed', '확인하는 사이에 키 파일이 바뀌었어요. 다시 해 주세요')
     }
+    // 파일을 옮기거나 고치기 전에
+    if (signal.aborted) return CANCELLED_ADD()
     const move = input.moveToSsh
     const { type, fingerprint, encrypted, mode, link } = opened
 
@@ -282,6 +291,11 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         await secrets.set(`key:${key.id}`, passphrase!)
         undo.push(() => secrets.remove([`key:${key.id}`]))
       }
+      // 목록을 쓰기 시작하면 끝난 것이다. 그 앞에서 그만뒀으면 한 일을 되돌린다
+      if (signal.aborted) {
+        await revert(undo)
+        return CANCELLED_ADD()
+      }
       await keys.save({ keys: [...keys.data.keys, key] })
     } catch (error) {
       await revert(undo)
@@ -316,10 +330,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     servers: {
       list: listServers,
       get: (id: string): Server | undefined => listServers().find((s) => s.id === id),
-      /** 같은 주소·포트로 저장한 서버의 지문. 여럿이면 가장 최근에 신뢰한 것 */
-      hostKeyAt: (host: string, port: number): Server['hostKey'] => trustedAt(host, port)?.hostKey,
-      /** 그 지문을 가진 서버의 이름 */
-      trustedNameAt: (host: string, port: number): string | undefined => trustedAt(host, port)?.name,
+      trustedKeysAt,
       /** hostKey는 main이 확인한 것만. 화면에서 온 값을 넘기지 않는다 */
       save: (draft: ServerDraft, hostKey?: Server['hostKey']) => change(() => saveServer(draft, hostKey)),
       /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true */

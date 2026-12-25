@@ -408,3 +408,30 @@ test('암호를 푸는 사이에 같은 파일에 덮어쓰면 저장하지 않�
   assert.equal(((await adding) as { code: string }).code, 'key-changed')
   assert.deepEqual(data.keys.list(), [])
 })
+
+test('저장하는 중(비밀값 암호화)에 그만두면 옮긴 파일, 권한, 저장한 암호를 되돌린다', async () => {
+  let release = (): void => {}
+  let entered = false
+  const gate = new Promise<void>((r) => (release = r))
+  const s = setup({
+    cipher: {
+      ...testCipher,
+      encrypt: async (text: string) => {
+        entered = true
+        await gate
+        return testCipher.encrypt(text)
+      }
+    }
+  })
+  const path = join(s.home, 'Downloads', 'k')
+  s.keygen('Downloads/k', PASSPHRASE)
+  chmodSync(path, 0o644)
+  const data = s.open()
+  const adding = data.keys.add({ path: '~/Downloads/k', name: 'k', passphrase: PASSPHRASE, savePassphrase: true, fixMode: true, moveToSsh: true }, 1)
+  while (!entered) await sleep(5)
+  data.keys.cancelAdd(1)
+  release()
+  assert.equal(((await adding) as { code: string }).code, 'cancelled')
+  assert.deepEqual([existsSync(path), existsSync(join(s.home, '.ssh', 'k')), statSync(path).mode & 0o777], [true, false, 0o644])
+  assert.deepEqual([data.keys.list().length, data.usage().passphraseCount], [0, 0])
+})

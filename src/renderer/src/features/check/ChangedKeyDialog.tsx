@@ -18,7 +18,7 @@ export function ChangedKeyDialog({
   onClose: () => void
 }) {
   const keep = useRef<HTMLButtonElement>(null)
-  const { trusted, received } = step.changedKey!
+  const { trusted, received, servers } = step.changedKey!
 
   return (
     <DialogFrame
@@ -45,6 +45,9 @@ export function ChangedKeyDialog({
         <dd className="min-w-0 text-code break-all select-text">
           {trusted.type} · {trusted.fingerprint}
           {trusted.trustedAt && <span className="block font-sans text-small text-ink-muted">{trustedDay(trusted.trustedAt)}</span>}
+          {servers && (
+            <span className="block font-sans text-small break-words text-ink-muted">{servers.map((s) => `'${s}'`).join(', ')} 서버의 지문</span>
+          )}
         </dd>
         <dt className="text-small text-danger">지금 받은 키</dt>
         <dd className="min-w-0 text-code break-all select-text">
