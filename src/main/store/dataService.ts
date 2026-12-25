@@ -16,7 +16,7 @@ import { platform } from '../system/platform'
 import { ensureDir, errorCode, reasonOf, type Report, type WriteText } from './jsonDoc'
 import { keyDoc } from './keyData'
 import { Queue } from './queue'
-import { NoEncryption, SecretStore, type Cipher } from './secrets'
+import { NoEncryption, SecretStore, type Cipher, type Place } from './secrets'
 import { serverDoc } from './serverData'
 import { SettingsStore } from './settingsStore'
 import { nameMaxChars, secretMaxChars } from '../../shared/config/limits'
@@ -48,7 +48,6 @@ interface FreshKey {
 }
 
 /** 비밀번호나 지문을 보내고 받은 곳 */
-export type Target = Pick<Server, 'host' | 'port' | 'user'>
 
 /** 확인에서 로그인까지 된 키 암호 */
 export interface Unlocked {
@@ -208,7 +207,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
 
     const secret = auth.kind === 'password' && password !== undefined
     try {
-      if (secret) await secrets.set(`server:${id}`, password)
+      if (secret) await secrets.setPassword(`server:${id}`, password, draft)
       await servers.save(next)
     } catch (error) {
       if (secret) await secrets.remove([`server:${id}`]).catch(() => {})
@@ -223,7 +222,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     from.auth.kind === 'password' && to.auth.kind === 'password' && rules.sameAddress(from, to) && from.user === to.user
 
   /** 저장한 서버의 지금 값과 같은 곳이고 비밀번호 방식이면 그 서버 */
-  const passwordServer = (id: string, to: Target): Server | undefined =>
+  const passwordServer = (id: string, to: Place): Server | undefined =>
     servers.data.servers.find((s) => s.id === id && s.auth.kind === 'password' && rules.sameAddress(s, to) && s.user === to.user)
 
   /** 편집한 값의 접속 정보가 쓸 수 있는 것인지. 확인을 시작할 때와 저장할 때 본다 */
@@ -297,7 +296,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     }
     if (password !== undefined) {
       try {
-        await secrets.set(secretId, password)
+        await secrets.setPassword(secretId, password, draft)
       } catch (error) {
         report({ title: '서버는 저장했지만 비밀번호를 저장하지 못했어요', body: `${reasonOf(error)}. 다음에 연결할 때 다시 물어요` })
       }
@@ -555,7 +554,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         change(() => updateServer(id, draft, hostKey)),
       checkEdit,
       /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true. at은 그 지문을 받은 곳 */
-      setHostKey: (id: string, hostKey: HostKey, at?: Target): Promise<Result<boolean>> =>
+      setHostKey: (id: string, hostKey: HostKey, at?: Place): Promise<Result<boolean>> =>
         change(async () => {
           const next = structuredClone(servers.data)
           const server = next.servers.find((s) => s.id === id)
@@ -627,16 +626,16 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     secrets: {
       available: (): Promise<boolean> => secrets.available(),
       /** to가 지금 저장된 서버의 주소·포트·사용자일 때만. 옛 비밀번호가 새 곳으로, 새것이 옛 곳으로 가지 않는다 */
-      serverPassword: (id: string, to: Target): Promise<string | undefined> =>
-        passwordServer(id, to) ? secrets.get(`server:${id}`) : Promise.resolve(undefined),
+      serverPassword: (id: string, to: Place): Promise<string | undefined> =>
+        passwordServer(id, to) ? secrets.getPassword(`server:${id}`, to) : Promise.resolve(undefined),
       /** 이번 실행에 기억한 것이 저장한 것보다 새것이다 */
       passphrase: async (keyId: string): Promise<string | undefined> =>
         sessionPassphrases.get(keyId) ?? secrets.get(`key:${keyId}`),
-      rememberPassword: (id: string, value: string, to: Target): Promise<Result<void>> =>
+      rememberPassword: (id: string, value: string, to: Place): Promise<Result<void>> =>
         change(async () => {
           // 그사이 삭제했거나 접속 정보를 바꾼 서버에는 남기지 않는다
           if (passwordServer(id, to)) {
-            await secrets.set(`server:${id}`, value)
+            await secrets.setPassword(`server:${id}`, value, to)
           }
           return done
         }),

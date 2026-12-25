@@ -122,6 +122,8 @@ export interface DocSpec<T> {
   /** 옛 버전 n을 n+1 모양으로 */
   migrations?: Record<number, (old: Raw) => Raw>
   write?: WriteText
+  /** 옛 버전의 파일을 읽되 새 모양으로 바꿔 쓰지 않을 때 true */
+  keep?: (data: T) => boolean
   /** 옮겨 둔 뒤 어떻게 시작하는지 */
   startNote?: string
 }
@@ -198,7 +200,7 @@ export class JsonDoc<T> {
     const data = this.spec.parse(next)
     if (data === null) return this.moveAside(report, 'broken')
 
-    if (version < this.spec.version) {
+    if (version < this.spec.version && !this.spec.keep?.(data)) {
       // 바꾸기 전 파일을 남긴다
       try {
         this.backUp(version)
