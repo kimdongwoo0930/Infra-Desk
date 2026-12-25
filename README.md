@@ -39,6 +39,8 @@
 | 배포 | ![electron-builder](https://img.shields.io/badge/electron--builder-47848F?logo=electron&logoColor=white) ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?logo=githubactions&logoColor=white) |
 
 ## 개발
+Node 22.18 이상(23은 23.6 이상), npm 11.16 이상이 필요해요. 그보다 낮으면 설치가 멈춰요 (의존성의 설치 스크립트를 막는 설정이 옛 npm에서는 무시돼서요).
+
 평소 쓰는 데이터를 건드리지 않고 켜려면 데이터 폴더를 절대 경로로 정해요: `INFRADESK_DATA_DIR=/tmp/infradesk-data npm run dev` (패키징한 앱은 이 값을 무시해요)
 
 - `npm run dev`: 실제 저장 기능으로 켜요. `npm run dev:mock`: 예시 데이터로 화면만 봐요 (데이터 폴더도 따로예요)

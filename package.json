@@ -4,6 +4,10 @@
   "private": true,
   "description": "내 서버들을 한 화면에서 관리하는 데스크톱 앱",
   "main": "./out/main/index.js",
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0",
+    "npm": ">=11.16.0"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "dev:mock": "electron-vite dev --mode mock",
