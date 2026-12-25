@@ -1,10 +1,11 @@
 // `%h` 같은 표시, `${환경변수}`, `~`
+import { valueMaxChars } from '../../config/importFrom'
 import { expandPath } from '../../system/paths'
 import { platform } from '../../system/platform'
 
 export type Env = Record<string, string | undefined>
 
-/** 모르는 표시나 없는 변수가 있으면 null. env가 없으면 `$`는 글자 그대로다 */
+/** 모르는 표시나 없는 변수가 있거나 펼친 것이 너무 길면 null. env가 없으면 `$`는 글자 그대로다 */
 export function expandTokens(value: string, tokens: Record<string, string>, env?: Env): string | null {
   let out = ''
   const lastBrace = value.lastIndexOf('}')
@@ -19,7 +20,8 @@ export function expandTokens(value: string, tokens: Record<string, string>, env?
       found = env ? env[value.slice(i + 2, close)] : value.slice(i, close + 1)
       i = close
     }
-    if (found === undefined) return null
+    // 다 만든 뒤에 재면 늦다. 짧은 줄 하나가 몇백 MB가 될 수 있다
+    if (found === undefined || out.length + found.length > valueMaxChars) return null
     out += found
   }
   return out

@@ -59,7 +59,10 @@ function agentOf(value: string | undefined, tokens: Record<string, string>, { ho
   return socket ? { use: true, socket } : { use: false }
 }
 
-function chooseAuth(found: Resolved, tokens: Record<string, string>, context: ChooseContext): { auth: ImportAuth; keyMissing: boolean } {
+/** IdentitiesOnly인데 적은 키도 기본 키도 없다. 어느 키를 내밀지 정할 수 없다 */
+const NO_KEY: Blocked = { reason: 'invalid', message: '쓸 키를 정할 수 없어요. config에 IdentityFile을 적어 주세요' }
+
+function chooseAuth(found: Resolved, tokens: Record<string, string>, context: ChooseContext): { auth: ImportAuth; keyMissing: boolean; blocked?: Blocked } {
   const plain = (auth: ImportAuth, keyMissing = false) => ({ auth, keyMissing })
   const first = found.preferredAuthentications?.split(',')[0]?.trim().toLowerCase()
   if (found.pubkeyAuthentication?.toLowerCase() === 'no' || found.pubkeyAuthentication?.toLowerCase() === 'false' || first === 'password' || first === 'keyboard-interactive') {
@@ -80,6 +83,15 @@ function chooseAuth(found: Resolved, tokens: Record<string, string>, context: Ch
     plain({ kind: 'agent', ...(agent.socket && { identityAgent: agent.socket }), ...(publicKey && { publicKey }) }, missing)
 
   const only = ['yes', 'true'].includes(found.identitiesOnly?.toLowerCase() ?? '')
+  // IdentitiesOnly면 어떤 길로도 agent의 모든 키가 되지 않는다. 적은 것이 없으면 기본 키에서 정한다
+  if (only && files.length === 0) {
+    const defaults = DEFAULT_KEYS.map((name) => `${context.home}/.ssh/${name}`)
+    const secret = none ? undefined : defaults.find(isFile)
+    if (secret) return plain({ kind: 'key', path: tildify(secret, context.home) })
+    const open = none || !agent.use ? undefined : defaults.map((path) => `${path}.pub`).find(isFile)
+    if (open) return withAgent(tildify(open, context.home))
+    return { ...plain({ kind: 'key', path: '' }), blocked: NO_KEY }
+  }
   // 1. 공개키를 적었거나, 비밀 키 파일은 없고 agent를 따로 정했다
   if (files[0]?.public && agent.use) return withAgent(files[0].path, !files[0].exists)
   const privates = files.filter((f) => !f.public)
@@ -87,7 +99,7 @@ function chooseAuth(found: Resolved, tokens: Record<string, string>, context: Ch
   if (!existing && named) {
     const publicKey = files.map((f) => (f.public ? f.path : `${f.path}.pub`)).find((p) => isFile(configPath(p, context.home) ?? ''))
     // IdentitiesOnly인데 적은 키를 못 찾으면 agent의 다른 키로 넓히지 않는다
-    if (publicKey || !only || files.length === 0) return withAgent(publicKey)
+    if (publicKey || !only) return withAgent(publicKey)
   }
   // 2. 키 파일
   if (existing) return plain({ kind: 'key', path: existing.path })
@@ -118,6 +130,7 @@ function blockedBy(host: string, port: number, user: string, alias: string, foun
         ? '주소에 쓸 수 없는 글자가 있어요'
         : checkTarget({ host, user, port })?.message
   if (wrong) return { reason: 'invalid', message: Number.isNaN(port) ? '포트가 숫자가 아니에요' : wrong }
+  if (found.unreadable) return { reason: 'invalid', message: 'IdentityFile·IdentityAgent·IdentitiesOnly 줄을 읽지 못했어요' }
   if (found.proxy !== undefined && found.proxy.toLowerCase() !== 'none') return { reason: 'jump', message: '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요' }
   return undefined
 }
@@ -128,8 +141,8 @@ export function toHost(alias: string, found: Resolved, context: ChooseContext): 
   const user = found.user ?? context.localUser
   const port = found.port === undefined ? 22 : /^\d+$/.test(found.port) ? Number(found.port) : NaN
   const tokens = { d: context.home, h: host, n: alias, r: user, u: context.localUser }
-  const blocked = blockedBy(host, port, user, alias, found)
-  const chosen = chooseAuth(found, tokens, context)
+  const { blocked: noKey, ...chosen } = chooseAuth(found, tokens, context)
+  const blocked = blockedBy(host, port, user, alias, found) ?? noKey
   const openKey = chosen.auth.kind === 'key' && !chosen.keyMissing ? openKeyOf(chosen.auth.path, context.home) : undefined
   return {
     alias,

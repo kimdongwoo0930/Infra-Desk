@@ -12,7 +12,7 @@ import { fail, type Failure } from '../../../shared/rules/serverRules'
 import { loginUrlIn } from '../connection/banner'
 import { draftOf, sameLogin } from './draft'
 import { startCheck, type RunningCheck } from './runner'
-import { createSignQueue } from './signQueue'
+import { createSignLine, userAsking, type SignLine } from '../connection/signLine'
 import type { Recorder } from '../../log/record'
 import type { Keepalive } from '../connection/client'
 import { checkSteps, keepaliveOf, type CheckStepOptions, type Secrets } from './steps'
@@ -28,6 +28,8 @@ export interface CheckDeps {
   log: Recorder
   /** 화면에 보여준 ssh config의 경로. 없으면 어떤 경로도 받지 않는다 */
   offered?: Offered
+  /** agent의 서명 차례. 접속 풀과 같은 것을 준다 */
+  signLine?: SignLine
   tailscaleOn?: CheckStepOptions['tailscaleOn']
   lookup?: CheckStepOptions['lookup']
   /** 테스트에서 바꾼다. 없으면 설정의 간격 */
@@ -84,7 +86,7 @@ const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어
 export function createCheckService(deps: CheckDeps) {
   const { data, pool, maxActive = checksMaxActive, keptMs = checkKeepMs, addedMs = addedKeepMs, offered = createOffered() } = deps
   const entries = new Map<string, Entry>()
-  const signing = createSignQueue()
+  const signing = userAsking(deps.signLine ?? createSignLine())
 
   /** 화면에 알리기. 창이 닫히는 중이라 실패해도 정리와 다음 항목은 이어서 한다 */
   function notify(send: () => void): void {

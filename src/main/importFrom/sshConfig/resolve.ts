@@ -22,6 +22,8 @@ export interface Resolved {
   proxyKind?: 'proxyjump' | 'proxycommand'
   pubkeyAuthentication?: string
   preferredAuthentications?: string
+  /** 어느 키를 쓸지 정하는 줄을 읽지 못했다 */
+  unreadable?: boolean
 }
 
 export interface ResolveContext {
@@ -53,14 +55,14 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
   /** never: 맞지 않는 블록 안에서 Include한 파일. 그 안의 Host와 Match는 켜지지 않는다 */
   function walk(file: { path: string; lines: Line[] }, active: boolean, never: boolean, depth: number): void {
     stack.add(file.path)
-    for (const { keyword, args } of file.lines) {
+    for (const { keyword, args, broken } of file.lines) {
       const value = args[0]!
       if (keyword === 'host') {
         clock.check()
-        active = !never && matchList(alias, args.filter((name) => name.length <= patternMaxChars))
+        active = !never && matchList(alias, args.filter((name) => name.length <= patternMaxChars), () => clock.check())
       } else if (keyword === 'match') {
         clock.check()
-        const found = matchConditions(args, { alias, host: out.hostName || alias, user: out.user ?? localUser, localUser })
+        const found = matchConditions(args, { alias, host: out.hostName || alias, user: out.user ?? localUser, localUser }, () => clock.check())
         if (found.skipped !== undefined && !never) skipped.add(found.skipped)
         active = !never && found.matched
       } else if (keyword === 'include') {
@@ -79,6 +81,8 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
         }
       } else if (!active) {
         continue
+      } else if (broken) {
+        out.unreadable = true
       } else if (keyword === 'hostname') {
         if (out.hostName === undefined) out.hostName = expandTokens(value, { h: alias })
       } else if (keyword === 'identityfile') {

@@ -1,8 +1,9 @@
 // 저절로 하는 연결이 agent에 서명을 부탁하는 것을 조절한다. 1Password는 부탁마다 승인 창을 띄울 수 있다.
-// 같은 agent에는 한 번에 하나, 서버마다 정한 시간에 몇 번까지. 승인되지 않으면 사용자가 누를 때까지 더 부탁하지 않는다.
-// 사용자가 누른 연결은 여기를 거치지 않는다
+// 같은 agent에는 한 번에 하나(차례는 사용자의 것과 같이 쓴다), 서버마다 정한 시간에 몇 번까지.
+// 승인되지 않으면 사용자가 누를 때까지 더 부탁하지 않는다. 사용자가 누른 연결은 세지 않는다
 import type { SignAsking, SignOutcome } from '../connection/agent'
 import { agentIdentity } from '../connection/agentSocket'
+import type { SignLine } from '../connection/signLine'
 
 export interface Turn {
   /** 서명을 부탁해도 되면 끝났을 때 부를 함수를, 아니면 false */
@@ -21,19 +22,9 @@ export interface TurnHooks {
   resumed(): void
 }
 
-interface Ticket {
-  serverId: string
-  socket: string
-  /** 차례를 받았으면 true, 더 부탁하지 않기로 했으면 false */
-  give(granted: boolean): void
-}
-
-export function createAgentGate({ max, windowMs }: { max: number; windowMs: number }) {
+export function createAgentGate({ max, windowMs, line }: { max: number; windowMs: number; line: SignLine }) {
   /** 서버마다 서명을 부탁한 때 */
   const signs = new Map<string, number[]>()
-  /** 차례를 쓰는 시도 */
-  const busy = new Map<string, object>()
-  const queues = new Map<string, Ticket[]>()
   /** 승인되지 않아 더 부탁하지 않는 agent */
   const blocked = new Set<string>()
 
@@ -44,14 +35,11 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
   }
   const exhausted = (serverId: string): boolean => recent(serverId).length >= max
 
-  function next(socket: string): void {
-    const queue = queues.get(socket)
-    while (queue?.length && !busy.has(socket)) queue.shift()!.give(!blocked.has(socket))
-  }
-
   function turn(serverId: string, hooks: TurnHooks): Turn {
-    const self = {}
-    let ticket: Ticket | undefined
+    /** 기다리기를 그만두는 함수 */
+    let leave: (() => void) | undefined
+    /** 잡은 차례들. 키를 바꿔 또 부탁하는 것은 같은 차례다 */
+    const held = new Map<string, () => void>()
     let socket: string | undefined
     let outcome: SignOutcome | undefined
     let granted = false
@@ -60,7 +48,6 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
     let spent = false
 
     const grant = (): ((result: SignOutcome) => void) => {
-      busy.set(socket!, self)
       granted = true
       outcome = undefined
       recent(serverId).push(Date.now())
@@ -72,9 +59,17 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
       }
     }
 
+    /** 부탁하면 안 되면 까닭을 적고 true */
+    const stopped = (path: string): boolean => {
+      if (!blocked.has(path) && !exhausted(serverId)) return false
+      refused ||= blocked.has(path)
+      spent = !blocked.has(path)
+      return true
+    }
+
     return {
       get waiting() {
-        return ticket !== undefined
+        return leave !== undefined
       },
       get spent() {
         return spent
@@ -82,53 +77,46 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
       ask(written) {
         const path = agentIdentity(written)
         socket = path
-        if (ended) return Promise.resolve(false)
-        if (blocked.has(path) || exhausted(serverId)) {
-          refused ||= blocked.has(path)
-          spent = !blocked.has(path)
-          return Promise.resolve(false)
-        }
-        // 한 시도에서 키를 바꿔 또 부탁하는 것은 같은 차례다
-        if (!busy.has(path) || busy.get(path) === self) return Promise.resolve(grant())
-        hooks.parked()
+        if (ended || stopped(path)) return Promise.resolve(false)
+        if (held.has(path)) return Promise.resolve(grant())
         return new Promise((resolve) => {
-          ticket = {
-            serverId,
-            socket: path,
-            give(ok) {
-              ticket = undefined
-              hooks.resumed()
-              if (!ok || exhausted(serverId)) {
-                refused ||= blocked.has(path)
-                spent = !blocked.has(path)
-                return resolve(false)
-              }
-              resolve(grant())
+          /** 비어 있으면 take 안에서 바로 받는다 */
+          let given = false
+          let parked = false
+          const cancel = line.take(path, false, (release) => {
+            given = true
+            leave = undefined
+            if (parked) hooks.resumed()
+            if (stopped(path)) {
+              release()
+              return resolve(false)
             }
+            held.set(path, release)
+            resolve(grant())
+          })
+          if (!given) {
+            parked = true
+            leave = cancel
+            hooks.parked()
           }
-          const queue = queues.get(path) ?? []
-          queue.push(ticket)
-          queues.set(path, queue)
         })
       },
       end(cancelled) {
         if (ended) return false
         ended = true
-        if (ticket) {
-          const queue = queues.get(ticket.socket)!
-          queue.splice(queue.indexOf(ticket), 1)
-          ticket = undefined
+        if (leave) {
+          leave()
+          leave = undefined
           hooks.resumed()
           // 기다리다 서버가 끊은 것도 그 agent가 통하면 이어서 연결한다
           refused ||= !cancelled
         }
         if (socket === undefined) return refused
         const unapproved = granted && !cancelled && outcome !== 'signed' && outcome !== 'unused'
+        // 다음 차례가 이것을 보도록 차례를 내놓기 전에 막는다
         if (unapproved) blocked.add(socket)
-        if (busy.get(socket) === self) {
-          busy.delete(socket)
-          next(socket)
-        }
+        for (const release of held.values()) release()
+        held.clear()
         return refused || unapproved
       }
     }

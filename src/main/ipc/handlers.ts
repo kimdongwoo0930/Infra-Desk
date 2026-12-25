@@ -51,7 +51,7 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, offered
   }
 
   /** 창마다 도는 읽기. 하나만 돌린다 */
-  const reading = new Map<number, Promise<Result<SshConfigList>>>()
+  const reading = new Map<number, { era: number; result: Promise<Result<SshConfigList>> }>()
   async function readFor(owner: number): Promise<Result<SshConfigList>> {
     const remember = offered.opener(owner)
     const read = await readSshConfig()
@@ -141,12 +141,14 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, offered
     [INVOKE.problemsTake]: () => takeProblems(),
     // 화면이 보낸 값은 보지 않는다
     [INVOKE.importSshConfig]: () => {
+      // 새로 고치기 전의 읽기는 새 화면에 주지 않는다. 그 결과는 적히지 않았다
+      const era = offered.era(owner)
       let running = reading.get(owner)
-      if (!running) {
-        running = readFor(owner).finally(() => reading.delete(owner))
-        reading.set(owner, running)
+      if (running?.era !== era) {
+        const mine = { era, result: readFor(owner).finally(() => reading.get(owner) === mine && reading.delete(owner)) }
+        reading.set(owner, (running = mine))
       }
-      return running
+      return running.result
     }
   })
 }

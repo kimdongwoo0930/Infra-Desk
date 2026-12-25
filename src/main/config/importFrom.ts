@@ -16,6 +16,8 @@ export const hostsMax = 1000
 export const readBudgetMs = 3_000
 /** 읽는 동안 이만큼 지날 때마다 다른 일에 차례를 준다. 늘리면 화면의 응답이 더 오래 밀린다 */
 export const readTurnMs = 20
+/** 줄에서 읽은 값 하나와 표시(%h 등)를 펼친 결과의 길이. 넘으면 못 읽은 값으로 본다. 늘리면 main이 더 오래 붙잡힐 수 있다 */
+export const valueMaxChars = 4096
 /** 이보다 긴 Host 이름은 뺀다. 주소는 255자까지다 */
 export const aliasMaxChars = 255
 /** 이보다 긴 Host 무늬는 맞춰 보지 않는다. 긴 이름과 만나면 맞춰 보는 데 오래 걸린다 */

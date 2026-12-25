@@ -10,6 +10,7 @@ import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { LogoTile } from '../../layout/Logo'
 import { osText } from '../../lib/osText'
+import { fail } from '../../../../shared/rules/serverRules'
 import { useData } from '../../stores/data'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 import { importRows } from '../add-server/importRows'
@@ -33,9 +34,12 @@ function AddStart() {
   useEffect(() => {
     let alive = true
     if (features.sshConfig) {
-      void api.importFrom.sshConfig().then((result) => {
-        if (alive) setRead(result)
-      })
+      void api.importFrom
+        .sshConfig()
+        .catch(() => fail('unreadable', '~/.ssh/config를 읽지 못했어요'))
+        .then((result) => {
+          if (alive) setRead(result)
+        })
     }
     const stop = features.tailscale ? api.importFrom.tailscale(setTailscale) : () => {}
     return () => {

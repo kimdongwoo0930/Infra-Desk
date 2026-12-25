@@ -10,6 +10,7 @@ import type { CheckStepOptions } from '../check/steps'
 import { agentIdentity, checkAgentSocket } from '../connection/agentSocket'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
+import { createSignLine, userAsking, type SignLine } from '../connection/signLine'
 import { createAgentGate, type Turn } from './agentGate'
 import { autoConnect, type AutoConnect } from './autoConnect'
 import { createBoard, type BoardOptions } from './board'
@@ -50,6 +51,8 @@ export interface PoolOptions extends BoardOptions {
   wokeMs?: number
   probeMs?: number
   pollMs?: number
+  /** agent의 서명 차례. 연결 확인과 같은 것을 준다 */
+  signLine?: SignLine
   /** agent에 서명을 부탁하는 횟수를 세는 시간 */
   agentWindowMs?: number
 }
@@ -121,7 +124,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 const retryable = (status: ServerStatus | undefined): boolean =>
   !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -144,7 +147,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let attachUntil = 0
   const tailscaleOn = stepOptions.tailscaleOn ?? (() => true)
   let poll: NodeJS.Timeout | undefined
-  const gate = createAgentGate({ max: agentSignsMax, windowMs: agentWindowMs })
+  const gate = createAgentGate({ max: agentSignsMax, windowMs: agentWindowMs, line: signLine })
+  const pressedAsking = userAsking(signLine)
   /** 횟수를 다 써서 멈춘 것. 화면이 승인을 받지 못한 것과 다르게 말한다 */
   const spent: ServerStatus = { kind: 'input-needed', need: 'agent', limit: { signs: agentSignsMax, minutes: Math.round(agentSignWindowMs / minuteMs) } }
 
@@ -419,7 +423,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       data,
       stepOptions,
       hostKeyPassed: (hostKey) => hostKeyPassed(id, hostKey),
-      asking: turn?.ask,
+      // 사용자가 누른 것은 세지 않지만 차례는 같이 선다
+      asking: turn?.ask ?? pressedAsking,
       // 그만둔 시도의 연결은 받지 않는다
       handOver: (connection, info, notes, signed) => state.auto === attempt && take(id, state, { connection, info, notes, signed })
     })

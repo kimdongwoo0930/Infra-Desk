@@ -29,6 +29,8 @@ function parseAuth(raw: unknown): ServerAuth | null {
       const publicKey = text(raw['publicKey'])
       // 적혀 있는데 못 읽으면 agent의 모든 키로 넓히지 않고 파일이 잘못된 것으로 본다
       if (raw['publicKey'] !== undefined && !publicKey) return null
+      // 따로 정한 agent가 기본 agent로 바뀌지 않게
+      if (raw['identityAgent'] !== undefined && !identityAgent) return null
       return { kind: 'agent', ...(identityAgent && { identityAgent }), ...(publicKey && { publicKey }) }
     }
     case 'password':

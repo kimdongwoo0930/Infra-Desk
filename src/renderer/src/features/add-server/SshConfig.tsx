@@ -3,6 +3,7 @@ import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useEffect, type MouseEvent, type ReactNode } from 'react'
 import type { DraftAuth, ImportHost, SshConfigList } from '../../../../shared/models'
 import { agentLabel } from '../../../../shared/rules/agentName'
+import { fail } from '../../../../shared/rules/serverRules'
 import { shown } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
@@ -26,7 +27,8 @@ let request = 0
 async function load(): Promise<void> {
   const mine = ++request
   patchSsh({ loading: true })
-  const result = await api.importFrom.sshConfig()
+  // 부르는 길에서 난 오류도 받는다. 안 받으면 "읽는 중"에 멈춘다
+  const result = await api.importFrom.sshConfig().catch(() => fail('unreadable', '~/.ssh/config를 읽지 못했어요'))
   // "이미 추가됨"을 알려면 서버 목록이 있어야 한다
   await whenData((d) => d.loaded)
   if (mine !== request) return
@@ -58,7 +60,7 @@ function draftAuth(auth: ImportHost['auth']): DraftAuth {
 }
 
 const authText = (auth: ImportHost['auth']): string =>
-  auth.kind === 'key' ? `키 · ${shown(auth.path)}` : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
+  auth.kind === 'key' ? (auth.path ? `키 · ${shown(auth.path)}` : '정할 수 없음') : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
 
 /** 읽지 못한 이유마다 할 일이 다르다 */
 function ReadError({ code, message }: { code: string; message: string }) {

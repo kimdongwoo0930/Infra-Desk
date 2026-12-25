@@ -73,7 +73,17 @@ async function namedHosts(root: File, context: ResolveContext, found: Named): Pr
   await walk(root, 0)
 }
 
-export async function readSshConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.(), budgetMs = readBudgetMs }: ReadOptions): Promise<Result<SshConfigList>> {
+/** 예상 못 한 오류도 실패로 돌려준다. 던지면 화면이 "읽는 중"에 멈춘다 */
+export async function readSshConfig(options: ReadOptions): Promise<Result<SshConfigList>> {
+  try {
+    return await readConfig(options)
+  } catch {
+    // 오류의 글에는 config의 값이 섞일 수 있어 넘기지 않는다
+    return fail('unreadable', '~/.ssh/config를 읽다가 문제가 생겼어요')
+  }
+}
+
+async function readConfig({ home, env = process.env, localUser = userInfo().username, uid = process.getuid?.(), budgetMs = readBudgetMs }: ReadOptions): Promise<Result<SshConfigList>> {
   const path = platform().path.join(home, '.ssh', 'config')
   const files = fileReader(uid)
   const lines = files.load(path)

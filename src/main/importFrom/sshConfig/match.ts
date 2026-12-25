@@ -1,4 +1,5 @@
 // Host 무늬(* ? !)와 Match 조건. 명령은 어떤 것도 실행하지 않는다
+import { patternMaxChars } from '../../config/importFrom'
 
 /** 글자 하나와 맞춰 보는 것. 별은 null */
 type Token = ((char: string) => boolean) | null
@@ -65,9 +66,11 @@ export function matchName(name: string, pattern: string): boolean {
 }
 
 /** 무늬 여럿. `!무늬`에 맞으면 다른 것이 맞아도 아니다 */
-export function matchList(value: string, patterns: string[]): boolean {
+export function matchList(value: string, patterns: string[], check?: () => void): boolean {
   let found = false
   for (const pattern of patterns) {
+    // 한 줄에 긴 무늬가 수천 개일 수 있다
+    check?.()
     const not = pattern.startsWith('!')
     if (!matchPattern(value, not ? pattern.slice(1) : pattern)) continue
     if (not) return false
@@ -94,7 +97,7 @@ export interface MatchResult {
   skipped?: string
 }
 
-export function matchConditions(args: string[], context: MatchContext): MatchResult {
+export function matchConditions(args: string[], context: MatchContext, check?: () => void): MatchResult {
   let unknown: string | undefined
   for (let i = 0; i < args.length; i++) {
     let name = args[i]!
@@ -107,12 +110,24 @@ export function matchConditions(args: string[], context: MatchContext): MatchRes
     let result: boolean
     const list = (value ?? '').split(',')
     const lower = (): string[] => list.map((p) => p.toLowerCase())
+    const against: [string, string[]] | undefined =
+      value === undefined
+        ? undefined
+        : name === 'host'
+          ? [context.host.toLowerCase(), lower()]
+          : name === 'originalhost'
+            ? [context.alias.toLowerCase(), lower()]
+            : name === 'user'
+              ? [context.user, list]
+              : name === 'localuser'
+                ? [context.localUser, list]
+                : undefined
     if (name === 'all') result = true
-    else if (value !== undefined && name === 'host') result = matchList(context.host.toLowerCase(), lower())
-    else if (value !== undefined && name === 'originalhost') result = matchList(context.alias.toLowerCase(), lower())
-    else if (value !== undefined && name === 'user') result = matchList(context.user, list)
-    else if (value !== undefined && name === 'localuser') result = matchList(context.localUser, list)
-    else {
+    else if (against) {
+      // 긴 값과 긴 무늬는 맞춰 보지 않고 블록을 켜지 않는다. 무늬만 빼면 `!무늬`가 사라져 넓어진다
+      if (against[0].length > patternMaxChars || against[1].some((p) => p.length > patternMaxChars)) return { matched: false }
+      result = matchList(...against, check)
+    } else {
       unknown ??= name
       continue
     }

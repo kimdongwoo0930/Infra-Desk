@@ -47,6 +47,8 @@ export function createOffered() {
         if (era(owner) === started) this.remember(owner, list)
       }
     },
+    /** 창을 닫거나 새로 고치면 달라진다 */
+    era,
     forget(owner: number): void {
       eras.set(owner, era(owner) + 1)
       byOwner.delete(owner)

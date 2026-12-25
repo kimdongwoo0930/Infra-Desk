@@ -7,6 +7,7 @@ import { createOffered } from '../importFrom/offered'
 import { readSshConfig } from '../importFrom/sshConfig/read'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
+import { createSignLine } from '../ssh/connection/signLine'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
 import { homeDir, MOCK, useTestCipher } from '../system/env'
@@ -51,7 +52,10 @@ export function createServices(onSettings: () => void) {
     tailscaleOn: tailscaleUp,
     agentSocket: () => defaultAgentSocket(platform().os, process.env)
   }
+  // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
+  const signLine = createSignLine()
   const pool = createPool({
+    signLine,
     data,
     stepOptions,
     isOnline,
@@ -66,6 +70,7 @@ export function createServices(onSettings: () => void) {
   // ssh config를 읽어 화면에 보여줄 때 여기에 적고, 확인과 저장이 여기를 본다
   const offered = createOffered()
   const checks = createCheckService({
+    signLine,
     offered,
     data,
     pool,
