@@ -13,7 +13,8 @@ export const PROBLEM_TEXT: Record<FileProblem, string> = {
   unsafe: '다른 사용자가 고칠 수 있는 파일이라 읽지 않았어요',
   'not-file': '파일이 아니라서 읽지 않았어요',
   'too-large': '파일이 너무 커서 읽지 않았어요',
-  unreadable: '파일을 읽지 못했어요'
+  unreadable: '파일을 읽지 못했어요',
+  network: '네트워크 경로라 읽지 않았어요'
 }
 
 /** ~/.ssh/config 자체를 못 읽었을 때. 뒤에 오는 말에 맞춰 조사를 붙인다 */
@@ -71,6 +72,12 @@ export function fileReader(uid: number | undefined) {
     unread,
     /** 읽은 파일들에서 쓰지 못한 줄의 수 */
     dropped: (): number => dropped,
+    /** 열어 보지도 않는 Include. 같은 것은 한 번만 남긴다 */
+    block(path: string): void {
+      if (cache.has(path)) return
+      cache.set(path, 'network')
+      unread.push({ path, reason: 'network', message: PROBLEM_TEXT.network })
+    },
     load(path: string): Loaded {
       let found = cache.get(path)
       if (found === undefined) {

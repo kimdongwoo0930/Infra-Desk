@@ -4,6 +4,7 @@ import { checkTarget } from '../../../shared/rules/serverRules'
 import { printable } from '../../../shared/rules/text'
 import { notServerHosts } from '../../config/importFrom'
 import { lockCommand } from '../../keys/keyCommands'
+import { agentPipe } from '../../ssh/connection/agentSocket'
 import { expandPath, tildify } from '../../system/paths'
 import { platform } from '../../system/platform'
 import { configPath, expandTokens, type Env } from './expand'
@@ -20,6 +21,7 @@ const DEFAULT_KEYS = ['id_ed25519', 'id_ecdsa', 'id_rsa']
 
 /** 있는지만 본다. 내용은 읽지 않는다 */
 const isFile = (path: string): boolean => {
+  if (!path) return false
   try {
     return statSync(path).isFile()
   } catch {
@@ -53,8 +55,9 @@ function agentOf(value: string | undefined, tokens: Record<string, string>, { ho
   if (value.toLowerCase() === 'none') return { use: false }
   const variable = /^\$([A-Za-z_]\w*)$/.exec(value)
   const expanded = variable ? (env[variable[1]!] ?? null) : expandTokens(value, tokens, env)
-  // Windows의 파이프(\\.\pipe\…)는 그대로 절대 경로다
-  const socket = expanded ? configPath(expanded, home) : null
+  // Windows의 파이프(\\.\pipe\…)는 파일 경로의 규칙을 지나지 않는다
+  const pipe = expanded && platform().os === 'windows' ? agentPipe(expanded) : null
+  const socket = pipe ?? (expanded ? configPath(expanded, home) : null)
   // 못 쓰는 값이면 다른 agent에게 묻지 않는다
   return socket ? { use: true, socket } : { use: false }
 }

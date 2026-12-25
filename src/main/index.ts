@@ -14,14 +14,15 @@ import { IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
+import { titleBarOverlay, windowChrome } from './app/windowChrome'
 import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, normalDataDir, userDataDir, useTestCipher } from './system/env'
-import { platform } from './system/platform'
+import { platform, shownOs } from './system/platform'
 import { watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { copyMaxChars } from '../shared/config/limits'
-import { trafficLightPosition, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
+import { windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 /** 켤 수 없는 이유를 창으로 알리고 끝낸다 */
 function refuseToStart(why: string): never {
@@ -98,12 +99,15 @@ let theme: ThemeName = 'dark'
 function applyTheme(next: ThemeName): void {
   theme = next
   nativeTheme.themeSource = next
-  for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(WINDOW_BACKGROUND[next])
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.setBackgroundColor(WINDOW_BACKGROUND[next])
+    if (platform().os !== 'mac') window.setTitleBarOverlay(titleBarOverlay(next))
+  }
 }
 
 function handleTheme(): void {
   ipcMain.on(IPC.initialTheme, (event) => {
-    event.returnValue = fromOurWindow(event) ? { theme, os: platform().os, testData: useTestCipher() } : null
+    event.returnValue = fromOurWindow(event) ? { theme, os: shownOs(app.isPackaged), testData: useTestCipher() } : null
   })
   ipcMain.on(IPC.setTheme, (event, next: unknown, remember: unknown) => {
     if (!fromOurWindow(event)) return
@@ -124,8 +128,7 @@ function createWindow(): void {
     minHeight: windowMinHeightPx,
     show: false,
     backgroundColor: WINDOW_BACKGROUND[theme],
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition,
+    ...windowChrome(platform().os, theme),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -171,7 +174,7 @@ void app.whenReady().then(() => {
   handleTheme()
   handleCopyText()
   services.listen(fromOurWindow)
-  installAppMenu()
+  installAppMenu(shownOs(app.isPackaged))
   serveApp(RENDERER_DIR)
   createWindow()
   // 창이 먼저 뜨고 그 뒤에 자동 연결을 시작한다

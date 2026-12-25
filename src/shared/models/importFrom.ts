@@ -36,7 +36,7 @@ export interface UnreadFile {
 }
 
 /** denied: 권한이 없음 / unsafe: 다른 사용자가 고칠 수 있음 / not-file: 보통 파일이 아님 / too-large: 크기나 수의 상한 */
-export type FileProblem = 'denied' | 'unsafe' | 'not-file' | 'too-large' | 'unreadable'
+export type FileProblem = 'denied' | 'unsafe' | 'not-file' | 'too-large' | 'unreadable' | 'network'
 
 export interface SshConfigList {
   hosts: ImportHost[]

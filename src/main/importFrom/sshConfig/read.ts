@@ -3,6 +3,7 @@ import { userInfo } from 'node:os'
 import type { Result } from '../../../shared/models/result'
 import { fail } from '../../../shared/rules/serverRules'
 import { aliasMaxChars, hostsMax, includeDepthMax, includeVisitsMax, readBudgetMs, readTurnMs } from '../../config/importFrom'
+import { isNetworkPath } from '../../system/paths'
 import { platform } from '../../system/platform'
 import { toHost } from './choose'
 import { createClock, TimeUp } from './clock'
@@ -60,7 +61,8 @@ async function namedHosts(root: File, context: ResolveContext, found: Named): Pr
           await context.clock.pause()
           context.clock.check()
           const expanded = expandTokens(arg, { d: context.home, u: context.localUser }, context.env)
-          const pattern = expanded === null ? null : configPath(expanded, context.home, `${context.home}/.ssh`)
+          // 네트워크 경로는 읽지 못한 목록에 남기려고 그대로 넘긴다
+          const pattern = expanded === null ? null : isNetworkPath(expanded) ? expanded : configPath(expanded, context.home, `${context.home}/.ssh`)
           if (pattern === null) continue
           for (const next of context.include(pattern)) {
             if (stack.has(next.path) || visits >= includeVisitsMax) continue
@@ -98,6 +100,10 @@ async function readConfig({ home, env = process.env, localUser = userInfo().user
   let current = gathering
   const globbed = new Map<string, File[]>()
   const include = (pattern: string): File[] => {
+    if (isNetworkPath(pattern)) {
+      files.block(pattern)
+      return []
+    }
     let found = globbed.get(pattern)
     if (!found) {
       found = []

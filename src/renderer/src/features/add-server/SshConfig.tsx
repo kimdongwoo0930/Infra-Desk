@@ -67,7 +67,9 @@ const authText = (auth: ImportHost['auth']): string =>
 
 /** 읽지 못한 이유마다 할 일이 다르다 */
 function ReadError({ code, message }: { code: string; message: string }) {
-  const command = code === 'unsafe' || code === 'denied' ? 'chmod 600 ~/.ssh/config' : null
+  const locked = code === 'unsafe' || code === 'denied'
+  // Windows에는 chmod가 없다
+  const command = locked && window.api.os === 'mac' ? 'chmod 600 ~/.ssh/config' : null
   return (
     <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
       <EmptyState
@@ -77,7 +79,9 @@ function ReadError({ code, message }: { code: string; message: string }) {
             ? '~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요'
             : command
               ? '터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
-              : '직접 입력으로도 추가할 수 있어요'
+              : locked
+                ? '파일을 읽을 권한이 있는지 봐 주세요'
+                : '직접 입력으로도 추가할 수 있어요'
         }
         action={
           <div className="flex flex-col items-center gap-3">

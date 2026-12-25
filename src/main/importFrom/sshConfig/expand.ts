@@ -1,6 +1,7 @@
 // `%h` 같은 표시, `${환경변수}`, `~`
 import { valueMaxChars } from '../../config/importFrom'
-import { expandPath } from '../../system/paths'
+import { pathMaxChars } from '../../../shared/config/limits'
+import { expandPath, isNetworkPath } from '../../system/paths'
 import { platform } from '../../system/platform'
 
 export type Env = Record<string, string | undefined>
@@ -31,7 +32,11 @@ export function expandTokens(value: string, tokens: Record<string, string>, env?
 export function configPath(value: string, home: string, base?: string): string | null {
   if (/[\p{Cc}]/u.test(value)) return null
   if (value === '~') return home
+  if (isNetworkPath(value)) return null
   const full = expandPath(value, home)
   if (full !== null || !base || value.startsWith('~')) return full
-  return expandPath(platform().path.join(base, value), home)
+  // 상대 경로. base는 홈 아래라서 홈이 네트워크에 있어도 막지 않는다
+  const paths = platform().path
+  const joined = paths.join(base, value)
+  return joined.length <= pathMaxChars && paths.isAbsolute(joined) ? joined : null
 }

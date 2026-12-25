@@ -8,6 +8,13 @@ export const windowMinWidthPx = 1024
 export const windowMinHeightPx = 640
 /** 맥의 창 버튼 자리(px). 상단 바 높이에 맞춘 값 */
 export const trafficLightPosition = { x: 16, y: 15 }
+/** 맥이 아닌 OS의 창 버튼 색. tokens의 상단 바 바탕(surface)과 글자(ink) */
+export const titleBarColors = {
+  dark: { color: '#1C1C1E', symbolColor: '#EDEDEF' },
+  light: { color: '#FFFFFF', symbolColor: '#1B1B1D' }
+}
+/** 창 버튼의 높이(px). 상단 바 높이에서 아래 선 1px을 뺀 값 */
+export const titleBarOverlayHeightPx = 43
 /** 보안. 화면의 CSP nonce 길이(byte). 줄이면 추측하기 쉬워진다 */
 export const cspNonceBytes = 16
 /** 개발 때 부모 프로세스(개발 서버)가 살아 있는지 보는 간격(ms) */

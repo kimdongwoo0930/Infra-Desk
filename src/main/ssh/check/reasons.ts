@@ -386,7 +386,7 @@ export const AGENT_FAILURE = {
     fix: 'method',
     hints: [
       os === 'windows'
-        ? 'Windows의 OpenSSH Authentication Agent 서비스가 켜져 있는지'
+        ? 'OpenSSH Authentication Agent 서비스를 켰는지 (기본은 꺼짐)'
         : '터미널에서 ssh-add -l이 되는지'
     ]
   }),

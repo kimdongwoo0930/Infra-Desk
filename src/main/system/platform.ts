@@ -37,3 +37,7 @@ export function usePlatform(name: string, overrides: Partial<Platform> = {}): ()
     current = before
   }
 }
+
+/** 화면과 메뉴에 알려 주는 OS. 개발 때만 `INFRADESK_OS=windows`로 화면을 흉내 낸다. 파일을 다루는 platform()은 그대로다 */
+export const shownOs = (packaged: boolean, env: NodeJS.ProcessEnv = process.env): Os =>
+  !packaged && env['INFRADESK_OS'] === 'windows' ? 'windows' : platform().os

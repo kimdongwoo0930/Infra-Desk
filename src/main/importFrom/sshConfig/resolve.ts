@@ -2,6 +2,7 @@
 // StrictHostKeyChecking과 UserKnownHostsFile은 일부러 따르지 않는다. 앱은 늘 지문을 확인한다.
 // 시스템 설정(/etc/ssh/ssh_config)은 읽지 않는다
 import { identityFilesMax, includeDepthMax, includeVisitsMax, patternMaxChars } from '../../config/importFrom'
+import { isNetworkPath } from '../../system/paths'
 import type { Clock } from './clock'
 import { configPath, expandTokens, type Env } from './expand'
 import type { Line } from './lines'
@@ -90,7 +91,7 @@ export function resolve(alias: string, root: { path: string; lines: Line[] }, co
           clock.check()
           const tokens = { h: out.hostName || alias, n: alias, d: home, r: out.user ?? localUser, u: localUser }
           const expanded = expandTokens(arg, tokens, env)
-          const pattern = expanded === null ? null : configPath(expanded, home, sshDir)
+          const pattern = expanded === null ? null : isNetworkPath(expanded) ? expanded : configPath(expanded, home, sshDir)
           if (pattern === null) continue
           for (const next of context.include(pattern)) {
             if (stack.has(next.path) || visits >= includeVisitsMax) continue

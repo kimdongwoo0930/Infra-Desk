@@ -4,13 +4,17 @@ import { platform } from './platform'
 import { pathMaxChars } from '../../shared/config/limits'
 
 /** `~/…`나 절대 경로만 받는다. Windows는 드라이브 글자나 `\\\\`로 시작해야 한다. 아니면 null */
+/** Windows의 `\\서버\공유`(`\\?\`, `\\.\`도). 있는지 보기만 해도 그 서버로 로그인 정보가 갈 수 있다 */
+export const isNetworkPath = (written: string): boolean => platform().os === 'windows' && /^[\\/]{2}/.test(written)
+
 export function expandPath(path: string, home: string): string | null {
-  if (!path || path.length > pathMaxChars || path.includes('\0')) return null
+  if (!path || path.length > pathMaxChars || path.includes('\0') || isNetworkPath(path)) return null
   const { os, path: paths } = platform()
   const windows = os === 'windows'
   const tilde = path.startsWith('~/') || (windows && path.startsWith('~\\'))
   const full = tilde ? paths.join(home, path.slice(2)) : path
-  const absolute = windows ? /^([A-Za-z]:[\\/]|\\\\)/.test(full) : paths.isAbsolute(full)
+  // 홈 폴더가 네트워크에 있는 PC가 있어서 `~/`를 푼 결과로는 막지 않는다
+  const absolute = windows && !tilde ? /^[A-Za-z]:[\\/]/.test(full) : paths.isAbsolute(full)
   return absolute ? paths.normalize(full) : null
 }
 

@@ -9,14 +9,20 @@ export type AgentSocketCheck = { ok: true; path: string } | { ok: false; reason:
 
 const PIPE = /^\\\\\.\\pipe\\[^\\]+$/i
 
+/** Windows의 이 PC 안 파이프면 그 모양으로. `\\서버\pipe\…`는 아니다 */
+export function agentPipe(written: string): string | null {
+  const path = written.replaceAll('/', '\\')
+  return PIPE.test(path) ? path : null
+}
+
 /**
  * 맥·리눅스는 절대 경로(`~` 가능)의 소켓이고 주인이 나나 root일 때만. 링크는 따라간다 (`~/.1password/agent.sock`).
  * Windows는 이름 있는 파이프만
  */
 export function checkAgentSocket(written: string, home: string, uid = process.getuid?.()): AgentSocketCheck {
   if (platform().os === 'windows') {
-    const path = written.replaceAll('/', '\\')
-    return PIPE.test(path) ? { ok: true, path } : { ok: false, reason: 'unsafe' }
+    const path = agentPipe(written)
+    return path ? { ok: true, path } : { ok: false, reason: 'unsafe' }
   }
   const path = expandPath(written, home)
   if (path === null) return { ok: false, reason: 'unsafe' }
