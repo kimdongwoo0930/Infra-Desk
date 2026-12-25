@@ -2,18 +2,12 @@
 import { useEffect, useRef } from 'react'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
-import type { CheckStep, ConnectionCheck, DraftAuth } from '../../../../shared/models'
+import type { CheckStep, ConnectionCheck } from '../../../../shared/models'
 import { CheckSteps } from './CheckSteps'
+import { fixField, type FixField } from './fixField'
 import { announce } from './text'
 
-export type FixField = 'name' | 'host' | 'port' | 'user' | 'method' | 'password' | 'key'
-
-/** 실패한 단계에서 고칠 만한 칸. main이 원인을 알면 그 칸 */
-function fixField({ id: step, fix }: CheckStep, auth: DraftAuth['kind']): FixField {
-  if (fix) return fix
-  if (step === 'auth') return auth === 'password' ? 'password' : auth === 'key' ? 'key' : 'user'
-  return ({ dns: 'host', port: 'port', 'host-key': 'host', facts: 'name' } as const)[step]
-}
+export type { FixField }
 
 export function DraftCheck({
   draft,

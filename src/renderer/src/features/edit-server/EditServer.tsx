@@ -5,6 +5,7 @@ import { features } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
 import { Select } from '../../components/ui/Select'
+import { Tip } from '../../components/ui/Tip'
 import { focusField, mayTakeFocus, useReturnFocus } from '../../lib/focus'
 import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
@@ -19,7 +20,7 @@ import { AuthFields } from '../server-form/AuthFields'
 import type { AuthKind } from '../server-form/authKind'
 import { BLOCKED_NOTES, ConnectionFields } from '../server-form/ConnectionFields'
 import { ChangedNote, Panel } from '../server-form/parts'
-import { changesOf, draftOf, modeOf, passwordNote, valuesOf, type EditValues } from './diff'
+import { agentPair, changesOf, draftOf, modeOf, passwordNote, valuesOf, type EditValues } from './diff'
 import { backToInput, changeValue, patchEdit, saveEdit, startEditCheck, trustEdit, useEdit, type Edit } from './store'
 
 const SOURCES = { manual: '직접 입력으로', 'ssh-config': 'ssh config에서', tailscale: 'Tailscale에서' }
@@ -80,6 +81,7 @@ function EditForm({ server, edit }: { server: Server; edit: Edit }) {
   const id = server.id
   const keys = useData((s) => s.keys)
   const groups = useData((s) => s.groups)
+  const servers = useData((s) => s.servers)
   const form = useRef<HTMLFormElement>(null)
   const { errors, focus, grab, failure } = edit
   const values = valuesOf(server, edit.patch, keys[0]?.id)
@@ -87,6 +89,7 @@ function EditForm({ server, edit }: { server: Server; edit: Edit }) {
   const changes = changesOf(server, values)
   const mode = modeOf(changes)
   const reason = blockedReason(values.host, values.port)
+  const pair = agentPair(server.auth)
 
   // 처음 열었거나 오류가 있거나 확인에서 돌아오면 그 칸으로
   useEffect(() => {
@@ -122,6 +125,7 @@ function EditForm({ server, edit }: { server: Server; edit: Edit }) {
       )}
 
       <ConnectionFields
+        others={servers.filter((s) => s.id !== id)}
         values={values}
         errors={errors}
         onChange={(field, value) => changeValue(id, field, value)}
@@ -161,9 +165,14 @@ function EditForm({ server, edit }: { server: Server; edit: Edit }) {
         errors={errors}
         // 시험용 데이터에서는 보호되지 않는다는 말이 먼저다
         passwordHint={passwordNote(server, values) ?? (window.api.testData ? osText.passwordHint : '비워 두면 확인할 때 물어요')}
-        agent={server.auth.kind === 'agent' && <AgentPair auth={server.auth} />}
+        agent={pair && <AgentPair auth={pair} />}
         notes={{
-          method: <ChangedNote changed={changes.method} from={METHODS[server.auth.kind]} />,
+          method: (
+            <>
+              <ChangedNote changed={changes.method} from={METHODS[server.auth.kind]} />
+              {pair && changes.method && <PairDropped />}
+            </>
+          ),
           key: <ChangedNote changed={changes.key} from={originalKey && `${originalKey.name} (${originalKey.type})`} />,
           password: <ChangedNote changed={changes.password} />
         }}
@@ -207,6 +216,17 @@ function EditForm({ server, edit }: { server: Server; edit: Edit }) {
         )}
       </div>
     </form>
+  )
+}
+
+/** agent의 짝은 다른 인증으로 저장하면 남지 않는다 */
+function PairDropped() {
+  return (
+    <Tip text="다시 쓰려면 ssh config에서 다시 가져와야 해요">
+      <p tabIndex={0} className="mt-1 w-fit text-small text-warning">
+        저장하면 ssh config에서 가져온 agent 설정이 지워져요
+      </p>
+    </Tip>
   )
 }
 

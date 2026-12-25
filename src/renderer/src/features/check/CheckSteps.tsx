@@ -13,6 +13,7 @@ import { PasswordInput } from '../../components/ui/PasswordInput'
 import { dialogOpen, mayTakeFocus } from '../../lib/focus'
 import { ChangeReasons } from './ChangeReasons'
 import { changeGroups, failureText, hostKeyFile, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
+import { DIFFERENT_NOTE, trustText } from './trustText'
 
 export interface CheckStepsProps {
   draft: ConnectionCheck['draft']
@@ -208,19 +209,31 @@ function StepMark({ state, number }: { state: CheckStep['state']; number: number
 const ASK_BOX = 'mt-2 flex flex-col gap-2.5 rounded-md border border-accent bg-bg p-3.5'
 
 function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; message?: string; onTrust: (id: string) => void; onCancel: () => void }) {
+  const { first, different, sameKey } = trustText(check, message)
+  const previous = different ? check.previousKey : undefined
   return (
     <div className={ASK_BOX}>
-      <p tabIndex={-1} data-focus="trust" className="text-body outline-none">
-        {message}
-      </p>
+      <div tabIndex={-1} data-focus="trust" className="outline-none">
+        <p className={cx('text-body', different && 'text-warning')}>{first}</p>
+        {different && <p className="text-small text-ink-secondary">{DIFFERENT_NOTE}</p>}
+      </div>
       <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1">
         <dt className="text-small text-ink-muted">종류</dt>
         <dd className="text-code">{check.hostKey?.type}</dd>
-        <dt className="text-small text-ink-muted">지문</dt>
+        {previous && (
+          <>
+            <dt className="text-small text-ink-muted">전의 지문</dt>
+            <dd className="min-w-0 text-code break-all text-ink-muted select-text">
+              {/* 종류가 다르면 그것도 */}
+              {previous.type !== check.hostKey?.type && `${previous.type} `}
+              {previous.fingerprint}
+            </dd>
+          </>
+        )}
+        <dt className="text-small text-ink-muted">{previous ? '새 지문' : '지문'}</dt>
         <dd className="min-w-0 text-code break-all select-text">{check.hostKey?.fingerprint}</dd>
       </dl>
-      {check.sameAsBefore && <p className="text-small text-ink-secondary">전에 신뢰한 지문과 같아요</p>}
-      {check.sameKey && <p className="text-small text-warning">{sameKeyNote(check.sameKey)}</p>}
+      {sameKey && <p className="text-small text-warning">{sameKeyNote(sameKey)}</p>}
       <HostKeyHelp type={check.hostKey?.type} />
       <div className="flex gap-2">
         <Button variant="primary" icon={<Check />} onClick={() => onTrust(check.id)}>

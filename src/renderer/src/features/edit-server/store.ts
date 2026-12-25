@@ -12,6 +12,7 @@ import {
   changesOf,
   draftOf,
   EDIT_FIELDS,
+  firstChanged,
   modeOf,
   validateEdit,
   valuesOf,
@@ -110,7 +111,9 @@ function forget(id: string): void {
 /** 입력으로 돌아간다. 적던 값은 그대로 */
 export function backToInput(id: string, focus: EditField | null): void {
   dropCheck(id)
-  patchEdit(id, { checking: false, check: null, saveError: null, focus: focus ?? 'name' })
+  const server = serverOf(id)
+  const values = editValues(id)
+  patchEdit(id, { checking: false, check: null, saveError: null, focus: focus ?? (server && values ? firstChanged(server, values) : 'name') })
 }
 
 const viewing = (id: string): boolean => {

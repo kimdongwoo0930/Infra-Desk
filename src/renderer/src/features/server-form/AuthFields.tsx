@@ -88,7 +88,7 @@ export function AuthFields({
                 error={errors.key}
                 value={keyId}
                 onValueChange={onKey}
-                options={keys.map((k) => ({ value: k.id, label: `${k.name} · ${k.type.split(' ')[0]!.toLowerCase()}` }))}
+                options={keys.map((k) => ({ value: k.id, label: `${k.name} · ${k.type}` }))}
               />
               <Button className="mt-5.5" icon={<Plus />} onClick={() => setAdding(true)}>
                 키 추가

@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import { TextInput } from '../../components/ui/TextInput'
 import type { BlockReason } from '../../../../shared/models'
 import { nameMaxChars } from '../../../../shared/config/limits'
+import type { Server } from '../../../../shared/models'
 import { Panel } from './parts'
+import { twinNote } from './twin'
 
 export type ConnectionField = 'name' | 'host' | 'port' | 'user'
 
@@ -23,7 +25,8 @@ export function ConnectionFields({
   group,
   hints = {},
   notes = {},
-  blocked
+  blocked,
+  others
 }: {
   values: Record<ConnectionField, string>
   errors: Partial<Record<ConnectionField, string>>
@@ -35,7 +38,10 @@ export function ConnectionFields({
   notes?: Partial<Record<ConnectionField | 'group', ReactNode>>
   /** 주소와 포트 아래의 한 줄 */
   blocked?: ReactNode
+  /** 지금 적는 것 말고 저장한 서버들. 접속 정보가 같으면 알리기만 한다 */
+  others: Server[]
 }) {
+  const twin = twinNote(values, others)
   return (
     <Panel title="연결">
       <div className="flex flex-wrap items-start gap-3">
@@ -79,6 +85,11 @@ export function ConnectionFields({
           {notes.port}
         </div>
       </div>
+      {twin && (
+        <p role="status" title={twin} className="-mt-2.5 truncate text-small text-warning">
+          {twin}
+        </p>
+      )}
       {blocked}
       <div className="w-1/2 min-w-60" data-field="user">
         <TextInput

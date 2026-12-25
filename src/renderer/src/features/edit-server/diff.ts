@@ -1,5 +1,5 @@
 // 서버 편집에서 고친 값과 원래 값의 비교. React와 api를 가져오지 않는다 (시험에서 바로 부른다)
-import type { DraftAuth, Server, ServerDraft, ServerStatus } from '../../../../shared/models'
+import type { DraftAuth, Server, ServerAuth, ServerDraft, ServerStatus } from '../../../../shared/models'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
 import type { AuthKind } from '../server-form/authKind'
 
@@ -143,4 +143,15 @@ export function authFailureOf(server: Server, status: ServerStatus | undefined):
   if (status?.kind !== 'auth-failed') return null
   const [todo, field] = TODO[server.auth.kind]
   return { detail: status.detail.replace(/\.$/, ''), todo, field }
+}
+
+/** 확인을 그만두면 갈 칸. 바꾼 첫 칸, 없으면 이름 */
+export function firstChanged(server: Server, values: EditValues): EditField {
+  const changes = changesOf(server, values)
+  return EDIT_FIELDS.find((field) => changes[field]) ?? 'name'
+}
+
+/** ssh config에서 가져온 agent의 소켓이나 공개 키가 있으면 그 설정 */
+export function agentPair(auth: ServerAuth): Extract<ServerAuth, { kind: 'agent' }> | undefined {
+  return auth.kind === 'agent' && (auth.identityAgent !== undefined || auth.publicKey !== undefined) ? auth : undefined
 }

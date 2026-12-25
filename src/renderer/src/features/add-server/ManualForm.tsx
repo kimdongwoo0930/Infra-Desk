@@ -41,21 +41,19 @@ export function ManualForm() {
   const servers = useData((s) => s.servers)
   const reason = blockedReason(manual.host, manual.port)
   const blocked = Boolean(reason)
-  const twin = servers.find(
-    (s) => s.host.toLowerCase() === manual.host.trim().toLowerCase() && s.user === manual.user.trim()
-  )
   useGrab('main [data-field=name] input')
 
   return (
     <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-4">
       <ConnectionFields
+        others={servers}
         values={manual}
         errors={errors}
         onChange={(field, value) => edit(field, { [field]: value })}
         group={<GroupSelect method="manual" error={errors.group} />}
         hints={{
           name: '왼쪽 목록에 보이는 이름이에요',
-          host: twin ? `같은 주소와 사용자로 추가한 서버가 있어요 (${twin.name})` : 'IP, 도메인, Tailscale 이름',
+          host: 'IP, 도메인, Tailscale 이름',
           user: 'Ubuntu는 ubuntu, Oracle Linux는 opc'
         }}
         blocked={
