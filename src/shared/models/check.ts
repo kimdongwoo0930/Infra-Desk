@@ -52,6 +52,8 @@ export interface ConnectionCheck {
   steps: CheckStep[]
   /** 묻는 중이면 보여줄 지문, 지문을 통과했으면 저장할 값 */
   hostKey?: HostKey
+  /** 지문을 묻는 중이고 같은 지문을 신뢰한 저장한 서버가 있으면 그 이름들 */
+  sameKey?: string[]
   /** 지문을 어디서 신뢰했는지: 앱에 저장한 것, known_hosts, 방금 사용자 */
   hostKeySource?: 'app' | 'known_hosts' | 'user'
   result: 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'cancelled'

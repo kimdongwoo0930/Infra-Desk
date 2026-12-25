@@ -1,4 +1,5 @@
 // 연결 확인 5단계. 서버 추가와 개요가 같이 쓴다. 지문, 비밀번호, 브라우저 로그인은 멈춘 단계 자리에서 묻는다
+import { sameKeyNote } from './sameKey'
 import { Check, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { CheckStep, ConnectionCheck, SecretKind } from '../../../../shared/models'
@@ -216,6 +217,7 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
         <dt className="text-small text-ink-muted">지문</dt>
         <dd className="min-w-0 text-code break-all select-text">{check.hostKey?.fingerprint}</dd>
       </dl>
+      {check.sameKey && <p className="text-small text-warning">{sameKeyNote(check.sameKey)}</p>}
       <HostKeyHelp type={check.hostKey?.type} />
       <div className="flex gap-2">
         <Button variant="primary" icon={<Check />} onClick={() => onTrust(check.id)}>

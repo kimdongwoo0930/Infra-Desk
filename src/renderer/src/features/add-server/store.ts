@@ -67,6 +67,8 @@ export interface BatchItem {
   detail: string
   checkId?: string
   hostKey?: HostKey
+  /** 지문 창에: 같은 지문을 신뢰한 저장한 서버들 */
+  sameKey?: string[]
   /** 실패했지만 확인 없이 저장할 수 있다 */
   savable: boolean
   /** 실패했을 때 main이 준 흔한 원인과 할 일 */
@@ -478,7 +480,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
           return patchItem(method, id, item.name, { state: 'trusted', step: at + 1 })
         }
         tell(method, id, item.name, '지문 확인이 필요해요', '지문을 확인하면 이어서 진행해요')
-        patchItem(method, id, item.name, { state: 'needs-trust', step: at + 1, hostKey: check.hostKey })
+        patchItem(method, id, item.name, { state: 'needs-trust', step: at + 1, hostKey: check.hostKey, sameKey: check.sameKey })
       } else if (check.result === 'needs-secret' && step?.secret) {
         const what = step.secret === 'password' ? '비밀번호가' : '키 암호가'
         tell(method, id, item.name, `${what} 필요해요`, '넣으면 이어서 진행해요')

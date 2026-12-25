@@ -161,7 +161,15 @@ export function createCheckService(deps: CheckDeps) {
         else pool.checkProgress(server.id, status)
       }
     }
-    notify(() => deps.send(entry.owner, check))
+    notify(() => deps.send(entry.owner, withSameKey(entry, check)))
+  }
+
+  /** 다른 주소로 같은 서버를 또 추가하는 것일 수 있다. 알리기만 한다. 이름은 앱에 저장한 것 */
+  function withSameKey({ server }: Entry, check: ConnectionCheck): ConnectionCheck {
+    const fingerprint = check.result === 'needs-trust' ? check.hostKey?.fingerprint : undefined
+    if (!fingerprint) return check
+    const names = data.servers.list().filter((s) => s.id !== server?.id && s.hostKey?.fingerprint === fingerprint).map((s) => s.name)
+    return names.length > 0 ? { ...check, sameKey: names } : check
   }
 
   function finish(id: string, entry: Entry): void {

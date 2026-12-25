@@ -1,4 +1,5 @@
 // 여러 대를 확인한 결과. ssh config와 Tailscale이 같이 쓴다
+import { sameKeyNote } from '../check/sameKey'
 import { Check, ExternalLink, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../../api'
@@ -168,6 +169,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
             <dt className="text-small text-ink-muted">지문</dt>
             <dd className="min-w-0 text-code break-all select-text">{target.hostKey?.fingerprint}</dd>
           </dl>
+          {target.sameKey && <p className="text-small text-warning">{sameKeyNote(target.sameKey)}</p>}
           <HostKeyHelp type={target.hostKey?.type} />
           <div className="mt-1 flex justify-end gap-2">
             <Button ref={cancel} onClick={() => setTrusting(null)}>
