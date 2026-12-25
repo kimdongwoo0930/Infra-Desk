@@ -38,13 +38,13 @@ test('확인을 그만두면 바꾼 첫 칸으로, 바꾼 것이 없으면 이�
 })
 
 test('주소·포트·사용자가 모두 같은 다른 서버가 있으면 알린다', () => {
-  const others = [server({ name: 'heungkuk' })]
+  const others = [server({ name: 'web-1' })]
   const note = (host: string, port: string, user: string) => twinNote({ host, port, user }, others)
-  assert.equal(note(' web.example. ', '22', 'opc '), 'heungkuk 서버와 접속 정보가 같아요')
+  assert.equal(note(' web.example. ', '22', 'opc '), 'web-1 서버와 접속 정보가 같아요')
   assert.equal(note('web.example', '2222', 'opc'), undefined)
   assert.equal(note('web.example', '22', 'root'), undefined)
   assert.equal(note('', '22', 'opc'), undefined)
-  assert.equal(twinNote({ host: 'web.example', port: '22', user: 'opc' }, [...others, server({ name: 'b' })]), 'heungkuk 외 1대 서버와 접속 정보가 같아요')
+  assert.equal(twinNote({ host: 'web.example', port: '22', user: 'opc' }, [...others, server({ name: 'b' })]), 'web-1 외 1대 서버와 접속 정보가 같아요')
 })
 
 test('ssh config에서 가져온 agent의 짝이 있는 서버', () => {
