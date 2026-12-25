@@ -452,7 +452,7 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
       } else if (check.result === 'failed' && step) {
         const changed = Boolean(step.blocked)
         if (changed) blocked.add(addressKey(item.draft.host, item.draft.port))
-        const text = failureText(step, item.draft.auth)
+        const text = failureText(step)
         patchItem(method, id, item.name, {
           state: 'failed',
           title: `${STEP_MARKS[at]} ${text.title}`,

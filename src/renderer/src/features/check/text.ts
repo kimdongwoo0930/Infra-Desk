@@ -1,5 +1,5 @@
 // 연결 확인의 이름과 글. 서버 추가, 개요, 여러 대 확인이 같이 쓴다
-import type { CheckStep, CheckStepId, ConnectionCheck, DraftAuth } from '../../../../shared/models'
+import type { CheckStep, CheckStepId, ConnectionCheck } from '../../../../shared/models'
 
 export const STEP_NAMES: Record<CheckStepId, string> = {
   dns: '주소 찾기',
@@ -21,22 +21,14 @@ export const STATE_NAMES: Record<CheckStep['state'], string> = {
   skipped: '건너뜀'
 }
 
-const AUTH_PLAIN: Record<DraftAuth['kind'], string> = {
-  key: '서버가 이 키를 받아주지 않아요',
-  'key-path': '서버가 이 키를 받아주지 않아요',
-  agent: '서버가 ssh-agent의 키를 받아주지 않아요',
-  password: '비밀번호가 맞지 않아요',
-  'tailscale-ssh': 'Tailscale SSH가 접속을 거절했어요'
-}
-
-/** 실패한 단계를 쉬운 말로. 서버가 준 말은 아래에 작게 */
-export function failureText(step: CheckStep, auth: DraftAuth): { title: string; detail: string } {
+/** 실패한 단계를 쉬운 말로. 인증은 main이 찾은 원인이 제목이다. 인증 방식만 보고 짐작하지 않는다 */
+export function failureText(step: CheckStep): { title: string; detail: string } {
   const detail = step.detail ?? ''
   if (step.changedKey) return { title: '전에 신뢰한 키와 다름', detail }
   if (step.id !== 'auth') return { title: `${STEP_NAMES[step.id]} 실패`, detail }
-  const [head = '', ...rest] = detail.split(' · ')
-  if (step.reason === 'key-missing') return { title: head, detail: rest.join(' · ') }
-  return { title: AUTH_PLAIN[auth.kind], detail: detail === AUTH_PLAIN[auth.kind] ? '' : detail }
+  // 키 파일을 읽지 못한 글은 뒤에 경로가 붙는다
+  const [title = '', ...rest] = detail.split(' · ')
+  return { title, detail: rest.join(' · ') }
 }
 
 /** 화면 읽기 프로그램에 알릴 지금 모습 */

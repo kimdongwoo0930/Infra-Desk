@@ -317,7 +317,14 @@ const authStep =
     else if (state.agent?.signing && result.code === 'timeout') text = AGENT_FAILURE.silent
     else if (state.agent?.refused && result.code === 'denied') text = AGENT_FAILURE.refused
     const down = result.code === 'timeout' ? 'timeout' : result.code === 'closed' ? 'refused' : undefined
-    return { state: 'failed', ...text, hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints, ...(down && { down }) }
+    return {
+      state: 'failed',
+      ...text,
+      hints: state.keyChanged ? [KEY_CHANGED, ...text.hints] : text.hints,
+      ...(down && { down }),
+      // 비밀번호를 보냈고 서버가 거절했다. 화면은 이때만 다시 넣게 한다
+      ...(result.code === 'denied' && kind === 'password' && { reason: 'password-rejected' as const })
+    }
   }
 
 /** 읽지 못해도 연결 확인은 통과다. 읽지 못했다고 적는다 */

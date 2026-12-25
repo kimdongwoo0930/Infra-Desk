@@ -585,3 +585,16 @@ test('저장한 서버에 지문이 없으면 같은 주소·포트의 다른 �
   const asked = await s.until(s.value(s.checks.startSaved(WIN, moved.id)), 'needs-trust', 'failed', 'ok')
   assert.deepEqual([asked.result, elsewhere.attempts.length], ['needs-trust', 0])
 })
+
+test('비밀번호가 거절됐다는 표시는 서버가 정말 거절했을 때만', async (t) => {
+  for (const [policy, password, expected] of [
+    [{}, 'wrong', 'password-rejected'],
+    [{ methods: ['publickey'] }, PASSWORD, undefined]
+  ] as const) {
+    const ssh = await server(t, HOST, policy as Policy)
+    const s = setup(t, { knownHosts: `[127.0.0.1]:${ssh.port} ${HOST.line}\n` })
+    const saved = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { password })))
+    const done = await s.until(s.value(s.checks.startSaved(WIN, saved.id)), 'failed', 'ok')
+    assert.equal(done.steps.find((v) => v.id === 'auth')?.reason, expected)
+  }
+})

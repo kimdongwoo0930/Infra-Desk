@@ -77,8 +77,8 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
       </header>
       <ol className="divide-y divide-line">
         {steps.map((step, index) => {
-          // 인증 실패는 여러 대와 같이 쉬운 말을 먼저, 서버가 준 말은 작게
-          const plain = step.state === 'failed' && step.id === 'auth' ? failureText(step, draft.auth) : null
+          // 인증 실패는 원인을 먼저, 키 파일 경로는 작게
+          const plain = step.state === 'failed' && step.id === 'auth' ? failureText(step) : null
           const showButton = Boolean(onShowChanged) && (step.blocked === 'changed-app' || step.blocked === 'changed-known')
           const line =
             step.state === 'needs-trust'

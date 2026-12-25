@@ -71,7 +71,8 @@ function Body({ server, status, entry }: { server: Server; status: ServerStatus;
   if (check?.result === 'ok') return <Passed check={check} at={entry.at} onAgain={() => start()} />
 
   const failed = check?.steps.find((s) => s.state === 'failed')
-  const rejected = failed?.id === 'auth' && server.auth.kind === 'password' && server.auth.saved
+  // 저장한 비밀번호가 정말 거절됐을 때만. 받지 않는 서버나 끊김, 지문 때문이면 다시 넣어도 소용없다
+  const rejected = failed?.reason === 'password-rejected' && server.auth.kind === 'password' && server.auth.saved
   const changed = check?.steps.find((s) => s.blocked === 'changed-app' || s.blocked === 'changed-known')
 
   return (

@@ -19,19 +19,19 @@ function emit(check: ConnectionCheck): void {
 
 export const AUTH_FAILURE: Record<CheckDraft['auth']['kind'], { detail: string; hints: string[] }> = {
   key: {
-    detail: 'Permission denied (publickey)',
+    detail: '서버가 이 키를 받아주지 않았어요',
     hints: ['이 키가 서버의 authorized_keys에 있는지', '사용자 이름이 맞는지 (OCI Ubuntu는 ubuntu)']
   },
   'key-path': {
-    detail: 'Permission denied (publickey)',
+    detail: '서버가 이 키를 받아주지 않았어요',
     hints: ['이 키가 서버의 authorized_keys에 있는지', '사용자 이름이 맞는지 (OCI Ubuntu는 ubuntu)']
   },
   agent: {
-    detail: 'Permission denied (publickey)',
+    detail: '서버가 ssh-agent의 키를 받아주지 않았어요',
     hints: ['ssh-agent에 키가 등록돼 있는지 (ssh-add -l)', '그 공개 키가 서버의 authorized_keys에 있는지']
   },
   password: {
-    detail: 'Permission denied (password)',
+    detail: '비밀번호나 사용자 이름이 맞지 않아요',
     hints: ['비밀번호가 맞는지', '서버가 비밀번호 로그인을 허용하는지 (PasswordAuthentication)']
   },
   'tailscale-ssh': {
@@ -94,7 +94,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
       if (auth.kind === 'key-path' && auth.path === MISSING_KEY) {
         return { state: 'failed', reason: 'key-missing', detail: `키 파일이 없어요 · ${auth.path}`, hints: ['파일을 옮겼다면 config의 IdentityFile을 고쳐 주세요'] }
       }
-      return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind] } : { state: 'ok', detail: '로그인했어요' }
+      return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind], ...(auth.kind === 'password' && { reason: 'password-rejected' as const }) } : { state: 'ok', detail: '로그인했어요' }
     case 'facts': {
       const { facts } = makeSnapshot(name, Date.now())
       const days = Math.round((Date.now() - facts.bootedAt) / DAY)
