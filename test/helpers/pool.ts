@@ -80,12 +80,13 @@ export async function proxy(t: TestContext, port: number) {
   }
 }
 
-export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs'>> {
+export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs' | 'agentWindowMs'>> {
   agentSocket?: () => string | undefined
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
   addedMs?: number
   tailscaleOn?: () => boolean
+  offered?: CheckDeps['offered']
   lookup?: CheckStepOptions['lookup']
   /** 저장소를 바꿔 끼운다 */
   wrap?: (data: DataService) => DataService
@@ -115,6 +116,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     addressMinMs: options.addressMinMs,
     probeMs: options.probeMs,
     pollMs: options.pollMs,
+    agentWindowMs: options.agentWindowMs,
     statusesChanged: (all) => history.push(all),
     infosChanged: () => {},
     dataChanged: () => {}
@@ -123,6 +125,7 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     data,
     pool,
     ...stepOptions,
+    offered: options.offered,
     openExternal: async (url) => void opened.push(url),
     send: (_owner, check) => events.push(check),
     dataChanged: () => {},

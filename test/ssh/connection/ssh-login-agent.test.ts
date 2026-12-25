@@ -57,7 +57,7 @@ test('ssh-agent가 없음, 빈 agent, 따로 정한 agent, 서버에 없는 키'
   assert.equal(await run(await realAgent(t, [])), 'ssh-agent에 등록된 키가 없어요')
   const socket = await realAgent(t, [makeKey()])
   assert.equal(await run(socket), '서버가 ssh-agent의 키를 받아주지 않았어요')
-  assert.equal(await run(socket, { kind: 'agent', identityAgent: '~/.1password/agent.sock' }), '따로 정한 ssh-agent(1Password 등)는 아직 쓸 수 없어요')
+  assert.equal(await run(socket, { kind: 'agent', identityAgent: '~/.1password/agent.sock' }), '1Password의 SSH agent에 연결하지 못했어요')
 })
 
 test('답 없는 agent와 서명하지 않는 agent에 매달리지 않는다', { skip }, async (t) => {

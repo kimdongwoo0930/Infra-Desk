@@ -190,8 +190,8 @@ test('남의 확인 번호, 끝난 확인, 틀린 형식', async (t) => {
     [INVOKE.serversSave, [draft(ssh.port), 7]]
   ]
   for (const [channel, args] of bad) assert.equal((await s.invoke(channel, ...args))?.code, 'invalid-request', channel)
-  assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, { kind: 'key-path', path: '~/k' }))).code, 'unsupported-auth')
-  assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, { kind: 'agent', identityAgent: '/x' }))).code, 'unsupported-auth')
+  assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, { kind: 'key-path', path: '~/k' }))).code, 'not-offered')
+  assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, { kind: 'agent', identityAgent: '/x' }))).code, 'not-offered')
   assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, { kind: 'key', keyId: 'none' }))).code, 'invalid-key')
   assert.equal((await s.invoke(INVOKE.checkStart, draft(ssh.port, passwordAuth, { host: '-oProxyCommand=x' }))).code, 'invalid-host')
   assert.equal((await s.invoke(INVOKE.checkStartSaved, 'nobody')).code, 'not-found')
