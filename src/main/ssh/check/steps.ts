@@ -180,7 +180,8 @@ async function connectVerified(
       const key = describeHostKey(blob)
       if (!key) return false
       seen = { key, judgment: judge(key, { trusted, known, confirmed, replacing }) }
-      return seen.judgment.action === 'pass'
+      // 물어볼 키도 서명까지 받아 본다. 공개 키는 누구나 받아 갈 수 있다. 로그인은 부르지 않으면 시작되지 않는다
+      return seen.judgment.action !== 'block'
     }
   })
   if (result.ok) keep(result.connection.close)
@@ -198,15 +199,17 @@ async function connectVerified(
       ...(before && { changedKey: { trusted: before, received: hostKey!, ...(servers && { servers }) } })
     }
   }
-  if (judgment?.action === 'ask') {
-    const detail = judgment.otherTypeKnown ? HOST_KEY_ASK_OTHER_TYPE : HOST_KEY_ASK
-    return { state: 'needs-trust', detail, hostKey: hostKey! }
-  }
   if (!result.ok) {
     const down = result.code === 'silent' || result.code === 'stalled' ? 'timeout' : 'refused'
     return { state: 'failed', ...handshakeFailure(result.code, seconds), down }
   }
   if (!judgment) return { state: 'failed', ...handshakeFailure('unknown', seconds) }
+  if (judgment.action === 'ask') {
+    // 키의 주인인 것까지 봤다. 사용자가 답할 때까지 연결을 두지 않는다
+    result.connection.close()
+    const detail = judgment.otherTypeKnown ? HOST_KEY_ASK_OTHER_TYPE : HOST_KEY_ASK
+    return { state: 'needs-trust', detail, hostKey: hostKey! }
+  }
   found.ssh = result.connection
   return { state: 'ok', detail: HOST_KEY_PASSED[judgment.source], hostKey, source: judgment.source }
 }
