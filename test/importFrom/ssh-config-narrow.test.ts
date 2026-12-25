@@ -53,8 +53,45 @@ test('따옴표로 감싼 키워드는 읽고, 무엇인지 모르는 줄부터�
     const { hosts, droppedLines } = await read(`Host prod\n  HostName 10.0.0.1\n${line}\n  User root\n  Port 2222\n`)
     assert.deepEqual(hosts.map((h) => [h.alias, h.user, h.port]), [['prod', 'me', 22]], line)
     assert.equal(droppedLines, 1, line)
+    assert.equal(hosts[0]!.blocked?.reason, 'invalid', line)
   }
   assert.deepEqual(parseConfig('ServerAliveInterval 60').lines, [{ keyword: 'serveraliveinterval', args: ['60'] }])
+})
+
+// 아래의 "ssh -G"는 OpenSSH로 같은 설정을 풀어 본 결과를 적은 것이다 (`ssh -G -F <파일> a`, 접속하지 않는다).
+// Bad configuration option이면 OpenSSH는 그 파일을 아예 쓰지 않는다
+const BAD_LINE = '읽지 못한 줄이 있어요. config의 그 줄을 고쳐 주세요'
+const blockedOf = async (lines: string[]) => (await read(lines.join('\n'))).hosts.map((h) => [h.alias, h.blocked?.reason, h.blocked?.message])
+const bad = (alias: string) => [alias, 'invalid', BAD_LINE]
+const fine = (alias: string) => [alias, undefined, undefined]
+
+test('모르는 줄이 있는 블록의 서버는 추가할 수 없다. 뒤의 ProxyJump가 빠진 채 바로 접속하지 않는다', { skip }, async () => {
+  const after = ['  ProxyJump b', '  IdentitiesOnly yes', '  IdentityFile ~/.ssh/work']
+  const b = ['Host b', '  HostName 10.0.0.2']
+  // ssh -G: Bad configuration option: foo-bar
+  assert.deepEqual(await blockedOf(['Host a', '  HostName 10.0.0.1', '  Foo-Bar 1', ...after, ...b]), [bad('a'), fine('b')])
+  // ssh -G: Bad configuration option. 들여쓰기가 NBSP
+  assert.deepEqual(await blockedOf(['Host a', '  HostName 10.0.0.1', '\u00a0\u00a0ProxyJump b', ...b]), [bad('a'), fine('b')])
+  // ssh -G: Bad configuration option. 블록 밖의 줄은 모든 서버의 것
+  assert.deepEqual(await blockedOf(['Foo-Bar 1', 'IdentitiesOnly yes', 'Host a', ...b]), [bad('a'), bad('b')])
+})
+
+test('IgnoreUnknown에 맞는 줄은 그 줄만 건너뛴다. 앞에 나온 것만, 맞는 블록의 첫 값만', { skip }, async () => {
+  const host = ['Host a', '  HostName 10.0.0.1']
+  const rest = ['  Foo-Bar 1', '  ProxyJump b']
+  const jump = [['a', 'jump', '다른 서버를 거쳐 접속하는 서버예요']]
+  // ssh -G: hostname 10.0.0.1, proxyjump b
+  assert.deepEqual(await blockedOf(['IgnoreUnknown Foo-Bar', ...host, ...rest]), jump)
+  // ssh -G: proxyjump b. 큰 글자와 `*`
+  assert.deepEqual(await blockedOf(['IgnoreUnknown x,FOO-*', ...host, ...rest]), jump)
+  // ssh -G: Bad configuration option. 그 줄보다 뒤에 적었다
+  assert.deepEqual(await blockedOf([...host, '  Foo-Bar 1', '  IgnoreUnknown Foo-Bar']), [bad('a')])
+  // ssh -G: Bad configuration option. 맞지 않는 블록의 것
+  assert.deepEqual(await blockedOf(['Host zzz', '  IgnoreUnknown Foo-Bar', ...host, '  Foo-Bar 1']), [fine('zzz'), bad('a')])
+  // ssh -G: Bad configuration option. 먼저 나온 값이 이긴다
+  assert.deepEqual(await blockedOf(['IgnoreUnknown Nope', 'IgnoreUnknown Foo-Bar', ...host, '  Foo-Bar 1']), [bad('a')])
+  // ssh -G: Bad configuration option. `!무늬`에 맞으면 건너뛰지 않는다
+  assert.deepEqual(await blockedOf(['IgnoreUnknown !foo-bar,foo-*', ...host, '  Foo-Bar 1']), [bad('a')])
 })
 
 test('긴 값과 펼치면 커지는 값은 만들기 전에 멈추고, 3초 상한 안에 끝난다', { skip }, async () => {
