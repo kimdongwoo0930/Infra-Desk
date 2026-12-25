@@ -21,6 +21,7 @@ import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
 import { platform, shownOs } from './system/platform'
 import { watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
+import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
 import { windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
@@ -39,6 +40,9 @@ if (useTestCipher() && realDataDirs().some((real) => sameFolder(dataDir, real)))
 // 잠금보다 먼저. 폴더에 못 쓰는 것과 이미 켜져 있는 것은 다르다
 const unwritable = probeDir(dataDir)
 if (unwritable) refuseToStart(`${unwritable}\n\n데이터 폴더: ${dataDir}`)
+
+// Windows는 이 이름표로 작업 표시줄과 알림을 묶는다. 바로 가기의 것과 같아야 한다
+if (platform().os === 'windows') app.setAppUserModelId(APP_ID)
 
 // 예전 Swing 앱의 "InfraDesk" 폴더와 겹치지 않게, 앱이 준비되기 전에 정한다
 app.setPath('userData', dataDir)

@@ -1,0 +1,81 @@
+# 설치 파일 (npm run dist:mac / dist:win). 코드 서명은 하지 않는다
+appId: io.github.kimdongwoo0930.infradesk
+productName: InfraDesk
+copyright: Copyright © 2026 kimdongwoo0930
+extraMetadata:
+  # 설치한 앱의 이름. 개발 실행(infradesk-app)과 달라서 키체인 항목도 따로다
+  productName: InfraDesk
+  author: kimdongwoo0930
+
+directories:
+  output: dist
+  buildResources: design/brand
+
+# ssh2의 네이티브 빌드는 하지 않는다. 두 OS에서 같은 JS가 돈다
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+  - '!**/node_modules/{cpu-features,nan,buildcheck}'
+  - '!**/node_modules/{cpu-features,nan,buildcheck}/**'
+  - '!**/node_modules/ssh2/{examples,test,util}/**'
+  - '!**/node_modules/ssh2/{install.js,SFTP.md,.eslintignore,.eslintrc.js}'
+  - '!**/node_modules/safer-buffer/tests.js'
+  - '!**/node_modules/asn1/Jenkinsfile'
+  - '!**/node_modules/**/{AUTHORS,CONTRIBUTING,PULL_REQUEST_TEMPLATE,Porting-Buffer}.md'
+  - '!**/node_modules/ssh2/lib/protocol/crypto/{src/**,binding.gyp}'
+
+extraResources:
+  - from: out/licenses.txt
+    to: licenses.txt
+
+# Info.plist 정리와 fuse 바꾸기. 서명 앞에 돈다
+afterPack: scripts/dist/afterPack.mjs
+
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+  icon: design/brand/icon.icns
+  category: public.app-category.developer-tools
+  # 임시 서명. 서명이 아예 없으면 Apple 칩 맥이 "손상됨"이라며 열지 않는다
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+  electronLanguages: [en, ko]
+  extendInfo:
+    NSLocalNetworkUsageDescription: 집이나 회사 네트워크에 있는 서버에 SSH로 접속하려고 써요
+  extraResources:
+    # Chromium의 라이선스. Windows는 electron-builder가 넣어 준다
+    - from: node_modules/electron/dist/LICENSES.chromium.html
+      to: LICENSES.chromium.html
+
+dmg:
+  # 옛 프로토타입의 업데이트 확인이 InfraDesk-macOS.dmg를 본다. 그 이름을 쓰지 않는다
+  artifactName: InfraDesk-${version}-mac-arm64.dmg
+  writeUpdateInfo: false
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: design/brand/icon.ico
+  electronLanguages: [en-US, ko]
+
+nsis:
+  artifactName: InfraDesk-${version}-windows-x64.exe
+  # 사용자 단위 설치. 관리자 권한을 묻지 않는다
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  # 제거해도 데이터는 남긴다
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+
+publish: null

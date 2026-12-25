@@ -9,5 +9,5 @@ CLAUDE.md
 /docs
 node_modules
 out
-dist
+/dist
 .DS_Store

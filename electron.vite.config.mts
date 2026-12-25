@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { licenses } from './scripts/dist/licenses'
 import { CSP_NONCE_PLACEHOLDER } from './src/shared/config/csp'
 import { DEV_HOST, devServer } from './src/shared/config/devServer'
 
@@ -46,8 +47,8 @@ export default defineConfig(({ command, mode }) => {
   const mock = command === 'serve' && mode === 'mock'
   const { port, cacheDir } = devServer(mock, Boolean(process.env['INFRADESK_DATA_DIR']))
   return {
-    main: {},
-    preload: {},
+    main: { plugins: [licenses()] },
+    preload: { plugins: [licenses()] },
     renderer: {
       resolve: {
         alias: { '@api-impl': resolve(`src/renderer/src/api/${mock ? 'mock' : 'real'}.ts`) }
@@ -55,7 +56,7 @@ export default defineConfig(({ command, mode }) => {
       cacheDir: resolve(cacheDir),
       // 포트가 차 있으면 다른 포트로 넘어가지 않고 멈춘다. main과 CSP가 이 주소만 믿는다
       server: { host: DEV_HOST, port, strictPort: true },
-      plugins: [react(), tailwindcss(), csp(port)],
+      plugins: [react(), tailwindcss(), csp(port), licenses()],
       build: {
         // 작은 글꼴 파일이 data: 주소로 바뀌면 CSP(font-src 'self')에 막힌다
         assetsInlineLimit: 0
