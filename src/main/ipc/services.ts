@@ -11,7 +11,7 @@ import { homeDir, MOCK, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
 import { tildify } from '../system/paths'
 import { platform } from '../system/platform'
-import { isOnline } from '../system/network'
+import { isOnline, networkKey } from '../system/network'
 import { safeStorageCipher } from '../store/safeStorageCipher'
 import { sendTo, sendToWindows } from './send'
 import { defaultAgentSocket } from '../ssh/connection/agent'
@@ -52,6 +52,7 @@ export function createServices(onSettings: () => void) {
     data,
     stepOptions,
     isOnline,
+    networkKey,
     // 상태 읽기가 꺼져 있으면 자동 연결도 통과한 연결을 쥐는 것도 하지 않는다. 예시 데이터는 main의 서버를 쓰지 않는다
     enabled: REAL_FEATURES.serverStatus && !MOCK,
     statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),

@@ -73,7 +73,7 @@ export async function proxy(t: TestContext, port: number) {
   return { port: (front.address() as AddressInfo).port, open, freeze: () => open.forEach((s) => frozen.add(s)) }
 }
 
-export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'isOnline' | 'probeMs' | 'pollMs'>> {
+export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs'>> {
   agentSocket?: () => string | undefined
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
@@ -99,6 +99,8 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     maxConnecting: options.maxConnecting,
     stableMs: options.stableMs,
     isOnline: options.isOnline,
+    networkKey: options.networkKey,
+    addressMinMs: options.addressMinMs,
     probeMs: options.probeMs,
     pollMs: options.pollMs,
     statusesChanged: (all) => history.push(all),

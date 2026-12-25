@@ -18,7 +18,8 @@ import {
   networkPollMs,
   stableConnectionMs,
   wakeGraceMs,
-  wakeProbeMs
+  wakeProbeMs,
+  addressChangeMinMs
 } from '../../config/ssh'
 
 export interface PoolOptions extends BoardOptions {
@@ -30,6 +31,9 @@ export interface PoolOptions extends BoardOptions {
   dataChanged: () => void
   /** 이 컴퓨터에 네트워크가 있는지. 있다고 인터넷이 된다는 뜻은 아니다 */
   isOnline?: () => boolean
+  /** 이 컴퓨터가 지금 붙어 있는 네트워크를 나타내는 글. 달라지면 네트워크가 바뀐 것이다 */
+  networkKey?: () => string
+  addressMinMs?: number
   maxConnecting?: number
   stableMs?: number
   probeMs?: number
@@ -47,6 +51,8 @@ interface State {
   held?: Held
   /** 돌고 있는 자동 연결 */
   auto?: AutoConnect
+  /** 조용히 다시 확인하는 중인 "지문 바뀜". 지문을 통과하지 못하면 이대로 둔다 */
+  keep?: ServerStatus
   /** 사용자의 연결 확인이 도는 중 */
   checking: boolean
   /** 확인을 시작하기 전의 상태. 그만두면 되돌린다 */
@@ -61,10 +67,14 @@ interface State {
   timer?: NodeJS.Timeout
 }
 
+/** 지문을 통과해야 나오는 상태 */
+const pastHostKey = (status: ServerStatus | undefined): boolean =>
+  status?.kind === 'connected' || status?.kind === 'auth-failed' || status?.kind === 'input-needed'
+
 /** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었다 */
 const retryable = (status: ServerStatus | undefined): boolean => !status || status.kind === 'unreachable' || status.kind === 'connected'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -73,6 +83,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let closed = false
   let asleep = false
   let online = true
+  /** 마지막으로 살핀 때의 네트워크 */
+  let seenKey = ''
+  /** 주소가 달라져서 마지막으로 다시 살핀 때 */
+  let movedAt = -Infinity
   /** 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
   let graceUntil = 0
   let poll: NodeJS.Timeout | undefined
@@ -154,6 +168,16 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     }
   }
 
+  /** 꺼지지 않고 다른 네트워크로 옮긴 것(다른 Wi-Fi, Tailscale을 켬) */
+  function checkAddress(): void {
+    checkNetwork()
+    if (!online) return
+    // 너무 자주 바뀌면 다음 차례에 본다. 그때까지 seenKey는 그대로라 놓치지 않는다
+    if (networkKey() === seenKey || performance.now() - movedAt < addressMinMs) return
+    movedAt = performance.now()
+    resume()
+  }
+
   /** 예약과 돌고 있는 자동 연결을 멈춘다. 다시 확인하던 것은 앞 상태를 보여준다 */
   function interrupt(id: string, state: State): void {
     clearRetry(state)
@@ -161,14 +185,22 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     if (board.get(id)?.kind === 'checking' && !retryable(state.settled)) board.set(id, state.settled)
   }
 
-  /** 잠에서 깨거나 네트워크가 돌아온 뒤. 쥔 연결은 살피고, 응답 없던 서버는 바로 다시 한다 */
+  /**
+   * 잠에서 깨거나 네트워크가 바뀐 뒤. 쥔 연결은 살피고, 응답 없던 서버는 바로 다시 한다.
+   * "지문 바뀜"은 화면을 둔 채 한 번 다시 확인한다. 저장한 지문과 같을 때만 로그인까지 간다
+   */
   function resume(): void {
+    seenKey = networkKey()
     graceUntil = Date.now() + wakeGraceMs
     for (const [id, state] of states) {
       if (state.checking) continue
       if (state.held) state.held.probe(probeMs)
       else if (retryable(state.settled)) {
         stopAuto(id, state)
+        connect(id)
+      } else if (state.settled?.kind === 'key-changed') {
+        stopAuto(id, state)
+        state.keep = state.settled
         connect(id)
       }
     }
@@ -178,7 +210,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   function syncPoll(): void {
     const wanted = enabled && !closed && !asleep && states.size > 0
     if (wanted && !poll) {
-      poll = setInterval(checkNetwork, pollMs)
+      poll = setInterval(checkAddress, pollMs)
       poll.unref()
     } else if (!wanted) {
       clearInterval(poll)
@@ -193,9 +225,12 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     checkNetwork()
     // 네트워크가 돌아온 것을 방금 알았으면 그 안에서 이미 시작했다
     if (state.auto || waiting.has(id)) return
-    if (!online) return show(id, state, offline())
+    if (!online) {
+      if (state.keep) return void (state.keep = undefined)
+      return show(id, state, offline())
+    }
     waiting.add(id)
-    board.set(id, { kind: 'checking' })
+    if (!state.keep) board.set(id, { kind: 'checking' })
     pump()
   }
 
@@ -228,8 +263,9 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
         connecting--
         // 통과했으면 take()가 비웠고, 그만뒀으면 그만둔 쪽이 비웠다
         if (state.auto === attempt) {
-          state.auto = undefined
-          settle(id, state, status)
+          const { keep } = state
+          state.auto = state.keep = undefined
+          settle(id, state, keep && !pastHostKey(status) ? keep : status)
         }
         pump()
       })
@@ -238,7 +274,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   function stopAuto(id: string, state: State): void {
     waiting.delete(id)
     const { auto } = state
-    state.auto = undefined
+    state.auto = state.keep = undefined
     auto?.cancel()
   }
 
@@ -262,7 +298,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     if (!enabled || closed || states.get(id) !== state) return false
     release(state)
     clearRetry(state)
-    state.auto = undefined
+    state.auto = state.keep = undefined
     const held: Held = hold(connection, (keyChanged) => lost(id, state, held, keyChanged))
     state.held = held
     board.setInfo(id, info)
@@ -306,11 +342,18 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     /** 저장한 서버 모두에 연결한다 */
     start(): void {
       online = isOnline()
+      seenKey = networkKey()
       for (const server of data.servers.list()) connect(server.id)
     },
 
     /** [지금 다시 확인]. 묻지 않는 자동 연결 한 번. 이미 하는 중이거나 연결돼 있으면 그대로. 간격은 처음으로 돌리지 않는다 */
     recheck(id: string): void {
+      const state = states.get(id)
+      // 조용히 도는 중이면 누른 것이 보이게 한다
+      if (state?.keep) {
+        state.keep = undefined
+        board.set(id, { kind: 'checking' })
+      }
       connect(id)
     },
 
