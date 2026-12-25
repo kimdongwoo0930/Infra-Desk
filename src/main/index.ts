@@ -146,6 +146,14 @@ app.on('web-contents-created', (_event, contents) => {
     if (event.url !== contents.getURL()) event.preventDefault()
   })
   contents.on('will-attach-webview', (event) => event.preventDefault())
+  // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인은 볼 사람이 없다
+  const { id } = contents
+  const cancelChecks = (): void => store.checks.cancelOwner(id)
+  contents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) cancelChecks()
+  })
+  contents.on('render-process-gone', cancelChecks)
+  contents.once('destroyed', cancelChecks)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
 
@@ -175,6 +183,7 @@ app.on('window-all-closed', () => {
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
+  store.checks.cancelAll()
   if (!store.data.busy) return
   event.preventDefault()
   void store.data.idle().finally(() => app.quit())

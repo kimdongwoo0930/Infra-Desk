@@ -51,9 +51,18 @@ export interface InfraDeskApi {
     pickFile(): Promise<string | null>
   }
   check: {
-    start(draft: ServerDraft): Promise<string> // checkId
+    /** 추가 중인 서버. 값은 checkId */
+    start(draft: ServerDraft): Promise<Result<string>>
+    /** 저장한 서버. 주소와 로그인 방식은 main의 것을 쓴다 */
+    startSaved(serverId: string): Promise<Result<string>>
     watch(checkId: string, cb: (c: ConnectionCheck) => void): Unsubscribe
     trustHostKey(checkId: string): Promise<void>
+    /** needs-secret의 답 */
+    answer(checkId: string, value: string, remember: boolean): Promise<void>
+    /** Tailscale의 브라우저 확인 주소를 연다. 주소는 main이 갖고 있다 */
+    openLogin(checkId: string): Promise<void>
+    /** 바뀐 키를 신뢰하고 다시 확인한다. 값은 새 checkId */
+    trustChangedKey(checkId: string, fingerprint: string): Promise<Result<string>>
     cancel(checkId: string): Promise<void>
   }
   importFrom: {

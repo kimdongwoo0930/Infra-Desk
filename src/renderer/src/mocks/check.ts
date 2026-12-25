@@ -5,7 +5,7 @@ import { isTailscaleHost } from './importFrom'
 import { CHANGED_KEY_HOST, failureFor, MISSING_KEY, needsTrust } from './rules'
 import { getSettings } from './settings'
 import { makeSnapshot } from './seed'
-import { delay, newId, state } from './store'
+import { delay, fail, newId, ok, state } from './store'
 import { CHECK_STEP_MS, DAY } from './timing'
 
 type CheckDraft = ConnectionCheck['draft']
@@ -146,6 +146,18 @@ export function abortChecks(): void {
 }
 
 export const check: InfraDeskApi['check'] = {
+  async startSaved(serverId) {
+    const server = state.servers.find((s) => s.id === serverId)
+    return server ? check.start(server) : fail('not-found', '서버가 없어요')
+  },
+
+  // 예시 데이터는 비밀값을 묻지 않고, 저장한 서버의 바뀐 키를 신뢰하는 흐름은 아직 흉내 내지 않는다
+  async answer() {},
+  async openLogin() {},
+  async trustChangedKey() {
+    return fail('not-allowed', '이 키는 여기서 신뢰할 수 없어요')
+  },
+
   async start(draft) {
     await delay()
     const { password: _password, ...rest } = draft // 비밀번호는 남기지 않는다
@@ -154,7 +166,7 @@ export const check: InfraDeskApi['check'] = {
       check: { id, draft: rest, steps: ORDER.map((step) => ({ id: step, state: 'waiting' })), result: 'running' }
     })
     advance(id)
-    return id
+    return ok(id)
   },
 
   watch(checkId, cb): Unsubscribe {

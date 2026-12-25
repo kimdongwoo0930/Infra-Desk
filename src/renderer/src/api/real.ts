@@ -2,7 +2,7 @@
 import { version } from '../../../../package.json'
 import type { InfraDeskApi } from '../../../shared/api'
 import { REAL_FEATURES, type Features } from '../../../shared/features'
-import type { Server, ServerStatus, ServerSummary } from '../../../shared/models'
+import type { ConnectionCheck, Server, ServerStatus, ServerSummary } from '../../../shared/models'
 import { fail } from '../../../shared/serverRules'
 
 export const features: Features = REAL_FEATURES
@@ -15,16 +15,36 @@ const { store } = window.api
 const none = (): (() => void) => () => {}
 const unavailable = async (message: string) => fail('unavailable', message)
 
-// 상태는 아직 읽지 않는다. 목록을 읽을 때 같이 알려서 새 서버가 "확인 중"으로 보이지 않게 한다
+// 연결 상태는 아직 읽지 않는다. main이 가진 마지막 확인 결과를 보이고, 없으면 "확인 안 함".
+// 목록을 읽을 때 같이 알려서 새 서버가 "확인 중"으로 보이지 않게 한다
 const watchers = new Set<(all: Record<string, ServerStatus>) => void>()
 let statuses: Record<string, ServerStatus> = {}
+let checked: Record<string, ServerStatus> = {}
+
+function publish(ids: string[]): void {
+  statuses = Object.fromEntries(ids.map((id) => [id, checked[id] ?? { kind: 'unknown' }]))
+  watchers.forEach((cb) => cb(statuses))
+}
+store.servers.onStatuses((all) => {
+  checked = all
+  publish(Object.keys(statuses))
+})
 
 async function listServers(): Promise<Server[]> {
-  const servers = await store.servers.list()
-  statuses = Object.fromEntries(servers.map((s) => [s.id, { kind: 'unknown' } as const]))
-  watchers.forEach((cb) => cb(statuses))
+  const [servers, all] = await Promise.all([store.servers.list(), store.servers.statuses()])
+  checked = all
+  publish(servers.map((s) => s.id))
   return servers
 }
+
+// 시작한 답보다 알림이 먼저 올 수 있어서 마지막 모습을 들고 있는다
+const lastChecks = new Map<string, ConnectionCheck>()
+const checkWatchers = new Map<string, Set<(c: ConnectionCheck) => void>>()
+store.check.onChanged((check) => {
+  if (check.result === 'cancelled') lastChecks.delete(check.id)
+  else lastChecks.set(check.id, check)
+  checkWatchers.get(check.id)?.forEach((cb) => cb(check))
+})
 
 export const api: InfraDeskApi = {
   servers: {
@@ -35,7 +55,7 @@ export const api: InfraDeskApi = {
       cb(statuses)
       return () => watchers.delete(cb)
     },
-    save: (draft) => store.servers.save(draft),
+    save: (draft, checkId) => store.servers.save(draft, checkId),
     move: (id, groupId, order) => store.servers.move(id, groupId, order),
     remove: (id) => store.servers.remove(id),
     recheck: async () => {}
@@ -43,10 +63,24 @@ export const api: InfraDeskApi = {
   groups: store.groups,
   keys: store.keys,
   check: {
-    start: () => Promise.reject(new Error('연결 확인은 아직 할 수 없어요')),
-    watch: none,
-    trustHostKey: async () => {},
-    cancel: async () => {}
+    start: (draft) => store.check.start(draft),
+    startSaved: (serverId) => store.check.startSaved(serverId),
+    watch(checkId, cb) {
+      const set = checkWatchers.get(checkId) ?? new Set()
+      checkWatchers.set(checkId, set.add(cb))
+      const last = lastChecks.get(checkId)
+      if (last) cb(last)
+      return () => set.delete(cb)
+    },
+    trustHostKey: (checkId) => store.check.trust(checkId),
+    answer: (checkId, value, remember) => store.check.answer(checkId, value, remember),
+    openLogin: (checkId) => store.check.openLogin(checkId),
+    trustChangedKey: (checkId, fingerprint) => store.check.trustChangedKey(checkId, fingerprint),
+    cancel(checkId) {
+      lastChecks.delete(checkId)
+      checkWatchers.delete(checkId)
+      return store.check.cancel(checkId)
+    }
   },
   importFrom: {
     sshConfig: () => unavailable('ssh config에서 가져오기는 아직 할 수 없어요'),

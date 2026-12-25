@@ -5,7 +5,7 @@ import { isRecord } from '../store/jsonDoc'
 
 /** 글 하나의 길이. 이름처럼 더 짧아야 하는 것은 규칙에서 다시 본다 */
 const TEXT_MAX = 4096
-const SECRET_MAX = 1024
+export const SECRET_MAX = 1024
 
 const own = (object: Record<string, unknown>, key: string): unknown =>
   Object.hasOwn(object, key) ? object[key] : undefined

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createCheckService } from '../src/main/checkService'
 import { createHandlers } from '../src/main/ipc/handlers'
 import { createData } from '../src/main/store/dataService'
 import { testCipher } from '../src/main/store/testCipher'
@@ -12,14 +13,26 @@ function setup() {
   const dir = tempDir()
   let changes = 0
   const data = createData({ dir, home: tempDir(), cipher: testCipher, report: () => {} })
+  const checks = createCheckService({
+    data,
+    os: 'mac',
+    home: () => tempDir(),
+    agentSocket: () => undefined,
+    openExternal: async () => {},
+    send: () => {},
+    statusesChanged: () => {},
+    dataChanged: () => {},
+    report: () => {}
+  })
   const handlers = createHandlers({
     data,
+    checks,
     pickKeyFile: async () => null,
     takeProblems: () => [],
     openDataFolder: async () => '',
     dataChanged: () => changes++,
     settingsChanged: () => {}
-  })
+  })(1)
   return { dir, data, handlers, changes: () => changes }
 }
 

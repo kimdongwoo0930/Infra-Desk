@@ -1,9 +1,11 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from './models/app'
+import type { ConnectionCheck } from './models/check'
 import type { KeyInput, KeyInspection, SshKey } from './models/keys'
 import type { DeepPartial, Result, Unsubscribe } from './models/result'
 import type { Server, ServerDraft, ServerGroup } from './models/server'
 import type { Settings } from './models/settings'
+import type { ServerStatus } from './models/status'
 import type { MenuCommand } from './menu'
 import type { Os } from './os'
 
@@ -25,6 +27,14 @@ export const INVOKE = {
   serversSave: 'servers:save',
   serversMove: 'servers:move',
   serversRemove: 'servers:remove',
+  serversStatuses: 'servers:statuses',
+  checkStart: 'check:start',
+  checkStartSaved: 'check:start-saved',
+  checkTrust: 'check:trust',
+  checkAnswer: 'check:answer',
+  checkOpenLogin: 'check:open-login',
+  checkTrustChangedKey: 'check:trust-changed-key',
+  checkCancel: 'check:cancel',
   groupsList: 'groups:list',
   groupsCreate: 'groups:create',
   groupsRename: 'groups:rename',
@@ -46,7 +56,10 @@ export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
 export const EVENTS = {
   dataChanged: 'data:changed',
   settingsChanged: 'settings:changed',
-  problemsChanged: 'problems:changed'
+  problemsChanged: 'problems:changed',
+  /** 그 확인을 시작한 창에만 */
+  checkChanged: 'check:changed',
+  statusesChanged: 'servers:statuses-changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -60,9 +73,24 @@ export interface DataBridge {
   }
   servers: {
     list(): Promise<Server[]>
-    save(draft: ServerDraft): Promise<Result<Server>>
+    /** checkId가 있으면 main의 확인 기록에서 지문을 붙인다 */
+    save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
     remove(id: string): Promise<Result<void>>
+    /** 저장한 서버의 마지막 확인 결과. 메모리에만 있다 */
+    statuses(): Promise<Record<string, ServerStatus>>
+    onStatuses(cb: (all: Record<string, ServerStatus>) => void): Unsubscribe
+  }
+  /** 연결 확인은 main이 갖는다. 화면은 확인 번호로만 부른다 */
+  check: {
+    start(draft: ServerDraft): Promise<Result<string>>
+    startSaved(serverId: string): Promise<Result<string>>
+    trust(checkId: string): Promise<void>
+    answer(checkId: string, value: string, remember: boolean): Promise<void>
+    openLogin(checkId: string): Promise<void>
+    trustChangedKey(checkId: string, fingerprint: string): Promise<Result<string>>
+    cancel(checkId: string): Promise<void>
+    onChanged(cb: (check: ConnectionCheck) => void): Unsubscribe
   }
   groups: {
     list(): Promise<ServerGroup[]>

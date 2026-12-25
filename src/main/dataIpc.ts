@@ -1,13 +1,16 @@
 // main의 저장소를 만들고 화면에 연다
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
-import { EVENTS } from '../shared/bridge'
+import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainInvokeEvent } from 'electron'
+import { EVENTS, type InvokeChannel } from '../shared/bridge'
 import type { Problem } from '../shared/models/app'
+import { createCheckService } from './checkService'
 import { homeDir, useTestCipher } from './env'
 import { createHandlers } from './ipc/handlers'
 import { tildify } from './paths'
+import { platform } from './platform'
 import { safeStorageCipher } from './safeStorageCipher'
 import { sendToWindows } from './send'
+import { defaultAgentSocket } from './ssh/agent'
 import { createData, type DataService } from './store/dataService'
 import { testCipher } from './store/testCipher'
 
@@ -16,18 +19,32 @@ export function createStore(onSettings: () => void) {
   let problems: Problem[] = []
   if (useTestCipher()) console.warn('시험용 암호화를 써요. 키체인은 쓰지 않아요')
 
+  const report = (problem: Problem): void => {
+    problems.push(problem)
+    sendToWindows(EVENTS.problemsChanged)
+  }
   const data: DataService = createData({
     dir: app.getPath('userData'),
     home: homeDir(),
     cipher: useTestCipher() ? testCipher : safeStorageCipher,
-    report: (problem) => {
-      problems.push(problem)
-      sendToWindows(EVENTS.problemsChanged)
-    }
+    report
+  })
+
+  const checks = createCheckService({
+    data,
+    os: platform().os,
+    home: homeDir,
+    agentSocket: () => defaultAgentSocket(platform().os, process.env),
+    openExternal: (url) => shell.openExternal(url),
+    send: (owner, check) => webContents.fromId(owner)?.send(EVENTS.checkChanged, check),
+    statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
+    dataChanged: () => sendToWindows(EVENTS.dataChanged),
+    report
   })
 
   const handlers = createHandlers({
     data,
+    checks,
     async pickKeyFile() {
       const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
       const options: Electron.OpenDialogOptions = {
@@ -49,13 +66,13 @@ export function createStore(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    for (const [channel, handle] of Object.entries(handlers)) {
+    for (const channel of Object.keys(handlers(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
-        return handle(...args)
+        return handlers(event.sender.id)[channel](...args)
       })
     }
   }
 
-  return { data, listen }
+  return { data, checks, listen }
 }

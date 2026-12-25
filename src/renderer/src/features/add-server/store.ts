@@ -248,8 +248,13 @@ export async function startCheck(): Promise<void> {
   patchManual({ errors: {}, checking: true, check: null, focus: null })
   const draft = manualDraft()
   checkedDraft = draft
-  const id = await api.check.start(draft)
-  if (run !== manualRun) return void api.check.cancel(id)
+  const started = await api.check.start(draft)
+  if (run !== manualRun) return void (started.ok && api.check.cancel(started.value))
+  if (!started.ok) {
+    const field = ERROR_FIELDS[started.code] ?? 'name'
+    return patchManual({ checking: false, errors: { [field]: started.message }, focus: field })
+  }
+  const id = started.value
   let asked = false
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
@@ -431,8 +436,12 @@ function unwatch(checkId: string | undefined): void {
 }
 
 async function checkItem(method: ImportMethod, id: number, item: BatchItem): Promise<void> {
-  const checkId = await api.check.start(item.draft)
-  if (batchOf(method)?.id !== id) return void api.check.cancel(checkId)
+  const started = await api.check.start(item.draft)
+  if (batchOf(method)?.id !== id) return void (started.ok && api.check.cancel(started.value))
+  if (!started.ok) {
+    return patchItem(method, id, item.name, { state: 'failed', title: '확인하지 못했어요', detail: started.message, savable: true })
+  }
+  const checkId = started.value
   patchItem(method, id, item.name, { checkId, step: 1 })
   let saving = false
   watchers.set(

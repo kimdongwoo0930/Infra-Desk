@@ -3,12 +3,15 @@ import { INVOKE, type InvokeChannel } from '../../shared/bridge'
 import type { Problem } from '../../shared/models/app'
 import type { Result } from '../../shared/models/result'
 import { fail } from '../../shared/serverRules'
+import type { CheckService } from '../checkService'
+import { isFingerprint } from '../ssh/hostKey'
 import type { DataService } from '../store/dataService'
 import { whole } from '../store/parse'
-import { isId, isText, parseDraft, parseKeyInput } from './validate'
+import { isId, isText, parseDraft, parseKeyInput, SECRET_MAX } from './validate'
 
 export interface HandlerDeps {
   data: DataService
+  checks: CheckService
   /** 파일 고르는 창. 취소하면 null */
   pickKeyFile: () => Promise<string | null>
   takeProblems: () => Problem[]
@@ -23,15 +26,19 @@ export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
-export function createHandlers({ data, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): Handlers {
+/** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
+export function createHandlers({ data, checks, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
-    if (result.ok) dataChanged()
+    if (result.ok) {
+      checks.serversChanged()
+      dataChanged()
+    }
     return result
   }
 
-  return {
+  return (owner) => ({
     [INVOKE.settingsGet]: () => data.settings.get(),
     [INVOKE.settingsUpdate]: async (patch) => {
       const before = JSON.stringify(data.settings.get())
@@ -48,10 +55,26 @@ export function createHandlers({ data, pickKeyFile, takeProblems, openDataFolder
     },
 
     [INVOKE.serversList]: () => data.servers.list(),
-    [INVOKE.serversSave]: (value) => {
+    [INVOKE.serversSave]: (value, checkId) => {
       const draft = parseDraft(value)
-      return draft ? changed(data.servers.save(draft)) : invalid()
+      return draft && (checkId === undefined || isId(checkId)) ? changed(checks.save(owner, draft, checkId)) : invalid()
     },
+    [INVOKE.serversStatuses]: () => checks.statuses(),
+
+    [INVOKE.checkStart]: (value) => {
+      const draft = parseDraft(value)
+      return draft ? checks.start(owner, draft) : invalid()
+    },
+    [INVOKE.checkStartSaved]: (serverId) => (isId(serverId) ? checks.startSaved(owner, serverId) : invalid()),
+    [INVOKE.checkTrust]: (id) => (isId(id) ? checks.trust(owner, id) : invalid()),
+    [INVOKE.checkAnswer]: (id, value, remember) =>
+      isId(id) && isText(value, SECRET_MAX) && typeof remember === 'boolean' ? checks.answer(owner, id, value, remember) : invalid(),
+    [INVOKE.checkOpenLogin]: (id) => (isId(id) ? checks.openLogin(owner, id) : invalid()),
+    [INVOKE.checkTrustChangedKey]: (id, fingerprint) =>
+      isId(id) && typeof fingerprint === 'string' && isFingerprint(fingerprint)
+        ? checks.trustChangedKey(owner, id, fingerprint)
+        : invalid(),
+    [INVOKE.checkCancel]: (id) => (isId(id) ? checks.cancel(owner, id) : invalid()),
     [INVOKE.serversMove]: (id, groupId, order) =>
       isId(id) && isId(groupId) && whole(order) !== null
         ? changed(data.servers.move(id, groupId, order as number))
@@ -87,5 +110,5 @@ export function createHandlers({ data, pickKeyFile, takeProblems, openDataFolder
       return error ? fail('open-failed', error) : { ok: true, value: undefined }
     },
     [INVOKE.problemsTake]: () => takeProblems()
-  }
+  })
 }
