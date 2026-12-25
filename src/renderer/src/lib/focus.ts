@@ -1,5 +1,6 @@
 // 화면이나 패널이 닫힐 때 키보드 포커스가 body로 가지 않게 한다
 import { useLayoutEffect, useRef } from 'react'
+import { focusUnlessEntering } from './lateFocus'
 
 const lost = (): boolean => !document.activeElement || document.activeElement === document.body
 
@@ -18,6 +19,9 @@ export function mayTakeFocus(root: Element | null): boolean {
   const active = document.activeElement!
   return Boolean(root?.contains(active)) || active.hasAttribute('data-check-start')
 }
+
+/** 타이머로 늦게 포커스를 줄 때는 이것으로. 판단은 lateFocus.ts */
+export const focusLate = (target: HTMLElement | null | undefined): void => focusUnlessEntering(target, document.activeElement)
 
 /** 칸으로 갈 때. 이름표와 오류 글까지 보이게 칸 전체를 화면에 들인 뒤 포커스를 준다 */
 export function focusField(field: Element | null | undefined, control = 'input, button'): void {

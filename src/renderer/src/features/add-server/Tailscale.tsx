@@ -25,6 +25,7 @@ import { RowNote } from './RowNote'
 import { GroupSelect } from './GroupSelect'
 import { afterRead, deviceRows, type DeviceRow } from './tailscaleRows'
 import { TailscaleOpen } from './TailscaleOpen'
+import { focusLate } from '../../lib/focus'
 import { useGrab } from './useGrab'
 import { useTailscale } from './useTailscale'
 import { groupOf, patchTailscale, startBatch, useAdd, type TailscaleForm } from './store'
@@ -156,7 +157,7 @@ export function Tailscale() {
     setAdding(null)
     // 창이 포커스를 돌려준 뒤에 그 기기의 인증 선택으로. 키 목록이 늦게 올 수 있다
     void whenData((d) => !keyId || d.keys.some((k) => k.id === keyId)).then(() =>
-      window.setTimeout(() => document.querySelector<HTMLElement>(`[data-auth="${ip}"] [role=combobox]`)?.focus(), 50)
+      window.setTimeout(() => focusLate(document.querySelector<HTMLElement>(`[data-auth="${ip}"] [role=combobox]`)), 50)
     )
   }
 

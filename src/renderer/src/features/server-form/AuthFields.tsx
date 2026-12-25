@@ -11,6 +11,7 @@ import { useData, whenData } from '../../stores/data'
 import { KeyDialog } from '../keys/KeyDialog'
 import type { AuthKind } from './authKind'
 import { Panel } from './parts'
+import { focusLate } from '../../lib/focus'
 
 const AUTH_HINTS = {
   agent: '이 PC의 ssh-agent나 1Password에 등록해 둔 키로 로그인해요. 키 파일을 고르지 않아도 돼요',
@@ -123,7 +124,7 @@ export function AuthFields({
             setAdding(false)
             // 처음 추가하면 누르던 버튼이 사라진다. 창이 포커스를 돌려준 뒤에 키 선택으로 옮긴다
             void whenData((d) => d.keys.some((k) => k.id === key.id)).then(() =>
-              window.setTimeout(() => keyField.current?.querySelector<HTMLElement>('[role=combobox]')?.focus(), 50)
+              window.setTimeout(() => focusLate(keyField.current?.querySelector<HTMLElement>('[role=combobox]')), 50)
             )
           }}
         />
