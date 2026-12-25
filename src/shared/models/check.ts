@@ -10,15 +10,18 @@ export interface CheckStep {
   hints?: string[]
   /** 화면이 다르게 말해야 하는 실패. 글(detail)을 비교하지 않는다 */
   reason?: 'tailscale-off' | 'key-missing'
-  /** 전에 신뢰한 키와 다름. 이때는 신뢰할 수도 저장할 수도 없다 */
-  changedKey?: { trusted: HostKey & { trustedAt: number }; received: HostKey }
+  /** 전에 신뢰한 키와 다름(trustedAt이 없으면 known_hosts의 키나 방금 보여준 키). 이때는 신뢰할 수도 저장할 수도 없다 */
+  changedKey?: { trusted: HostKey & { trustedAt?: number }; received: HostKey }
 }
 
 export interface ConnectionCheck {
   id: string
   draft: Omit<ServerDraft, 'password'>
   steps: CheckStep[]
+  /** 묻는 중이면 보여줄 지문, 지문을 통과했으면 저장할 값 */
   hostKey?: HostKey
+  /** 지문을 어디서 신뢰했는지: 앱에 저장한 것, known_hosts, 방금 사용자 */
+  hostKeySource?: 'app' | 'known_hosts' | 'user'
   result: 'running' | 'needs-trust' | 'ok' | 'failed' | 'cancelled'
 }
 

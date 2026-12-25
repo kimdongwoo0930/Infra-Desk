@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Lookup } from '../src/main/ssh/lookup'
 import { startCheck, type Steps } from '../src/main/ssh/runner'
-import { networkSteps } from '../src/main/ssh/steps'
+import { checkSteps, type CheckStepOptions } from '../src/main/ssh/steps'
 import type { ConnectionCheck } from '../src/shared/models/check'
 import type { ServerDraft } from '../src/shared/models/server'
 import { BANNER, closedPort, fakeNet, firstData, handles, practice, v4 } from './net'
@@ -19,6 +19,11 @@ const draft: ServerDraft = {
   source: 'manual',
   password: 'hunter2-평문'
 }
+/** 지문 확인 앞의 두 단계만 */
+function network(extra: Partial<CheckStepOptions> = {}): Steps {
+  const { dns, port } = checkSteps({ os: 'mac', home: () => '/nonexistent', ...extra })
+  return { dns, port }
+}
 const states = (check: ConnectionCheck): string => check.steps.map((s) => s.state).join(' ')
 
 test('진행기: 주소와 포트를 확인하고, 만들지 않은 단계는 통과시키지 않는다', async (t) => {
@@ -27,7 +32,7 @@ test('진행기: 주소와 포트를 확인하고, 만들지 않은 단계는 �
   const before = handles()
   const check = await startCheck({
     draft: { ...draft, port: server.port },
-    steps: networkSteps({ os: 'mac' }),
+    steps: network(),
     timeoutSec: 5,
     onChange: (c) => seen.push(c)
   }).done
@@ -49,7 +54,7 @@ test('진행기: 모든 단계가 통과하면 ok이고, 뒤 단계가 연 연�
   const server = await practice(t)
   let banner = ''
   const steps: Steps = {
-    ...networkSteps({ os: 'mac' }),
+    ...network(),
     'host-key': async ({ found }) => {
       await sleep(30)
       banner = await firstData(found.connection!.release())
@@ -73,7 +78,7 @@ test('진행기: 단계마다 시간 초과와 취소. 끝나면 소켓과 타�
       const before = handles()
       const running = startCheck({
         draft: { ...draft, host: 'box.local' },
-        steps: networkSteps({ os: 'mac', lookup, dial: net.dial }),
+        steps: network({ lookup, dial: net.dial }),
         timeoutSec: how === 'timeout' ? 0.05 : 30,
         onChange: (c) => {
           if (how === 'cancel' && c.steps.find((s) => s.id === at)!.state === 'running') setImmediate(() => running.cancel())
@@ -129,9 +134,9 @@ test('진행기: 시작하기 전 취소, 알림 안에서의 취소, 신호를 
 })
 
 test('진행기: 포트가 거부되면 뒤는 건너뛴다. -로 시작하는 사용자는 찾지도 않는다', async () => {
-  const refused = await startCheck({ draft: { ...draft, port: await closedPort() }, steps: networkSteps({ os: 'mac' }), timeoutSec: 5 }).done
+  const refused = await startCheck({ draft: { ...draft, port: await closedPort() }, steps: network(), timeoutSec: 5 }).done
   assert.equal(states(refused), 'ok failed skipped skipped skipped')
   assert.match(refused.steps[1]!.detail!, /거부했어요/)
-  const user = await startCheck({ draft: { ...draft, user: '-oX' }, steps: networkSteps({ os: 'mac' }), timeoutSec: 5 }).done
+  const user = await startCheck({ draft: { ...draft, user: '-oX' }, steps: network(), timeoutSec: 5 }).done
   assert.equal(states(user), 'failed skipped skipped skipped skipped')
 })

@@ -252,7 +252,11 @@ function Changed({
       <p className="text-body-strong text-danger">{message}</p>
       <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
         <Fingerprint
-          label={`전에 신뢰 (${new Date(trusted.trustedAt).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })})`}
+          label={
+            trusted.trustedAt
+              ? `전에 신뢰 (${new Date(trusted.trustedAt).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })})`
+              : '전에 알던 키'
+          }
           type={trusted.type}
           value={trusted.fingerprint}
         />

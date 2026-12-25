@@ -141,3 +141,61 @@ function unreachableHints(kind: AddressKind, address: string): string[] {
     }
   }
 }
+
+/** code는 client.ts의 HandshakeFailure ('rejected'와 'cancelled'는 따로) */
+export function handshakeFailure(code: string, seconds: number): { detail: string; hints: string[] } {
+  const port = 'SSH 포트 번호가 맞는지 (보통 22번이에요)'
+  switch (code) {
+    case 'not-ssh':
+      return { detail: '이 포트는 SSH 서버가 아니에요', hints: [port] }
+    case 'closed-early':
+      return {
+        detail: '서버가 인사말을 보내기 전에 연결을 끊었어요',
+        hints: ['접속이 많거나 잠깐 막혔을 수 있어요. 잠시 뒤에 다시 해 주세요', '로그인에 여러 번 실패하면 서버가 막기도 해요 (fail2ban 등)', port]
+      }
+    case 'silent':
+      return { detail: `${seconds}초 동안 서버가 아무 응답도 하지 않았어요`, hints: [port, '서버가 너무 바쁘지 않은지'] }
+    case 'stalled':
+      return { detail: `${seconds}초 안에 서버와 암호 연결을 맺지 못했어요`, hints: ['네트워크가 느리면 설정에서 연결 확인 시간 제한을 늘려 주세요'] }
+    case 'no-common':
+      return {
+        detail: '서버와 서로 맞는 암호 방식이 없어요',
+        hints: ['서버의 SSH가 오래됐을 수 있어요. SHA-1을 쓰는 ssh-rsa와 ssh-dss는 받지 않아요']
+      }
+    case 'bad-signature':
+      return {
+        detail: '서버가 이 키의 주인인지 확인되지 않아 연결을 막았어요',
+        hints: ['누군가 연결을 가로챘을 수 있어요. 다른 네트워크에서 다시 확인해 주세요']
+      }
+    case 'closed':
+      return { detail: '서버가 연결을 끊었어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+    default:
+      return { detail: '서버와 암호 연결을 맺지 못했어요', hints: ['잠시 뒤에 다시 해 주세요'] }
+  }
+}
+
+const CHANGED_HINTS = ['서버를 다시 설치했거나 주소가 다른 서버로 넘어갔을 수 있어요', '그런 일이 없었다면 누군가 연결을 가로챘을 수 있어요']
+
+/** 지문 때문에 막은 이유. judge.ts의 block 이유 */
+export const BLOCKED = {
+  'changed-app': { detail: '전에 신뢰한 키와 달라서 연결을 막았어요', hints: CHANGED_HINTS },
+  'changed-known': { detail: 'known_hosts에 있는 키와 달라서 연결을 막았어요', hints: CHANGED_HINTS },
+  revoked: { detail: 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', hints: ['서버 관리자에게 새 키를 확인해 주세요'] },
+  'stored-broken': {
+    detail: '저장된 지문의 형식이 잘못돼서 연결을 막았어요',
+    hints: ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요']
+  },
+  'changed-while-trusting': {
+    detail: '신뢰하는 사이에 서버의 지문이 달라져서 연결을 막았어요',
+    hints: ['처음부터 다시 확인해 주세요', ...CHANGED_HINTS]
+  }
+}
+
+export const HOST_KEY_ASK = '처음 연결하는 서버예요. 아래 지문이 서버의 것이 맞는지 확인해 주세요'
+export const HOST_KEY_ASK_OTHER_TYPE =
+  'known_hosts에는 이 서버의 다른 종류 키만 있어요. 아래 지문이 서버의 것이 맞는지 확인해 주세요'
+export const HOST_KEY_PASSED = {
+  app: '전에 신뢰한 지문과 같아요',
+  known_hosts: 'known_hosts에 있는 지문과 같아요',
+  user: '확인해 주신 지문과 같아요'
+}
