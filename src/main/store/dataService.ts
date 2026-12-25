@@ -207,6 +207,12 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
           if (errorCode(error) === 'EEXIST') {
             return fail('move-exists', '~/.ssh에 같은 이름의 파일이 있어요. 덮어쓰지 않았어요')
           }
+          if (errorCode(error) === 'EKEPT') {
+            return fail(
+              'move-failed',
+              '옮기는 중에 원래 파일이 없어지거나 바뀌었어요. ~/.ssh에 새로 만든 파일은 남겨 뒀어요'
+            )
+          }
           return fail('move-failed', `옮기지 못했어요. ${reasonOf(error)}`)
         }
         const moved = file

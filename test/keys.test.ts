@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, createCipheriv, generateKeyPairSync } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
-import { ensureSshDir, moveFile, setMode } from '../src/main/keys/fixKey'
+import { ensureSshDir, moveFile, setMode, type MoveOps } from '../src/main/keys/fixKey'
 import { inspectKey, KEY_FILE_MAX } from '../src/main/keys/inspectKey'
 import { usePlatform } from '../src/main/platform'
 import { tempDir } from './temp'
@@ -147,6 +148,35 @@ test('권한 고치기는 링크를 따라가지 않고, 옮기기는 덮어쓰�
   await moveFile(join(other, 'target'), join(other, '.ssh/moved'), id)
   assert.equal(existsSync(join(other, 'target')), false)
   assert.equal(readFileSync(join(other, '.ssh/moved'), 'utf8'), 'x')
+})
+
+test('옮기다 실패하면 원래 파일이 그대로일 때만 새 파일을 지운다. 키가 두 곳에서 다 없어지지 않는다', async () => {
+  const boom = () => Object.assign(new Error('x'), { code: 'EIO' })
+  // [이름, 거는 방법(link)과 복사, 원래 파일에 일어난 일, 기대하는 오류]
+  for (const linked of [true, false]) {
+    for (const [name, happen, code] of [
+      ['그대로', () => {}, 'EIO'],
+      ['없어짐', (from: string) => rmSync(from), 'EKEPT'],
+      ['다른 파일로 바뀜', (from: string) => (writeFileSync(`${from}.new`, 'other'), renameSync(`${from}.new`, from)), 'EKEPT']
+    ] as const) {
+      const dir = tempDir()
+      const from = join(dir, 'key')
+      const to = join(dir, 'moved')
+      writeFileSync(from, 'secret key')
+      const ops: MoveOps = {
+        link: linked ? link : () => Promise.reject(Object.assign(new Error('x'), { code: 'EXDEV' })),
+        // 원래 파일을 지우려는 순간에 일이 생기고 실패한다
+        unlink: async (path) => {
+          if (path !== from) return unlink(path)
+          happen(from)
+          throw boom()
+        }
+      }
+      await assert.rejects(moveFile(from, to, statSync(from), ops), { code }, name)
+      if (code === 'EKEPT') assert.equal(readFileSync(to, 'utf8'), 'secret key', name)
+      else assert.deepEqual([readFileSync(from, 'utf8'), existsSync(to)], ['secret key', false], name)
+    }
+  }
 })
 
 /** PuTTY의 PPK(버전 2) 파일. puttygen이 없어서 형식대로 만든다 */
