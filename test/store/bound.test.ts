@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createData } from '../../src/main/store/dataService'
 import type { WriteText } from '../../src/main/store/jsonDoc'
 import type { Cipher } from '../../src/main/store/secrets'
@@ -255,4 +256,46 @@ test('편집 저장이 실패하고 비밀번호를 되돌리지도 못하면, �
   assert.match(!result.ok ? result.message : '', /비밀번호를 다시 넣어야 해요/)
   assert.equal(problems.length, 1)
   assert.match(problems[0]!, /비밀번호를 다시 넣어야 해요/)
+})
+
+/** 부르는 차례마다 푸는 데 걸리는 시간이 다르다 */
+const uneven = (...delays: number[]): Cipher => ({
+  ...testCipher,
+  decrypt: async (b) => {
+    await sleep(delays.shift() ?? 0)
+    return testCipher.decrypt(b)
+  }
+})
+
+test('버전 1의 같은 비밀값을 한꺼번에 꺼내면, 늦게 푼 쪽도 받는다', async () => {
+  const s = setup()
+  await s.v1('a')
+  const old = await seal('KEY-PASS')
+  edit(s.secrets, (f) => (f.entries['key:k1'] = old))
+  const data = s.open({ cipher: uneven(0, 40, 80) })
+  assert.deepEqual(await Promise.all([1, 2, 3].map(() => data.secrets.passphrase('k1'))), ['KEY-PASS', 'KEY-PASS', 'KEY-PASS'])
+  await data.idle()
+  assert.equal(await data.secrets.passphrase('k1'), 'KEY-PASS')
+
+  // 연결 확인과 자동 연결이 겹칠 때
+  const other = setup()
+  await other.v1('a')
+  const again = other.open({ cipher: uneven(0, 40, 80) })
+  assert.deepEqual(await Promise.all([1, 2, 3].map(() => other.password(again))), [SECRET, SECRET, SECRET])
+  await again.idle()
+  assert.deepEqual([await other.password(again), again.servers.list()[0]!.auth], [SECRET, { kind: 'password', saved: true }])
+})
+
+test('묶어서 unbound에서 빠진 자리에 머리 없는 암호문을 넣으면 받지 않는다', async () => {
+  const s = setup()
+  await s.v1('a')
+  const headless = await seal('HEADLESS')
+  edit(s.secrets, (f) => (f.entries['key:k1'] = headless))
+  let data = s.open()
+  assert.deepEqual([await s.password(data), await data.secrets.passphrase('k1')], [SECRET, 'HEADLESS'])
+  await data.idle()
+  const [server] = data.servers.list()
+  edit(s.secrets, (f) => (f.entries = { [`server:${server!.id}`]: headless, 'key:k1': headless }))
+  data = s.open()
+  assert.deepEqual([await s.password(data), await data.secrets.passphrase('k1')], [undefined, undefined])
 })
