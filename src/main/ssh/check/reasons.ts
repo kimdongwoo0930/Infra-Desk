@@ -206,6 +206,12 @@ export const seeSavedServers = (names: string[]): string => `저장된 서버 ${
 
 const quoted = (names: string[]): string => names.map((name) => `'${name}'`).join(', ')
 
+/** 같은 주소의 다른 서버에 저장한 지문이 깨졌을 때 */
+export const brokenElsewhere = (names: string[]): { detail: string; todo: string[] } => ({
+  detail: `${quoted(names)} 서버의 저장된 지문의 형식이 잘못돼서 연결을 막았어요`,
+  todo: [`${quoted(names)} 서버를 목록에서 삭제한 뒤 다시 추가해 주세요`]
+})
+
 /** 같은 주소의 다른 서버에서 신뢰한 키와 다를 때 */
 export const differsFrom = (names: string[]): string => `${quoted(names)} 서버에서 신뢰한 키와 달라서 연결을 막았어요`
 

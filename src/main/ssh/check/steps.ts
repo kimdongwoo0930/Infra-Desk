@@ -28,6 +28,7 @@ import {
   BLOCKED,
   forgetKnownKey,
   seeSavedServers,
+  brokenElsewhere,
   differsFrom,
   CHANGED_DURING_FACTS,
   CHANGED_DURING_LOGIN,
@@ -189,7 +190,9 @@ async function connectVerified(
   const judgment = seen?.judgment
   const hostKey = seen && { type: seen.key.type, fingerprint: seen.key.fingerprint }
   if (judgment?.action === 'block') {
-    const { reason, trusted: before, servers } = judgment
+    const { reason, trusted: before, servers, broken } = judgment
+    // 추가와 편집에는 [바뀐 키 보기]가 없다. 그 서버의 개요와 같은 까닭을 말한다
+    if (broken && servers && context.adding) return { state: 'failed', blocked: 'stored-broken', ...brokenElsewhere(servers) }
     return {
       state: 'failed',
       blocked: reason,

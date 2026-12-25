@@ -233,10 +233,12 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
     if (auth.kind === 'key-path' || (auth.kind === 'key' && !keys.data.keys.some((k) => k.id === auth.keyId))) {
       return fail('invalid-key', '키를 골라주세요')
     }
-    // 화면이 보낸 경로는 이 서버에 저장해 둔 짝만
-    if (auth.kind === 'agent' && (auth.identityAgent !== undefined || auth.publicKey !== undefined)) {
-      const kept = current.auth.kind === 'agent' && current.auth.identityAgent === auth.identityAgent && current.auth.publicKey === auth.publicKey
-      if (!kept) return fail('not-offered', '저장해 둔 agent 경로만 이어 쓸 수 있어요')
+    // 화면이 보낸 경로는 이 서버에 저장해 둔 짝만. 짝을 빼고 보내면 agent의 모든 키로 넓어져서 그것도 받지 않는다
+    if (auth.kind === 'agent') {
+      const pair = current.auth.kind === 'agent' ? current.auth : undefined
+      if (auth.identityAgent !== pair?.identityAgent || auth.publicKey !== pair?.publicKey) {
+        return fail('not-offered', '저장해 둔 agent 경로만 이어 쓸 수 있어요')
+      }
     }
     return null
   }

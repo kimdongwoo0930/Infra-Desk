@@ -43,6 +43,8 @@ export type Judgment =
       trusted?: TrustedKey
       /** 지문이 다른 저장된 서버들 */
       servers?: string[]
+      /** 다른 것이 모두 빌려 온 지문이고 그 형식이 깨졌다 */
+      broken?: true
     }
 
 export interface Evidence {
@@ -76,7 +78,8 @@ export function judge(key: ServerKey, { trusted, known, confirmed, replacing }: 
     if (!first.server && !isFingerprint(first.fingerprint)) return { action: 'block', reason: 'stored-broken' }
     const { server: _server, ...shown } = first
     const servers = differing.flatMap((t) => t.server ?? [])
-    return { action: 'block', reason: 'changed-app', trusted: shown, ...(servers.length > 0 && { servers }) }
+    const broken = differing.every((t) => !isFingerprint(t.fingerprint))
+    return { action: 'block', reason: 'changed-app', trusted: shown, ...(servers.length > 0 && { servers }), ...(broken && { broken }) }
   }
   const result = compareKnown(key, known)
   switch (result.verdict) {

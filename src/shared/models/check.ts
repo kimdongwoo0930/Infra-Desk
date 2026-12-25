@@ -54,8 +54,10 @@ export interface ConnectionCheck {
   hostKey?: HostKey
   /** 지문을 묻는 중이고 같은 지문을 신뢰한 저장한 서버가 있으면 그 이름들 */
   sameKey?: string[]
-  /** 편집에서 주소를 바꿨는데, 이 서버에 전에 신뢰한 지문과 같음 */
+  /** 편집에서 주소를 바꿨을 때, 이 서버에 전에 신뢰한 지문과 같은지. 신뢰한 것이 없으면 싣지 않는다 */
   sameAsBefore?: boolean
+  /** 다를 때의 전의 지문 */
+  previousKey?: HostKey
   /** 지문을 어디서 신뢰했는지: 앱에 저장한 것, known_hosts, 방금 사용자 */
   hostKeySource?: 'app' | 'known_hosts' | 'user'
   result: 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'cancelled'

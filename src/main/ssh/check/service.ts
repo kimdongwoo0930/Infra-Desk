@@ -177,11 +177,13 @@ export function createCheckService(deps: CheckDeps) {
     return names.length > 0 ? { ...check, sameKey: names } : check
   }
 
-  /** 편집에서 주소를 바꿨는데 이 서버에 전에 신뢰한 것과 같은 키다 */
+  /** 편집에서 주소를 바꿨으면 이 서버에 전에 신뢰한 키와 같은지 알린다 */
   function withSameAsBefore({ editing, draft }: Entry, check: ConnectionCheck): ConnectionCheck {
-    const before = editing?.hostKey?.fingerprint
-    const same = before !== undefined && check.hostKey?.fingerprint === before && !rules.sameAddress(editing!, draft)
-    return same ? { ...check, sameAsBefore: true } : check
+    const before = editing?.hostKey
+    if (!before || !check.hostKey || rules.sameAddress(editing, draft)) return check
+    return check.hostKey.fingerprint === before.fingerprint
+      ? { ...check, sameAsBefore: true }
+      : { ...check, sameAsBefore: false, previousKey: { type: before.type, fingerprint: before.fingerprint } }
   }
 
   function finish(id: string, entry: Entry): void {
