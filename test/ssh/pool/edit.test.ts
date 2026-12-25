@@ -239,3 +239,19 @@ test('저장한 agent의 짝이 있는 서버는 짝을 뺀 agent로 확인하�
   }
   assert.deepEqual(s.data.servers.get(saved.id)!.auth, pair)
 })
+
+test('확인 없이 주소를 옮긴 서버를 확인하면 전에 신뢰한 지문과 같은지 말하고, 저절로 신뢰하지 않는다', async (t) => {
+  for (const [hostKey, expected] of [[HOST, [true, undefined]], [OTHER, [false, HOST.fingerprint]]] as const) {
+    const { s, saved, same } = await connected(t)
+    const elsewhere = await server(t, {}, hostKey)
+    await update(s, saved.id, { ...same, port: elsewhere.port, password: PASSWORD })
+    await s.is(saved.id, 'trust-needed')
+    const asked = await ends(s, s.recheck(saved.id), 'needs-trust')
+    assert.deepEqual([asked.sameAsBefore, asked.previousKey?.fingerprint], expected)
+    assert.deepEqual(got(elsewhere), [])
+    assert.equal(s.data.servers.get(saved.id)!.hostKey, undefined)
+    // 그 서버를 다시 편집해도 같다
+    const editing = await ends(s, startEdit(s, saved.id, { ...same, port: elsewhere.port, user: 'x' }), 'needs-trust')
+    assert.deepEqual([editing.sameAsBefore, editing.previousKey?.fingerprint], expected)
+  }
+})

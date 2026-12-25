@@ -135,3 +135,124 @@ test('묶이지 않은 채 다른 비밀번호를 새로 저장하거나 서버�
   assert.equal(readFileSync(other.secrets, 'utf8'), before)
   assert.equal(other.backup(), false)
 })
+
+const seal = async (text: string): Promise<string> => (await testCipher.encrypt(text)).toString('base64')
+const edit = (path: string, change: (file: { version: number; entries: Record<string, string>; unbound?: string[] }) => void): void => {
+  const file = JSON.parse(readFileSync(path, 'utf8'))
+  change(file)
+  writeFileSync(path, JSON.stringify(file))
+}
+
+test('버전 1의 서버 비밀번호 2개와 키 암호 1개: 그대로 쓰이고, 모두 묶인 뒤에 백업을 지우고, 다시 켜도 된다', async () => {
+  const s = setup()
+  await s.v1('a', 'b')
+  const old = await seal('KEY-PASS')
+  edit(s.secrets, (f) => (f.entries['key:k1'] = old))
+  let opened = 0
+  const data = s.open({ cipher: { ...testCipher, decrypt: async (b) => (opened++, testCipher.decrypt(b)) } })
+  await data.idle()
+  assert.equal(opened, 0, '켤 때는 풀지 않는다')
+
+  assert.deepEqual([await s.password(data, 0), await s.password(data, 1)], [SECRET, SECRET])
+  await data.idle()
+  assert.equal(s.backup(), true, '키 암호가 아직 묶이지 않았다')
+  assert.equal(await data.secrets.passphrase('k1'), 'KEY-PASS')
+  await data.idle()
+  assert.equal(s.backup(), false)
+  assert.notEqual(s.read().entries['key:k1'], old)
+
+  const again = s.open()
+  assert.deepEqual([await s.password(again, 0), await s.password(again, 1), await again.secrets.passphrase('k1')], [SECRET, SECRET, 'KEY-PASS'])
+})
+
+test('버전 1의 키 암호를 묶어 다시 쓰지 못해도 그 암호는 쓴다', async () => {
+  const s = setup()
+  await s.v1()
+  const old = await seal('KEY-PASS')
+  edit(s.secrets, (f) => (f.entries['key:k1'] = old))
+  const data = s.open({ cipher: { ...testCipher, encrypt: async () => Promise.reject(new Error('x')) } })
+  assert.equal(await data.secrets.passphrase('k1'), 'KEY-PASS')
+  assert.equal(s.backup(), true)
+})
+
+test('암호문을 다른 자리로 옮기면 없는 것으로 본다. 키 암호는 서버 비밀번호로 나가지 않는다', async () => {
+  const s = setup()
+  const data = s.open()
+  const a = value(await data.servers.save(draft('a'))).id
+  value(await data.secrets.rememberPassphrase('none', 'x', false))
+  await data.idle()
+  const { SecretStore } = await import('../../src/main/store/secrets')
+  const store = new SecretStore(s.dir, testCipher)
+  store.load(() => {})
+  await store.set('key:k1', 'KEY-PASS')
+  await store.set('key:k2', 'OTHER-PASS')
+  const headless = await seal('HEADLESS')
+  const sealed = s.read().entries
+
+  const moved = async (slot: string, text: string): Promise<string | undefined> => {
+    edit(s.secrets, (f) => (f.entries = { ...sealed, [slot]: text }))
+    const again = s.open()
+    return slot.startsWith('server:') ? s.password(again) : again.secrets.passphrase(slot.slice(4))
+  }
+  assert.equal(await moved(`server:${a}`, sealed['key:k1']!), undefined)
+  assert.equal(await moved('key:k1', sealed['key:k2']!), undefined)
+  assert.equal(await moved('key:k1', sealed[`server:${a}`]!), undefined)
+  // 머리가 없는 글은 버전 1에서 온 자리만
+  assert.equal(await moved(`server:${a}`, headless), undefined)
+  assert.equal(await moved('key:k1', headless), undefined)
+  assert.equal(await moved('key:k1', sealed['key:k1']!), 'KEY-PASS')
+})
+
+test('모양이 틀린 묶은 글은 던지지 않고 없는 것으로 본다', async () => {
+  const s = setup()
+  const data = s.open()
+  const a = value(await data.servers.save(draft('a'))).id
+  await data.idle()
+  for (const text of ['{', 'null', '[1]', '["h",22,"u"]', '["h","22","u","p"]', '["h",22,"u",5]', '{"length":4}']) {
+    const server = await seal(`\nto\n${text}`)
+    const key = await seal(`\nkey\n${text}`)
+    edit(s.secrets, (f) => (f.entries = { [`server:${a}`]: server, 'key:k1': key }))
+    const again = s.open()
+    assert.deepEqual([await s.password(again), await again.secrets.passphrase('k1')], [undefined, undefined], text)
+  }
+})
+
+test('늦게 실패한 옛 풀기는 새로 저장한 비밀번호를 못 쓰게 하지 않는다', async () => {
+  const s = setup()
+  const [a] = await s.v1('a')
+  let fail = (): void => {}
+  let first = true
+  const slow: Cipher = {
+    ...testCipher,
+    decrypt: (b) => {
+      if (!first) return testCipher.decrypt(b)
+      first = false
+      return new Promise<string>((_, reject) => (fail = () => reject(new Error('denied'))))
+    }
+  }
+  const data = s.open({ cipher: slow })
+  const old = s.password(data)
+  await new Promise((done) => setImmediate(done))
+  value(await data.secrets.rememberPassword(a!, 'new', data.servers.get(a!)!))
+  fail()
+  assert.equal(await old, undefined)
+  assert.deepEqual([await s.password(data), data.servers.list()[0]!.auth], ['new', { kind: 'password', saved: true }])
+})
+
+test('편집 저장이 실패하고 비밀번호를 되돌리지도 못하면, 다시 넣어야 한다고 말한다', async () => {
+  const s = setup()
+  let deny = false
+  const problems: string[] = []
+  const write: WriteText = async (handle, text) => {
+    // 지우는 쓰기는 되고, 목록과 되돌리는 쓰기가 실패한다
+    if (deny && (text.includes('"servers"') || text.includes('server:'))) throw Object.assign(new Error('x'), { code: 'ENOSPC' })
+    await handle.writeFile(text)
+  }
+  const data = createData({ dir: s.dir, home: makeHome(), cipher: testCipher, report: (p) => problems.push(`${p.title} ${p.body}`), write })
+  const a = value(await data.servers.save(draft('a')))
+  deny = true
+  const result = await data.servers.update(a.id, draft('a', { host: 'other.example', password: undefined }))
+  assert.match(!result.ok ? result.message : '', /비밀번호를 다시 넣어야 해요/)
+  assert.equal(problems.length, 1)
+  assert.match(problems[0]!, /비밀번호를 다시 넣어야 해요/)
+})

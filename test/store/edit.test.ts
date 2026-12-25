@@ -1,6 +1,7 @@
 // 서버 편집과 키 목록: 저장 순서, Tailscale 표시, 키 빼기
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, readFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { WriteText } from '../../src/main/store/jsonDoc'
 import { createData } from '../../src/main/store/dataService'
@@ -180,4 +181,41 @@ test('키 목록을 저장하지 못하면 키 암호도 남는다', async () =>
   assert.equal((await data.keys.remove(key.id)).ok, false)
   assert.equal(data.keys.list().length, 1)
   assert.equal(await data.secrets.passphrase(key.id), SECRET)
+})
+
+test('[확인 없이 저장]으로 주소를 바꾸면 마지막으로 신뢰한 지문을 남기고, 새 지문을 신뢰하면 지운다', async () => {
+  const s = setup()
+  let data = s.open()
+  const auth = { kind: 'tailscale-ssh' } as const
+  const a = value(await data.servers.save(draft({ auth })))
+  const key = { type: 'ED25519', fingerprint: 'SHA256:first' }
+  value(await data.servers.setHostKey(a.id, key))
+  const moved = value(await data.servers.update(a.id, draft({ auth, host: '10.0.0.2' })))
+  assert.deepEqual([moved.hostKey, moved.previousKey], [undefined, key])
+  // 신뢰하지 않은 채 또 바꿔도 처음 것
+  value(await data.servers.update(a.id, draft({ auth, host: '10.0.0.3' })))
+  await data.idle()
+  data = s.open()
+  assert.deepEqual(data.servers.get(a.id)!.previousKey, key)
+
+  value(await data.servers.setHostKey(a.id, { type: 'ED25519', fingerprint: 'SHA256:second' }))
+  assert.equal('previousKey' in data.servers.get(a.id)!, false)
+  const again = value(await data.servers.update(a.id, draft({ auth, host: '10.0.0.4' }), { ...key, trustedAt: 1 }))
+  assert.deepEqual([again.hostKey?.fingerprint, 'previousKey' in again], ['SHA256:first', false])
+})
+
+test('파일의 previousKey가 깨졌으면 그 칸만 버린다', async () => {
+  const s = setup()
+  const data = s.open()
+  const a = value(await data.servers.save(draft({ auth: { kind: 'tailscale-ssh' } })))
+  await data.idle()
+  const path = join(s.dir, 'servers.json')
+  const good = readFileSync(path, 'utf8')
+  for (const previousKey of [5, null, {}, { type: 'ED25519' }, { type: '', fingerprint: 'x' }, []]) {
+    const list = JSON.parse(good)
+    list.servers[0].previousKey = previousKey
+    writeFileSync(path, JSON.stringify(list))
+    const server = s.open().servers.get(a.id)!
+    assert.deepEqual([server.name, 'previousKey' in server], ['web', false], JSON.stringify(previousKey))
+  }
 })
