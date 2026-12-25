@@ -390,9 +390,9 @@ test('물어서 받은 비밀번호: 로그인에 성공하고 저장을 골랐�
   }
   await ask('wrong', true)
   await ask(PASSWORD, false)
-  assert.equal(await s.data.secrets.serverPassword(saved.id), undefined)
+  assert.equal(await s.data.secrets.serverPassword(saved.id, saved), undefined)
   await ask(PASSWORD, true)
-  assert.equal(await s.data.secrets.serverPassword(saved.id), PASSWORD)
+  assert.equal(await s.data.secrets.serverPassword(saved.id, saved), PASSWORD)
 
   // 추가 중: 저장할 때 같이. 다른 주소로는 따라가지 않는다
   for (const [name, port, expected] of [['same', ssh.port, PASSWORD], ['elsewhere', ssh.port + 1, undefined]] as const) {
@@ -401,7 +401,7 @@ test('물어서 받은 비밀번호: 로그인에 성공하고 저장을 골랐�
     s.checks.answer(WIN, id, PASSWORD, true)
     await s.until(id, 'ok')
     const added = s.value(await s.checks.save(WIN, draft(port, passwordAuth, { name }), id))
-    assert.equal(await s.data.secrets.serverPassword(added.id), expected, name)
+    assert.equal(await s.data.secrets.serverPassword(added.id, added), expected, name)
   }
   assert.ok(!s.files().includes(PASSWORD))
   await quiet(t, ssh)
@@ -421,14 +421,14 @@ test('비밀번호 다시 묻기: 저장한 것을 쓰지 않고 묻고, 로그�
   s.checks.answer(WIN, again, 'still-wrong', true)
   await s.until(again, 'failed')
   await s.data.idle()
-  assert.equal(await s.data.secrets.serverPassword(saved.id), 'old-wrong', '틀린 것은 저장하지 않는다')
+  assert.equal(await s.data.secrets.serverPassword(saved.id, saved), 'old-wrong', '틀린 것은 저장하지 않는다')
 
   const third = s.value(s.checks.startSaved(WIN, saved.id, true))
   await s.until(third, 'needs-secret')
   s.checks.answer(WIN, third, PASSWORD, true)
   await s.until(third, 'ok')
   await s.data.idle()
-  assert.equal(await s.data.secrets.serverPassword(saved.id), PASSWORD)
+  assert.equal(await s.data.secrets.serverPassword(saved.id, saved), PASSWORD)
   await quiet(t, ssh)
 })
 

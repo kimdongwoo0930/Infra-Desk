@@ -103,7 +103,7 @@ test('Tailscale 주소는 100.64.0.0/10과 .ts.net만', () => {
   }
 })
 
-test('저장된 viaTailscale은 읽을 때 주소로 다시 정한다. Tailscale에서 가져온 것은 그대로', () => {
+test('저장된 viaTailscale은 읽을 때 주소로 다시 정한다. Tailscale에서 가져온 것은 적힌 값이 그렇다고 할 때 그대로', () => {
   const dir = tempDir()
   const server = (id: string, host: string, source: 'manual' | 'tailscale', viaTailscale: boolean) => ({
     ...draft, id, name: id, host, source, viaTailscale, auth: { kind: 'agent' }, order: 0
@@ -116,11 +116,12 @@ test('저장된 viaTailscale은 읽을 때 주소로 다시 정한다. Tailscale
       servers: [
         server('a', '100.1.2.3', 'manual', true),
         server('b', '100.64.1.1', 'manual', false),
-        server('c', 'mac-mini', 'tailscale', false)
+        server('c', 'mac-mini', 'tailscale', true),
+        server('d', '192.168.0.10', 'tailscale', false)
       ]
     })
   )
-  assert.deepEqual(open(dir).doc.data.servers.map((s) => s.viaTailscale), [false, true, true])
+  assert.deepEqual(open(dir).doc.data.servers.map((s) => s.viaTailscale), [false, true, true, false])
 })
 
 test('agent의 경로가 적혀 있는데 틀린 값이면 기본 agent로 바꾸지 않고 파일이 잘못된 것으로 본다', () => {

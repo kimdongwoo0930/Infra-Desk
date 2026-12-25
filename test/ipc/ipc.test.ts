@@ -85,7 +85,16 @@ test('형식이 다른 값은 거절하고 아무것도 바꾸지 않는다', as
     [INVOKE.groupsCreate, [42]],
     [INVOKE.groupsRename, ['default', null]],
     [INVOKE.groupsSetCollapsed, ['default', 'yes']],
-    [INVOKE.keysInspect, [['~/a']]]
+    [INVOKE.keysInspect, [['~/a']]],
+    ...junk.map((value): [string, unknown[]] => [INVOKE.serversUpdate, ['a', value]]),
+    ...junk.map((value): [string, unknown[]] => [INVOKE.checkStartEdit, ['a', value]]),
+    [INVOKE.serversUpdate, [1, good]],
+    [INVOKE.serversUpdate, ['a', good, 7]],
+    [INVOKE.serversUpdate, ['a', { ...good, password: 'x'.repeat(2000) }]],
+    [INVOKE.checkStartEdit, ['', good]],
+    [INVOKE.keysRename, ['a', 42]],
+    [INVOKE.keysRename, [null, 'x']],
+    [INVOKE.keysRemove, [['a']]]
   ]
   for (const [channel, args] of bad) {
     const result = (await handlers[channel as keyof typeof handlers](...args)) as { code: string }

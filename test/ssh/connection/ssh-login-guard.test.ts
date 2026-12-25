@@ -25,7 +25,9 @@ test('거절한 뒤 KEXDH_REPLY·NEWKEYS·SERVICE_ACCEPT를 한 덩어리로 보
     await sleep(50)
     assert.deepEqual(vault.asked, [])
     assert.ok(!leaked(server.sent))
-    assert.ok(!server.received.includes(MSG.SERVICE_REQUEST) && !server.received.includes(MSG.USERAUTH_REQUEST))
+    assert.ok(!server.received.includes(MSG.USERAUTH_REQUEST))
+    // 물을 지문은 서명까지 받아 보느라 로그인 서비스를 달라고 한다. 막은 것은 그것도 없다
+    assert.equal(server.received.includes(MSG.SERVICE_REQUEST), check.result === 'needs-trust')
   }
 })
 

@@ -339,7 +339,9 @@ test('이름만 바뀌면 그대로, 접속 정보가 바뀌면 닫고 다시 �
           const found = data.servers.get(id)
           return found && { ...found, ...change }
         }
-      }
+      },
+      // 목록만 바꿔 흉내 내서, 비밀번호는 곳을 따지지 않고 준다
+      secrets: { ...data.secrets, serverPassword: async () => PASSWORD }
     })
   })
   await s.save(s.draft(ssh.port, { password: PASSWORD }))
