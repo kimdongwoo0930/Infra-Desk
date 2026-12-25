@@ -89,7 +89,7 @@ test('키체인이 답하지 않으면 [다시 확인] 하나이고, Windows에�
 test('"지문 바뀜": 전과 다른 키만 이유 묶음이 있고, 나머지는 main의 글이 그대로 보인다', () => {
   const at = Date.now()
   const changed = boxOf(key, { kind: 'key-changed', since: at, reason: 'changed-known', detail: 'd' })!
-  assert.deepEqual([changed.title, changed.detail], ['호스트 키가 전과 달라서 연결을 막았어요', ''])
+  assert.deepEqual([changed.title, changed.detail], ['d', ''])
   assert.deepEqual(changed.groups.map((g) => g.title), ['새 키를 신뢰해도 되는 때', '신뢰하면 안 되는 때'])
   for (const reason of ['revoked', 'stored-broken', 'changed-while-trusting'] as const) {
     const box = boxOf(key, { kind: 'key-changed', since: at, reason, detail: why.detail, todo: why.todo })!

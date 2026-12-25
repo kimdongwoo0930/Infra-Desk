@@ -88,7 +88,7 @@ export function boxOf(
       }
       return box(
         status.kind,
-        '호스트 키가 전과 달라서 연결을 막았어요',
+        status.detail,
         '',
         [
           { id: 'recheck', label: '다시 확인' },

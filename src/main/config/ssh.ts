@@ -73,6 +73,8 @@ export const stableConnectionMs = 60_000
 export const lostGraceMs = 15_000
 /** 로그인하고 이 시간(ms) 안에 끊기면 "연결되자마자" 끊긴 것이다 */
 export const dropQuickMs = 5_000
+/** 깨어난 뒤 이 시간(ms) 안의 첫 "네트워크가 돌아옴"은 미루지 않는다 */
+export const wokeReturnMs = 60_000
 /** 추가 중인 서버의 연결을 저장을 기다리며 두는 시간(ms) */
 export const addedKeepMs = 30_000
 /** 잠에서 깨거나 네트워크가 돌아온 뒤 이 시간(ms) 동안의 실패는 "응답 없음"으로 바꾸지 않는다 */

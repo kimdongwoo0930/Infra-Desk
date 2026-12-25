@@ -674,3 +674,47 @@ test('꺼진 채 깨어난 뒤 처음 켜지면 바로 연결한다', async (t) 
   online = true
   await s.is(saved.id, 'connected')
 })
+
+/** 네트워크가 두 번 깜빡여 다시 살피기를 미뤄 둔 때에 [다시 확인]을 누른다. 로그인은 답이 늦다 */
+async function pressedWhileDeferred(t: TestContext, moved: boolean) {
+  const port = await closedPort()
+  let online = true
+  let network = 'home'
+  const s = setup(t, [port], { isOnline: () => online, networkKey: () => network, pollMs: 20, addressMinMs: 800 })
+  const saved = await s.save(s.draft(port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'unreachable')
+  await blink((v) => (online = v))
+  await blink((v) => (online = v))
+  assert.equal((s.status(saved.id) as Down).reason, 'offline')
+  const ssh = await server(t, { onAuth: (context) => (setTimeout(() => context.accept(), 1500), true) }, HOST, port)
+  s.pool.recheck(saved.id)
+  await until(() => ssh.attempts.some((a) => a.password !== undefined), '로그인')
+  if (moved) network = 'cafe'
+  await s.is(saved.id, 'connected')
+  return ssh
+}
+
+test('미뤄 둔 다시 살피기는 그사이 시작한 연결을 끊고 다시 로그인하지 않는다', async (t) => {
+  const ssh = await pressedWhileDeferred(t, false)
+  assert.equal(ssh.logins(), 1)
+})
+
+test('그 연결을 시작한 뒤 네트워크가 바뀌었으면 다시 시작한다', async (t) => {
+  const ssh = await pressedWhileDeferred(t, true)
+  assert.equal(ssh.logins(), 2)
+})
+
+test('깨어난 뒤의 예외는 시한이 지나면 없어진다', async (t) => {
+  const port = await closedPort()
+  let online = true
+  const s = setup(t, [port], { isOnline: () => online, pollMs: 20, addressMinMs: 60_000, wokeMs: 100 })
+  const saved = await s.save(s.draft(port, { password: PASSWORD }))
+  s.pool.start()
+  await s.is(saved.id, 'unreachable')
+  s.pool.sleep()
+  s.pool.wake()
+  await sleep(200)
+  await blink((v) => (online = v))
+  assert.equal((s.status(saved.id) as Down).reason, 'offline')
+})

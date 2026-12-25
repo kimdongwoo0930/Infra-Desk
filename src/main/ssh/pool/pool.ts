@@ -21,7 +21,8 @@ import {
   wakeProbeMs,
   addressChangeMinMs,
   dropQuickMs,
-  lostGraceMs
+  lostGraceMs,
+  wokeReturnMs
 } from '../../config/ssh'
 
 export interface PoolOptions extends BoardOptions {
@@ -40,6 +41,7 @@ export interface PoolOptions extends BoardOptions {
   stableMs?: number
   lostMs?: number
   quickDropMs?: number
+  wokeMs?: number
   probeMs?: number
   pollMs?: number
 }
@@ -59,6 +61,8 @@ interface State {
   notes?: string[]
   /** 돌고 있는 자동 연결 */
   auto?: AutoConnect
+  /** 그 자동 연결을 시작한 때의 네트워크 */
+  autoKey?: string
   /** 조용히 다시 확인하는 중인 "지문 바뀜". 지문을 통과하지 못하면 이대로 둔다 */
   keep?: ServerStatus
   /** 사용자의 연결 확인이 도는 중 */
@@ -98,7 +102,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 /** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었다 */
 const retryable = (status: ServerStatus | undefined): boolean => !status || status.kind === 'unreachable' || status.kind === 'connected'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -113,8 +117,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let resumedAt = -Infinity
   /** 네트워크가 곧바로 또 바뀌어 미뤄 둔 다시 살피기 */
   let deferred: NodeJS.Timeout | undefined
-  /** 깨어난 뒤 첫 "네트워크가 돌아옴"은 미루지 않는다. 깨어나며 Wi-Fi가 잠깐 끊기는 일이 흔하다 */
-  let justWoke = false
+  /** 이때까지의 첫 "네트워크가 돌아옴"은 미루지 않는다. 깨어나며 Wi-Fi가 잠깐 끊기는 일이 흔하다 */
+  let wokeUntil = 0
   /** 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
   let graceUntil = 0
   let poll: NodeJS.Timeout | undefined
@@ -229,13 +233,13 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   function resumeSoon(): void {
     cancelDeferred()
     const wait = resumedAt + addressMinMs - performance.now()
-    const now = justWoke
-    justWoke = false
+    const now = Date.now() < wokeUntil
+    wokeUntil = 0
     if (now || wait <= 0) return resume()
     deferred = setTimeout(() => {
       deferred = undefined
       checkNetwork()
-      if (online) resume()
+      if (online) resume(true)
     }, wait)
     deferred.unref()
     for (const [id, state] of states) {
@@ -256,13 +260,15 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
    * 잠에서 깨거나 네트워크가 바뀐 뒤. 쥔 연결은 살피고, 응답 없던 서버는 바로 다시 한다.
    * "지문 바뀜"은 화면을 둔 채 한 번 다시 확인한다. 저장한 지문과 같을 때만 로그인까지 간다
    */
-  function resume(): void {
+  function resume(late = false): void {
     cancelDeferred()
     resumedAt = performance.now()
     seenKey = networkKey()
     graceUntil = Date.now() + wakeGraceMs
     for (const [id, state] of states) {
       if (state.checking) continue
+      // 미뤄 둔 차례에는 돌아온 뒤 시작한 연결을 끊지 않는다. 로그인이 두 번 간다
+      if (late && (waiting.has(id) || (state.auto && state.autoKey === networkKey()))) continue
       if (state.held) state.held.probe(probeMs)
       else if (retryable(state.settled)) {
         stopAuto(id, state)
@@ -316,6 +322,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     const server = data.servers.get(id)
     if (!state || !server) return
     state.server = server
+    state.autoKey = networkKey()
     connecting++
     const attempt: AutoConnect = autoConnect({
       server,
@@ -450,6 +457,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     /** 잠든다. 예약과 도는 연결을 멈춘다 */
     sleep(): void {
       asleep = true
+      wokeUntil = 0
       cancelDeferred()
       for (const [id, state] of states) if (!state.checking) interrupt(id, state)
       syncPoll()
@@ -460,7 +468,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       if (!asleep || closed) return
       asleep = false
       syncPoll()
-      justWoke = true
+      wokeUntil = Date.now() + wokeMs
       // 네트워크가 있으면 잠들기 전 상태와 상관없이 바로 살핀다. 살핀 때를 재는 시계는 잠든 동안 멈출 수 있다
       if (isOnline()) {
         online = true
