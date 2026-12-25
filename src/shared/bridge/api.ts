@@ -6,6 +6,7 @@ import type {
   FileEntry,
   KeyInput,
   KeyInspection,
+  KeyRemoveResult,
   Problem,
   Result,
   Server,
@@ -35,6 +36,8 @@ export interface InfraDeskApi {
     infos(cb: (all: Record<string, ServerInfo>) => void): Unsubscribe
     /** checkId 없이 부르면 "확인 없이 저장". 통과한 확인의 id를 주면 호스트 키까지 저장한다 */
     save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
+    /** 편집한 서버를 저장한다. draft.password는 새로 적었을 때만. checkId는 startEdit의 것 */
+    update(serverId: string, draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
     remove(id: string): Promise<Result<void>> // 앱 목록에서만
     recheck(id: string): Promise<void>
@@ -55,12 +58,17 @@ export interface InfraDeskApi {
     cancelAdd(): Promise<void>
     /** 파일 고르는 창. 취소하면 null */
     pickFile(): Promise<string | null>
+    rename(keyId: string, name: string): Promise<Result<SshKey>>
+    /** 목록에서만 뺀다. 키 파일은 그대로. 쓰는 서버가 있으면 거절한다 */
+    remove(keyId: string): Promise<KeyRemoveResult>
   }
   check: {
     /** 추가 중인 서버. 값은 checkId */
     start(draft: ServerDraft): Promise<Result<string>>
     /** 저장한 서버. 주소와 로그인 방식은 main의 것을 쓴다. askPassword면 저장한 비밀번호를 쓰지 않고 묻는다 */
     startSaved(serverId: string, askPassword?: boolean): Promise<Result<string>>
+    /** 편집 중인 값으로 확인한다. 지금의 연결과 상태는 그대로 둔다 */
+    startEdit(serverId: string, draft: ServerDraft): Promise<Result<string>>
     watch(checkId: string, cb: (c: ConnectionCheck) => void): Unsubscribe
     trustHostKey(checkId: string): Promise<void>
     /** needs-secret의 답 */

@@ -5,6 +5,8 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
+import { EditServer } from '../features/edit-server/EditServer'
+import { openEdit } from '../features/edit-server/store'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
 import { SettingsBody } from '../features/settings/Settings'
@@ -87,6 +89,9 @@ function runCommand(command: MenuCommand): void {
       return toggleRight()
     case 'new-terminal':
       if (view.kind === 'server') openTab(view.serverId, 'terminal')
+      return
+    case 'edit-server':
+      if (view.kind === 'server') openEdit(view.serverId)
       return
     case 'close-tab':
       if (view.kind === 'add-server') closeAddServer()
@@ -202,6 +207,7 @@ export function AppShell() {
             {view.kind === 'add-server' && <AddServer />}
             {inSettings && <SettingsBody onDone={succeeded} />}
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
+            {server && tabsOf(tabs, server.id).activeId === 'edit' && <EditServer key={server.id} server={server} />}
             {server && <NotYet serverId={server.id} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}

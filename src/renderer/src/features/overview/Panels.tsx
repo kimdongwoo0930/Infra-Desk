@@ -1,4 +1,6 @@
 // 지표 아래 2x2: 디스크, 열린 포트, 컨테이너(응답 없으면 연결 기록), 연결 정보
+import { openEdit } from '../edit-server/store'
+import { PenLine } from 'lucide-react'
 import { formatAddress } from '../../lib/address'
 import { useState, type ReactNode } from 'react'
 import { agentLabel } from '../../../../shared/rules/agentName'
@@ -213,7 +215,14 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
   if (connected && online) rows.push(['상태', `${clock(connected.since)}부터 연결됨`])
   if (connected && !info) rows.push(['서버 정보', <span className="whitespace-normal">서버 정보는 읽지 못했어요</span>])
   return (
-    <Card title="연결 정보">
+    <Card
+      title="연결 정보"
+      action={
+        <Button size="sm" icon={<PenLine />} onClick={() => openEdit(server.id)}>
+          편집
+        </Button>
+      }
+    >
       <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-body">
         {rows.map(([name, value]) => (
           <div key={name} className="contents">

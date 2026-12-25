@@ -1,5 +1,5 @@
 // 왼쪽 목록과 탭 줄이 같은 이름과 아이콘을 쓴다
-import { Box, File, LayoutGrid, Terminal, TrendingUp } from 'lucide-react'
+import { Box, File, LayoutGrid, PenLine, Terminal, TrendingUp } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ServerTab } from '../../../shared/models'
 
@@ -13,6 +13,8 @@ export function tabLook(tab: ServerTab): { title: string; icon: ReactNode; note?
       return { title: '모니터링', icon: <TrendingUp /> }
     case 'containers':
       return { title: '컨테이너', icon: <Box /> }
+    case 'edit':
+      return { title: '편집', icon: <PenLine /> }
     case 'file':
       return {
         title: tab.path.split('/').at(-1) ?? tab.path,

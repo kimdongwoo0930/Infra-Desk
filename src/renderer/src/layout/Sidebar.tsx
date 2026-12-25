@@ -12,6 +12,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { openEdit } from '../features/edit-server/store'
 import { formatAddress } from '../lib/address'
 import { useEffect, useRef, useState } from 'react'
 import type { Server, ServerGroup } from '../../../shared/models'
@@ -309,7 +310,7 @@ function ServerRow({
       onSelect: () => openTab(server.id, 'terminal')
     },
     { type: 'separator' },
-    { type: 'item', label: '편집', icon: <PenLine />, note: '아직 할 수 없어요', disabled: true, onSelect: () => {} },
+    { type: 'item', label: '편집', icon: <PenLine />, shortcut: window.api.os === 'mac' ? '⌘E' : 'Ctrl+E', onSelect: () => openEdit(server.id) },
     {
       type: 'sub',
       label: '그룹 옮기기',

@@ -72,6 +72,7 @@ export function installAppMenu(): void {
       label: '탭',
       submenu: [
         command('새 터미널', 'CmdOrCtrl+T', 'new-terminal'),
+        command('서버 편집', 'CmdOrCtrl+E', 'edit-server'),
         command('탭 닫기', 'CmdOrCtrl+W', 'close-tab')
       ]
     },

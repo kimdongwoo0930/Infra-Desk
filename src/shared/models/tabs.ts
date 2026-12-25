@@ -10,6 +10,7 @@ export type ServerTab =
   | { id: string; kind: 'terminal'; title: string; disconnected: boolean }
   | { id: string; kind: 'monitoring' }
   | { id: string; kind: 'containers' }
+  | { id: string; kind: 'edit' }
   | { id: string; kind: 'file'; path: string; dirty: boolean }
 
 export interface ServerTabs {

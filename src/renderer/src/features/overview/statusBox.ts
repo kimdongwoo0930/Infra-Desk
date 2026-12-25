@@ -74,8 +74,7 @@ export function boxOf(
         '서버는 켜져 있는데 로그인하지 못했어요',
         status.detail,
         [
-          // 서버 편집을 만들 때까지 꺼 둔다
-          { id: 'reset-auth', label: '인증 재설정', disabled: true },
+          { id: 'reset-auth', label: '인증 재설정' },
           ...(rejected ? [{ id: 'ask-password' as const, label: '비밀번호 다시 입력', primary: true }] : []),
           { id: 'recheck', label: '다시 확인', primary: !rejected }
         ],

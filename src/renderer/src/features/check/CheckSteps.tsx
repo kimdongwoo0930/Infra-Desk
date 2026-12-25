@@ -219,6 +219,7 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
         <dt className="text-small text-ink-muted">지문</dt>
         <dd className="min-w-0 text-code break-all select-text">{check.hostKey?.fingerprint}</dd>
       </dl>
+      {check.sameAsBefore && <p className="text-small text-ink-secondary">전에 신뢰한 지문과 같아요</p>}
       {check.sameKey && <p className="text-small text-warning">{sameKeyNote(check.sameKey)}</p>}
       <HostKeyHelp type={check.hostKey?.type} />
       <div className="flex gap-2">

@@ -16,3 +16,6 @@ export const noticeNameMaxChars = 24
 export const tooltipDelayMs = 200
 /** 확인하는 중이라는 글을 띄우기까지(ms). 줄이면 금방 끝나는 일에도 글이 깜빡인다 */
 export const busyTextDelayMs = 400
+
+/** 서버 편집을 저장한 뒤 이 동안 오는 "다시 연결됐어요"는 띄우지 않는다. 저장했다는 알림이 말한다 */
+export const savedHushMs = 10_000

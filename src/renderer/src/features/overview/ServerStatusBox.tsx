@@ -1,4 +1,5 @@
 // 저장한 서버의 개요 위쪽. 상태의 안내 상자 하나를 보이고, 사용자가 답해야 하는 확인이 도는 동안은 단계 목록으로 바꾼다
+import { openEdit } from '../edit-server/store'
 import { Check, Fingerprint, KeyRound, Lock, Minus, PlugZap, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { Server, ServerStatus } from '../../../../shared/models'
@@ -75,6 +76,7 @@ export function ServerStatusBox({ server, status, checking }: { server: Server; 
 
   const act = (id: BoxAction['id']): void => {
     if (id === 'recheck') return void (checking || recheck(server.id))
+    if (id === 'reset-auth') return openEdit(server.id, true)
     setWanted(id === 'show-changed')
     void startServerCheck(server.id, id === 'ask-password')
   }

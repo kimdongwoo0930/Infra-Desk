@@ -93,6 +93,28 @@ export const keys: InfraDeskApi['keys'] = {
     return ok(structuredClone(key))
   },
 
+  async rename(keyId, given) {
+    await delay()
+    const key = state.keys.find((k) => k.id === keyId)
+    const name = given.trim()
+    if (!key) return fail('not-found', '키가 없어요')
+    if (!name) return fail('invalid-name', '이름을 넣어주세요')
+    if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
+    if (state.keys.some((k) => k !== key && sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
+    key.name = name
+    listChannel.emit()
+    return ok(structuredClone(key))
+  },
+
+  async remove(keyId) {
+    await delay()
+    const servers = state.servers.filter((s) => s.auth.kind === 'key' && s.auth.keyId === keyId).map((s) => s.name)
+    if (servers.length > 0) return { ok: false, code: 'key-in-use', message: '이 키를 쓰는 서버가 있어요', servers }
+    state.keys = state.keys.filter((k) => k.id !== keyId)
+    listChannel.emit()
+    return ok(undefined)
+  },
+
   async pickFile() {
     await delay()
     return '~/Downloads/oci-db-new.key'

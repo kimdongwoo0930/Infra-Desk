@@ -23,10 +23,10 @@ test('상태마다 버튼', () => {
     [{ kind: 'checking' }, undefined],
     [{ kind: 'tailscale-off', since: at }, undefined],
     [{ kind: 'unreachable', since: at, reason: 'timeout', ...why }, ['지금 다시 확인*']],
-    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why }, ['인증 재설정(꺼짐)', '다시 확인*']],
-    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why, passwordRejected: true }, ['인증 재설정(꺼짐)', '비밀번호 다시 입력*', '다시 확인'], password],
+    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why }, ['인증 재설정', '다시 확인*']],
+    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why, passwordRejected: true }, ['인증 재설정', '비밀번호 다시 입력*', '다시 확인'], password],
     // 비밀번호로 로그인하는 서버가 아니면 넣을 곳이 없다
-    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why, passwordRejected: true }, ['인증 재설정(꺼짐)', '다시 확인*'], key],
+    [{ kind: 'auth-failed', since: at, reason: 'auth', ...why, passwordRejected: true }, ['인증 재설정', '다시 확인*'], key],
     [{ kind: 'input-needed', need: 'password' }, ['비밀번호 입력*']],
     [{ kind: 'input-needed', need: 'passphrase' }, ['키 암호 입력*']],
     [{ kind: 'input-needed', need: 'browser-login' }, ['브라우저에서 로그인*']],

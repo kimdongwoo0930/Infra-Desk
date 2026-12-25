@@ -14,7 +14,7 @@ export const addServerHooks = {
   close: (): void => {}
 }
 
-export type NewTabKind = 'terminal' | 'monitoring' | 'containers'
+export type NewTabKind = 'terminal' | 'monitoring' | 'containers' | 'edit'
 
 interface UiState {
   view: View
@@ -86,7 +86,7 @@ export function openTab(serverId: string, kind: NewTabKind): void {
     useUi.setState({ terminalCount: { ...state.terminalCount, [serverId]: count } })
     tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, disconnected: false }
   } else {
-    // 모니터링·컨테이너는 서버마다 하나
+    // 모니터링·컨테이너·편집은 서버마다 하나
     if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)
     tab = { id: kind, kind }
   }
@@ -103,6 +103,15 @@ export function closeTab(serverId: string, tabId: string): void {
     const next = tabs[index] ?? tabs[index - 1]
     return { ...t, tabs, activeId: t.activeId === tabId ? (next?.id ?? 'overview') : t.activeId }
   })
+}
+
+/** 저장한 뒤. 편집을 보고 있었으면 개요로. 다른 화면에 있으면 그대로 둔다 */
+export function closeEditTab(serverId: string): void {
+  setTabs(serverId, (t) => ({
+    ...t,
+    tabs: t.tabs.filter((tab) => tab.kind !== 'edit'),
+    activeId: t.activeId === 'edit' ? 'overview' : t.activeId
+  }))
 }
 
 /** 열기 전 자리로 포커스를 돌려준다 */

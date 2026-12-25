@@ -14,6 +14,9 @@ const { store } = window.api
 
 const unavailable = async (message: string) => fail('unavailable', message)
 
+/** 개발 중에 main과 preload를 다시 켜기 전의 앱에는 새 함수가 없다. 던지지 않고 실패로 돌아온다 */
+const later = <T>(call: () => Promise<T>) => call().catch(() => unavailable('앱을 껐다 켠 뒤에 할 수 있어요'))
+
 // 상태는 main이 정한다. main이 아직 말하지 않은 서버는 "확인 안 함".
 // 목록을 읽을 때 같이 알려서 새 서버가 "확인 중"으로 보이지 않게 한다
 const watchers = new Set<(all: Record<string, ServerStatus>) => void>()
@@ -70,15 +73,21 @@ export const api: InfraDeskApi = {
       return () => infoWatchers.delete(cb)
     },
     save: (draft, checkId) => store.servers.save(draft, checkId),
+    update: (id, draft, checkId) => later(async () => store.servers.update(id, draft, checkId)),
     move: (id, groupId, order) => store.servers.move(id, groupId, order),
     remove: (id) => store.servers.remove(id),
     recheck: (id) => store.servers.recheck(id)
   },
   groups: store.groups,
-  keys: store.keys,
+  keys: {
+    ...store.keys,
+    rename: (id, name) => later(async () => store.keys.rename(id, name)),
+    remove: (id) => later(async () => store.keys.remove(id))
+  },
   check: {
     start: (draft) => store.check.start(draft),
     startSaved: (serverId, askPassword = false) => store.check.startSaved(serverId, askPassword),
+    startEdit: (serverId, draft) => later(async () => store.check.startEdit(serverId, draft)),
     watch(checkId, cb) {
       const set = checkWatchers.get(checkId) ?? new Set()
       checkWatchers.set(checkId, set.add(cb))

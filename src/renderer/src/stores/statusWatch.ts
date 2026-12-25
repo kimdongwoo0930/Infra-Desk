@@ -8,7 +8,7 @@ import { useData } from './data'
 import { judge, type Mark, type Seen } from './noticeRules'
 import { closeNotices, notify, shortName } from './notices'
 import { tabsOf, useUi } from './ui'
-import { noticeBundleFrom, noticeBundleMs } from '../config/notices'
+import { noticeBundleFrom, noticeBundleMs, savedHushMs } from '../config/notices'
 
 /** "확인 중"을 뺀 마지막 상태. 다시 확인하는 동안 화면이 이것을 계속 보여준다 */
 const settled = new Map<string, ServerStatus>()
@@ -74,6 +74,13 @@ function tell({ server, status }: Change): void {
 
 let pending: Change[] = []
 
+/** 방금 저장한 서버. 저장 알림 하나만 보이게 한다 */
+const hushed = new Set<string>()
+export function hushConnected(id: string): void {
+  hushed.add(id)
+  window.setTimeout(() => hushed.delete(id), savedHushMs)
+}
+
 /** 그 서버의 개요가 지금 떠 있는지 */
 function viewing(id: string): boolean {
   const { view, tabs } = useUi.getState()
@@ -84,7 +91,7 @@ function viewing(id: string): boolean {
 const saidOnScreen = (id: string, kind: ServerStatus['kind']): boolean => kind === 'key-changed' && viewing(id)
 
 function flush(): void {
-  const changes = pending.filter((c) => !saidOnScreen(c.server.id, c.status.kind))
+  const changes = pending.filter((c) => !saidOnScreen(c.server.id, c.status.kind) && !(c.status.kind === 'connected' && hushed.has(c.server.id)))
   for (const c of pending) if (!changes.includes(c)) closeNotices(`server:${c.server.id}`)
   pending = []
   if (changes.length < noticeBundleFrom) return changes.forEach(tell)

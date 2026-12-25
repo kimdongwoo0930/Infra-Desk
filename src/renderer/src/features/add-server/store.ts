@@ -19,12 +19,12 @@ import { useData, whenData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { addServerHooks, markFresh, selectServer, useUi, type AddMethod } from '../../stores/ui'
 import { failureText } from '../check/text'
+import type { AuthKind } from '../server-form/AuthFields'
 import { batchFailure } from './batchFailure'
 import { batchCheckConcurrency } from '../../config/lists'
 import { nameMaxChars, portMax, portMin } from '../../../../shared/config/limits'
 import type { TailscaleInputs } from './tailscaleRows'
 
-export type AuthKind = 'key' | 'agent' | 'password' | 'tailscale-ssh'
 export type Field = 'name' | 'group' | 'host' | 'port' | 'user' | 'method' | 'password' | 'key'
 
 export interface Manual {
@@ -175,6 +175,13 @@ const addressKey = (host: string, port: number): string => `${host.trim().toLowe
 export const blockedReason = (host: string, port: string): BlockReason | undefined => blocked.get(addressKey(host, Number(port.trim())))
 export const isBlocked = (host: string, port: string): boolean => blocked.has(addressKey(host, Number(port.trim())))
 
+/** 확인에서 본 것으로 막은 주소를 고친다. 다시 확인해 지문이 통과했으면 막을 까닭이 없어졌다 */
+export function rememberBlock({ draft, steps }: ConnectionCheck): void {
+  const reason = steps.find((s) => s.blocked)?.blocked
+  if (reason) blocked.set(addressKey(draft.host, draft.port), reason)
+  else if (steps.some((s) => s.id === 'host-key' && s.state === 'ok')) blocked.delete(addressKey(draft.host, draft.port))
+}
+
 /** 넣을 그룹이 그사이 없어졌으면 기본 그룹으로 */
 const withGroup = (draft: ServerDraft): ServerDraft => ({ ...draft, groupId: groupOf(draft.groupId) })
 
@@ -278,10 +285,7 @@ export async function startCheck(): Promise<void> {
   stopManual = api.check.watch(id, (check) => {
     if (run !== manualRun) return
     patchManual({ check })
-    const reason = check.steps.find((s) => s.blocked)?.blocked
-    if (reason) blocked.set(addressKey(draft.host, draft.port), reason)
-    // 다시 확인해 지문이 통과했으면 막을 까닭이 없어졌다
-    else if (check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) blocked.delete(addressKey(draft.host, draft.port))
+    rememberBlock(check)
     if (check.result === 'needs-trust' && !asked && !viewing('manual')) {
       asked = true
       askTrust('trust:manual', draft.name)
@@ -297,7 +301,7 @@ export function trustHost(checkId: string): void {
   void api.check.trustHostKey(checkId)
 }
 
-const ERROR_FIELDS: Record<string, Field> = {
+export const ERROR_FIELDS: Record<string, Field> = {
   'invalid-name': 'name',
   'duplicate-name': 'name',
   'invalid-host': 'host',

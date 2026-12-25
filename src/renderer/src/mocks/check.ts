@@ -188,6 +188,11 @@ export const check: InfraDeskApi['check'] = {
     return started
   },
 
+  async startEdit(serverId, draft) {
+    if (!state.servers.some((s) => s.id === serverId)) return fail('not-found', '서버가 없어요')
+    return check.start(draft)
+  },
+
   // 적은 값은 보지 않는다. 저장한 서버의 바뀐 키를 신뢰하는 흐름은 아직 흉내 내지 않는다
   async answer(checkId) {
     resume(checkId)

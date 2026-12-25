@@ -135,6 +135,40 @@ export const servers: InfraDeskApi['servers'] = {
     return ok(structuredClone(server))
   },
 
+  async update(id, draft, checkId) {
+    await delay()
+    const server = state.servers.find((s) => s.id === id)
+    if (!server) return fail('not-found', '서버가 없어요')
+    const others = { groups: state.groups, servers: state.servers.filter((s) => s !== server) }
+    const error = checkDraft(others, draft, () => true)
+    if (error) return error
+    const checked = checkId ? state.checks.get(checkId)?.check : undefined
+    const { password, source: _source, auth: drafted, ...rest } = draft
+    const auth = drafted as Server['auth']
+    const sameAddress = server.host === draft.host && server.port === draft.port
+    const sameLogin = sameAddress && server.user === draft.user && JSON.stringify(server.auth) === JSON.stringify(auth)
+    const keeps = password === undefined && sameAddress && server.user === draft.user && server.auth.kind === 'password' && server.auth.saved
+    Object.assign(server, rest, { name: draft.name.trim() })
+    server.auth = auth.kind === 'password' ? { kind: 'password', saved: keeps || password !== undefined } : auth
+    if (!sameAddress) {
+      server.viaTailscale = isTailscaleHost(draft.host)
+      delete server.hostKey
+    }
+    if (checked?.hostKey && checked.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) {
+      server.hostKey ??= { ...checked.hostKey, trustedAt: Date.now() }
+    }
+    emitAll()
+    tailscaleChannel.emit()
+    if (checked?.result === 'ok') {
+      connect(id)
+      setStatus(id, { kind: 'connected', since: Date.now() })
+    } else if (checked || !sameLogin || password !== undefined) {
+      // 확인하지 않았거나 통과하지 못했으면 다시 읽는다
+      firstRead(server)
+    }
+    return ok(structuredClone(server))
+  },
+
   async move(id, groupId, order) {
     await delay()
     const error = moveServer(state, id, groupId, order)
