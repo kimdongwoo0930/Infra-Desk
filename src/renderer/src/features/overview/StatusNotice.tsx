@@ -1,4 +1,4 @@
-// 응답 없음과 인증 실패의 안내 상자
+// 응답 없음, 인증 실패, 지문 바뀜의 안내 상자
 import { Check, KeyRound, Lock, Minus, RefreshCw, Unplug, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { RETRY_STEPS_MIN, type Server, type ServerStatus } from '../../../../shared/models'
@@ -8,6 +8,7 @@ import { cx } from '../../components/ui/cx'
 import { useReturnFocus } from '../../lib/focus'
 import { clock } from '../../lib/format'
 import { useData } from '../../stores/data'
+import { CHANGE_REASONS } from '../check/text'
 
 type Unreachable = Extract<ServerStatus, { kind: 'unreachable' }>
 type AuthFailed = Extract<ServerStatus, { kind: 'auth-failed' }>
@@ -111,42 +112,26 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
 
 export function AuthFailedNotice({ server, status, checking }: { server: Server; status: AuthFailed; checking: boolean }) {
   const keyName = useData((s) => (server.auth.kind === 'key' ? s.keys.find((k) => server.auth.kind === 'key' && k.id === server.auth.keyId)?.name : undefined))
-  const changed = status.reason === 'host-key'
-  const why = {
+    const why = {
     key: `키 ${keyName ?? ''}를 서버가 받아주지 않아요. 서버에서 authorized_keys가 바뀌었거나 키 파일이 바뀌었을 수 있어요`,
-    agent: 'ssh-agent의 키를 서버가 받아주지 않아요. 1Password나 ssh-agent에 키가 등록돼 있는지 확인해 주세요',
+    agent: 'ssh-agent의 키를 서버가 받아주지 않아요. ssh-agent에 키가 등록돼 있는지 확인해 주세요',
     password: '비밀번호를 서버가 받아주지 않아요. 서버의 비밀번호가 바뀌었거나 비밀번호 로그인이 꺼졌을 수 있어요',
     'tailscale-ssh': 'Tailscale SSH가 접속을 거절했어요. 서버에서 Tailscale SSH가 켜져 있는지, tailnet ACL이 허용하는지 확인해 주세요'
   }[server.auth.kind]
-  const steps = changed ? ['주소 찾기', '포트 연결', '호스트 키'] : ['주소 찾기', '포트 연결', '호스트 키', '인증']
+  const steps = ['주소 찾기', '포트 연결', '호스트 키', '인증']
 
   return (
     <Box
       icon={<Lock />}
       tone="bg-warning-soft text-warning"
-      title={changed ? '호스트 키가 전과 달라서 연결을 막았어요' : '서버는 켜져 있는데 로그인하지 못했어요'}
-      description={
-        changed ? (
-          <>
-            키가 바뀌는 이유
-            <ul>
-              {['서버를 다시 설치함', '주소가 다른 서버로 넘어감', '누군가 가로챔'].map((reason) => (
-                <li key={reason}>• {reason}</li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          why
-        )
-      }
+      title="서버는 켜져 있는데 로그인하지 못했어요"
+      description={why}
       actions={
         <>
           {/* 서버 편집을 만들 때까지 꺼 둔다 */}
-          {!changed && (
-            <Button icon={<KeyRound />} disabled>
-              인증 재설정
-            </Button>
-          )}
+          <Button icon={<KeyRound />} disabled>
+            인증 재설정
+          </Button>
           <Recheck serverId={server.id} checking={checking} label="다시 확인" />
         </>
       }
@@ -171,13 +156,32 @@ export function AuthFailedNotice({ server, status, checking }: { server: Server;
             )
           })}
         </ol>
-        {!changed && <code className="ml-auto min-w-0 text-code break-all text-ink-muted">{status.message}</code>}
+        <code className="ml-auto min-w-0 text-code break-all text-ink-muted">{status.message}</code>
       </div>
-      {!changed && (
-        <p className="mt-2 text-small text-ink-muted">
-          인증 실패는 다시 시도해도 같은 결과라 자동으로 다시 확인하지 않아요. 고친 뒤 [다시 확인]을 눌러주세요
-        </p>
-      )}
+      <p className="mt-2 text-small text-ink-muted">
+        인증 실패는 다시 시도해도 같은 결과라 자동으로 다시 확인하지 않아요. 고친 뒤 [다시 확인]을 눌러주세요
+      </p>
     </Box>
+  )
+}
+
+export function KeyChangedNotice({ server, checking }: { server: Server; checking: boolean }) {
+  return (
+    <Box
+      icon={<Lock />}
+      tone="bg-danger-soft text-danger"
+      title="호스트 키가 전과 달라서 연결을 막았어요"
+      description={
+        <>
+          키가 바뀌는 이유
+          <ul>
+            {CHANGE_REASONS.map((reason) => (
+              <li key={reason}>• {reason}</li>
+            ))}
+          </ul>
+        </>
+      }
+      actions={<Recheck serverId={server.id} checking={checking} label="다시 확인" />}
+    />
   )
 }

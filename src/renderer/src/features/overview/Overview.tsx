@@ -11,11 +11,13 @@ import { recoverFocus } from '../../lib/focus'
 import { clock, duration } from '../../lib/format'
 import { statusText, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
+import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
 import { openTab } from '../../stores/ui'
+import { ServerCheckBox } from '../check/ServerCheckBox'
 import { Metrics, MetricsGhost } from './Metrics'
 import { AttemptsCard, ConnectionCard, ContainersCard, DiskCard, GhostCard, PortsCard } from './Panels'
-import { AuthFailedNotice, UnreachableNotice } from './StatusNotice'
+import { AuthFailedNotice, KeyChangedNotice, UnreachableNotice } from './StatusNotice'
 import { useOverview } from './useOverview'
 
 const SOURCES = { manual: '직접 입력', 'ssh-config': 'ssh config', tailscale: 'Tailscale' }
@@ -26,16 +28,20 @@ export function Overview({ server }: { server: Server }) {
   const overview = useOverview(server.id)
   const checking = status.kind === 'checking'
   // 다시 확인하는 동안에는 보이던 화면 그대로 둔다
-  const shown = checking ? (settledStatus(server.id) ?? status) : status
+  // 상태를 아직 읽지 않으면 지표와 안내는 "모름"이고, 연결 확인 상자가 대신 말한다
+  const live = features.serverStatus
+  const shown: ServerStatus = !live ? { kind: 'unknown' } : checking ? (settledStatus(server.id) ?? status) : status
   const snapshot = overview?.snapshot ?? null
   const loading = !overview || (!snapshot && (shown.kind === 'connected' || shown.kind === 'checking'))
   const stale = shown.kind !== 'connected' && shown.kind !== 'checking'
-  const keyChanged = shown.kind === 'auth-failed' && shown.reason === 'host-key'
+  const keyChanged = status.kind === 'key-changed' || shown.kind === 'key-changed'
 
   return (
     <div className="@container flex flex-col gap-4 p-7">
       <Head server={server} status={status.kind} snapshot={snapshot} stale={stale} loading={loading} />
 
+      {!live && features.connectionCheck && <ServerCheckBox server={server} status={status} />}
+      {shown.kind === 'key-changed' && <KeyChangedNotice server={server} checking={checking} />}
       {shown.kind === 'unreachable' && <UnreachableNotice server={server} status={shown} checking={checking} />}
       {shown.kind === 'auth-failed' && <AuthFailedNotice server={server} status={shown} checking={checking} />}
 
@@ -89,7 +95,14 @@ function Head({
   loading: boolean
 }) {
   const group = useData((s) => s.groups.find((g) => g.id === server.groupId)?.name ?? '')
-  const tone = status === 'connected' ? 'success' : status === 'auth-failed' ? 'warning' : undefined
+  const tone =
+    status === 'connected' || status === 'verified'
+      ? 'success'
+      : status === 'auth-failed' || status === 'trust-needed'
+        ? 'warning'
+        : status === 'key-changed'
+          ? 'danger'
+          : undefined
   const origin = [`${group} 그룹`, SOURCES[server.source]]
   if (server.source !== 'tailscale' && server.viaTailscale) origin.push('Tailscale로 연결')
   const facts = snapshot && !loading ? snapshot.facts : null
@@ -124,9 +137,10 @@ function Head({
           {statusText[status]}
         </Badge>
         <div className="ml-auto">
-          <OffReason reason={terminalOffReason(status)}>
+          <OffReason reason={features.serverStatus ? terminalOffReason(status) : '아직 할 수 없어요'}>
             <Button
-              variant="primary"
+              // 켤 수 없는 동안에는 연결 확인 상자의 버튼이 주 버튼이다
+              variant={features.serverStatus ? 'primary' : 'secondary'}
               icon={<Terminal />}
               onClick={() => {
                 openTab(server.id, 'terminal')
