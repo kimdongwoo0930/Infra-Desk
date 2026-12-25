@@ -268,6 +268,13 @@ test('추가 중: 주소가 같을 때만 지문을 붙이고, 바뀐 키로 막
     return id
   }
   const input = draft(ssh.port, passwordAuth, { password: PASSWORD })
+  // 지문을 묻는 중에 저장하면 보기만 한 지문은 붙이지 않는다
+  const unseen = s.value(s.checks.start(WIN, { ...input, name: 'unseen' }))
+  await s.until(unseen, 'needs-trust')
+  const early = s.value(await s.checks.save(WIN, { ...input, name: 'unseen' }, unseen))
+  assert.deepEqual([early.hostKey, s.checks.statuses()[early.id]], [undefined, { kind: 'trust-needed' }])
+  await s.data.servers.remove(early.id)
+  s.checks.serversChanged()
   const elsewhere = s.value(await s.checks.save(WIN, { ...input, name: 'moved', port: ssh.port + 1 }, await pass(input)))
   assert.equal(elsewhere.hostKey, undefined)
   // 로그인에 실패해도 [확인 없이 저장]이면 지문은 붙는다
