@@ -1,0 +1,21 @@
+// 아직 없는 기능의 설정은 분류 단위로 꺼진다
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { isOff, offNote } from '../../src/renderer/src/features/settings/off'
+import { ALL_FEATURES, REAL_FEATURES } from '../../src/shared/config/features'
+
+const inSection = (...sections: string[]) => sections.map((section) => ({ section }))
+const confirms = (['terminal', 'files', 'containers', 'containers'] as const).map((needs) => ({ section: 'confirm', needs }))
+
+test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () => {
+  for (const id of ['terminal', 'files', 'monitoring', 'containers']) assert.ok(isOff({ section: id }, REAL_FEATURES), id)
+  assert.equal(offNote(inSection('terminal'), REAL_FEATURES), '아직 할 수 없어요. 터미널이 생기면 쓸 수 있어요')
+  assert.equal(offNote(inSection('files'), REAL_FEATURES), '아직 할 수 없어요. 파일 보기가 생기면 쓸 수 있어요')
+  assert.equal(offNote(confirms, REAL_FEATURES), '아직 할 수 없어요. 터미널·파일 보기·컨테이너가 생기면 쓸 수 있어요')
+})
+
+test('기능을 켜면 저절로 풀리고, 다른 분류는 처음부터 쓸 수 있다', () => {
+  for (const item of [...inSection('terminal', 'files', 'monitoring', 'containers'), ...confirms]) assert.ok(!isOff(item, ALL_FEATURES))
+  assert.equal(offNote(inSection('general'), REAL_FEATURES), undefined)
+  assert.equal(offNote(inSection('terminal'), ALL_FEATURES), undefined)
+})

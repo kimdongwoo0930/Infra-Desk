@@ -12,7 +12,7 @@ import { accelerator, shortcutText } from '../../src/shared/config/shortcuts'
 import type { Os } from '../../src/shared/config/os'
 
 const items = (os: Os, developer = false): MenuItemConstructorOptions[] =>
-  menuTemplate(os, { send: () => {}, developer }).flatMap((menu) => menu.submenu as MenuItemConstructorOptions[])
+  menuTemplate(os, { send: () => {}, developer, terminal: false }).flatMap((menu) => menu.submenu as MenuItemConstructorOptions[])
 
 const keys = (os: Os): string[] => items(os).flatMap((i) => (i.accelerator ? [i.accelerator] : []))
 const roles = (os: Os, developer = false): string[] => items(os, developer).flatMap((i) => (i.role ? [i.role] : []))
@@ -35,7 +35,7 @@ test('Windows 메뉴: 맥에만 있는 항목이 없고 Ctrl+=로도 확대한�
   }
   assert.ok(roles('windows', true).includes('reload') && roles('windows', true).includes('toggleDevTools'))
   assert.ok(!roles('windows').includes('reload'))
-  assert.deepEqual(menuTemplate('linux', { send: () => {}, developer: false }).map((m) => m.label), ['InfraDesk', '편집', '보기', '탭', '창'])
+  assert.deepEqual(menuTemplate('linux', { send: () => {}, developer: false, terminal: false }).map((m) => m.label), ['InfraDesk', '편집', '보기', '탭', '창'])
 })
 
 test('단축키 글', () => {
@@ -112,4 +112,11 @@ test('전체 화면: 채널은 정해 둔 하나이고 preload는 듣기만 연�
   assert.doesNotMatch(preload, /ipcRenderer\.(send|sendSync|invoke)\(IPC\.fullScreen/)
   const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   assert.match(main, /watchFullScreen\(window, \(fullScreen\) => sendTo\(window\.webContents, IPC\.fullScreen, fullScreen\)\)/)
+})
+
+test('터미널이 아직 없으면 메뉴의 [새 터미널]은 꺼져 있다', () => {
+  for (const terminal of [false, true]) {
+    const all = menuTemplate('mac', { send: () => {}, developer: false, terminal }).flatMap((menu) => menu.submenu as MenuItemConstructorOptions[])
+    assert.equal(all.find((i) => i.label === '새 터미널')!.enabled, terminal)
+  }
 })
