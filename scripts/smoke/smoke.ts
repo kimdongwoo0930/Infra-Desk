@@ -1,17 +1,19 @@
 // 만든 설치 파일을 설치하고 진짜로 켜 본다: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts [dist] [사진 폴더]
 //
 // 패키징한 앱은 시험용 데이터 폴더 설정을 무시하고 그 컴퓨터의 진짜 데이터와 키체인을 쓴다.
-// 그래서 CI에서만 돈다. 서버는 이 기계의 127.0.0.1에 띄운 연습용이다
+// 그래서 버려지는 GitHub 기계에서만 돈다(guard.ts). 서버는 이 기계의 127.0.0.1에 띄운 연습용이다
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { server } from '../../test/helpers/pool'
 import { PASSWORD, USER } from '../../test/helpers/ssh-auth'
 import { attach, until, type Page } from './cdp'
+import { smokeBlocked } from './guard'
 import { install, pressKeys, screenshot } from './os'
 
-if (!process.env['CI']) throw new Error('CI에서만 돌려요. 이 컴퓨터의 진짜 데이터와 키체인을 쓰게 돼요')
+const blocked = smokeBlocked(process.env, process.platform, existsSync)
+if (blocked) throw new Error(blocked)
 
 const [dist = 'dist', shots = 'smoke-shots'] = process.argv.slice(2)
 const windows = process.platform === 'win32'

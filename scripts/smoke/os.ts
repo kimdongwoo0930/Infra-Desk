@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
+import { installPlace } from './guard'
 
 const windows = process.platform === 'win32'
 const run = (command: string, args: string[]): string => execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 180_000 })
@@ -15,7 +16,7 @@ export function install(dist: string): string {
   const path = resolve(dist, installer)
   if (windows) {
     execFileSync(path, ['/S'], { timeout: 180_000 })
-    const exe = join(process.env['LOCALAPPDATA']!, 'Programs', 'infradesk-app', 'InfraDesk.exe')
+    const exe = win32.join(installPlace('win32', process.env)!, 'InfraDesk.exe')
     if (!existsSync(exe)) throw new Error(`설치한 곳에 실행 파일이 없어요: ${exe}`)
     // 시작 메뉴와 바탕화면 바로 가기, 제거 프로그램
     for (const file of [
@@ -28,12 +29,12 @@ export function install(dist: string): string {
   const mount = mkdtempSync(join(tmpdir(), 'infradesk-dmg-'))
   run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, path])
   try {
-    run('ditto', [join(mount, 'InfraDesk.app'), '/Applications/InfraDesk.app'])
+    run('ditto', [join(mount, 'InfraDesk.app'), installPlace('darwin', process.env)!])
   } finally {
     run('hdiutil', ['detach', mount])
     rmSync(mount, { recursive: true, force: true })
   }
-  return '/Applications/InfraDesk.app/Contents/MacOS/InfraDesk'
+  return `${installPlace('darwin', process.env)}/Contents/MacOS/InfraDesk`
 }
 
 /** 화면 전체를 찍는다. 창 버튼까지 보이게 */
