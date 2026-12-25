@@ -3,7 +3,7 @@ import type { DevScenario } from '../../../shared/config/dev'
 import { abortChecks, AUTH_FAILURE } from './check'
 import { tailscaleChannel } from './importFrom'
 import { firstRead } from './servers'
-import { KNOWN_HOSTS, makeDetail, seedAuthFailServer, seedGroups, unreachable } from './seed'
+import { KEY_BLOCKS, KNOWN_HOSTS, makeDetail, seedAuthFailServer, seedGroups, unreachable } from './seed'
 import { resetSettings } from './settings'
 import { createState, emitAll, replaceState, setStatus, state, type State } from './store'
 import { FIRST_CHECK_MS } from './timing'
@@ -37,6 +37,9 @@ const apply: Record<DevScenario, (next: State) => void> = {
     next.details[server.id] = makeDetail(server.id, Date.now())
   },
   'host-key': () => {},
+  'key-revoked': () => {},
+  'key-broken': () => {},
+  'key-while-trusting': () => {},
   'tailscale-off': (next) => {
     next.tailscaleRunning = false
     for (const server of next.servers) {
@@ -53,6 +56,9 @@ const apply: Record<DevScenario, (next: State) => void> = {
   }
 }
 
+const keyBlock = (reason: keyof typeof KEY_BLOCKS): void =>
+  setStatus('api-gateway', { kind: 'key-changed', since: Date.now(), reason, ...KEY_BLOCKS[reason] })
+
 /** 화면이 연결된 상태를 받은 뒤에 바뀐다 */
 const later: Partial<Record<DevScenario, () => void>> = {
   unreachable: () => {
@@ -66,7 +72,10 @@ const later: Partial<Record<DevScenario, () => void>> = {
   },
   'auth-failed': () =>
     setStatus('oci-db', { kind: 'auth-failed', since: Date.now(), reason: 'auth', ...AUTH_FAILURE.key }),
-  'host-key': () => setStatus('api-gateway', { kind: 'key-changed', since: Date.now() })
+  'host-key': () => keyBlock('changed-app'),
+  'key-revoked': () => keyBlock('revoked'),
+  'key-broken': () => keyBlock('stored-broken'),
+  'key-while-trusting': () => keyBlock('changed-while-trusting')
 }
 
 /** 꺼진 Tailscale을 켠 것처럼: 확인 중을 거쳐 연결됨. 그동안 읽은 값은 남는다 */

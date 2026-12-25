@@ -2,7 +2,7 @@
 // 실패의 이유는 main이 준 글만 쓴다. React를 가져오지 않는다 (시험에서 바로 부른다)
 import type { Server, ServerStatus } from '../../../../shared/models'
 import { clock } from '../../lib/format'
-import { changeReasons } from '../check/text'
+import { changeGroups, type ReasonGroup } from '../check/text'
 import { osTextFor } from '../../../../shared/config/os'
 
 /** recheck: 묻지 않는 자동 연결 한 번. 나머지는 확인을 돌려 그 자리에서 묻는다 */
@@ -19,8 +19,8 @@ export interface StatusBox {
   kind: ServerStatus['kind']
   title: string
   detail: string
-  /** 설명 아래의 목록 */
-  lines: string[]
+  /** 설명 아래의 이유 묶음 */
+  groups: ReasonGroup[]
   hints: string[]
   todo: string[]
   actions: BoxAction[]
@@ -38,7 +38,7 @@ const box = (kind: ServerStatus['kind'], title: string, detail: string, actions:
   title,
   detail,
   actions,
-  lines: [],
+  groups: [],
   hints: [],
   todo: [],
   ...more
@@ -82,15 +82,19 @@ export function boxOf(
     case 'trust-needed':
       return box(status.kind, '지문을 확인해야 연결돼요', '확인하기 전에는 로그인하지 않아요', [{ id: 'ask', label: '지문 확인', primary: true }])
     case 'key-changed':
+      // 전과 다른 키만 비교해 보고 신뢰할 수 있다. 나머지는 main이 아는 이유를 말한다
+      if (status.reason !== 'changed-app' && status.reason !== 'changed-known') {
+        return box(status.kind, status.detail, (status.todo ?? []).join(' '), [{ id: 'recheck', label: '다시 확인', primary: true }])
+      }
       return box(
         status.kind,
         '호스트 키가 전과 달라서 연결을 막았어요',
-        '키가 바뀌는 이유',
+        '',
         [
           { id: 'recheck', label: '다시 확인' },
           { id: 'show-changed', label: '바뀐 키 보기', primary: true }
         ],
-        { lines: changeReasons(server.host) }
+        { groups: changeGroups(server.host, true) }
       )
     case 'unknown':
       return box(status.kind, '아직 연결을 확인하지 않았어요', '주소, 포트, 지문, 로그인을 차례로 확인해요', [

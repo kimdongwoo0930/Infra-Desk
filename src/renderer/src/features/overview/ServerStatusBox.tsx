@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { dialogOpen, recoverFocus } from '../../lib/focus'
 import { useData } from '../../stores/data'
+import { ChangeReasons } from '../check/ChangeReasons'
 import { ChangedKeyDialog } from '../check/ChangedKeyDialog'
 import { CheckSteps } from '../check/CheckSteps'
 import { forgetServerCheck, startServerCheck, trustChangedKey, useChecks } from '../check/store'
@@ -159,14 +160,8 @@ function Box({
           <h2 tabIndex={-1} data-box-heading className="text-body-strong outline-none">
             {box.title}
           </h2>
-          <p className="text-small break-words text-ink-secondary">{box.detail}</p>
-          {box.lines.length > 0 && (
-            <ul className="text-small text-ink-secondary">
-              {box.lines.map((line) => (
-                <li key={line}>• {line}</li>
-              ))}
-            </ul>
-          )}
+          {box.detail && <p className="text-small break-words text-ink-secondary">{box.detail}</p>}
+          {box.groups.length > 0 && <ChangeReasons groups={box.groups} className="mt-1 text-small text-ink-secondary" />}
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           {status.kind === 'unreachable' && <NextCheck at={status.nextCheckAt} />}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AGENT_FAILURE, loginFailure, UNKNOWN_LOGIN_LINK } from '../../src/main/ssh/check/reasons'
-import { announce, changeReasons, failureText } from '../../src/renderer/src/features/check/text'
+import { announce, changeGroups, failureText } from '../../src/renderer/src/features/check/text'
 import type { CheckStep, ConnectionCheck } from '../../src/shared/models/check'
 
 const failed = (detail: string): CheckStep => ({ id: 'auth', state: 'failed', detail })
@@ -31,12 +31,22 @@ test('키 파일을 읽지 못한 글은 원인과 경로로 나눈다', () => {
   assert.deepEqual(failureText(failed('키 파일이 없어요 · ~/.ssh/a · b')), { title: '키 파일이 없어요', detail: '~/.ssh/a · b' })
 })
 
-test('바뀐 키의 이유: 집 안 주소면 다른 네트워크의 같은 주소가 맨 앞, 아니면 넣지 않는다', () => {
+test('바뀐 키의 이유는 신뢰해도 되는 때와 안 되는 때 두 묶음이다', () => {
   const other = '다른 네트워크에 있어서 같은 주소의 다른 기기가 답했을 때'
+  const back = `${other}. 원래 네트워크로 돌아가면 저절로 다시 연결돼요`
+  const [ok, bad] = changeGroups('140.238.10.5', true)
+  assert.deepEqual(ok, { title: '새 키를 신뢰해도 되는 때', reasons: ['내가 이 서버를 다시 설치했거나 새로 만들었을 때'] })
+  assert.deepEqual(bad, {
+    title: '신뢰하면 안 되는 때',
+    danger: true,
+    reasons: ['주소가 다른 사람의 서버로 넘어갔을 때', '누군가 연결을 가로채고 있을 때']
+  })
   for (const host of ['192.168.0.31', '10.0.0.2', '172.16.0.1', '172.31.255.1', 'macmini.local']) {
-    assert.equal(changeReasons(host)[0], other, host)
+    assert.equal(changeGroups(host, true)[1]!.reasons[0], back, host)
+    // 서버 추가는 아직 저장하지 않아서 저절로 다시 연결하지 않는다
+    assert.equal(changeGroups(host, false)[1]!.reasons[0], other, host)
   }
   for (const host of ['140.238.10.5', '172.32.0.1', '10.example.com', 'box.tail1.ts.net', '100.64.0.1']) {
-    assert.ok(!changeReasons(host).includes(other), host)
+    assert.ok(!changeGroups(host, true)[1]!.reasons.some((r) => r.startsWith(other)), host)
   }
 })

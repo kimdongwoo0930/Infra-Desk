@@ -1,10 +1,19 @@
 // "지문 바뀜"은 깨어나거나 네트워크가 바뀌면 한 번 다시 확인한다
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { HOST, OTHER, server, setup, until, WIN, type SetupOptions } from '../../helpers/pool'
+import type { ServerStatus } from '../../../src/shared/models/status'
 import { PASSWORD } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
+
+type Blocked = Extract<ServerStatus, { kind: 'key-changed' }>
+const why = (status: ServerStatus | undefined) => {
+  const { reason, detail, todo } = status as Blocked
+  return [reason, detail, todo]
+}
 
 /** 같은 주소에서 남의 키로 답하는 서버를 만나 "지문 바뀜"이 된 데까지 */
 async function blocked(t: TestContext, options: SetupOptions = {}) {
@@ -95,7 +104,55 @@ test('옛 확인으로 새 키를 신뢰해도, 그때 받은 것과 다른 키�
   await until(() => s.events.some((c) => c.id === again.value && c.result === 'failed'), '막힘')
   assert.equal(third.attempts.length, 0)
   assert.equal(s.data.servers.get(id)!.hostKey!.fingerprint, HOST.fingerprint)
-  assert.equal(s.status(id)?.kind, 'key-changed')
+  assert.deepEqual(why(s.status(id)), [
+    'changed-while-trusting',
+    '신뢰하는 사이에 서버의 지문이 달라져서 연결을 막았어요',
+    ['누군가 연결을 가로채는 것일 수 있어요. 처음부터 다시 확인해 주세요']
+  ])
   await move('home')
   assert.equal(third.attempts.length, 0)
+})
+
+test('신뢰를 누른 사이에 원래 키로 돌아와도 왜 안 됐는지 남는다', async (t) => {
+  const { s, id, other, port, move } = await blocked(t)
+  const check = s.recheck(id)
+  await until(() => s.events.some((c) => c.id === check && c.result === 'failed'), '막힘')
+  await other.stop()
+  const home = await server(t, {}, HOST, port)
+  const again = s.checks.trustChangedKey(WIN, check, OTHER.fingerprint)
+  assert.ok(again.ok)
+  await until(() => s.events.some((c) => c.id === again.value && c.result === 'failed'), '막힘')
+  assert.equal((s.status(id) as Blocked).reason, 'changed-while-trusting')
+  assert.equal(home.attempts.length, 0)
+  // 다음에 저절로 다시 확인하면 원래 키라서 연결한다
+  await move('home')
+  assert.equal(s.status(id)?.kind, 'connected')
+})
+
+test('막은 이유마다 상태에 그 이유와 main의 글이 실린다', async (t) => {
+  const revoked = await server(t)
+  const known = await server(t, {}, OTHER)
+  const broken = await server(t)
+  const s = setup(t, [], { knownHosts: `@revoked [127.0.0.1]:${revoked.port} ${HOST.line}\n[127.0.0.1]:${known.port} ${HOST.line}\n` })
+  const save = async (port: number) => (await s.save(s.draft(port, { password: PASSWORD }))).id
+  const ids = [await save(revoked.port), await save(known.port), await save(broken.port)]
+  await s.data.servers.setHostKey(ids[2]!, { type: 'ED25519', fingerprint: 'SHA256:broken' })
+  s.pool.start()
+  for (const id of ids) await s.is(id, 'key-changed')
+  assert.deepEqual(ids.map((id) => why(s.status(id))), [
+    ['revoked', 'known_hosts에서 취소한(@revoked) 키라서 연결을 막았어요', ['서버 관리자에게 새 키를 확인해 주세요']],
+    ['changed-known', 'known_hosts에 있는 키와 달라서 연결을 막았어요', undefined],
+    ['stored-broken', '저장된 지문의 형식이 잘못돼서 연결을 막았어요', ['이 서버를 목록에서 삭제한 뒤 다시 추가해 주세요']]
+  ])
+})
+
+test('다시 확인했을 때 이유가 달라졌으면 언제부터인지는 두고 이유와 글만 바꾼다', async (t) => {
+  const { s, id, other, first, move } = await blocked(t)
+  writeFileSync(join(s.home, '.ssh', 'known_hosts'), `@revoked [127.0.0.1]:${other.port} ${OTHER.line}\n`)
+  const from = s.history.length
+  await move('home')
+  const now = s.status(id) as Blocked
+  assert.deepEqual([now.reason, now.since], ['revoked', (first as Blocked).since])
+  assert.deepEqual(shown(s.history, id, from), ['key-changed'])
+  assert.equal(other.attempts.length, 0)
 })

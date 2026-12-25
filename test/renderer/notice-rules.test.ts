@@ -8,7 +8,7 @@ const connected: ServerStatus = { kind: 'connected', since: 0 }
 const down: ServerStatus = { kind: 'unreachable', since: 0, reason: 'timeout', detail: '', hints: [] }
 const offline: ServerStatus = { kind: 'unreachable', since: 0, reason: 'offline', detail: '', hints: [] }
 const auth: ServerStatus = { kind: 'auth-failed', since: 0, reason: 'auth', detail: '', hints: [] }
-const changed: ServerStatus = { kind: 'key-changed', since: 0 }
+const changed: ServerStatus = { kind: 'key-changed', since: 0, reason: 'changed-app', detail: '' }
 
 /** 차례로 온 상태 가운데 알리는 것 */
 function told(...statuses: ServerStatus[]): string[] {

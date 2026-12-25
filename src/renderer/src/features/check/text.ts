@@ -58,11 +58,33 @@ export const trustedDay = (at: number): string =>
   `${new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 확인`
 
 export const INTERCEPTED = '누군가 연결을 가로채고 있을 때'
-const OTHER_DEVICE = '다른 네트워크에 있어서 같은 주소의 다른 기기가 답했을 때'
 
-/** 바뀐 키의 흔한 이유. 집 안에서만 쓰는 주소면 다른 네트워크의 같은 주소가 가장 흔하다 */
-export function changeReasons(host: string): string[] {
+export interface ReasonGroup {
+  title: string
+  reasons: string[]
+  /** 신뢰하면 안 되는 때 */
+  danger?: boolean
+}
+
+/**
+ * 바뀐 키의 이유를 신뢰해도 되는 때와 안 되는 때로 나눈다. 비교 창, 개요 상자, 서버 추가가 같이 쓴다.
+ * 집 안에서만 쓰는 주소면 다른 네트워크의 같은 주소가 가장 흔해서 맨 앞에 둔다.
+ * saved: 저장한 서버. 원래 네트워크로 돌아가면 저절로 다시 연결하는 것은 저장한 서버뿐이다
+ */
+export function changeGroups(host: string, saved: boolean): ReasonGroup[] {
   const numeric = /^[\d.]+$/.test(host) || host.includes(':')
   const home = /\.local\.?$/i.test(host) || (numeric && addressKind(host, host) === 'lan')
-  return [...(home ? [OTHER_DEVICE] : []), '서버를 다시 설치했거나 OS를 바꿨을 때', 'IP가 다른 서버로 넘어갔을 때', INTERCEPTED]
+  const elsewhere = '다른 네트워크에 있어서 같은 주소의 다른 기기가 답했을 때'
+  return [
+    { title: '새 키를 신뢰해도 되는 때', reasons: ['내가 이 서버를 다시 설치했거나 새로 만들었을 때'] },
+    {
+      title: '신뢰하면 안 되는 때',
+      danger: true,
+      reasons: [
+        ...(home ? [saved ? `${elsewhere}. 원래 네트워크로 돌아가면 저절로 다시 연결돼요` : elsewhere] : []),
+        '주소가 다른 사람의 서버로 넘어갔을 때',
+        INTERCEPTED
+      ]
+    }
+  ]
 }

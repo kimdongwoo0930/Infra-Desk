@@ -412,3 +412,55 @@ test('키 암호를 넣으면 같은 키를 기다리던 서버를 이어서 연
   assert.deepEqual(s.status(ids[2]!), { kind: 'input-needed', need: 'passphrase' })
   assert.deepEqual(servers.map((x) => x.sockets.size), [1, 1, 0])
 })
+
+/** 네트워크를 껐다 켠다. 살피는 간격(20ms)보다 길게 둔다 */
+async function blink(set: (online: boolean) => void): Promise<void> {
+  set(false)
+  await sleep(60)
+  set(true)
+  await sleep(60)
+}
+
+test('네트워크가 깜빡여도 다시 살피는 것은 가장 짧은 간격에 한 번. 미룬 것은 잊지 않는다', async (t) => {
+  const ssh = await server(t, { onConnection: (connection) => void connection.on('ready', () => connection.end()) })
+  let online = true
+  const s = setup(t, [ssh.port], { isOnline: () => online, pollMs: 20, addressMinMs: 1500 })
+  const saved = await s.save(s.draft(ssh.port, { password: PASSWORD }))
+  s.pool.start()
+  await until(() => (s.status(saved.id) as Down)?.reason === 'dropped', '끊김')
+  assert.equal(ssh.logins(), 2)
+  // 처음 돌아온 것은 바로
+  await blink((v) => (online = v))
+  await until(() => ssh.logins() === 3, '바로')
+  for (let i = 0; i < 4; i++) await blink((v) => (online = v))
+  assert.equal(ssh.logins(), 3)
+  const down = s.status(saved.id) as Down
+  assert.deepEqual([down.reason, down.detail], ['offline', '네트워크가 방금 다시 연결돼서 잠시 뒤에 확인해요'])
+  assert.ok(down.nextCheckAt! > Date.now() && down.nextCheckAt! < Date.now() + 1500)
+  await until(() => ssh.logins() === 4, '미룬 것 한 번')
+  await sleep(200)
+  assert.equal(ssh.logins(), 4)
+})
+
+test('미루는 동안 [다시 확인]과 깨어나기는 바로 한다', async (t) => {
+  const ports = [await closedPort(), await closedPort()]
+  let online = true
+  const s = setup(t, ports, { isOnline: () => online, pollMs: 20, addressMinMs: 60_000 })
+  const [a, b] = [await s.save(s.draft(ports[0]!, { password: PASSWORD })), await s.save(s.draft(ports[1]!, { password: PASSWORD }))]
+  s.pool.start()
+  await s.is(a.id, 'unreachable')
+  await s.is(b.id, 'unreachable')
+  await blink((v) => (online = v))
+  // 돌아온 뒤 유예 동안에는 "네트워크가 없어요"가 남지 않는다
+  assert.equal(s.status(a.id)!.kind, 'checking')
+  await blink((v) => (online = v))
+  assert.deepEqual([(s.status(a.id) as Down).reason, (s.status(b.id) as Down).reason], ['offline', 'offline'])
+  await server(t, {}, HOST, ports[0])
+  s.pool.recheck(a.id)
+  await s.is(a.id, 'connected')
+  assert.equal((s.status(b.id) as Down).reason, 'offline')
+  await server(t, {}, HOST, ports[1])
+  s.pool.sleep()
+  s.pool.wake()
+  await s.is(b.id, 'connected')
+})

@@ -1,3 +1,5 @@
+import type { BlockReason } from './check'
+
 /** 자동 연결은 묻지 않고 그만둔다. 무엇이 있어야 하는지 */
 /** agent는 ssh-agent가 키 사용 승인을 기다리다 시간이 지남. keychain은 이 컴퓨터의 비밀 보관함이 답하지 않음 */
 export type InputNeed = 'password' | 'passphrase' | 'browser-login' | 'agent' | 'keychain'
@@ -35,7 +37,7 @@ export type ServerStatus =
   /** 지문을 묻는 중이거나 묻다 그만둠. 아직 로그인하지 않았다 */
   | { kind: 'trust-needed' }
   /** 전에 신뢰한 지문(또는 known_hosts)과 달라서 막음 */
-  | { kind: 'key-changed'; since: number }
+  | { kind: 'key-changed'; since: number; reason: BlockReason; detail: string; todo?: string[] }
   /**
    * offline: 이 컴퓨터에 네트워크가 없음. dropped: 연결되자마자 서버가 끊음.
    * nextCheckAt은 다음에 저절로 확인하는 때. 없으면 예약이 없다

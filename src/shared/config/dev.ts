@@ -7,6 +7,9 @@ export const DEV_SCENARIOS = [
   { id: 'auth-failed', label: '인증 실패' },
   { id: 'tailscale-off', label: 'Tailscale 꺼짐' },
   { id: 'host-key', label: '호스트 키 바뀜' },
+  { id: 'key-revoked', label: '취소한 호스트 키' },
+  { id: 'key-broken', label: '깨진 지문' },
+  { id: 'key-while-trusting', label: '신뢰하는 사이에 바뀐 키' },
   { id: 'no-ssh-config', label: 'ssh config 없음' },
   { id: 'first-run', label: '첫 실행으로 되돌리기' }
 ] as const

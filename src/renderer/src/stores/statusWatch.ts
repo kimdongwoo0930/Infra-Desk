@@ -51,7 +51,14 @@ function tell({ server, status }: Change): void {
       body: `${clock(status.since)}부터 · 다시 연결되면 알려드릴게요`
     })
   } else if (status.kind === 'key-changed') {
-    notify({ tag, tone: 'warning', icon: createElement(Lock), title: `${name} 서버의 호스트 키가 바뀌어서 연결을 막았어요` })
+    const changed = status.reason === 'changed-app' || status.reason === 'changed-known'
+    notify({
+      tag,
+      tone: 'warning',
+      icon: createElement(Lock),
+      title: changed ? `${name} 서버의 호스트 키가 바뀌어서 연결을 막았어요` : `${name} 서버의 연결을 막았어요`,
+      ...(!changed && { body: status.detail })
+    })
   } else {
     notify({
       tag,

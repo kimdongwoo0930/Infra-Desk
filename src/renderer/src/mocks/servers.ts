@@ -15,7 +15,7 @@ import { isOfflineDevice, isTailscaleHost, tailscaleChannel } from './importFrom
 import { keyIdForPath } from './keys'
 import { retryLater } from './retry'
 import { CHANGED_KEY_HOST, failureFor } from './rules'
-import { DOWN, makeDetail, toPoint } from './seed'
+import { KEY_BLOCKS, DOWN, makeDetail, toPoint } from './seed'
 import { getSettings } from './settings'
 import {
   delay,
@@ -36,7 +36,7 @@ function statusFor(server: Server): ServerStatus {
   const failure = failureFor(server.host, server.port)
   const now = Date.now()
   if (server.host === CHANGED_KEY_HOST) {
-    return { kind: 'key-changed', since: now }
+    return { kind: 'key-changed', since: now, reason: 'changed-app', ...KEY_BLOCKS['changed-app'] }
   }
   if (failure === 'auth') {
     return { kind: 'auth-failed', since: now, reason: 'auth', ...AUTH_FAILURE[server.auth.kind] }

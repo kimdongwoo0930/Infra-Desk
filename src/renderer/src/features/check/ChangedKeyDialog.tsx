@@ -4,7 +4,8 @@ import { useRef } from 'react'
 import type { CheckStep } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { DialogFrame } from '../../components/ui/DialogFrame'
-import { changeReasons, hostKeyFile, INTERCEPTED, trustedDay, trustedLabel } from './text'
+import { ChangeReasons } from './ChangeReasons'
+import { changeGroups, hostKeyFile, trustedDay, trustedLabel } from './text'
 
 export function ChangedKeyDialog({
   name,
@@ -56,18 +57,9 @@ export function ChangedKeyDialog({
           {received.type} · {received.fingerprint}
         </dd>
       </dl>
-      <div className="text-body text-ink-secondary">
-        <p>이럴 때 바뀌어요:</p>
-        <ul className="list-disc pl-4.5">
-          {changeReasons(host).map((reason) => (
-            <li key={reason} className={reason === INTERCEPTED ? 'font-semibold text-ink' : undefined}>
-              {reason}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ChangeReasons groups={changeGroups(host, true)} className="text-body text-ink-secondary" />
       <p className="text-small text-ink-muted">
-        짐작 가는 이유가 없으면 연결하지 마세요. 서버에 들어갈 수 있는 다른 방법으로{' '}
+        내가 다시 설치하거나 새로 만든 게 아니면 연결하지 마세요. 서버에 들어갈 수 있는 다른 방법으로{' '}
         <code className="text-code break-all select-text">ssh-keygen -lf {hostKeyFile(received.type)}</code>를 실행해 지문을 확인할 수 있어요.
       </p>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2">

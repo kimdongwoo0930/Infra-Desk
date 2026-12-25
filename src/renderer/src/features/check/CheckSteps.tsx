@@ -9,7 +9,8 @@ import { Checkbox } from '../../components/ui/Checkbox'
 import { cx } from '../../components/ui/cx'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { dialogOpen, mayTakeFocus } from '../../lib/focus'
-import { changeReasons, failureText, hostKeyFile, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
+import { ChangeReasons } from './ChangeReasons'
+import { changeGroups, failureText, hostKeyFile, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
 
 export interface CheckStepsProps {
   draft: ConnectionCheck['draft']
@@ -125,7 +126,8 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
                       </Button>
                     </div>
                   ) : (
-                    <Changed step={step} host={draft.host} />
+                    // 확인 창을 여는 곳이 없으면 서버 추가다
+                    <Changed step={step} host={draft.host} saved={Boolean(onShowChanged)} />
                   ))}
                 {/* 바뀐 키 상자를 펼치면 같은 이유가 그 안에 있다 */}
                 {step.hints && step.hints.length > 0 && !(step.changedKey && !showButton) && (
@@ -299,7 +301,7 @@ function Login({ checkId, message, onCancel }: { checkId: string; message?: stri
 }
 
 /** 여기서는 신뢰할 수 없는 바뀐 키 */
-function Changed({ step, host }: { step: CheckStep; host: string }) {
+function Changed({ step, host, saved }: { step: CheckStep; host: string; saved: boolean }) {
   const { trusted, received } = step.changedKey!
   return (
     <div role="alert" className="mt-2 flex flex-col gap-2.5 rounded-md border border-danger bg-bg p-3.5">
@@ -315,17 +317,7 @@ function Changed({ step, host }: { step: CheckStep; host: string }) {
           {received.type} {received.fingerprint}
         </dd>
       </dl>
-      <div className="text-small text-ink-secondary">
-        <p>이럴 때 바뀌어요</p>
-        <ul>
-          {changeReasons(host).map((reason) => (
-            <li key={reason} className="flex gap-2">
-              <span aria-hidden="true">•</span>
-              {reason}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ChangeReasons groups={changeGroups(host, saved)} className="text-small text-ink-secondary" />
     </div>
   )
 }

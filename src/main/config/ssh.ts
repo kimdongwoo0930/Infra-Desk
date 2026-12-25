@@ -79,5 +79,5 @@ export const graceRetryMs = 3_000
 export const wakeProbeMs = 5_000
 /** 이 컴퓨터의 네트워크가 있는지 보는 간격(ms) */
 export const networkPollMs = 5_000
-/** 주소가 달라져서 다시 살피는 가장 짧은 간격(ms). 줄이면 주소가 자꾸 바뀌는 컴퓨터에서 그만큼 자주 로그인을 살핀다 */
+/** 네트워크가 바뀌거나 돌아와서 다시 살피는 가장 짧은 간격(ms). 줄이면 네트워크가 깜빡이는 곳에서 그만큼 자주 로그인한다 */
 export const addressChangeMinMs = 30_000

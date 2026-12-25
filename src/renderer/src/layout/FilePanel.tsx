@@ -18,6 +18,7 @@ const blocked = {
   'auth-failed': { icon: <Lock />, text: '로그인하지 못해서 파일을 볼 수 없어요' },
   'tailscale-off': { icon: <FolderOpen />, text: 'Tailscale이 꺼져서 파일을 볼 수 없어요' },
   'key-changed': { icon: <Lock />, text: '호스트 키가 달라서 연결을 막아 파일을 볼 수 없어요' },
+  'key-blocked': { icon: <Lock />, text: '호스트 키 때문에 연결을 막아 파일을 볼 수 없어요' },
   unknown: { icon: <FolderOpen />, text: '파일 보기는 아직 할 수 없어요' }
 }
 
@@ -25,6 +26,11 @@ const reason = ({ icon, text }: (typeof blocked)['unknown']) => ({ icon, title: 
 
 export function FilePanel({ server, width }: { server: Server; width: number }) {
   const status = useData((s) => statusOf(s.statuses, server.id))
+  // 지문이 달라진 것이 아니라 취소한 키나 깨진 지문일 수 있다
+  const otherKeyBlock = useData((s) => {
+    const full = s.statuses[server.id]
+    return full?.kind === 'key-changed' && full.reason !== 'changed-app' && full.reason !== 'changed-known'
+  })
   const tree = useFiles((s) => s.trees[server.id])
   const connected = status === 'connected'
   const panel = useReturnFocus<HTMLElement>()
@@ -44,11 +50,17 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
       </div>
       {!features.files || (status !== 'connected' && status !== 'checking') ? (
         <div className="flex flex-1 items-center justify-center">
-          <EmptyState {...reason(blocked[
-              features.files && (status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' || status === 'key-changed')
-                ? status
-                : 'unknown'
-            ])} />
+          <EmptyState
+            {...reason(
+              blocked[
+                features.files && (status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' || status === 'key-changed')
+                  ? status === 'key-changed' && otherKeyBlock
+                    ? 'key-blocked'
+                    : status
+                  : 'unknown'
+              ]
+            )}
+          />
         </div>
       ) : (
         <>

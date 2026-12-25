@@ -32,7 +32,11 @@ test('상태마다 버튼', () => {
     [{ kind: 'input-needed', need: 'browser-login' }, ['브라우저에서 로그인*']],
     [{ kind: 'input-needed', need: 'agent' }, ['다시 확인*']],
     [{ kind: 'trust-needed' }, ['지문 확인*']],
-    [{ kind: 'key-changed', since: at }, ['다시 확인', '바뀐 키 보기*']],
+    [{ kind: 'key-changed', since: at, reason: 'changed-app', detail: 'd' }, ['다시 확인', '바뀐 키 보기*']],
+    [{ kind: 'key-changed', since: at, reason: 'changed-known', detail: 'd' }, ['다시 확인', '바뀐 키 보기*']],
+    [{ kind: 'key-changed', since: at, reason: 'revoked', detail: 'd' }, ['다시 확인*']],
+    [{ kind: 'key-changed', since: at, reason: 'stored-broken', detail: 'd' }, ['다시 확인*']],
+    [{ kind: 'key-changed', since: at, reason: 'changed-while-trusting', detail: 'd' }, ['다시 확인*']],
     [{ kind: 'unknown' }, ['연결 확인*']]
   ]
   for (const [status, expected, server] of cases) {
@@ -52,7 +56,7 @@ test('실패의 글은 main이 준 것 그대로이고 같은 말이 두 번 나
   ] as ServerStatus[]) {
     const box = boxOf(key, status)!
     assert.deepEqual([box.detail, box.hints, box.todo], [why.detail, why.hints, why.todo])
-    const all = [box.title, box.detail, ...box.lines, ...box.hints, ...box.todo]
+    const all = [box.title, box.detail, ...box.groups.flatMap((g) => g.reasons), ...box.hints, ...box.todo]
     assert.equal(new Set(all).size, all.length)
   }
   assert.equal(boxOf(key, { kind: 'unreachable', since: at, reason: 'timeout', ...why })!.title, `${clock(at)}부터 응답이 없어요`)
@@ -80,4 +84,15 @@ test('키체인이 답하지 않으면 [다시 확인] 하나이고, Windows에�
   assert.equal(boxOf(key, status)?.actions[0]?.id, 'recheck')
   assert.match(boxOf(key, status)!.title, /키체인/)
   assert.doesNotMatch(JSON.stringify(boxOf(key, status, osTextFor('windows'))), /키체인/)
+})
+
+test('"지문 바뀜": 전과 다른 키만 이유 묶음이 있고, 나머지는 main의 글이 그대로 보인다', () => {
+  const at = Date.now()
+  const changed = boxOf(key, { kind: 'key-changed', since: at, reason: 'changed-known', detail: 'd' })!
+  assert.deepEqual([changed.title, changed.detail], ['호스트 키가 전과 달라서 연결을 막았어요', ''])
+  assert.deepEqual(changed.groups.map((g) => g.title), ['새 키를 신뢰해도 되는 때', '신뢰하면 안 되는 때'])
+  for (const reason of ['revoked', 'stored-broken', 'changed-while-trusting'] as const) {
+    const box = boxOf(key, { kind: 'key-changed', since: at, reason, detail: why.detail, todo: why.todo })!
+    assert.deepEqual([box.title, box.detail, box.groups, box.actions[0]?.id], [why.detail, why.todo[0], [], 'recheck'], reason)
+  }
 })

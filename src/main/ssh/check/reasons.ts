@@ -169,7 +169,12 @@ export function handshakeFailure(code: string, seconds: number): Text & { fix?: 
   }
 }
 
-const CHANGED_HINTS = ['서버를 다시 설치했거나 주소가 다른 서버로 넘어갔을 수 있어요', '그런 일이 없었다면 누군가 연결을 가로챘을 수 있어요']
+export const CHANGED_WHILE_CONNECTED = '연결한 뒤에 서버가 다른 키를 내밀어 끊었어요'
+
+const CHANGED_HINTS = [
+  '내가 이 서버를 다시 설치했거나 새로 만든 게 아니면 신뢰하지 마세요',
+  '같은 주소의 다른 기기나 다른 사람의 서버가 답했거나, 누군가 연결을 가로챘을 수 있어요'
+]
 
 /** 지문 때문에 막은 이유. judge.ts의 block 이유 */
 export const BLOCKED = {
@@ -184,7 +189,7 @@ export const BLOCKED = {
   'changed-while-trusting': {
     detail: '신뢰하는 사이에 서버의 지문이 달라져서 연결을 막았어요',
     hints: CHANGED_HINTS,
-    todo: ['처음부터 다시 확인해 주세요']
+    todo: ['누군가 연결을 가로채는 것일 수 있어요. 처음부터 다시 확인해 주세요']
   }
 }
 
@@ -226,6 +231,9 @@ export const UNKNOWN_LOGIN_LINK: Text = {
   hints: [],
   todo: ['터미널에서 한 번 연결해 주세요']
 }
+/** 네트워크가 돌아왔지만 곧바로 또 바뀐 것이라 잠깐 뒤에 확인한다 */
+export const RECONNECTED = { detail: '네트워크가 방금 다시 연결돼서 잠시 뒤에 확인해요', hints: [] as string[] }
+
 export const OFFLINE = { detail: '이 컴퓨터가 네트워크에 연결돼 있지 않아요', hints: [] as string[] }
 export const DROPPED = {
   detail: '연결되자마자 서버가 끊어요',

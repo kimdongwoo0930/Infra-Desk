@@ -2,6 +2,7 @@
 import type { ConnectionCheck } from '../../../shared/models/check'
 import type { InputNeed, ServerStatus } from '../../../shared/models/status'
 import type { RunningCheck } from '../check/runner'
+import { BLOCKED } from '../check/reasons'
 
 /** 사용자가 해야 하는 것. 없으면 undefined */
 function needOf({ steps }: ConnectionCheck): InputNeed | undefined {
@@ -21,8 +22,12 @@ export function statusOf(check: ConnectionCheck, run: Pick<RunningCheck, 'blocke
   if (check.result === 'running') return { kind: 'checking' }
   if (check.result !== 'failed') return undefined
   const since = Date.now()
-  if (run.blocked()) return { kind: 'key-changed', since }
   const step = check.steps.find((s) => s.state === 'failed')
+  const blocked = run.blocked()
+  if (blocked) {
+    const { detail, todo }: { detail?: string; todo?: string[] } = step?.detail ? step : BLOCKED[blocked]
+    return { kind: 'key-changed', since, reason: blocked, detail: detail!, ...(todo && { todo }) }
+  }
   if (!step) return undefined
   if (step.reason === 'tailscale-off') return { kind: 'tailscale-off', since }
   if (step.reason === 'agent-silent') return { kind: 'input-needed', need: 'agent' }

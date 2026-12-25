@@ -4,7 +4,7 @@
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerInfo, ServerStatus } from '../../../shared/models/status'
 import { sameLogin } from '../check/draft'
-import { DROPPED, OFFLINE } from '../check/reasons'
+import { CHANGED_WHILE_CONNECTED, DROPPED, OFFLINE, RECONNECTED } from '../check/reasons'
 import type { CheckStepOptions } from '../check/steps'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
@@ -75,6 +75,16 @@ interface State {
 const pastHostKey = (status: ServerStatus | undefined): boolean =>
   status?.kind === 'connected' || status?.kind === 'auth-failed' || status?.kind === 'input-needed'
 
+/**
+ * 조용히 다시 확인한 "지문 바뀜"의 결과. 지문을 통과하지 못했으면 그대로 두되,
+ * 막은 이유가 달라졌으면 언제부터인지만 두고 이유와 글을 바꾼다
+ */
+function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatus | undefined {
+  if (pastHostKey(status)) return status
+  if (keep.kind === 'key-changed' && status?.kind === 'key-changed' && status.reason !== keep.reason) return { ...status, since: keep.since }
+  return keep
+}
+
 /** 저절로 다시 연결해도 되는 상태. 아직 정해진 것이 없거나, 응답 없음이거나, 연결돼 있었다 */
 const retryable = (status: ServerStatus | undefined): boolean => !status || status.kind === 'unreachable' || status.kind === 'connected'
 
@@ -89,8 +99,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let online = true
   /** 마지막으로 살핀 때의 네트워크 */
   let seenKey = ''
-  /** 주소가 달라져서 마지막으로 다시 살핀 때 */
-  let movedAt = -Infinity
+  /** 마지막으로 다시 살핀(resume) 때 */
+  let resumedAt = -Infinity
+  /** 네트워크가 곧바로 또 바뀌어 미뤄 둔 다시 살피기 */
+  let deferred: NodeJS.Timeout | undefined
   /** 이때까지의 실패는 "응답 없음"으로 바꾸지 않는다 */
   let graceUntil = 0
   let poll: NodeJS.Timeout | undefined
@@ -155,7 +167,9 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     if (status.reason !== 'dropped' && Date.now() < graceUntil) {
       // 막 깨어났거나 네트워크가 막 돌아왔다. 잠깐 뒤에 다시 하고, 그동안은 보이던 것을 둔다
       board.failedAt(id, status.since)
-      board.set(id, state.settled?.kind === 'unreachable' ? state.settled : { kind: 'checking' })
+      // 네트워크가 돌아온 뒤에는 "네트워크가 없어요"를 남기지 않는다
+      const { settled } = state
+      board.set(id, settled?.kind === 'unreachable' && settled.reason !== 'offline' ? settled : { kind: 'checking' })
       return later(state, graceRetryMs, () => connect(id))
     }
     const delay = retryDelayMs(state.retries, data.settings.get().servers.retryMaxMin)
@@ -171,7 +185,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     const now = isOnline()
     if (now === online) return
     online = now
-    if (now) return resume()
+    if (now) return resumeSoon()
+    cancelDeferred()
     for (const [id, state] of states) {
       // 쥔 연결은 바로 닫지 않는다. 돌아왔을 때 살핀다
       if (state.checking || state.held) continue
@@ -185,9 +200,34 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     checkNetwork()
     if (!online) return
     // 너무 자주 바뀌면 다음 차례에 본다. 그때까지 seenKey는 그대로라 놓치지 않는다
-    if (networkKey() === seenKey || performance.now() - movedAt < addressMinMs) return
-    movedAt = performance.now()
+    if (deferred || networkKey() === seenKey || performance.now() - resumedAt < addressMinMs) return
     resume()
+  }
+
+  function cancelDeferred(): void {
+    clearTimeout(deferred)
+    deferred = undefined
+  }
+
+  /**
+   * 네트워크가 돌아왔다. 깜빡이는 Wi-Fi에서 거듭 로그인하지 않게, 앞에서 살핀 지 얼마 안 됐으면
+   * 그때까지 기다렸다 한 번 한다. 그동안 "네트워크가 없어요"라고 적힌 서버는 사실대로 바꾼다
+   */
+  function resumeSoon(): void {
+    cancelDeferred()
+    const wait = resumedAt + addressMinMs - performance.now()
+    if (wait <= 0) return resume()
+    deferred = setTimeout(() => {
+      deferred = undefined
+      checkNetwork()
+      if (online) resume()
+    }, wait)
+    deferred.unref()
+    for (const [id, state] of states) {
+      const { settled } = state
+      if (state.checking || state.held || settled?.kind !== 'unreachable' || settled.reason !== 'offline') continue
+      show(id, state, { ...settled, ...RECONNECTED, nextCheckAt: Date.now() + wait })
+    }
   }
 
   /** 예약과 돌고 있는 자동 연결을 멈춘다. 다시 확인하던 것은 앞 상태를 보여준다 */
@@ -202,6 +242,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
    * "지문 바뀜"은 화면을 둔 채 한 번 다시 확인한다. 저장한 지문과 같을 때만 로그인까지 간다
    */
   function resume(): void {
+    cancelDeferred()
+    resumedAt = performance.now()
     seenKey = networkKey()
     graceUntil = Date.now() + wakeGraceMs
     for (const [id, state] of states) {
@@ -277,7 +319,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
         if (state.auto === attempt) {
           const { keep } = state
           state.auto = state.keep = undefined
-          settle(id, state, keep && !pastHostKey(status) ? keep : status)
+          settle(id, state, keep ? kept(keep, status) : status)
         }
         pump()
       })
@@ -325,7 +367,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     const at = Date.now()
     // 다른 키를 내밀어 끊긴 것은 다시 시도하지 않는다
     if (keyChanged) {
-      const status: ServerStatus = { kind: 'key-changed', since: at }
+      const status: ServerStatus = { kind: 'key-changed', since: at, reason: 'changed-app', detail: CHANGED_WHILE_CONNECTED }
       if (state.checking) state.before = status
       else show(id, state, status)
       return
@@ -373,6 +415,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     /** 잠든다. 예약과 도는 연결을 멈춘다 */
     sleep(): void {
       asleep = true
+      cancelDeferred()
       for (const [id, state] of states) if (!state.checking) interrupt(id, state)
       syncPoll()
     },
@@ -485,6 +528,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     /** 앱을 끌 때 */
     closeAll(): void {
       closed = true
+      cancelDeferred()
       for (const [id, state] of states) {
         clearRetry(state)
         stopAuto(id, state)
