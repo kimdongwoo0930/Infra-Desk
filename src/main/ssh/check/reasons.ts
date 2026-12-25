@@ -267,6 +267,8 @@ export interface LoginTarget {
   /** 고른 방식 */
   kind: 'key' | 'key-path' | 'agent' | 'password' | 'tailscale-ssh'
   seconds: number
+  /** 있으면 안내에 넣는다 */
+  user?: string
 }
 
 interface Text {
@@ -290,7 +292,16 @@ function others(methods: string[]): string[] {
   return names.length > 0 ? [`이 서버가 받는 로그인 방식: ${names.join(', ')}`] : []
 }
 
-function denied(kind: LoginTarget['kind']): Text {
+/** Tailscale SSH가 안내를 보내고 실패 답 없이 끊음 */
+export const tailscaleRefused = (user: string): Text => ({
+  detail: 'Tailscale SSH가 로그인을 받아 주지 않았어요',
+  hints: [],
+  todo: [`사용자 이름이 이 서버에 있는지 확인해 주세요 (지금 ${user})`, 'Tailscale 관리 화면의 SSH 규칙에서 이 사용자를 허용했는지 확인해 주세요']
+})
+
+export const checkUser = (user: string): string => `사용자 이름이 맞는지 확인해 주세요 (지금 ${user})`
+
+function denied(kind: LoginTarget['kind'], user?: string): Text {
   switch (kind) {
     case 'password':
       return {
@@ -305,7 +316,7 @@ function denied(kind: LoginTarget['kind']): Text {
     case 'tailscale-ssh':
       return {
         detail: 'Tailscale SSH로 로그인하지 못했어요',
-        hints: ['서버에서 tailscale set --ssh를 실행했는지', 'tailnet ACL의 ssh 규칙이 이 사용자를 허용하는지']
+        hints: [...(user ? [`사용자 이름이 이 서버에 있는지 (지금 ${user})`] : []), '서버에서 tailscale set --ssh를 실행했는지', 'tailnet ACL의 ssh 규칙이 이 사용자를 허용하는지']
       }
     default:
       return { detail: '서버가 이 키를 받아주지 않았어요', hints: [USER_HINT, AUTHORIZED] }
@@ -313,10 +324,10 @@ function denied(kind: LoginTarget['kind']): Text {
 }
 
 /** code는 login.ts의 LoginResult */
-export function loginFailure(code: string, methods: string[], { kind, seconds }: LoginTarget): Text {
+export function loginFailure(code: string, methods: string[], { kind, seconds, user }: LoginTarget): Text {
   switch (code) {
     case 'denied':
-      return { ...denied(kind), fix: 'user' }
+      return { ...denied(kind, user), fix: 'user' }
     case 'not-accepted': {
       if (kind === 'tailscale-ssh') return { detail: '이 서버에서 Tailscale SSH가 켜져 있지 않아요', hints: denied(kind).hints, todo: others(methods), fix: 'method' }
       const what = kind === 'password' ? '비밀번호' : '키'

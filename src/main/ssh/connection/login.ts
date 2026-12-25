@@ -22,8 +22,11 @@ export type Reply =
   /** 서버까지 가지 않고 ssh2가 건너뜀 */
   | { type: 'unusable' }
   | { type: 'password-change' }
-  /** serverEnded: 서버가 이유 번호를 대고 끊음. 서버가 보낸 글은 보지 않는다 */
-  | { type: 'closed'; serverEnded: boolean }
+  /**
+   * serverEnded: 서버가 이유 번호를 대고 끊음. 서버가 보낸 글은 보지 않는다.
+   * byPeer: 서버가 스스로 끝냄(FIN이나 끊기 메시지). RST, 시간 초과, 우리가 닫은 것은 아니다
+   */
+  | { type: 'closed'; serverEnded: boolean; byPeer: boolean }
 
 export type ProvideMethod = 'password' | 'publickey'
 
@@ -56,13 +59,14 @@ export type LoginResult =
         /** 비밀번호를 보냈더니 서버가 거절하지 않고 끊었다 */
         | 'password-cut'
         | 'rsa-sha1'
-        | 'closed'
         | 'stopped'
         | 'untrusted'
         | 'timeout'
         | 'cancelled'
         | 'host-key-changed'
     }
+  /** endedFirst: 아무것도 주기 전에(none) 서버가 스스로 끝냈다 */
+  | { ok: false; code: 'closed'; endedFirst?: true }
 
 interface Prompt {
   echo?: boolean
@@ -108,7 +112,8 @@ async function login(wire: Wire, { want, provide, signal }: LoginPlan): Promise<
       case 'closed':
         // agent의 키를 차례로 쓰는 도중에 서버가 끊은 것은 시도가 너무 많아서다
         if (reply.serverEnded && (method === 'password' || method === 'keyboard-interactive')) return { ok: false, code: 'password-cut' }
-        return { ok: false, code: usingAgent && reply.serverEnded ? 'too-many' : 'closed' }
+        if (usingAgent && reply.serverEnded) return { ok: false, code: 'too-many' }
+        return { ok: false, code: 'closed', ...(method === 'none' && reply.byPeer && { endedFirst: true }) }
       case 'unusable':
         return refusedSha1 ? { ok: false, code: 'rsa-sha1' } : { ok: false, code: 'denied', methods }
       case 'failure':

@@ -41,6 +41,8 @@ import {
   NOT_CHECKED,
   LOGIN_IN_BROWSER,
   loginFailure,
+  tailscaleRefused,
+  checkUser,
   portFailure,
   SECRET_ASK,
   SECRET_WRONG,
@@ -356,6 +358,7 @@ const authStep =
     let banners = 0
     let told = false
     let unknownLink = false
+    let bannered = false
     try {
       result = await ssh.login({
         want: kind === 'password' ? 'password' : kind === 'tailscale-ssh' ? 'none' : 'publickey',
@@ -363,6 +366,7 @@ const authStep =
         signal,
         // 서버가 마음껏 보낼 수 있다. 앞의 몇 개만 보고, 화면에는 처음 주소 하나를 한 번만 알린다
         onBanner: (text) => {
+          bannered = true
           if (told || ++banners > bannersMaxPerCheck || !viaTailscale(context)) return
           const { link, url } = readBanner(text)
           if (url) {
@@ -400,10 +404,19 @@ const authStep =
       return { state: 'failed', blocked: 'changed-while-trusting', ...BLOCKED['changed-while-trusting'], detail: CHANGED_DURING_LOGIN }
     }
     if (unknownLink && !told) return { state: 'failed', ...UNKNOWN_LOGIN_LINK }
+    // 확인 주소를 내놓고 기다리던 것은 거절이 아니다
+    if (result.code === 'closed' && result.endedFirst && bannered && !told && viaTailscale(context)) {
+      return { state: 'failed', ...tailscaleRefused(draft.user), fix: 'user' }
+    }
     const methods = 'methods' in result ? result.methods : []
-    let text = loginFailure(result.code, methods, { kind, seconds })
+    const target = { kind, seconds, user: draft.user }
+    let text = loginFailure(result.code, methods, target)
+    // Tailscale SSH는 없는 사용자를 끊는 것으로 알리기도 한다
+    if (kind === 'tailscale-ssh' && !told && (result.code === 'closed' || result.code === 'timeout')) {
+      text = { ...text, todo: [...(text.todo ?? []), checkUser(draft.user)] }
+    }
     const custom = draft.auth.kind === 'agent' ? draft.auth.identityAgent : undefined
-    if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, { kind, seconds })
+    if (state.agent?.sha1Only) text = loginFailure('rsa-sha1', methods, target)
     else if (state.agent?.held) text = AGENT_FAILURE.held
     // 서명하는 사이에 서버가 끊은 것은 agent의 탓이 아니다
     else if (state.agent?.signing && result.code === 'timeout') text = custom ? customAgentFailure('silent', custom) : AGENT_FAILURE.silent

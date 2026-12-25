@@ -77,7 +77,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     /** 로그인: authHandler가 건넨 next, 답을 기다리는 곳, 끊긴 이유 */
     let next: ((auth: unknown) => void) | undefined
     let waiting: ((reply: Reply) => void) | undefined
-    let lost: { type: 'closed'; serverEnded: boolean } | undefined
+    let lost: { type: 'closed'; serverEnded: boolean; byPeer: boolean } | undefined
+    let peerEnded = false
     let failure: Reply | undefined
     let onBanner: ((text: string) => void) | undefined
     // SSH 서버인지 가르려고 인사말이 왔는지만 본다. 받은 글은 화면에 옮기지 않는다
@@ -94,7 +95,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
     let authenticated = false
     const drop = (serverEnded = false): void => {
       const first = !lost
-      lost ??= { type: 'closed', serverEnded }
+      lost ??= { type: 'closed', serverEnded, byPeer: peerEnded }
       tell(lost)
       if (!first) return
       for (const listener of listeners.splice(0)) queueMicrotask(listener)
@@ -200,6 +201,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
 
     // 끝난 뒤에 오는 오류도 받는다. 리스너가 없으면 앱이 죽는다
     socket.on('error', () => {})
+    // FIN은 end로 오고, RST는 오류로만 온다
+    socket.on('end', () => (peerEnded = true))
     // 서버가 우리 답은 읽지 않고 답할 것만 보내면 답이 메모리에 쌓인다
     socket.on('data', () => {
       if (socket.writableLength > unsentMaxBytes) close()
@@ -279,6 +282,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       // 살피는 신호도 조용히 멈춰서, 여기서 끊긴 것으로 친다
       const disconnect = handlers['DISCONNECT']!.bind(handlers) as (...args: unknown[]) => void
       handlers['DISCONNECT'] = ((...args: unknown[]) => {
+        peerEnded = true
         disconnect(...args)
         // 로그인 중이어도 알린다. 로그인 성공과 한 덩어리로 오면 아직 authenticated가 아니다
         if (done) drop()
