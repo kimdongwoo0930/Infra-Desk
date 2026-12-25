@@ -1,7 +1,8 @@
 // 연결 확인 테스트가 같이 쓰는 것. 이 컴퓨터(127.0.0.1, ::1) 밖으로는 아무것도 보내지 않는다
-import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
+import { createServer, Socket, type AddressInfo, type Server } from 'node:net'
 import type { TestContext } from 'node:test'
 import { timeoutReason } from '../src/main/ssh/abort'
+import type { Dial } from '../src/main/ssh/connect'
 import type { Address } from '../src/main/ssh/lookup'
 
 export const BANNER = 'SSH-2.0-practice\r\n'
@@ -44,6 +45,21 @@ export async function closedPort(): Promise<number> {
   return port
 }
 
+/** ms 뒤에 붙거나 code로 실패하는 가짜 소켓. 둘 다 없으면 답이 없다 */
+export function fakeNet(plan: Record<string, { ms?: number; code?: string }>) {
+  const made: { address: string; socket: Socket }[] = []
+  const dial: Dial = (address) => {
+    const socket = new Socket()
+    made.push({ address, socket })
+    const { ms, code } = plan[address]!
+    if (ms !== undefined) {
+      const timer = setTimeout(() => (code ? socket.emit('error', errorOf(code)) : socket.emit('connect')), ms)
+      socket.once('close', () => clearTimeout(timer))
+    }
+    return socket
+  }
+  return { dial, made }
+}
 
 export const firstData = (socket: Socket): Promise<string> =>
   new Promise((resolve) => {
