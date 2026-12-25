@@ -77,7 +77,8 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [status.nextCheckAt])
-  const wait = Math.ceil((status.nextCheckAt - now) / 60_000)
+  // 다시 확인하는 기능이 없으면 다음 확인 시각도 없다
+  const wait = status.nextCheckAt === undefined ? undefined : Math.ceil((status.nextCheckAt - now) / 60_000)
 
   const reason = {
     dns: `주소 ${server.host}를 찾을 수 없어요. 주소가 바뀌었거나 DNS·Tailscale 이름이 맞지 않을 수 있어요`,
@@ -93,12 +94,14 @@ export function UnreachableNotice({ server, status, checking }: { server: Server
       description={reason}
       actions={
         <>
-          <p className="text-right text-small text-ink-muted tabular-nums">
-            <span className="block">
-              {steps.length > 1 ? `확인 간격을 늘리는 중 (${chain.join(' → ')})` : `${max}분마다 다시 확인해요`}
-            </span>
-            <span className="block">{wait > 0 ? `다음 확인 ${wait}분 뒤` : '곧 다시 확인해요'}</span>
-          </p>
+          {wait !== undefined && (
+            <p className="text-right text-small text-ink-muted tabular-nums">
+              <span className="block">
+                {steps.length > 1 ? `확인 간격을 늘리는 중 (${chain.join(' → ')})` : `${max}분마다 다시 확인해요`}
+              </span>
+              <span className="block">{wait > 0 ? `다음 확인 ${wait}분 뒤` : '곧 다시 확인해요'}</span>
+            </p>
+          )}
           <Recheck serverId={server.id} checking={checking} label="지금 다시 확인" />
         </>
       }

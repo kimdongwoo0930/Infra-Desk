@@ -119,7 +119,9 @@ useData.subscribe((data, before) => {
       withdraw(id)
       if (status.kind === 'connected') leaveBundles(id)
     }
-    if (status.kind === 'tailscale-off' || noted.get(id) === markOf(status)) continue
+    // 알림은 연결 상태의 것만. 확인 결과는 확인한 화면이 말한다
+    if (status.kind !== 'connected' && status.kind !== 'unreachable' && status.kind !== 'auth-failed') continue
+    if (noted.get(id) === markOf(status)) continue
     const server = data.servers.find((s) => s.id === id)
     // 목록을 아직 못 받았으면 다음에
     if (!server) continue

@@ -41,9 +41,9 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
         </h2>
         {connected && <IconButton size="sm" label="새로고침" icon={<RefreshCw />} onClick={() => refreshTree(server.id)} />}
       </div>
-      {!features.files || status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' || status === 'unknown' ? (
+      {!features.files || (status !== 'connected' && status !== 'checking') ? (
         <div className="flex flex-1 items-center justify-center">
-          <EmptyState {...reason(blocked[status === 'connected' || status === 'checking' ? 'unknown' : status])} />
+          <EmptyState {...reason(blocked[status === 'unreachable' || status === 'auth-failed' || status === 'tailscale-off' ? status : 'unknown'])} />
         </div>
       ) : (
         <>

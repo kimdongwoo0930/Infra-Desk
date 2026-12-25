@@ -29,10 +29,11 @@ function retry(id: string, now: number): void {
   if (status?.kind !== 'unreachable') return
   // 설정의 최댓값을 줄였으면 다음 확인도 당긴다
   const latest = now + getSettings().servers.retryMaxMin * MINUTE
-  if (status.nextCheckAt > latest) {
+  const next = status.nextCheckAt ?? now
+  if (next > latest) {
     state.statuses = { ...state.statuses, [id]: { ...status, nextCheckAt: latest } }
     statusChannel.emit()
-  } else if (status.nextCheckAt <= now) {
+  } else if (next <= now) {
     retryLater(id, now)
     statusChannel.emit()
   }
