@@ -137,6 +137,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   let seenKey = ''
   /** 마지막으로 다시 살핀(resume) 때 */
   let resumedAt = -Infinity
+  /** 살핀 뒤 한 번이라도 네트워크가 달라졌다. 차례를 기다리는 사이에 돌아와도 살핀다 */
+  let moved = false
   /** 네트워크가 곧바로 또 바뀌어 미뤄 둔 다시 살피기 */
   let deferred: NodeJS.Timeout | undefined
   /** 이때까지의 첫 "네트워크가 돌아옴"은 미루지 않는다. 깨어나며 Wi-Fi가 잠깐 끊기는 일이 흔하다 */
@@ -273,20 +275,24 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   function checkAddress(): void {
     checkNetwork()
     if (!online) return
-    // 너무 자주 바뀌면 다음 차례에 본다. 그때까지 seenKey는 그대로라 놓치지 않는다
-    if (!deferred && networkKey() !== seenKey && performance.now() - resumedAt >= addressMinMs) resume(false, false)
+    // 너무 자주 바뀌면 다음 차례에 본다
+    moved ||= networkKey() !== seenKey
+    if (!deferred && moved && performance.now() - resumedAt >= addressMinMs) resume(false, false)
     reattach()
   }
 
   /**
    * Tailscale이 켜졌으면 "Tailscale 꺼짐"인 서버를 바로 다시 연결한다. 로그인을 보낸 적이 없어 30초를 기다리지 않고,
-   * 깜빡이는 때를 위해 서버마다 그 간격에 한 번. 막 켜져 길이 덜 열렸을 수 있어 잠깐은 실패를 거듭 본다
+   * 깜빡이는 때를 위해 서버마다 그 간격에 한 번. 그 간격을 기다리는 동안은 곧 확인한다고 알린다. 막 켜져 길이 덜 열렸을 수 있어 잠깐은 실패를 거듭 본다
    */
   function reattach(): void {
-    if (!tailscaleOn()) return
+    const on = tailscaleOn()
     for (const [id, state] of states) {
-      if (state.settled?.kind !== 'tailscale-off' || state.checking || state.auto || state.timer || waiting.has(id)) continue
-      if (performance.now() - (state.reattachedAt ?? -Infinity) < addressMinMs) continue
+      const { settled } = state
+      if (settled?.kind !== 'tailscale-off' || state.checking || state.auto || state.timer || waiting.has(id)) continue
+      const soon = on && performance.now() - (state.reattachedAt ?? -Infinity) < addressMinMs
+      if (soon !== Boolean(settled.returning) && (soon || !on)) show(id, state, { kind: 'tailscale-off', since: settled.since, ...(soon && { returning: true }) })
+      if (!on || soon) continue
       state.reattachedAt = performance.now()
       state.graceUntil = Date.now() + lostMs
       connect(id)
@@ -336,6 +342,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     cancelDeferred()
     resumedAt = performance.now()
     seenKey = networkKey()
+    moved = false
     graceUntil = Date.now() + wakeGraceMs
     // 주소만 바뀐 것(Tailscale을 끈 것도)은 꺼짐을 바로 말한다
     if (returned) attachUntil = graceUntil

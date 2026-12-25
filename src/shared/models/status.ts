@@ -48,4 +48,5 @@ export type ServerStatus =
   | ({ kind: 'unreachable'; since: number; reason: 'dns' | 'timeout' | 'refused' | 'offline' | 'dropped'; nextCheckAt?: number; returning?: true } & Why)
   /** agentRefused: ssh-agent가 서명하지 않았다. 승인하면 되는 것이라 다르게 말한다 */
   | ({ kind: 'auth-failed'; since: number; reason: 'auth'; agentRefused?: boolean } & Why)
-  | { kind: 'tailscale-off'; since: number }
+  /** returning: Tailscale은 켜졌고 서버마다의 간격 때문에 곧 확인하려고 기다리는 중 */
+  | { kind: 'tailscale-off'; since: number; returning?: true }

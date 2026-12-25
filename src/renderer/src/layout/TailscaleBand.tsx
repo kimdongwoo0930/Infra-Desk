@@ -15,15 +15,19 @@ export function TailscaleBand() {
 
   const names = off.slice(0, tailscaleBandNames).map((s) => shortName(s.name)).join(', ')
   const rest = off.length > tailscaleBandNames ? ` 외 ${off.length - tailscaleBandNames}대` : ''
+  const returning = off.every((s) => {
+    const status = statuses[s.id]
+    return status?.kind === 'tailscale-off' && status.returning
+  })
   const detail = `Tailscale로 연결하는 서버 ${off.length}대(${names}${rest})를 확인할 수 없어요`
 
   return (
     <Band
       icon={<TailscaleIcon />}
-      title="Tailscale이 꺼져 있어요"
+      title={returning ? 'Tailscale이 켜졌어요 · 곧 다시 확인해요' : 'Tailscale이 꺼져 있어요'}
       detail={detail}
-      note="켜면 바로 다시 확인해요"
-      action={<TailscaleOpen size="sm" />}
+      note={returning ? undefined : '켜면 바로 다시 확인해요'}
+      action={returning ? undefined : <TailscaleOpen size="sm" />}
     />
   )
 }
