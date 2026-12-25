@@ -110,11 +110,13 @@ test('agent의 경로는 그 서버에 저장한 짝만 이어 쓴다', async ()
   const data = setup().open()
   const auth = { kind: 'agent', identityAgent: '/tmp/a.sock', publicKey: '~/.ssh/a.pub' } as const
   const a = value(await data.servers.save(draft({ auth })))
-  for (const wrong of [{ ...auth, publicKey: '~/.ssh/b.pub' }, { ...auth, identityAgent: '/tmp/b.sock' }, { kind: 'agent', publicKey: auth.publicKey }] as const) {
+  for (const wrong of [{ ...auth, publicKey: '~/.ssh/b.pub' }, { ...auth, identityAgent: '/tmp/b.sock' }, { kind: 'agent', publicKey: auth.publicKey }, { kind: 'agent' }] as const) {
     const result = await data.servers.update(a.id, draft({ auth: wrong }))
     assert.equal(!result.ok && result.code, 'not-offered', JSON.stringify(wrong))
   }
   assert.deepEqual(value(await data.servers.update(a.id, draft({ name: 'x', auth }))).auth, auth)
+  // 짝을 버리려면 다른 인증으로 저장한 뒤에 고른다
+  value(await data.servers.update(a.id, draft({ name: 'x', auth: { kind: 'tailscale-ssh' } })))
   assert.deepEqual(value(await data.servers.update(a.id, draft({ name: 'x', auth: { kind: 'agent' } }))).auth, { kind: 'agent' })
 })
 
