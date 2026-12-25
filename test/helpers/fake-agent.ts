@@ -33,9 +33,9 @@ export async function fakeAgent(t: TestContext, mode: 'mute' | 'refuse' | 'stall
   return { path, sockets }
 }
 
-/** 서명까지 하는 가짜 agent. 받은 서명 부탁을 센다. mode는 시험 중에 바꾼다 */
+/** 서명까지 하는 가짜 agent. 받은 서명 부탁을 세고 어느 사용자의 것인지 적는다. mode는 시험 중에 바꾼다 */
 export async function countingAgent(t: TestContext, keys: KeyFile[], path = join(tempDir(), 'c.sock')) {
-  const agent = { path, mode: 'sign' as 'sign' | 'stall' | 'refuse', delayMs: 0, signs: 0, open: 0, mostOpen: 0 }
+  const agent = { path, mode: 'sign' as 'sign' | 'stall' | 'refuse', delayMs: 0, signs: 0, open: 0, mostOpen: 0, users: [] as string[] }
   const parsed = keys.map((key) => ssh2.utils.parseKey(key.private) as ssh2.ParsedKey)
   const sockets = new Set<Socket>()
   const read = (data: Buffer, at: number): [Buffer, number] => {
@@ -59,9 +59,11 @@ export async function countingAgent(t: TestContext, keys: KeyFile[], path = join
       agent.signs++
       agent.mostOpen = Math.max(agent.mostOpen, ++agent.open)
       waiting = true
-      if (agent.mode === 'stall') return
       const [blob, next] = read(data, 5)
       const [message] = read(data, next)
+      // 서명할 글은 세션 번호, 1바이트의 메시지 종류, 사용자 이름 차례다
+      agent.users.push(read(message, read(message, 0)[1] + 1)[0].toString())
+      if (agent.mode === 'stall') return
       setTimeout(() => {
         done()
         if (agent.mode === 'refuse') return void socket.write(frame(Buffer.from([5])))

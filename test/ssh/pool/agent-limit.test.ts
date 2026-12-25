@@ -17,7 +17,7 @@ async function world(t: TestContext, count: number, options: SetupOptions = {}) 
   const ssh = await server(t, { publicKeys: [KEY] })
   const s = setup(t, [ssh.port], { agentSocket: () => agent.path, ...options })
   const ids: string[] = []
-  for (let i = 0; i < count; i++) ids.push((await s.save(s.draft(ssh.port, { name: `a${i}` }, auth))).id)
+  for (let i = 0; i < count; i++) ids.push((await s.save(s.draft(ssh.port, { name: `a${i}`, user: `a${i}` }, auth))).id)
   const kinds = () => ids.map((id) => s.status(id)?.kind)
   const all = (kind: ServerStatus['kind']) => until(() => kinds().every((k) => k === kind), `모두 ${kind}, 지금 ${kinds()}`, 15_000)
   const held = (id: string) => until(() => s.status(id)?.kind === 'input-needed', `입력 필요, 지금 ${s.status(id)?.kind}`)
@@ -116,21 +116,45 @@ test('거절해도 나머지는 창을 더 띄우지 않는다. [연결 확인]�
   assert.equal(w.agent.signs, 4)
 })
 
-test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 같이 선다', { skip }, async (t) => {
+/**
+ * 답 없는 agent 앞에서 한 서버가 차례를 쥔 때까지. 동시에 둘을 연결해서 어느 서버가 먼저일지는 정해져 있지 않다.
+ * 그래서 agent가 받은 부탁의 사용자 이름으로 알아낸다
+ */
+async function stalled(t: TestContext, checkTimeoutSec: number) {
   const w = await world(t, 3, { maxConnecting: 2 })
-  await w.s.data.settings.update({ servers: { checkTimeoutSec: 3 } })
+  await w.s.data.settings.update({ servers: { checkTimeoutSec } })
   w.agent.mode = 'stall'
   const other = await w.s.save(w.s.draft(w.ssh.port, { name: 'pw', password: PASSWORD }))
   w.s.pool.start()
   await w.s.is(other.id, 'connected')
-  assert.equal(w.agent.signs, 1)
+  await until(() => w.agent.signs === 1, '첫 부탁')
+  const holder = Number(w.agent.users[0]!.slice(1))
+  assert.ok(w.ids[holder], w.agent.users[0])
   w.agent.mode = 'sign'
-  w.s.recheck(w.ids[1]!)
+  return { ...w, holder }
+}
+
+test('기다리는 동안 다른 방식의 서버는 막히지 않는다. 사용자의 확인은 차례를 같이 선다', { skip }, async (t) => {
+  const w = await stalled(t, 3)
+  const pressed = (w.holder + 1) % w.ids.length
+  w.s.recheck(w.ids[pressed]!)
   // 저절로 한 부탁의 승인 창이 떠 있는 동안에는 하나를 더 띄우지 않는다
   await sleep(300)
   assert.equal(w.agent.signs, 1)
-  await until(() => w.agent.signs === 2, '그 시도가 끝난 뒤', 10_000)
-  await w.connected(w.ids[1]!)
+  await until(() => w.agent.signs >= 2, '그 시도가 끝난 뒤', 10_000)
+  // 저절로 기다리던 다른 서버보다 누른 것이 먼저다
+  assert.equal(w.agent.users[1], `a${pressed}`)
+  await w.connected(w.ids[pressed]!)
+  assert.equal(w.agent.mostOpen, 1)
+})
+
+test('차례를 쥔 바로 그 서버를 누르면 옛 부탁은 끝나고 새 부탁이 나간다. 떠 있는 부탁은 하나뿐', { skip }, async (t) => {
+  // 확인 제한이 길어서, 옛 부탁이 시간이 다 되어 끝난 것은 아니다
+  const w = await stalled(t, 60)
+  w.s.recheck(w.ids[w.holder]!)
+  // 쥔 것을 내놓는 사이에 기다리던 다른 서버가 먼저 부탁할 수 있다. 누른 서버의 새 부탁이 나가는 것만 본다
+  await until(() => w.agent.users.slice(1).includes(`a${w.holder}`), '새 부탁')
+  await w.connected(w.ids[w.holder]!)
   assert.equal(w.agent.mostOpen, 1)
 })
 
