@@ -214,3 +214,28 @@ test('앱을 끄고 servers.json의 포트와 지문만 다른 서버 것으로 
   await again.is(saved.id, 'input-needed')
   assert.deepEqual([got(other), got(ssh).length > 0], [[], true])
 })
+
+test('주소를 바꿨는데 지문이 전과 다르면 그렇다고 알리고 전의 지문을 함께 싣는다. 전에 신뢰한 것이 없으면 싣지 않는다', async (t) => {
+  const { s, saved, same } = await connected(t)
+  const elsewhere = await server(t, {}, OTHER)
+  const edited = { ...same, port: elsewhere.port, password: PASSWORD }
+  const asked = await ends(s, startEdit(s, saved.id, edited), 'needs-trust')
+  assert.deepEqual([asked.sameAsBefore, asked.previousKey], [false, { type: 'ED25519', fingerprint: HOST.fingerprint }])
+
+  const fresh = await s.save(s.draft(elsewhere.port, { name: 'new' }, { kind: 'tailscale-ssh' }))
+  const moved = await ends(s, startEdit(s, fresh.id, s.draft(elsewhere.port, { name: 'new', user: 'x' }, { kind: 'tailscale-ssh' })), 'needs-trust')
+  assert.deepEqual(['sameAsBefore' in moved, 'previousKey' in moved], [false, false])
+})
+
+test('저장한 agent의 짝이 있는 서버는 짝을 뺀 agent로 확인하거나 저장할 수 없다', async (t) => {
+  const s = setup(t, [])
+  const pair = { kind: 'agent' as const, identityAgent: '~/a.sock', publicKey: '~/.ssh/w.pub' }
+  const saved = await s.save(s.draft(1, { name: 'web' }, pair))
+  const bare = s.draft(1, { name: 'web' }, { kind: 'agent' })
+  for (const auth of [bare.auth, { kind: 'agent' as const, publicKey: pair.publicKey }]) {
+    const started = s.checks.startEdit(WIN, saved.id, { ...bare, auth })
+    const updated = await s.checks.update(WIN, saved.id, { ...bare, auth })
+    assert.deepEqual([!started.ok && started.code, !updated.ok && updated.code], ['not-offered', 'not-offered'])
+  }
+  assert.deepEqual(s.data.servers.get(saved.id)!.auth, pair)
+})

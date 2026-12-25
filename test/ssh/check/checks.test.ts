@@ -777,3 +777,20 @@ test('비밀번호를 보낸 뒤 서버가 끊으면 다시 넣게 하고 "인�
   assert.equal(s.pool.statuses()[saved.id]!.kind, 'auth-failed')
   assert.equal(sent, 1)
 })
+
+test('깨진 지문을 저장한 서버의 주소로 추가하거나 바꾸면 그 개요와 같은 까닭을 말하고, 없는 버튼을 누르라고 하지 않는다', async (t) => {
+  const ssh = await server(t)
+  const s = setup(t)
+  const broken = s.value(await s.data.servers.save(draft(ssh.port, passwordAuth, { name: 'brk' })))
+  await s.data.servers.setHostKey(broken.id, { type: 'ED25519', fingerprint: 'broken' })
+  const other = s.value(await s.data.servers.save(draft(1, passwordAuth, { name: 'other' })))
+  for (const start of [() => s.checks.start(WIN, draft(ssh.port, passwordAuth, { name: 'new' })), () => s.checks.startEdit(WIN, other.id, draft(ssh.port, passwordAuth, { name: 'other' }))]) {
+    const failed = await s.until(s.value(start()), 'failed')
+    const step = failed.steps[2]!
+    assert.deepEqual(
+      [step.blocked, step.detail, step.todo, step.changedKey],
+      ['stored-broken', "'brk' 서버의 저장된 지문의 형식이 잘못돼서 연결을 막았어요", ["'brk' 서버를 목록에서 삭제한 뒤 다시 추가해 주세요"], undefined]
+    )
+  }
+  await quiet(t, ssh)
+})
