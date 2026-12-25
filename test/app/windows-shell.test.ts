@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { MenuItemConstructorOptions } from 'electron'
 import { menuTemplate } from '../../src/main/app/menuTemplate'
-import { titleBarOverlay, windowChrome } from '../../src/main/app/windowChrome'
+import { titleBarOverlay, watchFullScreen, windowChrome } from '../../src/main/app/windowChrome'
 import { platformOf, shownOs, usePlatform } from '../../src/main/system/platform'
+import { fullScreenFeed } from '../../src/preload/fullScreen'
+import { IPC } from '../../src/shared/bridge/bridge'
 import { accelerator, shortcutText } from '../../src/shared/config/shortcuts'
 import type { Os } from '../../src/shared/config/os'
 
@@ -74,4 +76,40 @@ test('INFRADESK_OS=windows는 개발 때만 보이는 OS를 바꾸고 파일 규
   } finally {
     back()
   }
+})
+
+test('전체 화면: main은 들어가고 나올 때 참·거짓 하나를 보낸다', () => {
+  const listeners = new Map<string, () => void>()
+  const told: boolean[] = []
+  watchFullScreen({ on: (event: string, cb: () => void) => listeners.set(event, cb) } as never, (value) => told.push(value))
+  assert.deepEqual([...listeners.keys()], ['enter-full-screen', 'leave-full-screen'])
+  listeners.get('enter-full-screen')!()
+  listeners.get('leave-full-screen')!()
+  assert.deepEqual(told, [true, false])
+})
+
+test('전체 화면: 화면은 지금 값을 바로 한 번 받는다. 듣기 전에 바뀐 것도 놓치지 않는다', () => {
+  const feed = fullScreenFeed(undefined)
+  feed.set(true)
+  const got: boolean[] = []
+  const stop = feed.on((value) => got.push(value))
+  feed.set(false)
+  // 참이 아닌 것은 거짓
+  feed.set('true')
+  stop()
+  feed.set(true)
+  assert.deepEqual(got, [true, false, false])
+  // 새로 고친 화면
+  const again: boolean[] = []
+  fullScreenFeed(true).on((value) => again.push(value))
+  assert.deepEqual(again, [true])
+})
+
+test('전체 화면: 채널은 정해 둔 하나이고 preload는 듣기만 연다', () => {
+  assert.equal(IPC.fullScreen, 'window:full-screen')
+  const preload = readFileSync(new URL('../../src/preload/index.ts', import.meta.url), 'utf8')
+  assert.match(preload, /ipcRenderer\.on\(IPC\.fullScreen,/)
+  assert.doesNotMatch(preload, /ipcRenderer\.(send|sendSync|invoke)\(IPC\.fullScreen/)
+  const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  assert.match(main, /watchFullScreen\(window, \(fullScreen\) => sendTo\(window\.webContents, IPC\.fullScreen, fullScreen\)\)/)
 })
