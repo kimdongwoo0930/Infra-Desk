@@ -16,14 +16,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # 태그의 커밋이 main에 들어 있는지 보려면 전체 이력이 필요하다
+          fetch-depth: 0
+      # main을 거치지 않은 커밋에 태그만 올려서는 출시하지 않는다
+      - name: main에 있는 커밋인지
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::태그의 커밋이 main에 없어요"
+            exit 1
+          fi
       - run: node scripts/release/notes.mjs "$GITHUB_REF_NAME" > notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notes
           path: notes.md
 
-  build:
+  # 시험이 실패한 커밋으로는 설치 파일도 초안도 만들지 않는다
+  check:
     needs: notes
+    uses: ./.github/workflows/check.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: [notes, check]
     uses: ./.github/workflows/build.yml
 
   draft:
