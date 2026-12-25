@@ -25,6 +25,7 @@ const store: DataBridge = {
   servers: {
     list: call(INVOKE.serversList),
     save: call(INVOKE.serversSave),
+    update: call(INVOKE.serversUpdate),
     move: call(INVOKE.serversMove),
     remove: call(INVOKE.serversRemove),
     statuses: call(INVOKE.serversStatuses),
@@ -36,6 +37,7 @@ const store: DataBridge = {
   check: {
     start: call(INVOKE.checkStart),
     startSaved: call(INVOKE.checkStartSaved),
+    startEdit: call(INVOKE.checkStartEdit),
     trust: call(INVOKE.checkTrust),
     answer: call(INVOKE.checkAnswer),
     openLogin: call(INVOKE.checkOpenLogin),
@@ -55,7 +57,9 @@ const store: DataBridge = {
     inspect: call(INVOKE.keysInspect),
     add: call(INVOKE.keysAdd),
     cancelAdd: call(INVOKE.keysCancelAdd),
-    pickFile: call(INVOKE.keysPickFile)
+    pickFile: call(INVOKE.keysPickFile),
+    rename: call(INVOKE.keysRename),
+    remove: call(INVOKE.keysRemove)
   },
   data: {
     usage: call(INVOKE.dataUsage),

@@ -34,7 +34,7 @@ export function autoConnect({ server, data, stepOptions, handOver, hostKeyPassed
     key: (keyId) => data.keys.list().find((k) => k.id === keyId),
     // 저장했거나 이번 실행에 기억한 것만. 없으면 단계가 needs-secret을 돌려주고 멈춘다
     secrets: {
-      password: () => data.secrets.serverPassword(server.id),
+      password: () => data.secrets.serverPassword(server.id, server),
       passphrase: async ({ keyId }) => (keyId ? data.secrets.passphrase(keyId) : undefined)
     }
   })

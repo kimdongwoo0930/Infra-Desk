@@ -57,8 +57,9 @@ function parseServer(raw: Raw): Server | null {
   if (port < portMin || port > portMax) return null
   if (source !== 'manual' && source !== 'ssh-config' && source !== 'tailscale') return null
   if (typeof raw['viaTailscale'] !== 'boolean') return null
-  // 적힌 값을 믿지 않고 다시 정한다. 예전에는 100.으로 시작하면 모두 Tailscale로 적었다
-  const viaTailscale = source === 'tailscale' || isTailscaleName(host)
+  // 적힌 값을 믿지 않고 다시 정한다. 예전에는 100.으로 시작하면 모두 Tailscale로 적었다.
+  // Tailscale에서 가져온 것은 편집에서 다른 주소로 바꿨으면(적힌 값이 false) 되돌리지 않는다
+  const viaTailscale = isTailscaleName(host) || (source === 'tailscale' && raw['viaTailscale'])
   const server: Server = { id, name, groupId, order, host, port, user, auth, source, viaTailscale }
 
   const hostKey = raw['hostKey']

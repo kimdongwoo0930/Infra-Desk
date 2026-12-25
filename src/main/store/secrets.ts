@@ -131,6 +131,16 @@ export class SecretStore {
     }
   }
 
+  /** 암호문 그대로. 지웠다가 되돌릴 때 풀지 않는다 */
+  sealed(id: SecretId): string | undefined {
+    return this.locked ? undefined : this.doc.data.entries[id]
+  }
+
+  async restore(id: SecretId, sealed: string): Promise<void> {
+    this.assertOpen()
+    await this.doc.save({ cipher: this.cipher.kind, entries: { ...this.doc.data.entries, [id]: sealed } })
+  }
+
   /** 옮겨 둔 파일은 남긴다. 알려 준 파일이 말없이 사라지면 안 된다 */
   async remove(ids: SecretId[]): Promise<void> {
     this.assertOpen()

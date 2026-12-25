@@ -2,7 +2,7 @@
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
-import type { KeyInput, KeyInspection, SshKey } from '../models/keys'
+import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
@@ -26,6 +26,7 @@ export const INVOKE = {
   settingsImportLegacy: 'settings:import-legacy',
   serversList: 'servers:list',
   serversSave: 'servers:save',
+  serversUpdate: 'servers:update',
   serversMove: 'servers:move',
   serversRemove: 'servers:remove',
   serversStatuses: 'servers:statuses',
@@ -33,6 +34,7 @@ export const INVOKE = {
   serversRecheck: 'servers:recheck',
   checkStart: 'check:start',
   checkStartSaved: 'check:start-saved',
+  checkStartEdit: 'check:start-edit',
   checkTrust: 'check:trust',
   checkAnswer: 'check:answer',
   checkOpenLogin: 'check:open-login',
@@ -48,6 +50,8 @@ export const INVOKE = {
   keysAdd: 'keys:add',
   keysCancelAdd: 'keys:cancel-add',
   keysPickFile: 'keys:pick-file',
+  keysRename: 'keys:rename',
+  keysRemove: 'keys:remove',
   dataUsage: 'data:usage',
   dataClearSecrets: 'data:clear-secrets',
   dataOpenFolder: 'data:open-folder',
@@ -86,6 +90,8 @@ export interface DataBridge {
     list(): Promise<Server[]>
     /** checkId가 있으면 main의 확인 기록에서 지문을 붙인다 */
     save(draft: ServerDraft, checkId?: string): Promise<Result<Server>>
+    /** 편집한 서버를 저장한다. draft.password는 새로 적었을 때만. checkId는 startEdit의 것 */
+    update(serverId: string, draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
     remove(id: string): Promise<Result<void>>
     /** 저장한 서버의 지금 상태. 메모리에만 있다 */
@@ -101,6 +107,8 @@ export interface DataBridge {
   check: {
     start(draft: ServerDraft): Promise<Result<string>>
     startSaved(serverId: string, askPassword: boolean): Promise<Result<string>>
+    /** 편집 중인 값으로 확인한다. 지금의 연결과 상태는 그대로 둔다 */
+    startEdit(serverId: string, draft: ServerDraft): Promise<Result<string>>
     trust(checkId: string): Promise<void>
     answer(checkId: string, value: string, remember: boolean): Promise<void>
     openLogin(checkId: string): Promise<void>
@@ -121,6 +129,9 @@ export interface DataBridge {
     add(input: KeyInput): Promise<Result<SshKey>>
     cancelAdd(): Promise<void>
     pickFile(): Promise<string | null>
+    rename(keyId: string, name: string): Promise<Result<SshKey>>
+    /** 목록에서만 뺀다. 키 파일은 그대로 */
+    remove(keyId: string): Promise<KeyRemoveResult>
   }
   data: {
     usage(): Promise<DataUsage>

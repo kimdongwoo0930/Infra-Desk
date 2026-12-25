@@ -86,6 +86,10 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
       const draft = parseDraft(value)
       return draft && (checkId === undefined || isId(checkId)) ? changed(checks.save(owner, draft, checkId)) : invalid()
     },
+    [INVOKE.serversUpdate]: (id, value, checkId) => {
+      const draft = parseDraft(value)
+      return isId(id) && draft && (checkId === undefined || isId(checkId)) ? changed(checks.update(owner, id, draft, checkId)) : invalid()
+    },
     [INVOKE.serversStatuses]: () => pool.statuses(),
     [INVOKE.serversInfos]: () => pool.infos(),
     [INVOKE.serversRecheck]: (id) => (isId(id) ? pool.recheck(id) : invalid()),
@@ -97,6 +101,10 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
     [INVOKE.checkStartSaved]: (serverId, askPassword) =>
       // true가 아니면 저장한 비밀번호를 쓴다
       isId(serverId) ? checks.startSaved(owner, serverId, askPassword === true) : invalid(),
+    [INVOKE.checkStartEdit]: (serverId, value) => {
+      const draft = parseDraft(value)
+      return isId(serverId) && draft ? checks.startEdit(owner, serverId, draft) : invalid()
+    },
     [INVOKE.checkTrust]: (id) => (isId(id) ? checks.trust(owner, id) : invalid()),
     [INVOKE.checkAnswer]: (id, value, remember) =>
       isId(id) && isText(value, secretMaxChars) && typeof remember === 'boolean' ? checks.answer(owner, id, value, remember) : invalid(),
@@ -128,6 +136,8 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
     },
     [INVOKE.keysCancelAdd]: () => data.keys.cancelAdd(owner),
     [INVOKE.keysPickFile]: () => pickKeyFile(),
+    [INVOKE.keysRename]: (id, name) => (isId(id) && isText(name) ? changed(data.keys.rename(id, name)) : invalid()),
+    [INVOKE.keysRemove]: (id) => (isId(id) ? changed(data.keys.remove(id)) : invalid()),
 
     [INVOKE.dataUsage]: async () => ({ ...data.usage(), commandCount: await log.count() }),
     // 일부만 지워도 화면이 다시 세어야 한다

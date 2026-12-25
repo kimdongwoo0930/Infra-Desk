@@ -56,6 +56,10 @@ interface Entry {
   slot: string
   /** 저장한 서버의 확인이면 시작할 때의 서버 */
   server?: Server
+  /** 편집 중인 확인이면 시작할 때의 서버. 살아 있는 연결과 상태는 건드리지 않는다 */
+  editing?: Server
+  /** 편집 확인을 시작할 때 적은 비밀번호의 해시 */
+  typed?: string
   draft: ConnectionCheck['draft']
   /** 추가 중에 적은 비밀번호. 로그인 단계가 끝나면 버린다 */
   password?: string
@@ -151,7 +155,7 @@ export function createCheckService(deps: CheckDeps) {
       const { server } = entry
       if (server) {
         // 지문이 통과한 때 바로 저장한다. 그 뒤 로그인이 실패해도
-        if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) pool.hostKeyPassed(server.id, check.hostKey)
+        if (check.hostKey && check.steps.some((s) => s.id === 'host-key' && s.state === 'ok')) pool.hostKeyPassed(server.id, check.hostKey, server)
       }
       const ended = check.result === 'ok' || check.result === 'failed'
       if (ended) finish(id, entry)
@@ -161,15 +165,23 @@ export function createCheckService(deps: CheckDeps) {
         else pool.checkProgress(server.id, status)
       }
     }
-    notify(() => deps.send(entry.owner, withSameKey(entry, check)))
+    notify(() => deps.send(entry.owner, withSameAsBefore(entry, withSameKey(entry, check))))
   }
 
   /** 다른 주소로 같은 서버를 또 추가하는 것일 수 있다. 알리기만 한다. 이름은 앱에 저장한 것 */
-  function withSameKey({ server }: Entry, check: ConnectionCheck): ConnectionCheck {
+  function withSameKey({ server, editing }: Entry, check: ConnectionCheck): ConnectionCheck {
     const fingerprint = check.result === 'needs-trust' ? check.hostKey?.fingerprint : undefined
     if (!fingerprint) return check
-    const names = data.servers.list().filter((s) => s.id !== server?.id && s.hostKey?.fingerprint === fingerprint).map((s) => s.name)
+    const self = (server ?? editing)?.id
+    const names = data.servers.list().filter((s) => s.id !== self && s.hostKey?.fingerprint === fingerprint).map((s) => s.name)
     return names.length > 0 ? { ...check, sameKey: names } : check
+  }
+
+  /** 편집에서 주소를 바꿨는데 이 서버에 전에 신뢰한 것과 같은 키다 */
+  function withSameAsBefore({ editing, draft }: Entry, check: ConnectionCheck): ConnectionCheck {
+    const before = editing?.hostKey?.fingerprint
+    const same = before !== undefined && check.hostKey?.fingerprint === before && !rules.sameAddress(editing!, draft)
+    return same ? { ...check, sameAsBefore: true } : check
   }
 
   function finish(id: string, entry: Entry): void {
@@ -194,10 +206,13 @@ export function createCheckService(deps: CheckDeps) {
       // 저장한 비밀번호는 저장한 서버의 확인에서만. 주소와 사용자는 main의 것이다
       password: async () => {
         const current = entry()
-        const { server, password, askPassword } = current
+        const { server, editing, password, askPassword, draft } = current
         if (askPassword) return undefined
-        if (!server && password) current.used = digest(password)
-        return server ? data.secrets.serverPassword(server.id) : password
+        if (server) return data.secrets.serverPassword(server.id, server)
+        // 편집 중이면 적은 것이 없을 때만 저장한 것. 고친 주소·사용자가 저장한 것과 다르면 저장소가 주지 않는다
+        const value = password ?? (editing ? await data.secrets.serverPassword(editing.id, draft) : undefined)
+        if (value) current.used = digest(value)
+        return value
       },
       // 키 경로로 온 서버라도 그 파일이 키 목록에 있으면 그 키의 암호를 쓴다
       passphrase: async ({ keyId, path }) => {
@@ -224,7 +239,7 @@ export function createCheckService(deps: CheckDeps) {
         if (!current.server) current.used = digest(answer.value)
         if (answer.remember) {
           if (current.server) {
-            const result = await data.secrets.rememberPassword(current.server.id, answer.value)
+            const result = await data.secrets.rememberPassword(current.server.id, answer.value, current.server)
             if (result.ok) deps.dataChanged()
             else noEncryption('비밀번호를')
           } else if (await data.secrets.available()) {
@@ -259,13 +274,14 @@ export function createCheckService(deps: CheckDeps) {
     owner: number
     draft: ConnectionCheck['draft']
     server?: Server
+    editing?: Server
     password?: string
     replacing?: HostKey
     askPassword?: boolean
   }
 
-  function begin({ owner, draft, server, password, replacing, askPassword }: Begin): Result<string> {
-    const slot = server ? `server ${server.id}` : `draft ${draft.host.toLowerCase()} ${draft.port} ${draft.user}`
+  function begin({ owner, draft, server, editing, password, replacing, askPassword }: Begin): Result<string> {
+    const slot = server ? `server ${server.id}` : editing ? `edit ${editing.id}` : `draft ${draft.host.toLowerCase()} ${draft.port} ${draft.user}`
     // 같은 서버의 확인을 바꿔 넣는다. 상태는 처음 시작하기 전의 것으로 되돌아간다
     dropWhere((e) => e.slot === slot)
     if ([...entries.values()].filter((e) => !e.finished).length >= maxActive) {
@@ -276,6 +292,8 @@ export function createCheckService(deps: CheckDeps) {
       owner,
       slot,
       server,
+      editing,
+      typed: password === undefined ? undefined : digest(password),
       draft,
       password,
       askPassword,
@@ -302,12 +320,16 @@ export function createCheckService(deps: CheckDeps) {
       steps,
       replacing,
       adding: !server,
-      serverId: server?.id,
+      serverId: (server ?? editing)?.id,
       handOver: (connection, info, notes, signed) =>
         server ? !entry.dead && pool.adopt(server.id, { connection, info, notes, signed }) : keepPassed(entry, { connection, info, notes, signed }),
       timeoutSec: data.settings.get().servers.checkTimeoutSec,
       // 저장한 서버에 지문이 없으면 같은 주소·포트로 저장한 다른 서버들의 것과 비교한다
-      trusted: () => (server && data.servers.get(server.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port),
+      // 편집에서는 주소와 포트가 그대로일 때만 이 서버의 지문을 본다
+      trusted: () => {
+        const own = server ?? (editing && rules.sameAddress(editing, draft) ? editing : undefined)
+        return (own && data.servers.get(own.id)?.hostKey) || data.servers.trustedKeysAt(draft.host, draft.port)
+      },
       onChange: (check) => onChange(id, entry, check)
     })
     if (server) pool.checkStarted(server.id)
@@ -330,6 +352,56 @@ export function createCheckService(deps: CheckDeps) {
     startSaved(owner: number, serverId: string, askPassword = false): Result<string> {
       const server = data.servers.get(serverId)
       return server ? begin({ owner, draft: draftOf(server), server, askPassword }) : fail('not-found', '서버가 없어요')
+    },
+
+    /** 저장한 서버를 편집하는 중의 확인. 저장하기 전에는 지금의 연결과 상태를 그대로 둔다 */
+    startEdit(owner: number, serverId: string, { password, ...draft }: ServerDraft): Result<string> {
+      const current = data.servers.get(serverId)
+      if (!current) return fail('not-found', '서버가 없어요')
+      const invalid = data.servers.checkEdit(current, draft)
+      if (invalid) return invalid
+      return begin({ owner, draft: { ...draft, source: current.source }, editing: current, password: password || undefined })
+    },
+
+    /** 편집한 값을 저장한다. checkId가 있으면 그 편집 확인의 지문과 상태, 연결을 붙인다 */
+    async update(owner: number, serverId: string, draft: ServerDraft, checkId?: string): Promise<Result<Server>> {
+      const current = data.servers.get(serverId)
+      if (!current) return fail('not-found', '서버가 없어요')
+      const entry = checkId === undefined ? undefined : mine(owner, checkId)
+      if (checkId !== undefined && entry?.editing?.id !== serverId) return EXPIRED()
+      const passwordAuth = draft.auth.kind === 'password'
+      // 확인한 뒤에 비밀번호를 고쳤으면 그 연결도 결과도 쓰지 않는다
+      const typed = draft.password ? digest(draft.password) : undefined
+      const retyped = passwordAuth && (typed !== entry?.typed || (typed !== undefined && entry?.used !== undefined && typed !== entry.used))
+      const same = entry !== undefined && sameLogin(entry.draft, draft) && !retyped
+      const password = draft.password ?? (same && passwordAuth ? entry.remembered : undefined)
+      // 접속 정보를 건드리거나 지금 값의 확인 결과를 받는지. 아니면(이름과 그룹만) 연결을 끊지 않는다
+      const touch = same || (passwordAuth && password !== undefined) || !sameLogin(current, draft)
+      const blocked = [...entries.values()].some(
+        (e) => e.owner === owner && e.editing?.id === serverId && e.run.blocked() && rules.sameAddress(e.draft, draft)
+      )
+      if (touch && blocked) return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+
+      const latest = entry?.latest
+      const passed = latest?.steps.some((s) => s.id === 'host-key' && s.state === 'ok')
+      const hostKey =
+        entry && rules.sameAddress(entry.draft, draft) && passed && latest?.hostKey ? { ...latest.hostKey, trustedAt: Date.now() } : undefined
+      const status = same && latest && latest.result !== 'running' && latest.result !== 'needs-secret' ? statusOf(latest, entry.run) : undefined
+      const kept = entry && takePassed(entry)
+      let handed = false
+      try {
+        const result = await data.servers.update(serverId, { ...draft, ...(password !== undefined && { password }) }, hostKey)
+        if (!result.ok || !touch) return result
+        // 옛 값으로 돌던 확인과 편집 확인은 그만둔다
+        dropWhere((e) => (e.server ?? e.editing)?.id === serverId)
+        const fits = same && hostKey !== undefined && result.value.hostKey?.fingerprint === hostKey.fingerprint
+        handed = fits
+        pool.edited(serverId, status, fits ? kept : undefined)
+        saved(owner, result.value)
+        return result
+      } finally {
+        if (!handed) kept?.connection.close()
+      }
     },
 
     trust(owner: number, id: string): void {
@@ -389,6 +461,7 @@ export function createCheckService(deps: CheckDeps) {
     serversChanged(): void {
       const servers = new Map(data.servers.list().map((s) => [s.id, s]))
       dropWhere((e) => {
+        if (e.editing) return !servers.has(e.editing.id)
         if (!e.server) return false
         const now = servers.get(e.server.id)
         return !now || !sameLogin(e.draft, draftOf(now))
@@ -409,7 +482,7 @@ export function createCheckService(deps: CheckDeps) {
       }
       const entry = mine(owner, checkId)
       // 저장한 서버의 확인으로 새 서버를 만들지 않는다
-      if (!entry || entry.server) return EXPIRED()
+      if (!entry || entry.server || entry.editing) return EXPIRED()
       const sameAddress = rules.sameAddress(entry.draft, draft)
       if (sameAddress && entry.run.blocked()) return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
       const { latest } = entry

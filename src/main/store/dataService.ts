@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { rmdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DataUsage } from '../../shared/models/app'
-import type { KeyInput, KeyInspection, SshKey } from '../../shared/models/keys'
+import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../../shared/models/keys'
 import type { Result } from '../../shared/models/result'
 import type { HostKey, Server, ServerDraft, ServerGroup } from '../../shared/models/server'
 import type { Settings } from '../../shared/models/settings'
@@ -46,6 +46,9 @@ interface FreshKey {
   input: KeyInput
   checked: CheckedKey
 }
+
+/** 비밀번호나 지문을 보내고 받은 곳 */
+export type Target = Pick<Server, 'host' | 'port' | 'user'>
 
 /** 확인에서 로그인까지 된 키 암호 */
 export interface Unlocked {
@@ -213,6 +216,131 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       throw error
     }
     return { ok: true, value: structuredClone(server) }
+  }
+
+  /** 저장한 비밀번호를 이어 쓰는 편집인지: 주소, 포트, 사용자가 그대로인 비밀번호 방식 */
+  const keepsPassword = (from: Server, to: ServerDraft | Server): boolean =>
+    from.auth.kind === 'password' && to.auth.kind === 'password' && rules.sameAddress(from, to) && from.user === to.user
+
+  /** 저장한 서버의 지금 값과 같은 곳이고 비밀번호 방식이면 그 서버 */
+  const passwordServer = (id: string, to: Target): Server | undefined =>
+    servers.data.servers.find((s) => s.id === id && s.auth.kind === 'password' && rules.sameAddress(s, to) && s.user === to.user)
+
+  /** 편집한 값의 접속 정보가 쓸 수 있는 것인지. 확인을 시작할 때와 저장할 때 본다 */
+  function checkEdit(current: Server, draft: Pick<ServerDraft, 'host' | 'port' | 'user' | 'auth'>): Failure | null {
+    const target = rules.checkTarget(draft)
+    if (target) return target
+    const { auth } = draft
+    if (auth.kind === 'key-path' || (auth.kind === 'key' && !keys.data.keys.some((k) => k.id === auth.keyId))) {
+      return fail('invalid-key', '키를 골라주세요')
+    }
+    // 화면이 보낸 경로는 이 서버에 저장해 둔 짝만
+    if (auth.kind === 'agent' && (auth.identityAgent !== undefined || auth.publicKey !== undefined)) {
+      const kept = current.auth.kind === 'agent' && current.auth.identityAgent === auth.identityAgent && current.auth.publicKey === auth.publicKey
+      if (!kept) return fail('not-offered', '저장해 둔 agent 경로만 이어 쓸 수 있어요')
+    }
+    return null
+  }
+
+  /**
+   * 옛 비밀번호를 이어 쓰지 않으면 먼저 지우고 목록을 저장한다. 새 비밀번호는 그 뒤에 쓴다.
+   * 어디에서 앱이 꺼져도 "새 주소 + 옛 비밀번호"는 남지 않는다
+   */
+  async function updateServer(id: string, draft: ServerDraft, hostKey?: Server['hostKey']): Promise<Result<Server>> {
+    const current = servers.data.servers.find((s) => s.id === id)
+    if (!current) return fail('not-found', '서버가 없어요')
+    const others = { groups: servers.data.groups, servers: servers.data.servers.filter((s) => s !== current) }
+    // 키와 agent는 편집의 규칙으로 따로 본다
+    const invalid = rules.checkDraft(others, draft, () => true) ?? checkEdit(current, draft)
+    if (invalid) return invalid
+    // 확인한 뒤 저장하는 사이에 같은 주소에서 다른 지문을 신뢰했을 수 있다
+    if (hostKey && trustedKeysAt(draft.host, draft.port).some((k) => k.fingerprint !== hostKey.fingerprint)) {
+      return fail('host-key-changed', '전에 신뢰한 키와 달라서 저장하지 않았어요')
+    }
+
+    const keep = draft.password === undefined && keepsPassword(current, draft)
+    const password = draft.auth.kind === 'password' ? draft.password : undefined
+    if (!keep && secrets.locked && (current.auth.kind === 'password' || draft.auth.kind === 'password')) {
+      return refuse('secrets-locked', '서버를 저장하지 않았어요', LOCKED)
+    }
+    if (password !== undefined && !(await secrets.available())) return fail('no-encryption', NO_ENCRYPTION)
+
+    const sameAddress = rules.sameAddress(current, draft)
+    const auth: Server['auth'] =
+      draft.auth.kind === 'password'
+        ? { kind: 'password', saved: keep ? secrets.has(`server:${id}`) : password !== undefined }
+        : (draft.auth as Server['auth'])
+
+    const next = structuredClone(servers.data)
+    const server = next.servers.find((s) => s.id === id)!
+    const from = server.groupId
+    if (draft.groupId !== from) {
+      server.order = rules.serversOf(next, draft.groupId).length
+      server.groupId = draft.groupId
+      rules.serversOf(next, from).forEach((s, i) => (s.order = i))
+    }
+    Object.assign(server, { name: draft.name.trim(), host: draft.host, port: draft.port, user: draft.user, auth })
+    if (!sameAddress) {
+      server.viaTailscale = rules.isTailscaleName(draft.host)
+      delete server.hostKey
+    }
+    if (hostKey) server.hostKey ??= { ...hostKey }
+
+    const secretId = `server:${id}` as const
+    const old = keep ? undefined : secrets.sealed(secretId)
+    try {
+      if (!keep && !secrets.locked) await secrets.remove([secretId])
+      await servers.save(next)
+    } catch (error) {
+      if (old !== undefined) await secrets.restore(secretId, old).catch(() => {})
+      throw error
+    }
+    if (password !== undefined) {
+      try {
+        await secrets.set(secretId, password)
+      } catch (error) {
+        report({ title: '서버는 저장했지만 비밀번호를 저장하지 못했어요', body: `${reasonOf(error)}. 다음에 연결할 때 다시 물어요` })
+      }
+    }
+    return { ok: true, value: listServers().find((s) => s.id === id)! }
+  }
+
+  const renameKey = (id: string, given: string): Promise<Result<SshKey>> =>
+    change(async () => {
+      const key = keys.data.keys.find((k) => k.id === id)
+      if (!key) return fail('not-found', '키가 없어요')
+      const name = given.trim()
+      if (!name) return fail('invalid-name', '이름을 넣어주세요')
+      if (name.length > nameMaxChars) return fail('invalid-name', `이름은 ${nameMaxChars}자까지예요`)
+      if (keys.data.keys.some((k) => k.id !== id && sameName(k.name, name))) return fail('duplicate-name', '같은 이름의 키가 있어요')
+      await keys.save({ keys: keys.data.keys.map((k) => (k.id === id ? { ...k, name } : k)) })
+      return { ok: true, value: listKeys().find((k) => k.id === id)! }
+    })
+
+  /** 목록에서만 뺀다. 키 파일은 건드리지 않는다. 서버를 지울 때처럼 목록이 먼저, 비밀값이 나중 */
+  async function removeKey(id: string): Promise<KeyRemoveResult> {
+    let users: string[] = []
+    const result = await change<void>(async () => {
+      const key = keys.data.keys.find((k) => k.id === id)
+      if (!key) return fail('not-found', '키가 없어요')
+      users = servers.data.servers.filter((s) => s.auth.kind === 'key' && s.auth.keyId === id).map((s) => s.name)
+      if (users.length > 0) return fail('key-in-use', '이 키를 쓰는 서버가 있어요')
+      if (key.passphrase === 'keychain' && secrets.locked) return refuse('secrets-locked', '키를 빼지 않았어요', LOCKED)
+      await keys.save({ keys: keys.data.keys.filter((k) => k.id !== id) })
+      sessionPassphrases.delete(id)
+      if (!secrets.locked) {
+        try {
+          await secrets.remove([`key:${id}`])
+        } catch (failure) {
+          report({
+            title: '키는 목록에서 뺐지만 키 암호를 지우지 못했어요',
+            body: `${reasonOf(failure)}. 설정 → 데이터 & 보안의 [모두 지우기]로 지울 수 있어요`
+          })
+        }
+      }
+      return done
+    })
+    return !result.ok && result.code === 'key-in-use' ? { ...result, code: 'key-in-use', servers: users } : result
   }
 
   /** 방금 넣은 키를 되돌린다 */
@@ -422,12 +550,17 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
           : change(() => saveServer(draft, hostKey)),
       /** 그 파일의 키가 목록에 있으면 그 id */
       keyIdAt: (path: string): string | undefined => keyAt(path)?.id,
-      /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true */
-      setHostKey: (id: string, hostKey: HostKey): Promise<Result<boolean>> =>
+      /** 편집한 서버. hostKey는 main이 편집한 주소에서 확인한 것만 */
+      update: (id: string, draft: ServerDraft, hostKey?: Server['hostKey']): Promise<Result<Server>> =>
+        change(() => updateServer(id, draft, hostKey)),
+      checkEdit,
+      /** 확인에서 통과한 지문. 같은 지문이면 아무것도 쓰지 않는다. 바꿨으면 true. at은 그 지문을 받은 곳 */
+      setHostKey: (id: string, hostKey: HostKey, at?: Target): Promise<Result<boolean>> =>
         change(async () => {
           const next = structuredClone(servers.data)
           const server = next.servers.find((s) => s.id === id)
-          if (!server || server.hostKey?.fingerprint === hostKey.fingerprint) return { ok: true, value: false }
+          // 그사이 주소를 바꿨으면 옛 주소의 지문이다
+          if (!server || (at && !rules.sameAddress(server, at)) || server.hostKey?.fingerprint === hostKey.fingerprint) return { ok: true, value: false }
           server.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint, trustedAt: Date.now() }
           await servers.save(next)
           return { ok: true, value: true }
@@ -485,20 +618,24 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       },
       /** owner는 부른 창. 같은 창의 앞선 추가는 그만둔다 */
       add: (input: KeyInput, owner = 0) => addKey(input, owner),
-      cancelAdd
+      cancelAdd,
+      rename: renameKey,
+      remove: removeKey
     },
 
     /** main 안에서만 쓴다. 값을 화면으로 돌려주는 길은 없다 */
     secrets: {
       available: (): Promise<boolean> => secrets.available(),
-      serverPassword: (id: string): Promise<string | undefined> => secrets.get(`server:${id}`),
+      /** to가 지금 저장된 서버의 주소·포트·사용자일 때만. 옛 비밀번호가 새 곳으로, 새것이 옛 곳으로 가지 않는다 */
+      serverPassword: (id: string, to: Target): Promise<string | undefined> =>
+        passwordServer(id, to) ? secrets.get(`server:${id}`) : Promise.resolve(undefined),
       /** 이번 실행에 기억한 것이 저장한 것보다 새것이다 */
       passphrase: async (keyId: string): Promise<string | undefined> =>
         sessionPassphrases.get(keyId) ?? secrets.get(`key:${keyId}`),
-      rememberPassword: (id: string, value: string): Promise<Result<void>> =>
+      rememberPassword: (id: string, value: string, to: Target): Promise<Result<void>> =>
         change(async () => {
-          // 그사이 삭제한 서버의 비밀번호는 남기지 않는다
-          if (servers.data.servers.some((s) => s.id === id && s.auth.kind === 'password')) {
+          // 그사이 삭제했거나 접속 정보를 바꾼 서버에는 남기지 않는다
+          if (passwordServer(id, to)) {
             await secrets.set(`server:${id}`, value)
           }
           return done

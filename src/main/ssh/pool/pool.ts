@@ -203,8 +203,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     board.set(id, status)
   }
 
-  function hostKeyPassed(id: string, hostKey: HostKey): void {
-    void data.servers.setHostKey(id, hostKey).then((result) => {
+  function hostKeyPassed(id: string, hostKey: HostKey, at: Server): void {
+    void data.servers.setHostKey(id, hostKey, at).then((result) => {
       if (result.ok && result.value) dataChanged()
     })
   }
@@ -429,7 +429,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       server,
       data,
       stepOptions,
-      hostKeyPassed: (hostKey) => hostKeyPassed(id, hostKey),
+      hostKeyPassed: (hostKey) => hostKeyPassed(id, hostKey, server),
       // 사용자가 누른 것은 세지 않지만 차례는 같이 선다
       asking: turn?.ask ?? pressedAsking,
       // 그만둔 시도의 연결은 받지 않는다
@@ -549,7 +549,22 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     syncPoll()
   }
 
-  return {
+  /** 접속 정보가 바뀌었다. 앞의 연결과 상태를 버린다 */
+  function reset(id: string, state: State, now: Server): void {
+    clearRetry(state)
+    stopAuto(id, state)
+    release(state)
+    state.server = now
+    state.quickRetried = false
+    state.retries = 0
+    state.graceUntil = state.flapping = undefined
+    state.settled = undefined
+    state.agentHeld = false
+    gate.reset(id)
+    board.forget(id)
+  }
+
+  const api = {
     enabled,
 
     /** 저장한 서버 모두에 연결한다 */
@@ -679,6 +694,14 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       else show(id, state, status)
     },
 
+    /** 접속 정보를 편집해 저장했다. 비밀번호만 바꿨어도 옛 연결은 닫는다. 그 뒤는 새로 저장한 서버와 같다 */
+    edited(id: string, status: ServerStatus | undefined, passed?: Passed): void {
+      const state = states.get(id)
+      const now = data.servers.get(id)
+      if (state && now) reset(id, state, now)
+      api.saved(id, status, passed)
+    },
+
     /** 서버 목록이 바뀐 뒤에 부른다. 삭제했거나 접속 정보가 바뀐 서버의 연결은 닫는다 */
     serversChanged(): void {
       const servers = new Map(data.servers.list().map((s) => [s.id, s]))
@@ -686,17 +709,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
         const now = servers.get(id)
         if (!now) remove(id, state)
         else if (!sameLogin(state.server, now)) {
-          clearRetry(state)
-          stopAuto(id, state)
-          release(state)
-          state.server = now
-          state.quickRetried = false
-          state.retries = 0
-          state.graceUntil = state.flapping = undefined
-          state.settled = undefined
-          state.agentHeld = false
-          gate.reset(id)
-          board.forget(id)
+          reset(id, state, now)
           connect(id)
         } else state.server = now
       }
@@ -715,6 +728,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
       syncPoll()
     }
   }
+  return api
 }
 
 export type Pool = ReturnType<typeof createPool>

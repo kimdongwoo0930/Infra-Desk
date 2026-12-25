@@ -1,3 +1,5 @@
+import type { Result } from './result'
+
 export interface SshKey {
   id: string
   name: string
@@ -30,3 +32,6 @@ export interface KeyInput {
   fixMode: boolean
   moveToSsh: boolean
 }
+
+/** 목록에서 빼기. 쓰는 서버가 있으면 그 이름들과 함께 거절한다 */
+export type KeyRemoveResult = Result<void> | { ok: false; code: 'key-in-use'; message: string; servers: string[] }
