@@ -2,6 +2,8 @@ export type ServerStatus =
   /** 아직 상태를 읽는 기능이 없다 */
   | { kind: 'unknown' }
   | { kind: 'checking' }
+  /** 연결 확인이 비밀번호, 키 암호, 브라우저 로그인을 기다리는 중. 메모리에만 */
+  | { kind: 'input-needed' }
   | { kind: 'connected' }
   /** 연결 확인을 통과함. 진짜 연결 상태를 읽기 전까지만 쓴다 */
   | { kind: 'verified' }

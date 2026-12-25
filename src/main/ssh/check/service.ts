@@ -62,6 +62,9 @@ function statusOf({ latest, run }: Entry): ServerStatus | undefined {
   if (!latest) return undefined
   if (latest.result === 'needs-trust') return { kind: 'trust-needed' }
   if (latest.result === 'ok') return { kind: 'verified' }
+  // 내가 할 일이 있는 동안
+  if (latest.result === 'needs-secret' || latest.steps.some((s) => s.loginUrl)) return { kind: 'input-needed' }
+  if (latest.result === 'running') return { kind: 'checking' }
   if (latest.result !== 'failed') return undefined
   const since = Date.now()
   if (run.blocked()) return { kind: 'key-changed', since }
@@ -146,8 +149,7 @@ export function createCheckService(deps: CheckDeps) {
       }
       if (check.result === 'ok' || check.result === 'failed') finish(id, entry)
       if (server) {
-        const status = check.result === 'running' || check.result === 'needs-secret' ? { kind: 'checking' as const } : statusOf(entry)
-        setStatus(server.id, status ?? entry.before)
+        setStatus(server.id, statusOf(entry) ?? entry.before)
       }
     }
     notify(() => deps.send(entry.owner, check))
@@ -335,7 +337,8 @@ export function createCheckService(deps: CheckDeps) {
       const same = sameLogin(entry.draft, draft)
       const password =
         draft.password ?? (same && draft.auth.kind === 'password' ? entry.remembered : undefined)
-      const status = same ? statusOf(entry) : undefined
+      // 저장하면 확인은 그만둔다. 진행 중의 상태는 옮기지 않는다
+      const status = same && latest?.result !== 'running' && latest?.result !== 'needs-secret' ? statusOf(entry) : undefined
       const result = await data.servers.save({ ...draft, ...(password !== undefined && { password }) }, hostKey)
       if (result.ok) {
         drop(checkId, entry)

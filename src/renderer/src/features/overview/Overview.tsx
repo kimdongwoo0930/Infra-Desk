@@ -99,7 +99,7 @@ function Head({
   const tone =
     status === 'connected' || status === 'verified'
       ? 'success'
-      : status === 'auth-failed' || status === 'trust-needed'
+      : status === 'auth-failed' || status === 'trust-needed' || status === 'input-needed'
         ? 'warning'
         : status === 'key-changed'
           ? 'danger'

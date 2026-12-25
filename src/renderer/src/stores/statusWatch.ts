@@ -6,6 +6,7 @@ import { clock } from '../lib/format'
 import { statusText } from '../lib/status'
 import { useData } from './data'
 import { closeNotices, notify, shortName } from './notices'
+import { tabsOf, useUi } from './ui'
 import { noticeBundleFrom, noticeBundleMs } from '../config/notices'
 
 /** "확인 중"을 뺀 마지막 상태. 다시 확인하는 동안 화면이 이것을 계속 보여준다 */
@@ -70,8 +71,17 @@ function tell({ server, status }: Change): void {
 
 let pending: Change[] = []
 
+/** 그 서버의 개요가 지금 떠 있는지 */
+function viewing(id: string): boolean {
+  const { view, tabs } = useUi.getState()
+  return view.kind === 'server' && view.serverId === id && tabsOf(tabs, id).activeId === 'overview'
+}
+
+/** 바뀐 키는 그 개요가 화면에서 말한다. 알림이 [다시 확인]을 덮지 않게 */
+const saidOnScreen = (id: string, kind: Mark): boolean => kind === 'key-changed' && viewing(id)
+
 function flush(): void {
-  const changes = pending
+  const changes = pending.filter((c) => !saidOnScreen(c.server.id, c.status.kind))
   pending = []
   if (changes.length < noticeBundleFrom) return changes.forEach(tell)
   const kinds = changes.map((c) => c.status.kind)
@@ -91,6 +101,15 @@ function withdraw(id: string): void {
   closeNotices(`server:${id}`)
   pending = pending.filter((c) => c.server.id !== id)
 }
+
+// 개요를 열면 그 서버의 바뀐 키 알림을 닫는다
+useUi.subscribe(() => {
+  for (const [id, status] of settled) {
+    if (!saidOnScreen(id, status.kind)) continue
+    closeNotices(`server:${id}`)
+    leaveBundles(id)
+  }
+})
 
 useData.subscribe((data, before) => {
   if (data.statuses === before.statuses && data.servers === before.servers) return

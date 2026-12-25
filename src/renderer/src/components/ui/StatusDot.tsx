@@ -7,6 +7,7 @@ const looks: Record<ServerStatus['kind'], string> = {
   connected: 'bg-success',
   verified: 'bg-success',
   'trust-needed': 'bg-warning',
+  'input-needed': 'bg-warning',
   'key-changed': 'bg-danger',
   checking: 'border border-dashed border-ink-muted',
   unreachable: 'border border-ink-muted',

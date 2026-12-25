@@ -6,6 +6,7 @@ export const statusText: Record<StatusKind, string> = {
   connected: '연결됨',
   verified: '확인됨',
   'trust-needed': '지문 확인 필요',
+  'input-needed': '입력 필요',
   'key-changed': '지문 바뀜',
   checking: '확인 중',
   unreachable: '응답 없음',
@@ -15,7 +16,7 @@ export const statusText: Record<StatusKind, string> = {
 }
 
 /** 상단 바에 보이는 순서 */
-const ORDER: StatusKind[] = ['connected', 'verified', 'unreachable', 'key-changed', 'trust-needed', 'auth-failed', 'tailscale-off', 'checking', 'unknown']
+const ORDER: StatusKind[] = ['connected', 'verified', 'unreachable', 'key-changed', 'trust-needed', 'input-needed', 'auth-failed', 'tailscale-off', 'checking', 'unknown']
 
 /** 아직 상태를 못 받은 서버는 확인 중 */
 export const statusOf = (statuses: Record<string, ServerStatus>, id: string): StatusKind =>
