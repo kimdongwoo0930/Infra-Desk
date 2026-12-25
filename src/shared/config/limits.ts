@@ -20,3 +20,5 @@ export const portMin = 1
 export const portMax = 65535
 /** 화면이 보내는 번호(id)의 길이. 우리가 만든 번호는 UUID라 넉넉하다. 줄여서 36보다 작아지면 요청을 모두 거절한다 */
 export const idMaxChars = 128
+/** 화면에서 주소를 보일 때 적지 않는 포트 */
+export const sshDefaultPort = 22

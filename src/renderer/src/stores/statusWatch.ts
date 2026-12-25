@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { Lock, Unplug } from 'lucide-react'
 import type { Server, ServerStatus } from '../../../shared/models'
 import { clock } from '../lib/format'
-import { statusText } from '../lib/status'
+import { statusLabel } from '../lib/status'
 import { useData } from './data'
 import { judge, type Mark, type Seen } from './noticeRules'
 import { closeNotices, notify, shortName } from './notices'
@@ -89,13 +89,14 @@ function flush(): void {
   pending = []
   if (changes.length < noticeBundleFrom) return changes.forEach(tell)
   const kinds = changes.map((c) => c.status.kind)
+  const labels = changes.map((c) => statusLabel(c.status.kind, c.status))
   for (const c of changes) closeNotices(`server:${c.server.id}`)
   bundled = new Set(changes.filter((c) => c.status.kind !== 'connected').map((c) => c.server.id))
   notify({
     tag: BUNDLE,
     tone: kinds.every((k) => k === 'connected') ? 'success' : 'warning',
     title: `서버 ${changes.length}대의 상태가 바뀌었어요`,
-    body: [...new Set(kinds)].map((k) => `${statusText[k]} ${kinds.filter((x) => x === k).length}`).join(' · ')
+    body: [...new Set(labels)].map((label) => `${label} ${labels.filter((x) => x === label).length}`).join(' · ')
   })
 }
 

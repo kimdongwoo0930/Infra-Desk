@@ -1,4 +1,5 @@
 // ssh config에서 가져오기
+import { formatAddress } from '../../lib/address'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useEffect, type MouseEvent, type ReactNode } from 'react'
 import type { DraftAuth, ImportHost, SshConfigList } from '../../../../shared/models'
@@ -235,9 +236,8 @@ export function SshConfig() {
                     </>
                   ),
                   cell(
-                    <code title={host.host} className="block max-w-40 truncate text-code">
-                      {host.host}
-                      {host.port !== 22 && Number.isFinite(host.port) && `:${host.port}`}
+                    <code title={formatAddress(host.host, host.port)} className="block max-w-40 truncate text-code">
+                      {formatAddress(host.host, host.port)}
                     </code>
                   ),
                   cell(

@@ -1,4 +1,5 @@
 // 연결 확인 5단계. 서버 추가와 개요가 같이 쓴다. 지문, 비밀번호, 브라우저 로그인은 멈춘 단계 자리에서 묻는다
+import { formatAddress } from '../../lib/address'
 import { sameKeyNote } from './sameKey'
 import { Check, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -58,6 +59,7 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
   const result = check?.result ?? 'running'
   const login = steps.some((s) => s.loginUrl)
   const root = useStepFocus(check)
+  const target = `${draft.user}@${formatAddress(draft.host, draft.port)}`
 
   return (
     <section ref={root} aria-label="연결 확인" className="rounded-lg border border-line bg-surface px-5 py-4">
@@ -74,8 +76,8 @@ export function CheckSteps({ draft, check, onTrust, onCancel, onShowChanged }: C
             {result === 'needs-trust' ? '확인 필요' : result === 'needs-secret' ? '입력 필요' : login ? '로그인 필요' : '확인 중'}
           </Badge>
         )}
-        <code title={`${draft.user}@${draft.host}:${draft.port}`} className="ml-auto min-w-0 truncate text-code text-ink-muted">
-          {draft.user}@{draft.host}:{draft.port}
+        <code title={target} className="ml-auto min-w-0 truncate text-code text-ink-muted">
+          {target}
         </code>
       </header>
       <ol className="divide-y divide-line">

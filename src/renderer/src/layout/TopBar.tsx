@@ -7,7 +7,7 @@ import {
   RightPanelOpenIcon
 } from '../components/ui/icons'
 import { useOnline } from '../lib/online'
-import { countStatuses, statusText } from '../lib/status'
+import { countStatuses } from '../lib/status'
 import { useData } from '../stores/data'
 import { Logo } from './Logo'
 
@@ -31,7 +31,7 @@ export function TopBar({ leftOpen, rightOpen, leftDisabled, rightDisabled, onTog
   const counts =
     found.length === 1 && found[0]!.kind === 'unknown'
       ? [`서버 ${found[0]!.count}대`]
-      : found.map((c) => `${statusText[c.kind]} ${c.count}`)
+      : found.map((c) => `${c.label} ${c.count}`)
 
   return (
     <header className="flex h-header-height flex-none items-center gap-2 border-b border-line bg-surface [-webkit-app-region:drag]">

@@ -1,6 +1,6 @@
 import { features } from '../api'
 import { useOnline } from '../lib/online'
-import { countStatuses, shownKind, statusOf, statusText } from '../lib/status'
+import { countStatuses, shownKind, statusOf } from '../lib/status'
 import { useData } from '../stores/data'
 import { useUi } from '../stores/ui'
 
@@ -16,7 +16,7 @@ export function StatusBar() {
   const online = useOnline()
   const counts = countStatuses(servers, statuses, online)
   const connected = counts.find((c) => c.kind === 'connected')?.count ?? 0
-  const results = counts.filter((c) => c.kind !== 'unknown').map((c) => `${statusText[c.kind]} ${c.count}`)
+  const results = counts.filter((c) => c.kind !== 'unknown').map((c) => `${c.label} ${c.count}`)
   const terminals = Object.values(tabs)
     .flatMap((t) => t.tabs)
     .filter((t) => t.kind === 'terminal' && !t.disconnected).length

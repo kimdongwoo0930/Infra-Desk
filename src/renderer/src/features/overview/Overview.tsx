@@ -10,7 +10,7 @@ import { StatusDot } from '../../components/ui/StatusDot'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration, uptime } from '../../lib/format'
 import { useOnline } from '../../lib/online'
-import { shownKind, statusText, terminalOffReason } from '../../lib/status'
+import { shownKind, statusLabel, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
@@ -93,6 +93,7 @@ function Head({
 }) {
   const online = useOnline()
   const badge = shownKind(status, online)
+  const label = useData((s) => statusLabel(badge, s.statuses[server.id]))
   const group = useData((s) => s.groups.find((g) => g.id === server.groupId)?.name ?? '')
   const tone =
     badge === 'connected'
@@ -136,11 +137,11 @@ function Head({
             badge === 'checking' && online ? (
               <LoaderCircle aria-hidden="true" className="size-3 text-accent-ink motion-safe:animate-spin" />
             ) : tone ? undefined : (
-              <StatusDot status={badge} label={statusText[badge]} decorative />
+              <StatusDot status={badge} label={label} decorative />
             )
           }
         >
-          {statusText[badge]}
+          {label}
         </Badge>
         <div className="ml-auto">
           <OffReason reason={terminalOffReason(status)}>

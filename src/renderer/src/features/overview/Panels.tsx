@@ -1,4 +1,5 @@
 // 지표 아래 2x2: 디스크, 열린 포트, 컨테이너(응답 없으면 연결 기록), 연결 정보
+import { formatAddress } from '../../lib/address'
 import { useState, type ReactNode } from 'react'
 import { agentLabel } from '../../../../shared/rules/agentName'
 import type { ConnectionAttempt, Server, ServerSnapshot } from '../../../../shared/models'
@@ -170,7 +171,7 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
   const connected = status?.kind === 'connected' ? status : undefined
   const online = useOnline()
   const tailscaleName = server.viaTailscale && !/^[\d.]+$|:/.test(server.host)
-  const address = `${server.host}:${server.port}`
+  const address = formatAddress(server.host, server.port)
   const rows: [string, ReactNode][] = [
     [
       '주소',

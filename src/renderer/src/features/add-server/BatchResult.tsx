@@ -1,4 +1,5 @@
 // 여러 대를 확인한 결과. ssh config와 Tailscale이 같이 쓴다
+import { addressParts, formatAddress } from '../../lib/address'
 import { sameKeyNote } from '../check/sameKey'
 import { Check, ExternalLink, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -90,9 +91,9 @@ export function BatchResult({ method }: { method: ImportMethod }) {
                 </span>,
                 <code title={address(item.draft)} className="flex max-w-46 text-code text-ink-secondary">
                   <span className="truncate">
-                    {item.draft.user}@{item.draft.host}
+                    {item.draft.user}@{addressParts(item.draft.host, item.draft.port)[0]}
                   </span>
-                  {item.draft.port !== 22 && <span className="flex-none">:{item.draft.port}</span>}
+                  <span className="flex-none">{addressParts(item.draft.host, item.draft.port)[1]}</span>
                 </code>,
                 <Outcome
                   item={item}
@@ -161,8 +162,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
           <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1">
             <dt className="text-small text-ink-muted">주소</dt>
             <dd className="min-w-0 text-code break-all">
-              {target.draft.host}
-              {target.draft.port !== 22 && `:${target.draft.port}`}
+              {formatAddress(target.draft.host, target.draft.port)}
             </dd>
             <dt className="text-small text-ink-muted">종류</dt>
             <dd className="text-code">{target.hostKey?.type}</dd>
@@ -192,7 +192,7 @@ export function BatchResult({ method }: { method: ImportMethod }) {
   )
 }
 
-const address = ({ user, host, port }: BatchItem['draft']): string => `${user}@${host}${port !== 22 ? `:${port}` : ''}`
+const address = ({ user, host, port }: BatchItem['draft']): string => `${user}@${formatAddress(host, port)}`
 
 /** 실패한 줄의 할 일. 가장 먼저 볼 것 하나를 보이고 나머지는 펼친다 */
 function Guidance({ item, method, only }: { item: BatchItem; method: ImportMethod; only: boolean }) {

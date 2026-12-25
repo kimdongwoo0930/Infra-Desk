@@ -12,6 +12,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { formatAddress } from '../lib/address'
 import { useEffect, useRef, useState } from 'react'
 import type { Server, ServerGroup } from '../../../shared/models'
 import { api, features } from '../api'
@@ -27,7 +28,7 @@ import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
 import { useReturnFocus } from '../lib/focus'
 import { useOnline } from '../lib/online'
-import { shownKind, statusOf, statusText, terminalOffReason } from '../lib/status'
+import { shownKind, statusLabel, statusOf, terminalOffReason } from '../lib/status'
 import { serversInGroup, useData } from '../stores/data'
 import {
   closeTab,
@@ -272,6 +273,7 @@ function ServerRow({
   const cpu = useData((s) => s.summaries[server.id]?.cpuPercent)
   // 점과 글만. 메뉴와 이름 색은 쥔 연결을 따른다
   const shown = shownKind(status, useOnline())
+  const label = useData((s) => statusLabel(shown, s.statuses[server.id]))
   const groups = useData((s) => s.groups)
   const view = useUi((s) => s.view)
   const serverTabs = useUi((s) => s.tabs[server.id])
@@ -328,8 +330,9 @@ function ServerRow({
       label: '주소 복사',
       icon: <Copy />,
       onSelect: () => {
-        window.api.copyText(server.host)
-        onCopied(server.host)
+        const address = formatAddress(server.host, server.port)
+        window.api.copyText(address)
+        onCopied(address)
       }
     },
     { type: 'separator' },
@@ -358,7 +361,7 @@ function ServerRow({
             drag?.serverId === server.id && 'opacity-45'
           )}
         >
-          <StatusDot status={shown} label={statusText[shown]} decorative />
+          <StatusDot status={shown} label={label} decorative />
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span title={server.name} className={cx('min-w-0 truncate', status !== 'connected' && !selected && 'text-ink-secondary')}>
               {server.name}
@@ -368,7 +371,7 @@ function ServerRow({
             )}
           </span>
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
-            {shown === 'unknown' ? '' : shown === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : statusText[shown]}
+            {shown === 'unknown' ? '' : shown === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : label}
           </span>
         </button>
       </ContextMenu>
