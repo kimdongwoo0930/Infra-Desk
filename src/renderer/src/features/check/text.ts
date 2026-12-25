@@ -54,6 +54,6 @@ export function trustedLabel({ blocked, changedKey }: CheckStep): string {
 }
 
 export const trustedDay = (at: number): string =>
-  `${new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 신뢰`
+  `${new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 확인`
 
 export const CHANGE_REASONS = ['서버를 다시 설치했거나 OS를 바꿨을 때', 'IP가 다른 서버로 넘어갔을 때', '누군가 연결을 가로채고 있을 때']

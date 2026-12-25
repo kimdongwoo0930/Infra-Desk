@@ -315,7 +315,7 @@ export async function saveManual(checkId?: string): Promise<void> {
   dropCheck()
   if (finishedCheck) seedServerCheck(result.value.id, finishedCheck)
   useAdd.setState((s) => ({ manual: emptyManual(), groupIds: { ...s.groupIds, manual: null } }))
-  await added(result.value, onScreen, passed ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : '연결은 확인하지 않았어요')
+  await added(result.value, onScreen, passed ? `${groupName(result.value.groupId)} 그룹에 넣었어요 · 연결 확인 5단계 통과` : finishedCheck?.result === 'failed' ? '연결 확인은 통과하지 못했어요' : '연결은 확인하지 않았어요')
 }
 
 /** 저장한 뒤. 서버 추가를 보고 있었을 때만 새 서버의 개요로 간다. 설정을 열어 뒀으면 나갈 때 간다 */
