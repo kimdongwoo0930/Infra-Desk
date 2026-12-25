@@ -1,0 +1,74 @@
+// 받은 호스트 키를 믿을지 정한다. 순서: 앱이 신뢰한 지문 → known_hosts → 사용자에게 묻기
+// 연결이나 화면과 떨어진 순수 함수다. 애매하면 통과가 아니라 막는다
+import type { HostKey } from '../../shared/models/server'
+import { describeHostKey, fingerprintOf, isFingerprint, type ServerKey } from './hostKey'
+import type { KnownEntry } from './knownHosts'
+
+export type KnownVerdict =
+  | { verdict: 'same' | 'revoked' | 'none' | 'other-type' }
+  /** other는 known_hosts에 있던 같은 종류의 키 */
+  | { verdict: 'different'; other: Buffer }
+
+export function compareKnown(key: Pick<ServerKey, 'name' | 'blob'>, known: KnownEntry[]): KnownVerdict {
+  if (known.some((e) => e.revoked && e.blob.equals(key.blob))) return { verdict: 'revoked' }
+  const listed = known.filter((e) => !e.revoked)
+  if (listed.some((e) => e.blob.equals(key.blob))) return { verdict: 'same' }
+  const same = listed.find((e) => e.name === key.name)
+  if (same) return { verdict: 'different', other: same.blob }
+  return { verdict: listed.length > 0 ? 'other-type' : 'none' }
+}
+
+/** 어디서 신뢰했는지 */
+export type TrustSource = 'app' | 'known_hosts' | 'user'
+
+/** 앱에 저장한 지문. trustedAt은 known_hosts에서 온 것에는 없다 */
+export type TrustedKey = HostKey & { trustedAt?: number }
+
+export type Judgment =
+  | { action: 'pass'; source: TrustSource }
+  | { action: 'ask'; otherTypeKnown: boolean }
+  | {
+      action: 'block'
+      reason: 'changed-app' | 'changed-known' | 'revoked' | 'stored-broken' | 'changed-while-trusting'
+      /** 무엇과 달랐는지 */
+      trusted?: TrustedKey
+    }
+
+export interface Evidence {
+  /** 앱이 신뢰한 지문. 있으면 이것과만 비교한다 */
+  trusted?: TrustedKey
+  known: KnownEntry[]
+  /** 방금 사용자에게 보여주고 신뢰를 받은 지문 */
+  confirmed?: HostKey
+}
+
+export function judge(key: ServerKey, { trusted, known, confirmed }: Evidence): Judgment {
+  // 사용자가 본 것과 다르면 다른 근거가 있어도 통과시키지 않는다
+  if (confirmed && confirmed.fingerprint !== key.fingerprint) {
+    return { action: 'block', reason: 'changed-while-trusting', trusted: { ...confirmed } }
+  }
+  if (trusted) {
+    if (!isFingerprint(trusted.fingerprint)) return { action: 'block', reason: 'stored-broken' }
+    return trusted.fingerprint === key.fingerprint
+      ? { action: 'pass', source: 'app' }
+      : { action: 'block', reason: 'changed-app', trusted: { ...trusted } }
+  }
+  const result = compareKnown(key, known)
+  switch (result.verdict) {
+    case 'revoked':
+      return { action: 'block', reason: 'revoked' }
+    case 'same':
+      return { action: 'pass', source: 'known_hosts' }
+    case 'different':
+      return {
+        action: 'block',
+        reason: 'changed-known',
+        trusted: { type: describeHostKey(result.other)?.type ?? key.type, fingerprint: fingerprintOf(result.other) }
+      }
+    case 'none':
+    case 'other-type':
+      return confirmed
+        ? { action: 'pass', source: 'user' }
+        : { action: 'ask', otherTypeKnown: result.verdict === 'other-type' }
+  }
+}
