@@ -110,7 +110,7 @@ export const ITEMS: Item[] = [
     key: 'general.restoreSession',
     unavailable: NOT_YET
   }),
-  item('general', '업데이트', 'updateCheck', '새 버전 확인', '켤 때와 정해진 간격마다 확인해요. 자동으로 설치하지는 않아요', {
+  item('general', '업데이트', 'updateCheck', '새 버전 확인', '아직 할 수 없어요. 업데이트 기능이 생기면 켤 수 있어요', {
     kind: 'select',
     key: 'general.updateCheckHours',
     // 업데이트 기능을 만들 때까지 꺼 둔다
@@ -119,7 +119,7 @@ export const ITEMS: Item[] = [
   }),
 
   item('servers', '키 목록', 'keys', '키 목록', osText.keyListNote, { kind: 'block', block: 'keys' }),
-  item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '~/.ssh/known_hosts는 읽기만 해요. 지우면 다음 접속 때 지문을 다시 확인해요', { kind: 'button', label: '목록 보기' }),
+  item('servers', '신뢰한 호스트 키', 'hostKeys', (c) => `${c.servers.filter((s) => s.hostKey).length}대`, '목록 보기는 아직 할 수 없어요. ~/.ssh/known_hosts는 읽기만 해요', { kind: 'button', label: '목록 보기' }),
   item('servers', '연결', 'checkTimeout', '연결 확인 시간 제한', '연결 확인 단계마다 기다리는 시간이에요', count('servers.checkTimeoutSec', '초')),
   item('servers', '연결', 'idleClose', '안 쓰는 연결 닫기', '파일·전송 연결을 쓰지 않으면 닫아요. 조회 연결은 앱이 켜진 동안 유지해요', count('servers.idleCloseMin', '분')),
   item('servers', '연결', 'retryMax', '응답 없는 서버 다시 확인', '1분부터 시작해서 점점 늘려요. 이 시간보다 길어지지 않아요', count('servers.retryMaxMin', '분까지', '분')),

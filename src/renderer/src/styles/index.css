@@ -8,9 +8,14 @@
   --window-controls: 0px;
 }
 
-/* OS가 창 버튼을 오른쪽 위에 겹쳐 그린다. 그 폭만큼 비운다(전체 화면이면 0) */
+/* OS가 창 버튼을 오른쪽 위에 겹쳐 그린다. 그 폭만큼 비운다. 전체 화면에서는 titlebar-area-*가 없어져
+   아래의 대신값이 쓰이니, main.tsx가 적는 data-no-window-controls로 0 */
 :root[data-os='other'] {
   --window-controls: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
+
+:root[data-os='other'][data-no-window-controls] {
+  --window-controls: 0px;
 }
 
 /* 떠 있는 것이 나타날 때. 맥의 "동작 줄이기"가 켜져 있으면 motion-safe로 빠진다 */
