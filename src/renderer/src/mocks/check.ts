@@ -104,6 +104,23 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
   }
 }
 
+/** 비밀번호 로그인과 이름에 locked가 든 키는 묻는다 */
+const secretFor = ({ auth }: CheckDraft): 'password' | 'passphrase' | undefined =>
+  auth.kind === 'password' ? 'password' : auth.kind === 'key-path' && auth.path.includes('locked') ? 'passphrase' : undefined
+
+/** 묻던 단계를 다시 돌린다 */
+function resume(checkId: string): void {
+  const entry = state.checks.get(checkId)
+  const step = entry?.check.steps.find((s) => s.state === 'needs-secret' || s.loginUrl)
+  if (!entry || !step) return
+  entry.answered = true
+  step.state = 'waiting'
+  delete step.secret
+  delete step.loginUrl
+  entry.check.result = 'running'
+  advance(checkId)
+}
+
 /** 다음에 기다리는 단계 하나를 진행한다 */
 function advance(checkId: string): void {
   const entry = state.checks.get(checkId)
@@ -120,6 +137,17 @@ function advance(checkId: string): void {
   step.state = 'running'
   emit(check)
   entry.timer = window.setTimeout(() => {
+    const secret = step.id === 'auth' && !entry.answered ? secretFor(check.draft) : undefined
+    if (secret) {
+      Object.assign(step, { state: 'needs-secret', secret, detail: secret === 'password' ? '서버의 비밀번호를 넣어 주세요' : '키 암호를 넣어 주세요' })
+      check.result = 'needs-secret'
+      return emit(check)
+    }
+    // 브라우저 로그인을 기다리는 모습. 버튼을 누르면 이어 간다
+    if (step.id === 'auth' && !entry.answered && check.draft.user === 'login') {
+      Object.assign(step, { detail: 'Tailscale SSH가 브라우저 로그인을 요청했어요', loginUrl: 'https://login.tailscale.com/a/practice' })
+      return emit(check)
+    }
     Object.assign(step, outcome(check, step.id))
     if (step.state === 'failed') {
       for (const rest of check.steps) if (rest.state === 'waiting') rest.state = 'skipped'
@@ -138,9 +166,9 @@ function advance(checkId: string): void {
 export function abortChecks(): void {
   for (const { check: current, timer } of state.checks.values()) {
     window.clearTimeout(timer)
-    if (current.result !== 'running' && current.result !== 'needs-trust') continue
+    if (current.result !== 'running' && current.result !== 'needs-trust' && current.result !== 'needs-secret') continue
     for (const step of current.steps) {
-      if (step.state === 'waiting' || step.state === 'running' || step.state === 'needs-trust') {
+      if (step.state === 'waiting' || step.state === 'running' || step.state === 'needs-trust' || step.state === 'needs-secret') {
         step.state = 'skipped'
         delete step.detail
       }
@@ -160,9 +188,13 @@ export const check: InfraDeskApi['check'] = {
     return started
   },
 
-  // 예시 데이터는 비밀값을 묻지 않고, 저장한 서버의 바뀐 키를 신뢰하는 흐름은 아직 흉내 내지 않는다
-  async answer() {},
-  async openLogin() {},
+  // 적은 값은 보지 않는다. 저장한 서버의 바뀐 키를 신뢰하는 흐름은 아직 흉내 내지 않는다
+  async answer(checkId) {
+    resume(checkId)
+  },
+  async openLogin(checkId) {
+    resume(checkId)
+  },
   async trustChangedKey() {
     return fail('not-allowed', '이 키는 여기서 신뢰할 수 없어요')
   },

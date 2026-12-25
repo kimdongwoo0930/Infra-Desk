@@ -28,6 +28,8 @@ export function AddServer() {
         ? `${method === 'ssh' ? 'ssh config' : 'Tailscale'}에서 고른 ${batch.items.length}대를 ${batch.items.every(isDone) ? '확인했어요' : '확인하고 있어요'}`
         : '서버를 어디서 가져올지 골라주세요'
 
+  const off = [!features.sshConfig && 'ssh config', !features.tailscale && 'Tailscale'].filter(Boolean).join('와 ')
+
   // 입력과 결과 화면이 바뀔 때 스크롤은 위에서부터
   const stage = method === 'manual' ? String(checking) : String(Boolean(batch))
   useEffect(() => {
@@ -52,9 +54,7 @@ export function AddServer() {
               { value: 'tailscale', label: 'Tailscale', icon: <TailscaleIcon />, disabled: !features.tailscale }
             ]}
           />
-          {(!features.sshConfig || !features.tailscale) && (
-            <p className="mt-1.5 text-small text-ink-muted">ssh config와 Tailscale에서 가져오기는 아직 할 수 없어요</p>
-          )}
+          {off && <p className="mt-1.5 text-small text-ink-muted">{off}에서 가져오기는 아직 할 수 없어요</p>}
         </div>
       )}
       {method === 'manual' && (checking ? <CheckPanel /> : <ManualForm />)}

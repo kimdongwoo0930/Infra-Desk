@@ -31,7 +31,8 @@ export type ServerStatus =
   | { kind: 'unknown' }
   | { kind: 'checking' }
   /** 연결 확인이 비밀번호, 키 암호, 브라우저 로그인을 기다리는 중. 메모리에만 */
-  | { kind: 'input-needed'; need: InputNeed }
+  /** limit: 저절로 하는 서명 부탁을 다 써서 멈춤. 없으면 승인을 받지 못한 것 */
+  | { kind: 'input-needed'; need: InputNeed; limit?: { signs: number; minutes: number } }
   /** since는 지금 쥔 연결을 맺은 때. notes는 통과했지만 알아야 하는 로그인 단계의 글 */
   /** unsteady: 거듭 끊기던 서버가 다시 붙었고 아직 오래 붙어 있지 못했다. 알림만 미룬다 */
   | { kind: 'connected'; since: number; notes?: string[]; unsteady?: true }

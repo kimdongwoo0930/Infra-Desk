@@ -4,7 +4,8 @@ export type ServerSource = 'manual' | 'ssh-config' | 'tailscale' // 나중에 'o
 // 비밀값은 화면 → main 한 방향으로만 간다. 돌려주는 타입에는 "저장돼 있는지"만 있다
 export type ServerAuth =
   | { kind: 'key'; keyId: string }
-  | { kind: 'agent'; identityAgent?: string } // 1Password 등
+  /** identityAgent는 1Password 등. publicKey가 있으면 agent의 키 중 그 공개키 파일의 키 하나만 쓴다 */
+  | { kind: 'agent'; identityAgent?: string; publicKey?: string }
   | { kind: 'password'; saved: boolean }
   | { kind: 'tailscale-ssh' }
 

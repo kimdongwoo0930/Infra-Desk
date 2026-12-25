@@ -29,6 +29,7 @@ import {
   agentSignsMax,
   agentSignWindowMs
 } from '../../config/ssh'
+import { minuteMs } from '../../../shared/config/time'
 
 export interface PoolOptions extends BoardOptions {
   data: DataService
@@ -142,6 +143,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
   const tailscaleOn = stepOptions.tailscaleOn ?? (() => true)
   let poll: NodeJS.Timeout | undefined
   const gate = createAgentGate({ max: agentSignsMax, windowMs: agentWindowMs })
+  /** 횟수를 다 써서 멈춘 것. 화면이 승인을 받지 못한 것과 다르게 말한다 */
+  const spent: ServerStatus = { kind: 'input-needed', need: 'agent', limit: { signs: agentSignsMax, minutes: Math.round(agentSignWindowMs / minuteMs) } }
 
   /** 서버가 쓰는 agent. gate가 서명을 부탁할 때 받는 값과 같다. agent를 쓰지 않거나 붙을 수 없으면 undefined */
   function socketOf({ auth }: Server): string | undefined {
@@ -390,7 +393,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     // 정한 횟수를 다 썼으면 서버에 붙지도 않는다
     if (!pressed && server.auth.kind === 'agent' && gate.exhausted(id)) {
       state.keep = undefined
-      return settle(id, state, { kind: 'input-needed', need: 'agent' })
+      return settle(id, state, spent)
     }
     connecting++
     // agent의 차례를 기다리는 동안은 다른 서버에 자리를 내준다
@@ -424,7 +427,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
         if (state.auto === attempt) {
           const { keep } = state
           state.auto = state.keep = undefined
-          settle(id, state, keep ? kept(keep, status) : status)
+          const result = turn?.spent && status?.kind === 'input-needed' && status.need === 'agent' ? spent : status
+          settle(id, state, keep ? kept(keep, result) : result)
         }
         pump()
       })

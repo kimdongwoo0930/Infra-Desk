@@ -1,5 +1,6 @@
 // 지표 아래 2x2: 디스크, 열린 포트, 컨테이너(응답 없으면 연결 기록), 연결 정보
 import { useState, type ReactNode } from 'react'
+import { agentLabel } from '../../../../shared/rules/agentName'
 import type { ConnectionAttempt, Server, ServerSnapshot } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -158,7 +159,7 @@ export function ConnectionCard({ server, keyChanged }: { server: Server; keyChan
     server.auth.kind === 'key'
       ? `키 파일 · ${keyName ?? ''}`
       : server.auth.kind === 'agent'
-        ? 'ssh-agent'
+        ? agentLabel(server.auth)
         : server.auth.kind === 'password'
           ? `비밀번호 · ${server.auth.saved ? '저장됨' : '연결할 때 물어요'}`
           : 'Tailscale SSH'

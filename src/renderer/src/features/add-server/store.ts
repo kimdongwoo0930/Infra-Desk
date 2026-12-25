@@ -6,9 +6,10 @@ import type {
   ConnectionCheck,
   DraftAuth,
   HostKey,
+  SecretKind,
   Server,
   ServerDraft,
-  SshConfigHost,
+  SshConfigList,
   TailscaleState,
   Unsubscribe
 } from '../../../../shared/models'
@@ -48,7 +49,16 @@ export interface BatchItem {
   draft: ServerDraft
   /** 꺼진 기기. 확인하지 않고 저장한다 */
   offline: boolean
-  state: 'waiting' | 'running' | 'needs-trust' | 'trusted' | 'saved' | 'failed'
+  state: 'waiting' | 'running' | 'needs-trust' | 'trusted' | 'needs-secret' | 'needs-login' | 'saved' | 'failed'
+  /** needs-secret일 때 묻는 것. 답은 여기에 두지 않는다 */
+  secret?: SecretKind
+  /** 묻는 칸에 보일 main의 글 */
+  message?: string
+  retry?: boolean
+  /** 비밀번호가 틀려서 실패했다. 다시 확인하면 다시 묻는다 */
+  wrongPassword?: boolean
+  /** 사용자가 신뢰한 지문. 같은 지문은 다시 확인할 때 또 묻지 않는다 */
+  trustedKey?: string
   /** 지금 몇 번째 단계인지 */
   step: number
   title: string
@@ -63,7 +73,7 @@ export interface Batch {
   id: number
   items: BatchItem[]
   notified: boolean
-  /** 안 보는 동안 지문이 필요하다고 알렸는지 */
+  /** 안 보는 동안 내가 해야 할 것이 있다고 알렸는지 */
   asked: boolean
 }
 
@@ -83,9 +93,9 @@ export interface TailscaleForm {
 }
 
 export interface SshForm {
-  hosts: SshConfigHost[] | null
+  list: SshConfigList | null
   /** 읽지 못한 이유 */
-  error: string | null
+  error: { code: string; message: string } | null
   loading: boolean
   selected: string[] | null
   batch: Batch | null
@@ -122,7 +132,7 @@ const initial = (): AddState => ({
   grab: false,
   groupIds: { manual: null, ssh: null, tailscale: null },
   manual: emptyManual(),
-  ssh: { hosts: null, error: null, loading: false, selected: null, batch: null },
+  ssh: { list: null, error: null, loading: false, selected: null, batch: null },
   tailscale: { selected: null, users: {}, auths: {}, passwords: {}, errors: {}, showMobile: false, state: null, batch: null }
 })
 
@@ -339,7 +349,7 @@ async function added(server: Server, onScreen: boolean, body: string): Promise<v
   notify({ tag: `added:${server.id}`, tone: 'success', title: `${shortName(server.name)} 서버를 추가했어요`, body })
 }
 
-const trustTag = (method: ImportMethod, name: string): string => `trust:${method}:${name}`
+const askTag = (method: ImportMethod, name: string): string => `trust:${method}:${name}`
 
 const askTrust = (tag: string, name: string): void =>
   notify({ tag, tone: 'warning', title: '지문 확인이 필요해요', body: `${shortName(name)} 서버의 지문을 확인하면 이어서 진행해요` })
@@ -370,18 +380,26 @@ function patchItem(method: ImportMethod, id: number, name: string, patch: Partia
 
 export const isDone = (item: BatchItem): boolean => item.state === 'saved' || item.state === 'failed'
 
-/** 자리가 나는 대로 다음 서버를 확인한다. 지문을 기다리는 서버는 자리를 차지하지 않는다 */
+/** 내가 해 줘야 이어 가는 것 */
+export const isAsking = (item: BatchItem): boolean => item.state === 'needs-trust' || item.state === 'needs-secret' || item.state === 'needs-login'
+
+const targetOf = ({ draft }: BatchItem): string => `${addressKey(draft.host, draft.port)} ${draft.user}`
+
+/** 자리가 나는 대로 다음 서버를 확인한다. 나를 기다리는 서버는 자리를 차지하지 않는다 */
 function pump(method: ImportMethod): void {
   const batch = batchOf(method)
   if (!batch) return
   let running = batch.items.filter((item) => item.state === 'running').length
+  // main은 같은 주소·사용자의 확인을 하나만 둔다. 같은 것은 앞의 것이 끝난 뒤에 한다
+  const busy = new Set(batch.items.filter((item) => item.state !== 'waiting' && !isDone(item)).map(targetOf))
   for (const item of batch.items) {
     if (running >= batchCheckConcurrency) break
     if (item.state === 'trusted' && item.checkId) {
       running++
       markRunning(method, item.name)
       void api.check.trustHostKey(item.checkId)
-    } else if (item.state === 'waiting' && !item.offline) {
+    } else if (item.state === 'waiting' && !item.offline && !busy.has(targetOf(item))) {
+      busy.add(targetOf(item))
       running++
       markRunning(method, item.name)
       void checkItem(method, batch.id, item)
@@ -437,17 +455,26 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
   watchers.set(
     checkId,
     api.check.watch(checkId, (check) => {
-      const at = check.steps.findIndex((s) => s.state === 'running' || s.state === 'needs-trust' || s.state === 'failed')
+      const at = check.steps.findIndex((s) => s.state === 'running' || s.state === 'needs-trust' || s.state === 'needs-secret' || s.state === 'failed')
       const step = check.steps[at]
+      const now = batchOf(method)?.items.find((i) => i.name === item.name)
       if (check.result === 'running') {
-        if (at >= 0) patchItem(method, id, item.name, { step: at + 1 })
+        if (!step) return
+        if (step.loginUrl) {
+          tell(method, id, item.name, '브라우저 로그인이 필요해요', '로그인하면 이어서 진행해요')
+          patchItem(method, id, item.name, { state: 'needs-login', step: at + 1, message: step.detail })
+        } else patchItem(method, id, item.name, { state: 'running', step: at + 1 })
       } else if (check.result === 'needs-trust') {
-        const batch = batchOf(method)
-        if (batch?.id === id && !batch.asked && !viewing(method)) {
-          patchBatch(method, { asked: true })
-          askTrust(trustTag(method, item.name), item.name)
+        // 이 서버에서 이미 신뢰한 지문이면 또 묻지 않는다
+        if (check.hostKey && now?.trustedKey === check.hostKey.fingerprint) {
+          return patchItem(method, id, item.name, { state: 'trusted', step: at + 1 })
         }
+        tell(method, id, item.name, '지문 확인이 필요해요', '지문을 확인하면 이어서 진행해요')
         patchItem(method, id, item.name, { state: 'needs-trust', step: at + 1, hostKey: check.hostKey })
+      } else if (check.result === 'needs-secret' && step?.secret) {
+        const what = step.secret === 'password' ? '비밀번호가' : '키 암호가'
+        tell(method, id, item.name, `${what} 필요해요`, '넣으면 이어서 진행해요')
+        patchItem(method, id, item.name, { state: 'needs-secret', step: at + 1, secret: step.secret, message: step.detail, retry: step.retry })
       } else if (check.result === 'ok') {
         if (saving) return
         saving = true
@@ -460,7 +487,8 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
           state: 'failed',
           title: `${STEP_MARKS[at]} ${text.title}`,
           detail: text.detail,
-          savable: !changed
+          savable: !changed,
+          wrongPassword: step.reason === 'password-rejected'
         })
         ignore(checkId)
       } else if (check.result === 'cancelled') {
@@ -468,6 +496,14 @@ async function checkItem(method: ImportMethod, id: number, item: BatchItem): Pro
       }
     })
   )
+}
+
+/** 화면을 안 보고 있으면 한 번 알린다 */
+function tell(method: ImportMethod, id: number, name: string, title: string, what: string): void {
+  const batch = batchOf(method)
+  if (batch?.id !== id || batch.asked || viewing(method)) return
+  patchBatch(method, { asked: true })
+  notify({ tag: askTag(method, name), tone: 'warning', title, body: `${shortName(name)} 서버는 ${what}` })
 }
 
 async function saveItem(method: ImportMethod, id: number, name: string, checkId: string | undefined, note: string): Promise<void> {
@@ -482,7 +518,7 @@ async function saveItem(method: ImportMethod, id: number, name: string, checkId:
     result.ok
       ? // 저장한 서버의 비밀번호는 바로 지운다
         { state: 'saved', title: note, detail: '', draft: { ...item.draft, password: undefined } }
-      : { state: 'failed', title: '저장하지 못했어요', detail: result.message, savable: false }
+      : { state: 'failed', title: result.code === 'check-expired' ? '확인한 지 오래됐어요' : '저장하지 못했어요', detail: result.message, savable: false }
   )
   unwatch(checkId)
 }
@@ -510,23 +546,23 @@ export function startBatch(method: ImportMethod, targets: { name: string; draft:
 export function cancelBatch(method: ImportMethod): void {
   for (const item of batchOf(method)?.items ?? []) {
     unwatch(item.checkId)
-    closeNotices(trustTag(method, item.name))
+    closeNotices(askTag(method, item.name))
   }
   if (method === 'ssh') patchSsh({ batch: null })
   else patchTailscale({ batch: null })
 }
 
 export function trustItem(method: ImportMethod, name: string): void {
-  closeNotices(trustTag(method, name))
+  closeNotices(askTag(method, name))
   const batch = batchOf(method)
-  if (batch) patchItem(method, batch.id, name, { state: 'trusted' })
+  if (batch) patchItem(method, batch.id, name, { state: 'trusted', trustedKey: batch.items.find((i) => i.name === name)?.hostKey?.fingerprint })
 }
 
 export function retryItem(method: ImportMethod, name: string): void {
   const batch = batchOf(method)
   if (!batch) return
   unwatch(batch.items.find((i) => i.name === name)?.checkId)
-  patchItem(method, batch.id, name, { checkId: undefined, state: 'waiting', step: 0, title: '', detail: '' })
+  patchItem(method, batch.id, name, { checkId: undefined, state: 'waiting', step: 0, title: '', detail: '', wrongPassword: false })
 }
 
 export function saveAnyway(method: ImportMethod, name: string): void {

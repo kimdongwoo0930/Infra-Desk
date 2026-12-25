@@ -27,7 +27,7 @@ export interface State {
   keys: SshKey[]
   statuses: Record<string, ServerStatus>
   details: Record<string, Detail>
-  checks: Map<string, { check: ConnectionCheck; timer?: number; savedId?: string }>
+  checks: Map<string, { check: ConnectionCheck; timer?: number; savedId?: string; answered?: boolean }>
   trustedHosts: Set<string>
   tailscaleRunning: boolean
   sshConfigMissing: boolean

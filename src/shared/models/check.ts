@@ -55,16 +55,6 @@ export interface ConnectionCheck {
   result: 'running' | 'needs-trust' | 'needs-secret' | 'ok' | 'failed' | 'cancelled'
 }
 
-export interface SshConfigHost {
-  alias: string
-  host: string
-  port: number
-  user: string
-  auth: { kind: 'key'; path: string } | { kind: 'agent'; identityAgent?: string } | { kind: 'password' }
-  selectable: 'yes' | 'already-added' | 'not-a-server'
-  keyMissing: boolean
-}
-
 export interface TailscaleDevice {
   name: string
   ip: string

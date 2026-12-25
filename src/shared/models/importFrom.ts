@@ -1,4 +1,4 @@
-// 화면에 넘길 결과. 화면을 잇는 조각에서 src/shared/models로 옮긴다
+// ssh config에서 읽어 화면에 넘기는 모양
 
 export type ImportAuth =
   /** path는 `~/…`나 절대 경로. 못 쓰는 값이면 적힌 글 그대로 (keyMissing) */

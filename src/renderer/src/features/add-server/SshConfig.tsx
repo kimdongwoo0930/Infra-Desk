@@ -1,7 +1,8 @@
 // ssh config에서 가져오기
-import { Check, RefreshCw } from 'lucide-react'
-import { useEffect, type MouseEvent } from 'react'
-import type { DraftAuth, SshConfigHost } from '../../../../shared/models'
+import { Check, Copy, RefreshCw } from 'lucide-react'
+import { useEffect, type MouseEvent, type ReactNode } from 'react'
+import type { DraftAuth, ImportHost, SshConfigList } from '../../../../shared/models'
+import { agentLabel } from '../../../../shared/rules/agentName'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { Checkbox } from '../../components/ui/Checkbox'
@@ -9,9 +10,12 @@ import { cx } from '../../components/ui/cx'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { Table } from '../../components/ui/Table'
+import { batchCheckConcurrency } from '../../config/lists'
+import { useData, whenData } from '../../stores/data'
 import { closeAddServer } from '../../stores/ui'
 import { BatchResult } from './BatchResult'
 import { GroupSelect } from './GroupSelect'
+import { importRows, type ImportRow } from './importRows'
 import { useGrab } from './useGrab'
 import { groupOf, patchSsh, startBatch, useAdd } from './store'
 
@@ -22,39 +26,96 @@ async function load(): Promise<void> {
   const mine = ++request
   patchSsh({ loading: true })
   const result = await api.importFrom.sshConfig()
+  // "이미 추가됨"을 알려면 서버 목록이 있어야 한다
+  await whenData((d) => d.loaded)
   if (mine !== request) return
-  if (!result.ok) return patchSsh({ loading: false, hosts: null, error: result.message })
-  const hosts = result.value
-  const usable = hosts.filter((h) => h.selectable === 'yes').map((h) => h.alias)
+  if (!result.ok) return patchSsh({ loading: false, list: null, error: { code: result.code, message: result.message } })
+  const list = result.value
+  const rows = importRows(list.hosts, useData.getState().servers).filter((row) => row.state === 'addable')
   const chosen = useAdd.getState().ssh.selected
   patchSsh({
     loading: false,
     error: null,
-    hosts,
+    list,
     // 처음에는 문제없이 추가할 수 있는 것만, 다시 읽으면 고른 것을 남긴다
     selected: chosen
-      ? chosen.filter((alias) => usable.includes(alias))
-      : hosts.filter((h) => h.selectable === 'yes' && !h.keyMissing).map((h) => h.alias)
+      ? chosen.filter((alias) => rows.some((row) => row.host.alias === alias))
+      : rows.filter((row) => !row.host.keyMissing).map((row) => row.host.alias)
   })
 }
 
-function draftAuth(auth: SshConfigHost['auth']): DraftAuth {
+function draftAuth(auth: ImportHost['auth']): DraftAuth {
   if (auth.kind === 'key') return { kind: 'key-path', path: auth.path }
-  if (auth.kind === 'agent') return { kind: 'agent', identityAgent: auth.identityAgent }
+  // 공개키를 빠뜨리면 키 하나가 agent의 모든 키가 된다. 그대로 옮긴다
+  if (auth.kind === 'agent') return auth
   return { kind: 'password', saved: false }
 }
 
-const authText = (auth: SshConfigHost['auth']): string =>
-  auth.kind === 'key'
-    ? `키 · ${auth.path}`
-    : auth.kind === 'agent'
-      ? `ssh-agent${auth.identityAgent?.includes('1password') ? ' · 1Password' : auth.identityAgent ? ` · ${auth.identityAgent}` : ''}`
-      : '비밀번호'
+const authText = (auth: ImportHost['auth']): string =>
+  auth.kind === 'key' ? `키 · ${auth.path}` : auth.kind === 'agent' ? agentLabel(auth) : '비밀번호'
 
-const REASONS = { 'already-added': '이미 추가됨', 'not-a-server': '서버가 아니라서 뺐어요' }
+/** 읽지 못한 이유마다 할 일이 다르다 */
+function ReadError({ code, message }: { code: string; message: string }) {
+  const command = code === 'unsafe' || code === 'denied' ? 'chmod 600 ~/.ssh/config' : null
+  return (
+    <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
+      <EmptyState
+        title={message}
+        description={
+          code === 'not-found'
+            ? '~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요'
+            : code === 'unsafe'
+              ? '다른 사용자가 고칠 수 있는 파일은 읽지 않아요. 터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
+              : code === 'denied'
+                ? '파일을 읽을 권한이 없어요. 터미널에서 아래 명령을 실행한 뒤 다시 읽어 주세요'
+                : '직접 입력으로도 추가할 수 있어요'
+        }
+        action={
+          <div className="flex flex-col items-center gap-3">
+            {command && (
+              <div className="flex items-center gap-2 rounded-md border border-line bg-bg py-1 pr-1 pl-3">
+                <code className="text-code select-text">{command}</code>
+                <Button size="sm" variant="ghost" icon={<Copy />} onClick={() => window.api.copyText(command)}>
+                  복사
+                </Button>
+              </div>
+            )}
+            <Button icon={<RefreshCw />} onClick={() => void load()}>
+              다시 읽기
+            </Button>
+          </div>
+        }
+      />
+    </div>
+  )
+}
+
+/** 빼거나 읽지 않은 것. 없으면 아무것도 없다 */
+function Skipped({ skippedMatches, unread, truncated }: Omit<SshConfigList, 'hosts'>) {
+  if (!skippedMatches.length && !unread.length && !truncated) return null
+  const file = ({ path, message }: SshConfigList['unread'][number]): string => `${path} · ${message}`
+  return (
+    <div className="flex flex-col gap-1 border-t border-line px-4.5 py-2.5 text-small text-ink-muted">
+      {skippedMatches.length > 0 && <p>Match {skippedMatches.join(', ')} 조건은 따지지 않았어요</p>}
+      {unread.length === 1 && <p className="break-all">파일 1개를 읽지 못했어요 · {file(unread[0]!)}</p>}
+      {unread.length > 1 && (
+        <details>
+          <summary className="cursor-pointer">파일 {unread.length}개를 읽지 못했어요</summary>
+          <ul className="mt-1 break-all">
+            {unread.map((one) => (
+              <li key={one.path}>{file(one)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {truncated && <p>서버가 너무 많아서 뒤의 것은 뺐어요</p>}
+    </div>
+  )
+}
 
 export function SshConfig() {
-  const { hosts, error, loading, selected, batch } = useAdd((s) => s.ssh)
+  const { list, error, loading, selected, batch } = useAdd((s) => s.ssh)
+  const servers = useData((s) => s.servers)
 
   // 탭에 들어올 때와 결과 화면에서 돌아올 때 다시 읽는다
   const inBatch = Boolean(batch)
@@ -62,50 +123,12 @@ export function SshConfig() {
     if (!inBatch) void load()
   }, [inBatch])
 
-  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(hosts || error))
+  useGrab('main [role=checkbox]:not([disabled]), main [data-grab]', Boolean(list || error))
 
   if (batch) return <BatchResult method="ssh" />
+  if (error) return <ReadError {...error} />
 
-  const chosen = (hosts ?? []).filter((h) => h.selectable === 'yes' && selected?.includes(h.alias))
-  const importable = (hosts ?? []).some((h) => h.selectable === 'yes')
-
-  const toggle = (alias: string): void =>
-    patchSsh({ selected: selected?.includes(alias) ? selected.filter((a) => a !== alias) : [...(selected ?? []), alias] })
-
-  const onRow = (event: MouseEvent, host: SshConfigHost): void => {
-    // 체크 상자는 스스로 바뀐다
-    if (host.selectable === 'yes' && !(event.target as Element).closest('button, label, input')) toggle(host.alias)
-  }
-
-  const start = (): void => {
-    if (!chosen.length) return
-    const groupId = groupOf(useAdd.getState().groupIds.ssh)
-    startBatch(
-      'ssh',
-      chosen.map((h) => ({
-        name: h.alias,
-        draft: { name: h.alias, groupId, host: h.host, port: h.port, user: h.user, auth: draftAuth(h.auth), source: 'ssh-config' }
-      }))
-    )
-  }
-
-  if (error) {
-    return (
-      <div tabIndex={-1} data-grab className="rounded-lg border border-line bg-surface outline-none">
-        <EmptyState
-          title={error}
-          description="~/.ssh/config 파일을 만들거나 직접 입력으로 추가해 주세요"
-          action={
-            <Button icon={<RefreshCw />} onClick={() => void load()}>
-              다시 읽기
-            </Button>
-          }
-        />
-      </div>
-    )
-  }
-
-  if (!hosts) {
+  if (!list) {
     return (
       <div aria-busy="true" aria-label="ssh config 읽는 중" className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4.5">
         {[0, 1, 2, 3].map((i) => (
@@ -115,12 +138,36 @@ export function SshConfig() {
     )
   }
 
+  const rows = importRows(list.hosts, servers)
+  const chosen = rows.filter((row) => row.state === 'addable' && selected?.includes(row.host.alias))
+  const importable = rows.some((row) => row.state === 'addable')
+
+  const toggle = (alias: string): void =>
+    patchSsh({ selected: selected?.includes(alias) ? selected.filter((a) => a !== alias) : [...(selected ?? []), alias] })
+
+  const onRow = (event: MouseEvent, row: ImportRow): void => {
+    // 체크 상자는 스스로 바뀐다
+    if (row.state === 'addable' && !(event.target as Element).closest('button, label, input')) toggle(row.host.alias)
+  }
+
+  const start = (): void => {
+    if (!chosen.length) return
+    const groupId = groupOf(useAdd.getState().groupIds.ssh)
+    startBatch(
+      'ssh',
+      chosen.map(({ name, host: h }) => ({
+        name,
+        draft: { name, groupId, host: h.host, port: h.port, user: h.user, auth: draftAuth(h.auth), source: 'ssh-config' }
+      }))
+    )
+  }
+
   return (
     <>
       <section aria-label="~/.ssh/config" className="overflow-hidden rounded-lg border border-line bg-surface">
         <header className="flex items-center gap-3 px-4.5 py-3">
           <p className="min-w-0 flex-1 text-body">
-            <code className="text-code">~/.ssh/config</code>에서 {hosts.length}대를 찾았어요 · {chosen.length}대 선택
+            <code className="text-code">~/.ssh/config</code>에서 {rows.length}대를 찾았어요 · {chosen.length}대 선택
           </p>
           <Button size="sm" icon={<RefreshCw />} aria-disabled={loading} onClick={() => !loading && void load()}>
             다시 읽기
@@ -137,16 +184,18 @@ export function SshConfig() {
               { header: '사용자' },
               { header: '인증' }
             ]}
-            rows={hosts.map((host) => {
-              const usable = host.selectable === 'yes'
-              const cell = (children: React.ReactNode, className?: string) => (
+            rows={rows.map((row) => {
+              const { host, name, state } = row
+              const usable = state === 'addable'
+              const cell = (children: ReactNode, className?: string) => (
                 <div
-                  onClick={(event) => onRow(event, host)}
+                  onClick={(event) => onRow(event, row)}
                   className={cx('-my-2 flex min-h-11 flex-col justify-center py-1', usable && 'cursor-pointer', className)}
                 >
                   {children}
                 </div>
               )
+              const note = state === 'blocked' ? host.blocked!.message : state === 'added' ? '이미 추가됨' : null
               return {
                 id: host.alias,
                 disabled: !usable,
@@ -164,13 +213,18 @@ export function SshConfig() {
                       <span title={host.alias} className="max-w-40 truncate font-semibold">
                         {host.alias}
                       </span>
-                      {host.selectable !== 'yes' && <span className="text-small">{REASONS[host.selectable]}</span>}
+                      {note && <span className="max-w-44 text-small">{note}</span>}
+                      {usable && name !== host.alias && (
+                        <span title={name} className="max-w-44 text-small break-all text-ink-muted">
+                          {name}{/[036]$/.test(name) ? '으로' : '로'} 저장해요
+                        </span>
+                      )}
                     </>
                   ),
                   cell(
                     <code title={host.host} className="block max-w-40 truncate text-code">
                       {host.host}
-                      {host.port !== 22 && `:${host.port}`}
+                      {host.port !== 22 && Number.isFinite(host.port) && `:${host.port}`}
                     </code>
                   ),
                   cell(
@@ -191,6 +245,7 @@ export function SshConfig() {
             })}
           />
         </div>
+        <Skipped skippedMatches={list.skippedMatches} unread={list.unread} truncated={list.truncated} />
         <footer className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4.5 py-3">
           <div className="flex items-center gap-2">
             <span aria-hidden="true" className="text-label text-ink-secondary">
@@ -199,14 +254,18 @@ export function SshConfig() {
             <GroupSelect method="ssh" label="넣을 그룹" hideLabel className="w-40" />
           </div>
           <p className="min-w-0 flex-1 basis-60 text-small text-ink-muted">
-            {importable
-              ? '이름, 주소, 사용자, 키, IdentityAgent는 config에 적힌 대로 가져와요. Host * 같은 공통 설정도 반영해요.'
-              : '가져올 수 있는 서버가 없어요. ~/.ssh/config에 서버를 더하고 [다시 읽기]를 눌러주세요.'}
+            {importable ? (
+              <>
+                <code className="text-code">~/.ssh/config</code>는 읽기만 해요. 가져온 뒤에 파일을 고쳐도 앱의 서버는 바뀌지 않아요.
+              </>
+            ) : (
+              '가져올 수 있는 서버가 없어요. ~/.ssh/config에 서버를 더하고 [다시 읽기]를 눌러주세요.'
+            )}
           </p>
         </footer>
       </section>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="mr-auto text-small text-ink-muted">3대씩 동시에 확인하고, 통과한 서버만 저장해요</p>
+        <p className="mr-auto text-small text-ink-muted">{batchCheckConcurrency}대씩 동시에 확인하고, 통과한 서버만 저장해요</p>
         <Button variant="ghost" onClick={closeAddServer}>
           취소
         </Button>

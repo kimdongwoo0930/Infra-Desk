@@ -82,7 +82,7 @@ export interface CheckStepOptions {
   log: Recorder
   /** 이 컴퓨터의 Tailscale이 켜져 있는지. 없으면 보지 않는다 */
   tailscaleOn?: () => boolean
-  /** 저절로 하는 연결만. agent에 서명을 부탁하기 전에 묻는다 */
+  /** agent에 서명을 부탁하기 전에 차례를 묻는다. 저절로 하는 연결은 횟수도 센다 */
   agentAsking?: SignAsking
 }
 
@@ -248,12 +248,13 @@ function credentials(options: CheckStepOptions, context: StepContext) {
     return { type: 'password', password: value }
   }
 
-  async function agent(identityAgent: string | undefined): Promise<Credential | undefined> {
+  async function agent({ identityAgent, publicKey }: { identityAgent?: string; publicKey?: string }): Promise<Credential | undefined> {
     const { agentAsking } = options
     const prepared = await prepareAgent({
       os: options.os,
       home: options.home(),
       identityAgent,
+      publicKey,
       defaultSocket: options.agentSocket,
       signal,
       keep: context.keep,
@@ -315,7 +316,7 @@ function credentials(options: CheckStepOptions, context: StepContext) {
 
   async function prepare(method: ProvideMethod): Promise<Credential | undefined> {
     if (method === 'password') return password()
-    if (auth.kind === 'agent') return agent(auth.identityAgent)
+    if (auth.kind === 'agent') return agent(auth)
     if (auth.kind === 'key-path') return keyFile(auth.path, undefined, undefined)
     if (auth.kind !== 'key') return undefined
     const known = options.key(auth.keyId)

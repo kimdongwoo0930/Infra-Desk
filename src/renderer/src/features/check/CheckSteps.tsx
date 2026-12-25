@@ -221,19 +221,21 @@ function Trust({ check, message, onTrust, onCancel }: { check: ConnectionCheck; 
   )
 }
 
-/** 적은 값은 이 칸에만 있고, 보내는 즉시 지운다 */
-function SecretForm({
+/** 적은 값은 이 칸에만 있고, 보내는 즉시 지운다. 여러 대 확인의 작은 창도 같이 쓴다 */
+export function SecretForm({
   checkId,
   secret,
   message,
   retry,
-  onCancel
+  onCancel,
+  className = ASK_BOX
 }: {
   checkId: string
   secret: SecretKind
   message?: string
   retry?: boolean
   onCancel: () => void
+  className?: string
 }) {
   const [value, setValue] = useState('')
   const [remember, setRemember] = useState(secret === 'password')
@@ -249,7 +251,7 @@ function SecretForm({
   }
 
   return (
-    <form ref={form} onSubmit={send} className={ASK_BOX}>
+    <form ref={form} onSubmit={send} className={className}>
       <div data-focus="secret">
         <PasswordInput
           label={name}

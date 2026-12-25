@@ -1,4 +1,5 @@
 // 연결 확인이 실패한 이유를 사용자가 읽을 글과 안내로 바꾼다. 글은 여기에만 둔다
+import { isOnePassword } from '../../../shared/rules/agentName'
 import type { Os } from '../../../shared/config/os'
 import { addressKind, type AddressKind } from '../../../shared/rules/serverRules'
 
@@ -380,7 +381,7 @@ export type AgentProblem = 'missing' | 'unsafe' | 'silent' | 'empty' | 'refused'
 
 /** 서버에 따로 정한 agent의 실패. 기본 agent로 대신하지 않는다. 경로로 1Password인 것을 알면 그 말로 한다 */
 export function customAgentFailure(problem: AgentProblem, path: string): Text {
-  const onePassword = /1password/i.test(path)
+  const onePassword = isOnePassword(path)
   const name = onePassword ? '1Password의 SSH agent' : '적어 둔 ssh-agent'
   const where = onePassword ? '' : ` · ${path}`
   const turnOn = '1Password 설정의 개발자 메뉴에서 SSH agent를 켜 주세요'

@@ -31,6 +31,8 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
   refused = false
   /** 서버가 SHA-1 서명만 받아서 서명하지 않음 */
   sha1Only = false
+  /** 차례를 받고 아직 끝을 알리지 않은 서명 */
+  private finishing: ((outcome: SignOutcome) => void) | undefined
   /** agent가 가진 키의 수. only로 고르기 전 */
   total = 0
 
@@ -98,9 +100,11 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
     this.signed.add(id)
     const request = (finish?: (outcome: SignOutcome) => void): void => {
       this.signing = true
+      this.finishing = finish
       super.sign(key, data, options as never, (error, signature) => {
         this.signing = false
         if (error) this.refused = true
+        this.finishing = undefined
         finish?.(error ? 'failed' : 'signed')
         done(error, signature)
       })
@@ -122,6 +126,9 @@ export class LoginAgent extends ssh2.OpenSSHAgent {
 
   close(): void {
     this.closed = true
+    // 답 없이 그만두는 서명. agent가 답하지 않아도 다음 차례가 막히지 않게
+    this.finishing?.('failed')
+    this.finishing = undefined
     for (const stream of this.streams) stream.destroy()
   }
 }

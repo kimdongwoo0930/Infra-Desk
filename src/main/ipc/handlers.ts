@@ -1,6 +1,9 @@
 // 채널마다 하는 일. 받은 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
+import type { SshConfigList } from '../../shared/models/importFrom'
+import { forScreen } from '../importFrom/sshConfig/forScreen'
+import type { Offered } from '../importFrom/offered'
 import type { CommandLog } from '../log/commandLog'
 import type { Result } from '../../shared/models/result'
 import { fail } from '../../shared/rules/serverRules'
@@ -17,6 +20,10 @@ export interface HandlerDeps {
   checks: CheckService
   pool: Pool
   log: Pick<CommandLog, 'count'>
+  /** ~/.ssh/config를 읽는다 */
+  readSshConfig: () => Promise<Result<SshConfigList>>
+  /** 화면에 보여준 경로를 적는 곳. 확인 서비스와 같은 것 */
+  offered: Offered
   /** 파일 고르는 창. 취소하면 null */
   pickKeyFile: () => Promise<string | null>
   takeProblems: () => Problem[]
@@ -32,7 +39,7 @@ export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pool, log, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, log, readSshConfig, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -120,6 +127,14 @@ export function createHandlers({ data, checks, pool, log, pickKeyFile, takeProbl
       const error = await openDataFolder()
       return error ? fail('open-failed', error) : { ok: true, value: undefined }
     },
-    [INVOKE.problemsTake]: () => takeProblems()
+    [INVOKE.problemsTake]: () => takeProblems(),
+    // 화면이 보낸 값은 보지 않는다
+    [INVOKE.importSshConfig]: async () => {
+      const read = await readSshConfig()
+      if (!read.ok) return read
+      const list = forScreen(read.value)
+      offered.remember(owner, list)
+      return { ok: true, value: list }
+    }
   })
 }

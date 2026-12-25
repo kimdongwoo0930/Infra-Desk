@@ -1,5 +1,5 @@
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import type { SshConfigHost, TailscaleDevice, TailscaleState } from '../../../shared/models'
+import type { ImportAuth, ImportHost, SshConfigList, TailscaleDevice, TailscaleState } from '../../../shared/models'
 import { sameName } from '../../../shared/rules/serverRules'
 import { channel, delay, fail, ok, state } from './store'
 import { MISSING_KEY } from './rules'
@@ -7,25 +7,40 @@ import { DAY } from './timing'
 
 const added = (name: string): boolean => state.servers.some((s) => sameName(s.name, name))
 
-function sshHosts(): SshConfigHost[] {
-  const key = (path: string): SshConfigHost['auth'] => ({ kind: 'key', path })
-  const host = (alias: string, address: string, user: string, auth: SshConfigHost['auth'], keyMissing = false): SshConfigHost => ({
+const ONE_PASSWORD = '~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock'
+
+function sshList(): SshConfigList {
+  const key = (path: string): ImportAuth => ({ kind: 'key', path })
+  const host = (alias: string, address: string, user: string, auth: ImportAuth, more: Partial<ImportHost> = {}): ImportHost => ({
     alias,
     host: address,
     port: 22,
     user,
     auth,
-    keyMissing,
-    selectable: alias === 'github.com' ? 'not-a-server' : added(alias) ? 'already-added' : 'yes'
+    keyMissing: false,
+    ...more
   })
-  return [
-    host('oci-a1', '129.154.52.10', 'ubuntu', key('~/.ssh/oci_a1')),
-    host('oci-a2', '129.154.60.211', 'ubuntu', key('~/.ssh/oci_a1')),
-    host('raspberrypi', '192.168.0.31', 'pi', { kind: 'agent', identityAgent: '1Password' }),
-    host('old-vps', '45.32.11.8', 'root', key(MISSING_KEY), true),
-    host('mac-mini', '192.168.0.10', 'dongwoo', key('~/.ssh/id_ed25519')),
-    host('github.com', 'github.com', 'git', key('~/.ssh/id_ed25519'))
-  ]
+  const blocked = (reason: 'jump' | 'not-a-server' | 'invalid', message: string) => ({ blocked: { reason, message } })
+  return {
+    hosts: [
+      host('oci-a1', '129.154.52.10', 'ubuntu', key('~/.ssh/oci_a1')),
+      host('oci-a2', '129.154.60.211', 'ubuntu', key('~/.ssh/oci_a1')),
+      host('raspberrypi', '192.168.0.31', 'pi', { kind: 'agent', identityAgent: ONE_PASSWORD, publicKey: '~/.ssh/pi.pub' }),
+      host('old-vps', '45.32.11.8', 'root', key(MISSING_KEY), { keyMissing: true }),
+      host('mac-mini', '192.168.0.12', 'dongwoo', { kind: 'password' }),
+      host('build-box', '192.168.0.44', 'ci', key('~/.ssh/locked_ed25519')),
+      host('ts-box', '100.71.8.2', 'login', { kind: 'agent' }),
+      host('inner-db', '10.0.0.5', 'ubuntu', key('~/.ssh/oci_a1'), blocked('jump', '다른 서버를 거쳐 접속해서 아직 추가할 수 없어요')),
+      host('typo', 'typo.example', 'me', { kind: 'agent' }, { port: NaN, ...blocked('invalid', '포트가 숫자가 아니에요') }),
+      host('github.com', 'github.com', 'git', key('~/.ssh/id_ed25519'), blocked('not-a-server', '서버가 아니라서 뺐어요'))
+    ],
+    skippedMatches: ['exec'],
+    unread: [
+      { path: '~/.ssh/conf.d/work', reason: 'unsafe', message: '다른 사용자가 고칠 수 있어서 읽지 않았어요' },
+      { path: '~/.ssh/conf.d/old', reason: 'denied', message: '읽을 권한이 없어요' }
+    ],
+    truncated: false
+  }
 }
 
 function readTailscale(): TailscaleState {
@@ -75,7 +90,7 @@ export const importFrom: InfraDeskApi['importFrom'] = {
   async sshConfig() {
     await delay()
     if (state.sshConfigMissing) return fail('not-found', '~/.ssh/config 파일이 없어요')
-    return ok(sshHosts())
+    return ok(sshList())
   },
   tailscale: (cb) => tailscaleChannel.subscribe(cb)
 }

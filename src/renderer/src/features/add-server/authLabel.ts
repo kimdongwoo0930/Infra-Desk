@@ -1,4 +1,5 @@
 import type { DraftAuth, SshKey } from '../../../../shared/models'
+import { agentLabel } from '../../../../shared/rules/agentName'
 
 /** '키 파일 · oci-db' */
 export function authLabel(auth: DraftAuth, keys: SshKey[]): string {
@@ -8,7 +9,7 @@ export function authLabel(auth: DraftAuth, keys: SshKey[]): string {
     case 'key-path':
       return `키 파일 · ${auth.path}`
     case 'agent':
-      return 'ssh-agent'
+      return agentLabel(auth)
     case 'password':
       return '비밀번호'
     case 'tailscale-ssh':

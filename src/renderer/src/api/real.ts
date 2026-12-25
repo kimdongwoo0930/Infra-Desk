@@ -98,7 +98,7 @@ export const api: InfraDeskApi = {
     }
   },
   importFrom: {
-    sshConfig: () => unavailable('ssh config에서 가져오기는 아직 할 수 없어요'),
+    sshConfig: () => store.importFrom.sshConfig(),
     tailscale: none
   },
   overview: {

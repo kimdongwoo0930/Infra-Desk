@@ -8,6 +8,8 @@ export interface Turn {
   ask: SignAsking
   /** 차례를 기다리는 중 */
   readonly waiting: boolean
+  /** 정한 횟수를 다 써서 부탁하지 않았다 */
+  readonly spent: boolean
   /** 연결 시도가 끝났다. cancelled면 승인되지 않은 것으로 치지 않는다. 이번 시도가 agent 때문에 멈췄으면 true */
   end(cancelled: boolean): boolean
 }
@@ -54,6 +56,7 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
     let granted = false
     let refused = false
     let ended = false
+    let spent = false
 
     const grant = (): ((result: SignOutcome) => void) => {
       busy.set(socket!, self)
@@ -67,11 +70,15 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
       get waiting() {
         return ticket !== undefined
       },
+      get spent() {
+        return spent
+      },
       ask(path) {
         socket = path
         if (ended) return Promise.resolve(false)
         if (blocked.has(path) || exhausted(serverId)) {
           refused ||= blocked.has(path)
+          spent = !blocked.has(path)
           return Promise.resolve(false)
         }
         // 한 시도에서 키를 바꿔 또 부탁하는 것은 같은 차례다
@@ -86,6 +93,7 @@ export function createAgentGate({ max, windowMs }: { max: number; windowMs: numb
               hooks.resumed()
               if (!ok || exhausted(serverId)) {
                 refused ||= blocked.has(path)
+                spent = !blocked.has(path)
                 return resolve(false)
               }
               resolve(grant())

@@ -30,8 +30,16 @@ const INPUT = {
   password: ['비밀번호를 넣어야 연결돼요', '버튼을 누르면 여기에서 비밀번호를 물어요', '비밀번호 입력'],
   passphrase: ['키 암호를 넣어야 연결돼요', '버튼을 누르면 여기에서 키 암호를 물어요', '키 암호 입력'],
   'browser-login': ['브라우저에서 로그인해야 연결돼요', '버튼을 누르면 여기에서 로그인 화면을 열 수 있어요', '브라우저에서 로그인'],
-  agent: ['ssh-agent의 승인이 필요해요', '[다시 확인]을 누른 뒤 ssh-agent(1Password 등)의 승인 창에서 허용해 주세요', '다시 확인']
+  agent: ['ssh-agent의 승인이 필요해요', '승인을 받지 못했어요. [다시 확인]을 누른 뒤 ssh-agent(1Password 등)의 승인 창에서 허용해 주세요', '다시 확인']
 } as const
+
+/** 저절로 하는 승인 요청을 다 쓴 것. 거절한 것과 다르다 */
+const spent = ({ signs, minutes }: { signs: number; minutes: number }) =>
+  [
+    '승인 창이 거듭 뜨지 않게 멈췄어요',
+    `저절로 연결할 때는 ${minutes}분에 ${signs}번까지만 승인을 요청해요. [다시 확인]을 누르면 바로 연결해요. 승인 창이 뜨면 허용해 주세요`,
+    '다시 확인'
+  ] as const
 
 const box = (kind: ServerStatus['kind'], title: string, detail: string, actions: BoxAction[], more: Partial<StatusBox> = {}): StatusBox => ({
   kind,
@@ -76,7 +84,8 @@ export function boxOf(
     }
     case 'input-needed': {
       // 저장한 비밀값을 읽지 못한 것의 글은 OS마다 다르다
-      const [title, detail, label] = status.need === 'keychain' ? [text.secretsSilent, text.secretsSilentHint, '다시 확인'] : INPUT[status.need]
+      const [title, detail, label] =
+        status.need === 'keychain' ? [text.secretsSilent, text.secretsSilentHint, '다시 확인'] : status.limit ? spent(status.limit) : INPUT[status.need]
       return box(status.kind, title, detail, [{ id: status.need === 'agent' || status.need === 'keychain' ? 'recheck' : 'ask', label, primary: true }])
     }
     case 'trust-needed':

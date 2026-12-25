@@ -1,4 +1,5 @@
 // 서버 정보: OS, 아키텍처, hostname, 업타임. 읽기 명령 한 번. Linux(busybox 포함)와 macOS
+import { printable } from '../system/printable'
 import type { Command } from './run'
 import { daySec, hourSec, minuteSec } from '../../shared/config/time'
 import { factValueMaxChars } from '../config/ssh'
@@ -36,7 +37,7 @@ export interface Facts {
 
 /** 서버가 준 글. 제어 문자와 방향을 바꾸는 글자를 빼고 자른다 */
 const clean = (text: string): string =>
-  [...text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')].slice(0, factValueMaxChars).join('').trim()
+  [...printable(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ''))].slice(0, factValueMaxChars).join('').trim()
 
 const NAME = /^[A-Za-z0-9._-]*/
 const OS_NAME = /^[A-Za-z0-9 ._()/+-]*/

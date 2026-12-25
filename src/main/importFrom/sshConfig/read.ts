@@ -10,7 +10,7 @@ import { configPath, expandTokens, type Env } from './expand'
 import { fileReader, globPaths, PROBLEM_TEXT } from './files'
 import type { Line } from './lines'
 import { resolve, type ResolveContext } from './resolve'
-import type { SshConfigList } from './types'
+import type { SshConfigList } from '../../../shared/models/importFrom'
 
 export interface ReadOptions {
   /** `system/env.ts`의 homeDir() */

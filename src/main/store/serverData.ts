@@ -26,7 +26,10 @@ function parseAuth(raw: unknown): ServerAuth | null {
     }
     case 'agent': {
       const identityAgent = text(raw['identityAgent'])
-      return identityAgent ? { kind: 'agent', identityAgent } : { kind: 'agent' }
+      const publicKey = text(raw['publicKey'])
+      // 적혀 있는데 못 읽으면 agent의 모든 키로 넓히지 않고 파일이 잘못된 것으로 본다
+      if (raw['publicKey'] !== undefined && !publicKey) return null
+      return { kind: 'agent', ...(identityAgent && { identityAgent }), ...(publicKey && { publicKey }) }
     }
     case 'password':
       // 저장돼 있는지는 secrets.json을 보고 정한다

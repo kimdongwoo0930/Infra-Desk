@@ -1,7 +1,7 @@
 // 홈 화면 방식은 아직 정하지 않았다. 서버가 없을 때만 시작 화면을 보여준다
 import { File, Info, PenLine } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { SshConfigHost, TailscaleState } from '../../../../shared/models'
+import type { ImportHost, Result, SshConfigList, TailscaleState } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -12,6 +12,7 @@ import { LogoTile } from '../../layout/Logo'
 import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { openAddServer, type AddMethod } from '../../stores/ui'
+import { importRows } from '../add-server/importRows'
 
 export function Home() {
   const loaded = useData((s) => s.loaded)
@@ -25,15 +26,15 @@ export function Home() {
 }
 
 function AddStart() {
-  /** undefined는 읽는 중, null은 파일이 없음 */
-  const [found, setFound] = useState<SshConfigHost[] | null | undefined>(undefined)
+  /** undefined는 읽는 중 */
+  const [read, setRead] = useState<Result<SshConfigList> | undefined>(undefined)
   const [tailscale, setTailscale] = useState<TailscaleState | null>(null)
 
   useEffect(() => {
     let alive = true
     if (features.sshConfig) {
       void api.importFrom.sshConfig().then((result) => {
-        if (alive) setFound(result.ok ? result.value : null)
+        if (alive) setRead(result)
       })
     }
     const stop = features.tailscale ? api.importFrom.tailscale(setTailscale) : () => {}
@@ -44,10 +45,11 @@ function AddStart() {
   }, [])
 
   const devices = tailscale?.running ? tailscale.devices.filter((d) => !d.mobile).length : 0
-  // 강조는 한 장에만. 다 읽기 전에는 어느 것도 강조하지 않는다
-  const best: AddMethod | null = !features.sshConfig && !features.tailscale
-    ? 'manual'
-    : found === undefined || !tailscale ? null : found?.some((h) => h.selectable === 'yes') ? 'ssh' : devices ? 'tailscale' : 'manual'
+  // 서버가 없을 때의 화면이라 "이미 추가됨"은 없다
+  const addable = read?.ok ? importRows(read.value.hosts, []).filter((row) => row.state === 'addable').length : 0
+  // 강조는 한 장에만. 켜진 것을 다 읽기 전에는 어느 것도 강조하지 않는다
+  const loading = (features.sshConfig && !read) || (features.tailscale && !tailscale)
+  const best: AddMethod | null = loading ? null : addable ? 'ssh' : devices ? 'tailscale' : 'manual'
 
   return (
     <div aria-label="홈" className="flex min-h-full items-center justify-center px-8 py-10">
@@ -76,12 +78,12 @@ function AddStart() {
           >
             {!features.sshConfig ? (
               <span className="text-ink-muted">아직 가져올 수 없어요</span>
-            ) : found === undefined ? (
+            ) : !read ? (
               <Skeleton className="h-4 w-24" />
-            ) : found === null ? (
-              <span className="text-ink-muted">ssh config를 찾지 못했어요</span>
+            ) : addable ? (
+              `${addable}대를 찾았어요`
             ) : (
-              `${found.length}대를 찾았어요`
+              <span className="text-ink-muted">{nothingFound(read)}</span>
             )}
           </Card>
           <Card
@@ -117,6 +119,12 @@ function AddStart() {
       </div>
     </div>
   )
+}
+
+/** 가져올 것이 없는 까닭 */
+function nothingFound(read: Result<{ hosts: ImportHost[] }>): string {
+  if (!read.ok) return read.code === 'not-found' ? '~/.ssh/config 파일이 없어요' : '~/.ssh/config를 읽지 못했어요'
+  return read.value.hosts.length ? '지금 추가할 수 있는 서버가 없어요' : 'config에 적어 둔 서버가 없어요'
 }
 
 function Card({

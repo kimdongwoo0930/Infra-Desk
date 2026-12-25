@@ -1,6 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
+import type { SshConfigList } from '../models/importFrom'
 import type { KeyInput, KeyInspection, SshKey } from '../models/keys'
 import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
@@ -50,7 +51,8 @@ export const INVOKE = {
   dataUsage: 'data:usage',
   dataClearSecrets: 'data:clear-secrets',
   dataOpenFolder: 'data:open-folder',
-  problemsTake: 'problems:take'
+  problemsTake: 'problems:take',
+  importSshConfig: 'import:ssh-config'
 } as const
 
 export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
@@ -125,6 +127,11 @@ export interface DataBridge {
     /** 쌓인 것을 가져가고 비운다 */
     take(): Promise<Problem[]>
     onChanged(cb: () => void): Unsubscribe
+  }
+  /** 다른 곳에 적어 둔 서버를 읽는다 */
+  importFrom: {
+    /** ~/.ssh/config만 읽는다. 경로를 받지 않는다. 읽어 보여준 키·agent 경로만 뒤에 확인과 저장에서 받는다 */
+    sshConfig(): Promise<Result<SshConfigList>>
   }
   /** 서버·그룹·키 목록이 바뀌면 */
   onDataChanged(cb: () => void): Unsubscribe

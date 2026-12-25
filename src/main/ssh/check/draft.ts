@@ -22,4 +22,4 @@ export const sameLogin = (a: Target, b: Target): boolean =>
   a.auth.kind === b.auth.kind &&
   (a.auth.kind !== 'key' || (b.auth.kind === 'key' && a.auth.keyId === b.auth.keyId)) &&
   (a.auth.kind !== 'key-path' || (b.auth.kind === 'key-path' && a.auth.path === b.auth.path)) &&
-  (a.auth.kind !== 'agent' || (b.auth.kind === 'agent' && a.auth.identityAgent === b.auth.identityAgent))
+  (a.auth.kind !== 'agent' || (b.auth.kind === 'agent' && a.auth.identityAgent === b.auth.identityAgent && a.auth.publicKey === b.auth.publicKey))

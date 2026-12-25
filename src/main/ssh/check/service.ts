@@ -12,6 +12,7 @@ import { fail, type Failure } from '../../../shared/rules/serverRules'
 import { loginUrlIn } from '../connection/banner'
 import { draftOf, sameLogin } from './draft'
 import { startCheck, type RunningCheck } from './runner'
+import { createSignQueue } from './signQueue'
 import type { Recorder } from '../../log/record'
 import type { Keepalive } from '../connection/client'
 import { checkSteps, keepaliveOf, type CheckStepOptions, type Secrets } from './steps'
@@ -83,6 +84,7 @@ const EXPIRED = (): Failure => fail('check-expired', '확인한 지 오래됐어
 export function createCheckService(deps: CheckDeps) {
   const { data, pool, maxActive = checksMaxActive, keptMs = checkKeepMs, addedMs = addedKeepMs, offered = createOffered() } = deps
   const entries = new Map<string, Entry>()
+  const signing = createSignQueue()
 
   /** 화면에 알리기. 창이 닫히는 중이라 실패해도 정리와 다음 항목은 이어서 한다 */
   function notify(send: () => void): void {
@@ -223,6 +225,26 @@ export function createCheckService(deps: CheckDeps) {
     }
   }
 
+  /**
+   * 키 암호를 새로 알았으면(서버를 저장함) 같은 키의 암호를 묻고 있던 확인을 이어 간다.
+   * 새 확인을 만들지 않고 답해서, 앞에서 신뢰한 지문을 다시 묻지 않는다
+   */
+  async function resumeKey(owner: number, keyId: string): Promise<void> {
+    const value = await data.secrets.passphrase(keyId)
+    if (value === undefined) return
+    for (const entry of entries.values()) {
+      if (entry.owner !== owner || entry.finished || entry.latest?.result !== 'needs-secret') continue
+      if (!entry.latest.steps.some((s) => s.state === 'needs-secret' && s.secret === 'passphrase')) continue
+      const { auth } = entry.draft
+      const uses = auth.kind === 'key' ? auth.keyId : auth.kind === 'key-path' ? data.servers.keyIdAt(auth.path) : undefined
+      if (uses === keyId) void entry.run.answer(value, false)
+    }
+  }
+
+  const saved = (owner: number, { auth }: Server): void => {
+    if (auth.kind === 'key') void resumeKey(owner, auth.keyId).catch(() => {})
+  }
+
   interface Begin {
     owner: number
     draft: ConnectionCheck['draft']
@@ -258,6 +280,7 @@ export function createCheckService(deps: CheckDeps) {
       agentSocket: deps.agentSocket,
       log: deps.log,
       tailscaleOn: deps.tailscaleOn,
+      agentAsking: signing,
       lookup: deps.lookup,
       keepalive: deps.keepalive ?? keepaliveOf(data.settings.get().servers.keepaliveSec),
       key: (keyId) => data.keys.list().find((k) => k.id === keyId),
@@ -368,7 +391,10 @@ export function createCheckService(deps: CheckDeps) {
       if (!offered.allows(owner, draft.auth)) return NOT_OFFERED()
       if (checkId === undefined) {
         const result = await data.servers.save(draft)
-        if (result.ok) pool.saved(result.value.id, undefined)
+        if (result.ok) {
+          pool.saved(result.value.id, undefined)
+          saved(owner, result.value)
+        }
         return result
       }
       const entry = mine(owner, checkId)
@@ -400,6 +426,7 @@ export function createCheckService(deps: CheckDeps) {
           const fits = same && hostKey !== undefined && result.value.hostKey?.fingerprint === hostKey.fingerprint
           handed = fits
           pool.saved(result.value.id, status, fits ? kept : undefined)
+          saved(owner, result.value)
         }
         return result
       } finally {

@@ -1,5 +1,6 @@
 // `tailscale status --json`의 출력 → 화면에 보일 것만. 어떤 값도 믿지 않는다.
 // 사람의 정보(`User`, 이메일, tailnet의 Name)는 읽지 않는다
+import { printable } from '../../system/printable'
 import { isIPv4 } from 'node:net'
 import { nameMaxChars } from '../../../shared/config/limits'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
@@ -12,7 +13,7 @@ const object = (value: unknown): Raw | undefined => (typeof value === 'object' &
 
 /** 제어 문자, 방향을 바꾸거나 보이지 않는 글자를 빼고 자른다 */
 const clean = (value: unknown, max = nameMaxChars): string =>
-  typeof value === 'string' ? value.slice(0, 1024).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim().slice(0, max) : ''
+  typeof value === 'string' ? printable(value.slice(0, 1024)).trim().slice(0, max) : ''
 
 const OS: Record<string, string> = { linux: 'Linux', macos: 'macOS', windows: 'Windows', ios: 'iOS', android: 'Android', tvos: 'tvOS' }
 const MOBILE = new Set(['iOS', 'Android', 'tvOS'])

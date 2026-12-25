@@ -16,7 +16,7 @@ import type {
   ServerStatus,
   ServerSummary,
   Settings,
-  SshConfigHost,
+  SshConfigList,
   SshKey,
   TailscaleState,
   Unsubscribe,
@@ -71,7 +71,7 @@ export interface InfraDeskApi {
     cancel(checkId: string): Promise<void>
   }
   importFrom: {
-    sshConfig(): Promise<Result<SshConfigHost[]>>
+    sshConfig(): Promise<Result<SshConfigList>>
     tailscale(cb: (s: TailscaleState) => void): Unsubscribe
   }
   overview: {

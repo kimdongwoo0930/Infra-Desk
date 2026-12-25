@@ -66,6 +66,9 @@ const store: DataBridge = {
     take: call(INVOKE.problemsTake),
     onChanged: (cb) => listen(EVENTS.problemsChanged, () => cb())
   },
+  importFrom: {
+    sshConfig: call(INVOKE.importSshConfig)
+  },
   onDataChanged: (cb) => listen(EVENTS.dataChanged, () => cb())
 }
 

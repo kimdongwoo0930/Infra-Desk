@@ -5,7 +5,7 @@ import { platform } from '../../system/platform'
 import { configFileMaxBytes, configFilesMax, configTotalMaxBytes } from '../../config/importFrom'
 import { parseLines, type Line } from './lines'
 import { matchPattern } from './match'
-import type { FileProblem, UnreadFile } from './types'
+import type { FileProblem, UnreadFile } from '../../../shared/models/importFrom'
 
 export const PROBLEM_TEXT: Record<FileProblem, string> = {
   denied: '파일을 읽을 권한이 없어요',

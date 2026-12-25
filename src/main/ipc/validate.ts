@@ -25,8 +25,15 @@ function parseAuth(value: unknown): DraftAuth | null {
     }
     case 'agent': {
       const identityAgent = own(value, 'identityAgent')
-      if (identityAgent === undefined) return { kind: 'agent' }
-      return isText(identityAgent) && identityAgent ? { kind: 'agent', identityAgent } : null
+      const publicKey = own(value, 'publicKey')
+      // 틀린 값을 빼고 받으면 "키 하나만"이 "agent의 모든 키"가 된다
+      const wrong = (path: unknown): boolean => path !== undefined && !(isText(path) && path)
+      if (wrong(identityAgent) || wrong(publicKey)) return null
+      return {
+        kind: 'agent',
+        ...(identityAgent !== undefined && { identityAgent: identityAgent as string }),
+        ...(publicKey !== undefined && { publicKey: publicKey as string })
+      }
     }
     case 'password':
       return { kind: 'password', saved: false }

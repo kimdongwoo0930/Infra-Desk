@@ -5,7 +5,7 @@ import { notServerHosts } from '../../config/importFrom'
 import { tildify } from '../../system/paths'
 import { configPath, expandTokens, type Env } from './expand'
 import type { Resolved } from './resolve'
-import type { Blocked, ImportAuth, ImportHost } from './types'
+import type { Blocked, ImportAuth, ImportHost } from '../../../shared/models/importFrom'
 
 export interface ChooseContext {
   home: string
