@@ -1,0 +1,133 @@
+// 터미널 시험의 도우미: 127.0.0.1의 셸 서버와, 화면 노릇을 하는 것
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import type { TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import type ssh2 from 'ssh2'
+import { createSignLine } from '../../src/main/ssh/connection/signLine'
+import { createTerminals, type TerminalEvent, type TerminalsOptions } from '../../src/main/ssh/terminal/terminals'
+import { server, setup, until, type SetupOptions } from './pool'
+import { PASSWORD, type Policy } from './ssh-auth'
+import { tempDir } from './temp'
+
+export interface ShellSeen {
+  channel: ssh2.ServerChannel
+  pty: ssh2.PseudoTtyInfo
+  sizes: string[]
+  env: string[]
+}
+
+export interface ShellPolicy {
+  /** 연결 하나에서 동시에 받는 셸 */
+  perConnection?: number
+  /** 셸이 열렸을 때. 없으면 받은 것을 그대로 돌려주고 'exit'에 끝낸다 */
+  run?: (shell: ShellSeen) => void
+  /** 셸 열기를 늦춘다(ms) */
+  delayMs?: number
+}
+
+const echo = ({ channel }: ShellSeen): void => {
+  channel.on('data', (data: Buffer) => {
+    if (data.toString() === 'exit\r') {
+      channel.exit(3)
+      channel.end()
+    } else channel.write(data)
+  })
+}
+
+export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0 }: ShellPolicy = {}, policy: Policy = {}) {
+  const shells: ShellSeen[] = []
+  const open = new Map<ssh2.Connection, number>()
+  const ssh = await server(t, {
+    ...policy,
+    session: (accept, reject, connection) => {
+      if ((open.get(connection) ?? 0) >= perConnection) return reject()
+      const session = accept()
+      let pty: ssh2.PseudoTtyInfo | undefined
+      const seen: { sizes: string[]; env: string[] } = { sizes: [], env: [] }
+      session.on('pty', (ok, _no, info) => ((pty = info), ok?.()))
+      session.on('env', (ok, _no, info) => (seen.env.push(info.key), ok?.()))
+      session.on('window-change', (ok, _no, info) => (seen.sizes.push(`${info.cols}x${info.rows}`), ok?.()))
+      session.on('shell', (ok) => {
+        open.set(connection, (open.get(connection) ?? 0) + 1)
+        setTimeout(() => {
+          const channel = ok()
+          channel.on('close', () => open.set(connection, open.get(connection)! - 1)).on('error', () => {})
+          const shell = { channel, pty: pty!, ...seen }
+          shells.push(shell)
+          run(shell)
+        }, delayMs)
+      })
+    }
+  })
+  return { ...ssh, shells }
+}
+
+/** 임시 HOME의 진짜 bash를 PTY에 띄운다. 맥과 리눅스만 */
+export function realShell(lang = 'en_US.UTF-8', iutf8 = true) {
+  const home = tempDir()
+  const bridge = fileURLToPath(new URL('./pty-bridge.py', import.meta.url))
+  return ({ channel, pty, sizes }: ShellSeen): void => {
+    const child = spawn('python3', ['-I', bridge, String(pty.cols), String(pty.rows), home, lang, iutf8 ? '1' : '0'], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+    channel.pipe(child.stdin!)
+    child.stdout!.pipe(channel, { end: false })
+    child.stdin!.on('error', () => {})
+    const control = child.stdio[3] as NodeJS.WritableStream
+    control.on('error', () => {})
+    const watch = setInterval(() => {
+      const size = sizes.shift()
+      if (size) control.write(`${size.replace('x', ' ')}\n`)
+    }, 10)
+    child.on('exit', (code) => {
+      clearInterval(watch)
+      channel.exit(code ?? 1)
+      channel.end()
+    })
+    channel.on('close', () => child.kill())
+  }
+}
+
+export const OWNER = 7
+
+export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max'>> {
+  /** false면 다 그렸다고 알리지 않는다 */
+  ack?: boolean
+}
+
+/** 저장소, 터미널들, 그리고 받은 것을 쌓는 화면 */
+export function screen(t: TestContext, ports: number[], options: ScreenOptions = {}) {
+  const base = setup(t, ports, options)
+  const received = new Map<string, Buffer[]>()
+  const ends = new Map<string, Extract<TerminalEvent, { type: 'end' }>>()
+  const state = { ack: options.ack ?? true }
+  const terminals = createTerminals({
+    data: base.data,
+    stepOptions: { log: { record: (entry) => void base.recorded.push(entry) }, os: 'mac', home: () => base.home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive },
+    signLine: createSignLine(),
+    hostKeyPassed: () => {},
+    output: options.output,
+    settleMs: options.settleMs ?? 50,
+    max: options.max,
+    send: (owner, event) => {
+      if (event.type === 'end') return void ends.set(event.id, event)
+      received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])
+      if (state.ack) setImmediate(() => terminals.ack(owner, event.id, event.data.length))
+    }
+  })
+  t.after(() => terminals.closeAll())
+
+  const add = (port: number) => base.save(base.draft(port, { password: PASSWORD }, { kind: 'password', saved: true }))
+  const text = (id: string): string => Buffer.concat(received.get(id) ?? []).toString('utf8')
+  const bytes = (id: string): number => (received.get(id) ?? []).reduce((sum, chunk) => sum + chunk.length, 0)
+  /** 번호를 받고 연결까지 */
+  async function open(serverId: string, cols = 80, rows = 24): Promise<string> {
+    const info = terminals.create(OWNER, serverId, cols, rows)
+    assert.ok(info)
+    const started = await terminals.start(OWNER, info.id)
+    assert.ok(started.ok, JSON.stringify(started))
+    return info.id
+  }
+  const shows = (id: string, wanted: string, ms = 5000) => until(() => text(id).includes(wanted), `화면의 ${JSON.stringify(wanted)}, 지금 ${JSON.stringify(text(id).slice(-300))}`, ms)
+  const ended = (id: string) => until(() => ends.has(id), '끝남 알림')
+  return { ...base, terminals, received, ends, state, add, open, text, bytes, shows, ended }
+}

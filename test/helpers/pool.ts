@@ -81,7 +81,7 @@ export async function proxy(t: TestContext, port: number) {
   }
 }
 
-export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs' | 'agentWindowMs'>> {
+export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs' | 'agentWindowMs' | 'resumed' | 'listChanged'>> {
   agentSocket?: () => string | undefined
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
@@ -124,6 +124,8 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     probeMs: options.probeMs,
     pollMs: options.pollMs,
     agentWindowMs: options.agentWindowMs,
+    resumed: options.resumed,
+    listChanged: options.listChanged,
     statusesChanged: (all) => history.push(all),
     infosChanged: () => {},
     dataChanged: () => {}

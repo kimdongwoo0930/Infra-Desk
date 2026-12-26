@@ -46,6 +46,8 @@ export interface Policy {
   onConnection?: (connection: ssh2.Connection) => void
   /** 로그인한 뒤의 명령. 없으면 채널을 받지 않는다 */
   exec?: (command: string, channel: ssh2.ServerChannel) => void
+  /** 로그인한 뒤의 세션(pty, shell). reject를 부르면 채널을 받지 않는다 */
+  session?: (accept: () => ssh2.Session, reject: () => void, connection: ssh2.Connection) => void
 }
 
 export function sendBanner(connection: ssh2.Connection, text: string): void {
@@ -68,9 +70,15 @@ export async function loginServer(t: TestContext, hostKey: KeyFile, policy: Poli
     policy.onConnection?.(connection)
     let round = 0
     const { exec } = policy
-    if (exec) {
-      connection.on('session', (accept) => {
-        accept().on('exec', (acceptExec, _reject, info) => exec(info.command, acceptExec()))
+    if (exec || policy.session) {
+      connection.on('session', (accept, reject) => {
+        const open = (): ssh2.Session => {
+          const session = accept()
+          if (exec) session.on('exec', (acceptExec, _reject, info) => exec(info.command, acceptExec()))
+          return session
+        }
+        if (policy.session) policy.session(open, reject, connection)
+        else open()
       })
     }
     connection.on('error', () => {}).on('authentication', (context) => {
