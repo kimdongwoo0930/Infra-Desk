@@ -19,7 +19,7 @@ export function StatusBar() {
   const results = counts.filter((c) => c.kind !== 'unknown').map((c) => `${c.label} ${c.count}`)
   const terminals = Object.values(tabs)
     .flatMap((t) => t.tabs)
-    .filter((t) => t.kind === 'terminal' && !t.disconnected).length
+    .filter((t) => t.kind === 'terminal' && t.state === 'open').length
   // 처음 불러오는 동안은 없다고 하지 않는다
   const checking = !loaded || servers.some((s) => shownKind(statusOf(statuses, s.id), online) === 'checking')
   const parts = !features.serverStatus

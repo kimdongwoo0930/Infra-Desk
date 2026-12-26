@@ -38,7 +38,8 @@ export interface HandlerDeps {
   settingsChanged: () => void
 }
 
-export type Handlers = Record<InvokeChannel, (...args: unknown[]) => unknown>
+/** 터미널 채널은 terminalHandlers.ts가 맡는다 */
+export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 

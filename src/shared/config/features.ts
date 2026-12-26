@@ -14,6 +14,8 @@ export interface Features {
   files: boolean
   /** 터미널 */
   terminal: boolean
+  /** 터미널을 tmux로 열기 */
+  tmux: boolean
   /** Docker 컨테이너 */
   containers: boolean
 }
@@ -25,7 +27,8 @@ export const REAL_FEATURES: Features = {
   sshConfig: true,
   tailscale: true,
   files: false,
-  terminal: false,
+  terminal: true,
+  tmux: false,
   containers: false
 }
 
@@ -37,5 +40,6 @@ export const ALL_FEATURES: Features = {
   tailscale: true,
   files: true,
   terminal: true,
+  tmux: true,
   containers: true
 }

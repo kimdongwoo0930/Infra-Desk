@@ -1,4 +1,5 @@
-// 화면이 터미널에 보낸 값을 여기서 모두 검사한다. 채널 이름을 붙이는 것은 화면을 잇는 조각에서
+// 화면이 터미널에 보낸 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
+import { INVOKE } from '../../shared/bridge/bridge'
 import { terminalInputMaxChars, terminalSizeMax, terminalUnackedHighBytes, terminalBatchMaxBytes } from '../config/terminal'
 import type { Terminals } from '../ssh/terminal/terminals'
 import { isId } from './validate'
@@ -26,4 +27,17 @@ export function createTerminalHandlers(terminals: Terminals, owner: number) {
       if (isId(id)) terminals.close(owner, id)
     }
   }
+}
+
+/** ipcMain에 올리는 모양 */
+export function terminalChannels(terminals: Terminals, owner: number) {
+  const h = createTerminalHandlers(terminals, owner)
+  return {
+    [INVOKE.terminalCreate]: h.create,
+    [INVOKE.terminalStart]: h.start,
+    [INVOKE.terminalWrite]: h.write,
+    [INVOKE.terminalResize]: h.resize,
+    [INVOKE.terminalAck]: h.ack,
+    [INVOKE.terminalClose]: h.close
+  } satisfies Record<string, (...args: unknown[]) => unknown>
 }

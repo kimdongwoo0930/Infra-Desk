@@ -3,9 +3,10 @@
 import { randomUUID } from 'node:crypto'
 import type { ClientChannel } from 'ssh2'
 import type { HostKey, Server } from '../../../shared/models/server'
-import type { ServerStatus } from '../../../shared/models/status'
+import type { TerminalEvent, TerminalInfo, TerminalStart } from '../../../shared/models/terminal'
 import { openShell, recordShell } from '../../commands/shell'
-import { terminalEndSettleMs, terminalsMax } from '../../config/terminal'
+import { isMacOs } from '../../commands/server/mac/facts'
+import { macLocale, terminalEndSettleMs, terminalsMax } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -13,28 +14,7 @@ import { userAsking, type SignLine } from '../connection/signLine'
 import { autoConnect } from '../pool/autoConnect'
 import { createInput, createOutput, type OutputLimits } from './flow'
 import { createLinks, type Connected, type Link } from './links'
-
-/**
- * 화면에 알리는 것. exit는 셸이 끝남(code는 서버가 알려줄 때만), lost는 연결이 끊김,
- * removed는 서버를 목록에서 지움
- */
-export type TerminalEvent =
-  | { id: string; type: 'data'; data: Uint8Array }
-  | { id: string; type: 'end'; reason: 'exit' | 'lost' | 'removed'; at: number; code?: number }
-
-/** user와 host는 열 때의 것. 서버를 편집해도 열린 터미널에는 그대로다 */
-export interface TerminalInfo {
-  id: string
-  user: string
-  host: string
-}
-
-export type StartResult =
-  | { ok: true }
-  /** status는 연결하지 못한 까닭. 개요와 같은 글을 보인다. 없으면 까닭을 모른다 */
-  | { ok: false; reason: 'connect'; status?: ServerStatus }
-  /** 서버가 셸을 주지 않음 / 여는 동안 닫음 / 모르는 번호 */
-  | { ok: false; reason: 'refused' | 'cancelled' | 'unknown' }
+import type { VerifiedConnection } from '../connection/client'
 
 interface Terminal {
   id: string
@@ -59,13 +39,19 @@ export interface TerminalsOptions {
   output?: OutputLimits
   settleMs?: number
   max?: number
+  /** 그 창에 터미널이 있는지가 바뀌었다(열 때는 열 때마다). 있는 동안 가려진 창의 타이머를 늦추지 않게 한다 */
+  held?: (owner: number, has: boolean) => void
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
+  /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
+  const macs = new WeakSet<VerifiedConnection>()
+  const holds = (owner: number): boolean => [...terminals.values()].some((t) => t.owner === owner)
 
   /** 연결 확인과 같은 단계(지문 확인 → 로그인). 사용자가 누른 것이라 agent 서명 횟수에 세지 않는다 */
   async function connect(server: Server, signal: AbortSignal): Promise<Connected> {
+    let mac = false
     let connection: Extract<Connected, { ok: true }>['connection'] | undefined
     const attempt = autoConnect({
       server,
@@ -73,15 +59,17 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       stepOptions,
       asking: userAsking(signLine),
       hostKeyPassed: (hostKey) => hostKeyPassed(server.id, hostKey, server),
-      handOver: (passed) => {
+      handOver: (passed, info) => {
         if (signal.aborted) return false
         connection = passed
+        mac = info !== undefined && isMacOs(info.os)
         return true
       }
     })
     signal.addEventListener('abort', attempt.cancel, { once: true })
     const status = await attempt.done.catch(() => undefined)
     signal.removeEventListener('abort', attempt.cancel)
+    if (connection && mac) macs.add(connection)
     return connection ? { ok: true, connection } : { ok: false, status }
   }
 
@@ -136,6 +124,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
 
   function destroy(terminal: Terminal): void {
     terminals.delete(terminal.id)
+    if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
     terminal.output?.stop()
     terminal.channel?.close()
@@ -150,11 +139,12 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       const id = randomUUID()
       terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false })
       links.enter(serverId)
+      held?.(owner, true)
       return { id, user: server.user, host: server.host }
     },
 
     /** 한 번만 */
-    async start(owner: number, id: string): Promise<StartResult> {
+    async start(owner: number, id: string): Promise<TerminalStart> {
       const terminal = mine(owner, id)
       const server = terminal && data.servers.get(terminal.serverId)
       if (!terminal || !server || terminal.started) return { ok: false, reason: 'unknown' }
@@ -164,7 +154,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       let size = terminal.size
       const opened = await links.open(server, (connection) => {
         size = terminal.size
-        return openShell({ connection, server: target, log: stepOptions.log }, size)
+        return openShell({ connection, server: target, log: stepOptions.log }, size, macs.has(connection) ? { LC_CTYPE: macLocale } : undefined)
       })
       if (!opened.ok) {
         if (opened.reason !== 'refused') recordShell(target, stepOptions.log, opened.reason === 'cancelled' ? 'cancelled' : 'refused', performance.now() - began)

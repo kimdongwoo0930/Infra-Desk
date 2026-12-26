@@ -1,6 +1,6 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
-import type { ServerTab, ServerTabs, View } from '../../../shared/models'
+import type { ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
 import { api } from '../api'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
@@ -32,6 +32,8 @@ interface UiState {
   collapsed: Record<string, boolean>
   /** 목록에서 삭제를 확인하는 서버 */
   removing: string | null
+  /** 닫아도 되는지 묻는 터미널 탭 */
+  closing: { serverId: string; tabId: string } | null
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
   narrow: boolean
   narrowRight: boolean
@@ -48,6 +50,7 @@ export const useUi = create<UiState>()(() => ({
   terminalCount: {},
   collapsed: {},
   removing: null,
+  closing: null,
   narrow: false,
   narrowRight: false
 }))
@@ -84,7 +87,7 @@ export function openTab(serverId: string, kind: NewTabKind): void {
     if (!canOpenTerminal(serverId)) return
     const count = (state.terminalCount[serverId] ?? 0) + 1
     useUi.setState({ terminalCount: { ...state.terminalCount, [serverId]: count } })
-    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, disconnected: false }
+    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, state: 'opening' }
   } else {
     // 모니터링·컨테이너·편집은 서버마다 하나
     if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)
@@ -94,8 +97,24 @@ export function openTab(serverId: string, kind: NewTabKind): void {
   useUi.setState({ view: { kind: 'server', serverId } })
 }
 
-/** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
+export function setTerminalState(serverId: string, tabId: string, state: TerminalState): void {
+  if (!useUi.getState().tabs[serverId]?.tabs.some((t) => t.id === tabId && t.kind === 'terminal' && t.state !== state)) return
+  setTabs(serverId, (t) => ({
+    ...t,
+    tabs: t.tabs.map((tab) => (tab.id === tabId && tab.kind === 'terminal' ? { ...tab, state } : tab))
+  }))
+}
+
+/** 셸이 살아 있는 터미널은 묻고 닫는다(설정에서 끌 수 있다) */
 export function closeTab(serverId: string, tabId: string): void {
+  const tab = tabsOf(useUi.getState().tabs, serverId).tabs.find((t) => t.id === tabId)
+  const ask = tab?.kind === 'terminal' && tab.state === 'open' && (useData.getState().settings?.confirm.closeTerminal ?? true)
+  if (ask) return useUi.setState({ closing: { serverId, tabId } })
+  removeTab(serverId, tabId)
+}
+
+/** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
+export function removeTab(serverId: string, tabId: string): void {
   setTabs(serverId, (t) => {
     const index = t.tabs.findIndex((tab) => tab.id === tabId)
     if (index < 0 || t.tabs[index]?.kind === 'overview') return t
@@ -171,35 +190,14 @@ export function pruneServers(ids: Set<string>): void {
     view: alive(s.view),
     beforeAdd: alive(s.beforeAdd),
     beforeSettings: alive(s.beforeSettings),
-    removing: s.removing && ids.has(s.removing) ? s.removing : null
+    removing: s.removing && ids.has(s.removing) ? s.removing : null,
+    closing: s.closing && ids.has(s.closing.serverId) ? s.closing : null
   }))
 }
 
-/** 연결이 끊긴 서버의 터미널은 "끊김". 다시 연결돼도 저절로 이어지지 않는다 */
-export function disconnectTerminals(broken: (serverId: string) => boolean): void {
-  useUi.setState((s) => {
-    let changed = false
-    const tabs = Object.fromEntries(
-      Object.entries(s.tabs).map(([id, t]) => {
-        if (!broken(id) || !t.tabs.some((tab) => tab.kind === 'terminal' && !tab.disconnected)) return [id, t]
-        changed = true
-        return [id, { ...t, tabs: t.tabs.map((tab) => (tab.kind === 'terminal' ? { ...tab, disconnected: true } : tab)) }]
-      })
-    )
-    return changed ? { tabs } : {}
-  })
-}
-
-// 서버 목록과 상태가 바뀌면 화면 상태를 맞춘다
+// 서버 목록이 바뀌면 화면 상태를 맞춘다. 서버 상태가 바뀌어도 터미널은 건드리지 않는다(자기 연결로 안다)
 useData.subscribe((data, before) => {
   if (data.loaded && data.servers !== before.servers) pruneServers(new Set(data.servers.map((s) => s.id)))
-  if (data.statuses !== before.statuses) {
-    // "확인 중"은 끊긴 것으로 보지 않는다
-    disconnectTerminals((id) => {
-      const kind = data.statuses[id]?.kind
-      return kind === 'unreachable' || kind === 'auth-failed' || kind === 'tailscale-off' || kind === 'key-changed'
-    })
-  }
 })
 
 /** 그룹마다 저장돼 있는 접힘 */

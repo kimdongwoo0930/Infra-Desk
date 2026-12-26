@@ -15,7 +15,7 @@ export function Terminals({ support }: { support: TerminalSupport }) {
         const active = view.kind === 'server' && view.serverId === server.id && tabsOf(tabs, server.id).activeId === tab.id
         return (
           <div key={`${server.id}:${tab.id}`} hidden={!active} className="absolute inset-0">
-            <TerminalTab server={server} support={support} active={active} />
+            <TerminalTab server={server} tabId={tab.id} support={support} active={active} />
           </div>
         )
       })

@@ -15,7 +15,7 @@ import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
 import { setNotifier, shortName } from '../stores/notices'
-import { closeAddServer, closeTab, goHome, openSettings, openTab, tabsOf, useUi } from '../stores/ui'
+import { closeAddServer, closeTab, goHome, openSettings, openTab, removeTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
 import { Sidebar } from './Sidebar'
@@ -237,6 +237,7 @@ export function AppShell() {
         )}
       </div>
       <StatusBar />
+      <CloseTerminalDialog />
       <RemoveServerDialog
         serverId={removing}
         onRemoved={(name) => push({ tone: 'success', title: `${shortName(name)} 서버를 목록에서 삭제했어요` })}
@@ -244,6 +245,35 @@ export function AppShell() {
     </div>
   )
 }
+
+/** 셸이 살아 있는 터미널 탭을 닫기 전 */
+function CloseTerminalDialog() {
+  const closing = useUi((s) => s.closing)
+  const tab = useUi((s) => (closing ? s.tabs[closing.serverId]?.tabs.find((t) => t.id === closing.tabId) : undefined))
+  const title = tab?.kind === 'terminal' ? tab.title : ''
+  const cancel = (): void => useUi.setState({ closing: null })
+  return (
+    <ConfirmDialog
+      open={tab !== undefined}
+      title={`${objectOfNumber(title)} 닫을까요?`}
+      description="이 터미널에서 돌던 명령도 끝나요"
+      dontAskLabel="다음부터 묻지 않기"
+      cancelLabel="취소"
+      confirmLabel="닫기"
+      onCancel={cancel}
+      onConfirm={(dontAsk) => {
+        if (!closing) return
+        cancel()
+        if (dontAsk) changeSettings(() => ({ confirm: { closeTerminal: false } }))
+        removeTab(closing.serverId, closing.tabId)
+        recoverFocus()
+      }}
+    />
+  )
+}
+
+/** 숫자로 끝나는 이름에 '을/를' */
+const objectOfNumber = (name: string): string => `${name}${/[2459]$/.test(name) ? '를' : '을'}`
 
 /** 아직 만들지 않은 탭 */
 function NotYet({ serverId }: { serverId: string }) {

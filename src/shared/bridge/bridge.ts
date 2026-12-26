@@ -7,6 +7,7 @@ import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
+import type { TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { MenuCommand } from './menu'
 import type { Os } from '../config/os'
 
@@ -61,7 +62,13 @@ export const INVOKE = {
   importSshConfig: 'import:ssh-config',
   importTailscale: 'import:tailscale',
   tailscaleOpener: 'tailscale:opener',
-  tailscaleOpen: 'tailscale:open'
+  tailscaleOpen: 'tailscale:open',
+  terminalCreate: 'terminal:create',
+  terminalStart: 'terminal:start',
+  terminalWrite: 'terminal:write',
+  terminalResize: 'terminal:resize',
+  terminalAck: 'terminal:ack',
+  terminalClose: 'terminal:close'
 } as const
 
 export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
@@ -76,7 +83,9 @@ export const EVENTS = {
   statusesChanged: 'servers:statuses-changed',
   infosChanged: 'servers:infos-changed',
   /** 이 컴퓨터의 Tailscale이 켜지거나 꺼졌다 */
-  tailscaleChanged: 'tailscale:changed'
+  tailscaleChanged: 'tailscale:changed',
+  /** 그 터미널을 연 창에만 */
+  terminal: 'terminal:event'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -161,8 +170,22 @@ export interface DataBridge {
   onDataChanged(cb: () => void): Unsubscribe
 }
 
+/** 셸에서 오간 글은 화면과 main 사이를 지나가기만 한다. 번호는 main이 만든다 */
+export interface TerminalBridge {
+  /** 없는 서버이거나 터미널이 너무 많으면 undefined */
+  create(serverId: string, cols: number, rows: number): Promise<TerminalInfo | undefined>
+  start(id: string): Promise<TerminalStart>
+  write(id: string, text: string): Promise<boolean>
+  resize(id: string, cols: number, rows: number): Promise<void>
+  /** 화면이 그린 바이트 수 */
+  ack(id: string, bytes: number): Promise<void>
+  close(id: string): Promise<void>
+  onEvent(cb: (event: TerminalEvent) => void): Unsubscribe
+}
+
 export interface PreloadBridge {
   store: DataBridge
+  terminal: TerminalBridge
   /** 화면 글을 고를 때 */
   os: Os
   /** 시험용 암호화로 켰다. 화면에 계속 표시한다 */

@@ -8,6 +8,7 @@ import { readSshConfig } from '../importFrom/sshConfig/read'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
 import { createTerminals } from '../ssh/terminal/terminals'
+import { terminalChannels } from './terminalHandlers'
 import { createTailscaleOpener } from '../importFrom/tailscale/open'
 import { createTailscaleReader } from '../importFrom/tailscale/read'
 import { watchTailscale } from '../importFrom/tailscale/watch'
@@ -74,13 +75,14 @@ export function createServices(onSettings: () => void) {
     listChanged: () => terminals.serversChanged()
   })
 
-  // 화면을 잇는 조각에서 ipcMain에 올린다. 그때까지 터미널을 만드는 길은 없다
   const terminals = createTerminals({
     data,
     stepOptions,
     signLine,
     hostKeyPassed: pool.hostKeyPassed,
-    send: (owner, event) => sendTo(webContents.fromId(owner), 'terminal:event', event)
+    send: (owner, event) => sendTo(webContents.fromId(owner), EVENTS.terminal, event),
+    // 가려지거나 접은 창은 타이머가 1초~1분으로 늦어진다. 그러면 화면이 못 그려 서버의 명령이 멈춘다
+    held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
   })
 
   // ssh config를 읽어 화면에 보여줄 때 여기에 적고, 확인과 저장이 여기를 본다
@@ -130,10 +132,11 @@ export function createServices(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    for (const channel of Object.keys(handlers(0)) as InvokeChannel[]) {
+    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner) })
+    for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
-        return handlers(event.sender.id)[channel](...args)
+        return all(event.sender.id)[channel](...args)
       })
     }
   }

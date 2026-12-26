@@ -22,6 +22,7 @@ export function recordShell(server: LogTarget, log: Recorder, result: 'ok' | 're
 export function openShell(
   { connection, server, log }: ShellTarget,
   size: { cols: number; rows: number },
+  env?: Record<string, string>,
   timeoutMs = terminalOpenTimeoutMs
 ): Promise<ClientChannel | undefined> {
   const began = performance.now()
@@ -35,7 +36,7 @@ export function openShell(
       resolve(channel)
     }
     const timer = setTimeout(() => finish(undefined, 'timeout'), timeoutMs)
-    connection.shell({ term: SHELL_TERM, ...size }).then(
+    connection.shell({ term: SHELL_TERM, ...size }, env).then(
       (channel) => finish(channel, 'ok'),
       () => finish(undefined, 'refused')
     )

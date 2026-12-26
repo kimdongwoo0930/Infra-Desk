@@ -108,7 +108,7 @@ export const ITEMS: Item[] = [
   item('general', '화면', 'theme', '테마', '처음 켤 때 고른 테마예요. 언제든 바꿀 수 있어요', { kind: 'theme', key: 'general.theme' }),
   item('general', '화면', 'leftPanel', '왼쪽 서버 목록', `${keyText('toggleLeft')}로 접고 펼 수 있어요`, toggle('general.leftPanel')),
   item('general', '화면', 'rightPanel', '오른쪽 파일 패널', `${keyText('toggleRight')}로 접고 펼 수 있어요`, toggle('general.rightPanel')),
-  item('general', '시작', 'restore', '앱을 다시 켜면 하던 화면 이어가기', '아직 할 수 없어요. 터미널이 생기면 켤 수 있어요', {
+  item('general', '시작', 'restore', '앱을 다시 켜면 하던 화면 이어가기', '아직 할 수 없어요', {
     kind: 'switch',
     key: 'general.restoreSession',
     unavailable: NOT_YET
@@ -129,10 +129,10 @@ export const ITEMS: Item[] = [
 
   item('servers', '연결', 'keepalive', '연결 신호 간격', '연결돼 있는 서버에 이 간격으로 신호를 보내요. 끊긴 것은 간격의 세 배쯤 뒤에 알아요. 바꾸면 다음에 연결할 때부터 써요', count('servers.keepaliveSec', '초')),
 
-  item('terminal', '화면', 'fontSize', '글자 크기', `터미널에서 ${keyText('fontBigger')} / ${keyText('fontSmaller')}로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ${keyText('fontReset')}을 누르면 기본값으로 돌아가요`, count('terminal.fontSizePx', 'px')),
-  item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')),
-  item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')),
-  item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')),
+  item('terminal', '화면', 'fontSize', '글자 크기', '모든 터미널 탭에 같이 적용돼요', count('terminal.fontSizePx', 'px')),
+  { ...item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')), needs: 'tmux' },
+  { ...item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')), needs: 'tmux' },
+  { ...item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')), needs: 'tmux' },
 
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
   item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')),
@@ -162,7 +162,7 @@ export const ITEMS: Item[] = [
   item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
   item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')),
 
-  { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', 'tmux 세션도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
+  { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', '돌던 명령도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
   { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'files' },
   { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers' },
   { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers' },

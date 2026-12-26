@@ -1,5 +1,5 @@
-// 연습용 셸. 서버 없이 친 글자를 돌려준다. 명령은 log와 busy 둘
-import type { TerminalChannel } from '../../../../shared/models'
+// 연습용 셸. 서버 없이 친 글자를 돌려준다. 끊김(drop)과 끝남(exit)도 볼 수 있다
+import type { TerminalChannel, TerminalSink } from '../../../../shared/models'
 
 export interface MockShell extends TerminalChannel {
   /** 화면이 보낸 조각 그대로. 한글이 빠지는지 눈으로 보는 칸이 쓴다 */
@@ -32,20 +32,29 @@ const LOG = [
 ]
 
 export function mockShell(): MockShell {
-  const listeners = new Set<(data: string) => void>()
+  let sink: TerminalSink | undefined
   const watchers = new Set<(pieces: string[]) => void>()
   let pieces: string[] = []
   let line: string[] = []
   let busy: ReturnType<typeof setInterval> | undefined
 
-  const print = (data: string): void => listeners.forEach((cb) => cb(data))
+  const print = (data: string): void => sink?.data(data, () => {})
 
   const stopBusy = (): void => {
     clearInterval(busy)
     busy = undefined
   }
 
+  const end = (reason: 'exit' | 'lost'): void => {
+    const gone = sink
+    sink = undefined
+    stopBusy()
+    gone?.end({ reason, at: Date.now(), ...(reason === 'exit' && { code: 0 }) })
+  }
+
   function run(command: string): void {
+    if (command === 'exit') return end('exit')
+    if (command === 'drop') return end('lost')
     if (command === 'log') return print(`${LOG.join('\r\n')}\r\n`)
     if (command === 'busy') {
       if (busy) {
@@ -58,7 +67,7 @@ export function mockShell(): MockShell {
       }, BUSY_BLOCK + BUSY_REST)
       return print('화면을 바쁘게 하기를 켰어요. 다시 busy를 치면 꺼요\r\n')
     }
-    if (command) print('명령은 log와 busy 둘이에요\r\n')
+    if (command) print('명령은 log, busy, drop, exit예요\r\n')
   }
 
   function type(data: string): void {
@@ -66,8 +75,9 @@ export function mockShell(): MockShell {
     for (const char of data.replace(/\x1b(\[[0-9;?]*[ -/]*[@-~]|O.)?/g, '')) {
       if (char === '\r') {
         print('\r\n')
-        run(line.join('').trim())
+        const command = line.join('').trim()
         line = []
+        run(command)
         print(PROMPT)
       } else if (char === '\x7f') {
         const last = line.pop()
@@ -83,25 +93,30 @@ export function mockShell(): MockShell {
   }
 
   return {
-    send(data) {
+    async open(_size, listener) {
+      if (!sink) {
+        sink = listener
+        // ?45h: 줄이 넘어간 뒤의 백스페이스가 윗줄로 올라가게
+        print(`\x1b[?45h연습용 셸이에요. 서버에 접속하지 않아요. log, busy, drop, exit\r\n${PROMPT}`)
+      }
+      return { ok: true }
+    },
+    async send(data) {
+      if (!sink) return false
       pieces = [...pieces, data].slice(-SENT_KEPT)
       watchers.forEach((cb) => cb(pieces))
       type(data)
-    },
-    onData(cb) {
-      listeners.add(cb)
-      // ?45h: 줄이 넘어간 뒤의 백스페이스가 윗줄로 올라가게
-      cb(`\x1b[?45h연습용 셸이에요. 서버에 접속하지 않아요. log, busy\r\n${PROMPT}`)
-      return () => {
-        listeners.delete(cb)
-        if (listeners.size === 0) stopBusy()
-      }
+      return true
     },
     onSent(cb) {
       watchers.add(cb)
       cb(pieces)
       return () => watchers.delete(cb)
     },
-    resize() {}
+    resize() {},
+    close() {
+      sink = undefined
+      stopBusy()
+    }
   }
 }

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadBridge } from '../shared/bridge/bridge'
+import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
 import { exposeDevBridge } from './dev'
@@ -87,9 +87,20 @@ const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: 
 const fullScreen = fullScreenFeed(initial?.fullScreen)
 ipcRenderer.on(IPC.fullScreen, (_event, value: unknown) => fullScreen.set(value))
 
+const terminal: TerminalBridge = {
+  create: call(INVOKE.terminalCreate),
+  start: call(INVOKE.terminalStart),
+  write: call(INVOKE.terminalWrite),
+  resize: call(INVOKE.terminalResize),
+  ack: call(INVOKE.terminalAck),
+  close: call(INVOKE.terminalClose),
+  onEvent: (cb) => listen(EVENTS.terminal, cb)
+}
+
 // renderer에 허용할 것만 여기에 더한다
 const bridge: PreloadBridge = {
   store,
+  terminal,
   os: initial?.os ?? 'mac',
   testData: initial?.testData === true,
   initialTheme: initial?.theme === 'light' ? 'light' : 'dark',

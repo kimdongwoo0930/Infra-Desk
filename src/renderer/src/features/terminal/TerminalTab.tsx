@@ -1,29 +1,181 @@
-// 터미널 탭 하나: 위 줄(어느 서버의 무엇인지)과 터미널
-import { useState } from 'react'
-import type { Server } from '../../../../shared/models'
+// 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
+import { CircleAlert, Unplug } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalStart, TerminalState } from '../../../../shared/models'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
+import { minuteMs } from '../../../../shared/config/time'
 import type { TerminalSupport } from '../../api/terminal'
+import { Button } from '../../components/ui/Button'
+import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
-import { statusOf } from '../../lib/status'
-import { statusText } from '../../lib/statusText'
+import { connectedForTick } from '../../config/terminal'
+import { clock, duration } from '../../lib/format'
+import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
+import { closeNotices, notify } from '../../stores/notices'
+import { selectServer, setTerminalState } from '../../stores/ui'
+import { failureOf } from './failure'
 import { TerminalView } from './TerminalView'
 
-export function TerminalTab({ server, support, active }: { server: Server; support: TerminalSupport; active: boolean }) {
-  const [channel] = useState(() => support.open())
-  const status = useData((s) => statusOf(s.statuses, server.id))
+type Phase =
+  | { kind: 'opening' }
+  | { kind: 'open'; since: number }
+  | { kind: 'ended'; end: TerminalEnd }
+  | { kind: 'failed'; result: Extract<TerminalStart, { ok: false }> }
+  | { kind: 'broken'; message: string }
+
+const stateOf = (phase: Phase): TerminalState => {
+  if (phase.kind === 'opening' || phase.kind === 'open') return phase.kind
+  if (phase.kind !== 'ended') return 'failed'
+  return phase.end.reason === 'exit' ? 'exited' : 'lost'
+}
+
+const DOT: Record<TerminalState, [ServerStatus['kind'], string]> = {
+  opening: ['checking', '연결 중'],
+  open: ['connected', '연결됨'],
+  exited: ['unreachable', '끝남'],
+  lost: ['unreachable', '끊김'],
+  failed: ['unreachable', '열지 못함']
+}
+
+/** 연 때의 사용자와 이름. 서버를 편집해도 열린 터미널에는 그대로다 */
+const nameOf = (server: Server): { text: string; host: string } => ({ text: `${server.user}@${server.name}`, host: server.host })
+
+export function TerminalTab({ server, tabId, support, active }: { server: Server; tabId: string; support: TerminalSupport; active: boolean }) {
+  /** [다시 연결]마다 하나씩 늘고, 그때마다 새 통로를 연다 */
+  const [attempt, setAttempt] = useState(0)
+  const [channel, setChannel] = useState<TerminalChannel | null>(null)
+  const [phase, setPhase] = useState<Phase>({ kind: 'opening' })
+  const [who, setWho] = useState(() => nameOf(server))
   const fontSizePx = useData((s) => s.settings?.terminal.fontSizePx ?? DEFAULT_SETTINGS.terminal.fontSizePx)
+
+  useEffect(() => {
+    const next = support.open(server.id)
+    setWho(nameOf(useData.getState().servers.find((s) => s.id === server.id) ?? server))
+    // 화면을 만들지 못한 탭은 그 까닭을 둔다
+    setPhase((now) => (now.kind === 'broken' ? now : { kind: 'opening' }))
+    setChannel(next)
+    return () => next.close()
+  }, [attempt])
+
+  const state = stateOf(phase)
+  useEffect(() => setTerminalState(server.id, tabId, state), [server.id, tabId, state])
+
+  const reopen = (): void => setAttempt((n) => n + 1)
+  const [dot, dotLabel] = DOT[state]
+  const tag = `terminal-paste:${server.id}:${tabId}`
+  useEffect(() => () => closeNotices(tag), [tag])
+
   return (
     <div className="flex h-full flex-col bg-bg">
       <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-3 pl-4">
-        <StatusDot status={status} label={statusText[status]} />
-        <span className="truncate font-mono text-small">{`${server.user}@${server.name}`}</span>
-        {support.badge && (
-          <span className="flex-none rounded-full bg-surface-hover px-2 text-label text-ink-secondary">{support.badge}</span>
-        )}
+        <StatusDot status={dot} label={dotLabel} />
+        <span title={who.host} className="truncate font-mono text-small">
+          {who.text}
+        </span>
+        <span className="flex-none rounded-full bg-surface-hover px-2 text-label text-ink-secondary">{support.badge ?? '일반 셸'}</span>
+        <span className="ml-auto flex-none text-small text-ink-muted">
+          {phase.kind === 'open' ? <ConnectedFor since={phase.since} /> : dotLabel}
+        </span>
       </div>
-      <TerminalView channel={channel} active={active} fontSizePx={fontSizePx} />
-      {support.Debug && <support.Debug channel={channel} />}
+      <div className="relative min-h-0 flex-1 bg-term-bg">
+        <TerminalView
+          channel={channel}
+          active={active}
+          fontSizePx={fontSizePx}
+          dimmed={state === 'lost'}
+          onStart={(result) => {
+            if (!result.ok) return setPhase({ kind: 'failed', result })
+            // 열자마자 끝난 셸은 끝난 것으로 둔다
+            setPhase((now) => (now.kind === 'opening' ? { kind: 'open', since: Date.now() } : now))
+          }}
+          onEnd={(end) => setPhase({ kind: 'ended', end })}
+          onRejected={() => notify({ tag, tone: 'warning', title: '너무 길어서 붙여넣지 못했어요' })}
+          onBroken={(message) => setPhase({ kind: 'broken', message })}
+        />
+        {phase.kind === 'opening' && <Opening />}
+        {phase.kind === 'ended' && phase.end.reason === 'lost' && (
+          <Card
+            icon={<Unplug />}
+            title="터미널 연결이 끊겼어요"
+            lines={[`${clock(phase.end.at)}에 끊겼어요.`, '이전 화면은 이어지지 않아요']}
+            note="자동으로 다시 연결하지 않아요"
+          >
+            <Button variant="primary" onClick={reopen}>
+              다시 연결
+            </Button>
+          </Card>
+        )}
+        {phase.kind === 'failed' && <Failed server={server} result={phase.result} onRetry={reopen} />}
+        {phase.kind === 'broken' && <Card icon={<CircleAlert />} title="터미널 화면을 만들지 못했어요" lines={[phase.message]} />}
+      </div>
+      {phase.kind === 'ended' && phase.end.reason === 'exit' && (
+        <div role="status" className="flex flex-none items-center gap-3 border-t border-line py-2 pr-3 pl-4">
+          <span className="text-body">셸이 끝났어요</span>
+          <Button size="sm" onClick={reopen}>
+            다시 열기
+          </Button>
+        </div>
+      )}
+      {support.Debug && channel && <support.Debug channel={channel} />}
+    </div>
+  )
+}
+
+function ConnectedFor({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), connectedForTick)
+    return () => window.clearInterval(timer)
+  }, [since])
+  return now - since < minuteMs ? '방금 연결했어요' : `연결 ${duration(now - since)}째`
+}
+
+/** 처음이든 다시든 여는 동안. 친 글자는 받지 않는다 */
+function Opening() {
+  return (
+    <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <div className="flex w-60 flex-col items-center gap-2 rounded-lg border border-line bg-surface p-4">
+        <Skeleton className="h-2.5 w-full" />
+        <Skeleton className="h-2.5 w-3/4" />
+        <p className="mt-1 text-small text-ink-muted">연결 중이에요. 열리면 칠 수 있어요</p>
+      </div>
+    </div>
+  )
+}
+
+function Failed({ server, result, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; onRetry: () => void }) {
+  const failure = failureOf(server, result, osText)
+  return (
+    <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
+      {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}
+      <Button variant="primary" onClick={onRetry}>
+        다시 연결
+      </Button>
+    </Card>
+  )
+}
+
+/** 터미널 위에 뜨는 안내 */
+function Card({ icon, title, lines, note, children }: { icon: ReactNode; title: string; lines: string[]; note?: string; children?: ReactNode }) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center overflow-auto p-6">
+      <div role="alert" className="flex w-100 max-w-full flex-col items-center gap-2.5 rounded-lg border border-line bg-surface p-6 text-center shadow-pop">
+        <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-full bg-surface-hover text-ink-secondary [&_svg]:size-4">
+          {icon}
+        </span>
+        <h2 className="mt-1 text-heading break-words">{title}</h2>
+        <p className="text-body break-words text-ink-secondary">
+          {lines.map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
+        </p>
+        {children && <div className="mt-1.5 flex gap-2">{children}</div>}
+        {note && <span className="text-small text-ink-muted">{note}</span>}
+      </div>
     </div>
   )
 }

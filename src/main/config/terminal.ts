@@ -19,6 +19,8 @@ export const terminalInputChunkBytes = 32 * 1024
 /** 줄과 칸의 상한 */
 export const terminalSizeMax = 1000
 /** 동시에 있을 수 있는 터미널 */
+/** macOS 서버에만 달라고 하는 글자 설정. 리눅스에는 이 로캘이 없는 곳이 있어 보내지 않는다. 서버가 거절해도 셸은 열린다 */
+export const macLocale = 'en_US.UTF-8'
 export const terminalsMax = 64
 /** 셸 채널을 열어 달라고 하고 기다리는 시간(ms) */
 export const terminalOpenTimeoutMs = 10_000

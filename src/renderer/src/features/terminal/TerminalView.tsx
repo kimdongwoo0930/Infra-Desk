@@ -1,25 +1,51 @@
-// xterm.js 한 개. 글자를 어디서 받고 어디로 보내는지는 channel만 안다
+// xterm.js 한 개. 글자를 어디서 받고 어디로 보내는지는 channel만 안다.
+// 다시 연결하면 channel만 새것이 되고 화면의 글은 위에 남는다
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useRef } from 'react'
-import type { TerminalChannel } from '../../../../shared/models'
+import type { TerminalChannel, TerminalEnd, TerminalStart } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
+import { cx } from '../../components/ui/cx'
+import { clock } from '../../lib/format'
 import { patchCellStyle, withStyleNonce } from './csp'
 import { patchIme } from './ime/patch'
+import { resetModes, separator } from './reopen'
+import { ignoreServerRequests } from './safety'
 import { terminalTheme } from './theme'
 
-interface Props {
-  channel: TerminalChannel
+export interface TerminalViewEvents {
+  onStart(result: TerminalStart): void
+  onEnd(end: TerminalEnd): void
+  /** 친 것이나 붙여넣은 것을 받지 않았다 */
+  onRejected(): void
+  /** 터미널 화면을 만들지 못했다 */
+  onBroken(message: string): void
+}
+
+interface Props extends TerminalViewEvents {
+  /** 아직 없으면 null */
+  channel: TerminalChannel | null
   /** 보이는 탭인지. 보이게 되면 포커스를 가져온다 */
   active: boolean
   fontSizePx: number
+  /** 끊긴 화면은 흐리게 */
+  dimmed: boolean
 }
 
-export function TerminalView({ channel, active, fontSizePx }: Props) {
+interface Current {
+  terminal: Terminal
+  fit: () => void
+  /** 앞 셸이 끝난 까닭. 새 셸의 첫 글 앞에 구분하는 줄을 넣고 지운다 */
+  ended?: TerminalEnd['reason']
+}
+
+export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onEnd, onRejected, onBroken }: Props) {
   const box = useRef<HTMLDivElement>(null)
-  const current = useRef<{ terminal: Terminal; fit: () => void }>(null)
+  const current = useRef<Current>(null)
+  const events = useRef<TerminalViewEvents>({ onStart, onEnd, onRejected, onBroken })
+  events.current = { onStart, onEnd, onRejected, onBroken }
 
   useEffect(() => {
     const element = box.current!
@@ -27,6 +53,8 @@ export function TerminalView({ channel, active, fontSizePx }: Props) {
       // Unicode11Addon이 쓰는 unicode 설정은 아직 proposed
       allowProposedApi: true,
       cursorBlink: true,
+      // 셸이 열리기 전에 친 글자는 받지 않는다. 안 보이는 글자가 나중에 실행되면 안 된다
+      disableStdin: true,
       fontFamily: terminalFontFamily,
       fontSize: fontSizePx,
       // JetBrains Mono는 400과 500만 넣었다
@@ -36,22 +64,28 @@ export function TerminalView({ channel, active, fontSizePx }: Props) {
       theme: terminalTheme()
     })
     const fitting = new FitAddon()
-    terminal.loadAddon(fitting)
-    // 이모지를 서버의 셸처럼 2칸으로
-    terminal.loadAddon(new Unicode11Addon())
-    terminal.unicode.activeVersion = '11'
-    withStyleNonce(() => terminal.open(element))
-    patchCellStyle(terminal)
-    patchIme(terminal)
+    try {
+      terminal.loadAddon(fitting)
+      // 이모지를 서버의 셸처럼 2칸으로
+      terminal.loadAddon(new Unicode11Addon())
+      terminal.unicode.activeVersion = '11'
+      ignoreServerRequests(terminal)
+      withStyleNonce(() => terminal.open(element))
+      patchCellStyle(terminal)
+      patchIme(terminal)
+    } catch (error) {
+      // xterm의 비공개 이름이 다르면 이 탭에서만 까닭을 보인다
+      terminal.dispose()
+      element.replaceChildren()
+      events.current.onBroken(error instanceof Error ? error.message : String(error))
+      return
+    }
 
     // 가려진 탭(폭 0)에서는 재지 않는다
     const fit = (): void => {
       if (element.clientWidth > 0 && element.clientHeight > 0) fitting.fit()
     }
     current.current = { terminal, fit }
-    const sizes = terminal.onResize(({ cols, rows }) => channel.resize(cols, rows))
-    const typed = terminal.onData((data) => channel.send(data))
-    const stop = channel.onData((data) => terminal.write(data))
     fit()
 
     const resized = new ResizeObserver(fit)
@@ -65,19 +99,70 @@ export function TerminalView({ channel, active, fontSizePx }: Props) {
       fit()
     }
     document.fonts.addEventListener('loadingdone', remeasure)
-    void document.fonts.load(`${fontSizePx}px "JetBrains Mono"`).then(() => current.current?.terminal === terminal && remeasure())
+    // 한글 글꼴은 첫 한글이 오기 전에 읽어 둔다. 늦게 오면 그 사이의 글자 간격이 어긋난다
+    void Promise.all([
+      document.fonts.load(`${fontSizePx}px "JetBrains Mono"`),
+      document.fonts.load(`${fontSizePx}px "InfraDesk Terminal Hangul"`, '한')
+    ]).then(() => current.current?.terminal === terminal && remeasure())
 
     return () => {
       current.current = null
       document.fonts.removeEventListener('loadingdone', remeasure)
       themed.disconnect()
       resized.disconnect()
-      stop()
-      typed.dispose()
-      sizes.dispose()
       terminal.dispose()
     }
     // 글자 크기는 아래에서 바꾼다. 다시 만들면 화면 내용이 사라진다
+  }, [])
+
+  useEffect(() => {
+    const view = current.current
+    if (!view || !channel) return
+    const { terminal, fit } = view
+    let live = true
+    let over = false
+    // 앞 셸이 켜 둔 마우스·대체 화면이 남아 있으면 새 셸에 엉뚱한 글자가 간다
+    if (view.ended) terminal.write(resetModes)
+    /** 열지 못한 시도는 줄을 남기지 않는다 */
+    const divide = (): void => {
+      if (!view.ended) return
+      terminal.write(separator(`${view.ended === 'exit' ? '새 셸' : '다시 연결'} ${clock(Date.now())}`))
+      view.ended = undefined
+    }
+    terminal.options.disableStdin = true
+    const typed = terminal.onData((data) => {
+      void channel.send(data).then((taken) => !taken && live && !over && events.current.onRejected())
+    })
+    const sizes = terminal.onResize(({ cols, rows }) => channel.resize({ cols, rows }))
+    fit()
+    void channel
+      .open(
+        { cols: terminal.cols, rows: terminal.rows },
+        {
+          data: (chunk, drawn) => {
+            if (!live) return
+            divide()
+            terminal.write(chunk, drawn)
+          },
+          end: (end) => {
+            if (!live) return
+            over = true
+            view.ended = end.reason
+            terminal.options.disableStdin = true
+            events.current.onEnd(end)
+          }
+        }
+      )
+      .then((result) => {
+        if (!live) return
+        if (result.ok && !over) terminal.options.disableStdin = false
+        events.current.onStart(result)
+      })
+    return () => {
+      live = false
+      typed.dispose()
+      sizes.dispose()
+    }
   }, [channel])
 
   useEffect(() => {
@@ -96,9 +181,5 @@ export function TerminalView({ channel, active, fontSizePx }: Props) {
     return () => window.clearTimeout(timer)
   }, [active, channel])
 
-  return (
-    <div className="relative min-h-0 flex-1 bg-term-bg">
-      <div ref={box} className="absolute inset-x-4 inset-y-3" />
-    </div>
-  )
+  return <div ref={box} className={cx('absolute inset-x-4 inset-y-3', dimmed && 'opacity-35')} />
 }
