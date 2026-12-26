@@ -1,5 +1,5 @@
 # 시험용: 임시 HOME의 bash를 진짜 PTY에 띄우고 표준 입출력에 잇는다. 3번으로 오는 "칸 줄"은 창 크기 바꾸기
-# python3 -I pty-bridge.py <cols> <rows> <home> <LANG> <iutf8: 1|0>
+# python3 -I pty-bridge.py <cols> <rows> <home> <LANG> <iutf8: 1|0> [셸 경로. 없으면 /bin/bash]
 # iutf8은 진짜 sshd가 터미널 모드 42를 받았을 때 하는 일을 흉내 낸다
 import fcntl, os, pty, select, struct, sys, termios
 
@@ -16,7 +16,9 @@ if pid == 0:
     termios.tcsetattr(0, termios.TCSANOW, mode)
     os.chdir(home)
     env = {'HOME': home, 'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'TERM': 'xterm-256color', 'LANG': lang, 'PS1': 'PROMPT$ ', 'BASH_SILENCE_DEPRECATION_WARNING': '1'}
-    os.execve('/bin/bash', ['bash', '--norc', '--noprofile', '-i'], env)
+    shell = sys.argv[6] if len(sys.argv) > 6 else '/bin/bash'
+    args = ['zsh', '-f', '-i'] if shell.endswith('zsh') else ['bash', '--norc', '--noprofile', '-i']
+    os.execve(shell, args, env)
 
 watch = [0, fd, 3]
 while True:

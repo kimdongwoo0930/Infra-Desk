@@ -11,6 +11,7 @@ import { cx } from '../../components/ui/cx'
 import { clock } from '../../lib/format'
 import { patchCellStyle, withStyleNonce } from './csp'
 import { patchIme } from './ime/patch'
+import { guardPaste } from './paste'
 import { resetModes, separator } from './reopen'
 import { ignoreServerRequests } from './safety'
 import { terminalTheme } from './theme'
@@ -64,6 +65,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       theme: terminalTheme()
     })
     const fitting = new FitAddon()
+    let flushComposition: () => void
     try {
       terminal.loadAddon(fitting)
       // 이모지를 서버의 셸처럼 2칸으로
@@ -72,7 +74,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       ignoreServerRequests(terminal)
       withStyleNonce(() => terminal.open(element))
       patchCellStyle(terminal)
-      patchIme(terminal)
+      flushComposition = patchIme(terminal)
     } catch (error) {
       // xterm의 비공개 이름이 다르면 이 탭에서만 까닭을 보인다
       terminal.dispose()
@@ -86,6 +88,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       if (element.clientWidth > 0 && element.clientHeight > 0) fitting.fit()
     }
     current.current = { terminal, fit }
+    const unguard = guardPaste(element, terminal, flushComposition)
     fit()
 
     const resized = new ResizeObserver(fit)
@@ -108,6 +111,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     return () => {
       current.current = null
       document.fonts.removeEventListener('loadingdone', remeasure)
+      unguard()
       themed.disconnect()
       resized.disconnect()
       terminal.dispose()

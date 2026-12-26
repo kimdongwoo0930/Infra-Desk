@@ -28,7 +28,8 @@ export interface PatchableTerminal {
 
 const DEL = '\x7f'
 
-export function patchIme(terminal: unknown): void {
+/** 돌려준 함수는 조합 중이던 글자를 지금 내보낸다 */
+export function patchIme(terminal: unknown): () => void {
   const { element, _core: core } = terminal as PatchableTerminal
   const helper = core?._compositionHelper
   if (!element || !helper?._finalizeComposition || !helper._handleAnyTextareaChanges || !helper._textarea || !helper._coreService)
@@ -89,4 +90,5 @@ export function patchIme(terminal: unknown): void {
     },
     true
   )
+  return flushComposition
 }
