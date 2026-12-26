@@ -59,6 +59,7 @@ Node 22.18 이상(23은 23.6 이상), npm 11.16 이상이 필요해요. 그보�
 평소 쓰는 데이터를 건드리지 않고 켜려면 데이터 폴더를 절대 경로로 정해요: `INFRADESK_DATA_DIR=/tmp/infradesk-data npm run dev` (패키징한 앱은 이 값을 무시해요)
 
 - `npm run dev`: 실제 저장 기능으로 켜요. 데이터 폴더는 `InfraDesk-App-dev`라 설치한 앱(`InfraDesk-App`)과 따로예요. `npm run dev:mock`: 예시 데이터로 화면만 봐요 (데이터 폴더도 따로예요)
+- `npm start`: 빌드한 뒤 켜요. 코드를 고쳐도 화면이 새로 고쳐지지 않아서 써 볼 때 좋아요. 데이터 폴더는 `npm run dev`와 같아서 `npm run dev`를 끄고 켜요(같이 켜면 나중 것은 바로 꺼져요)
 - 개발 서버 주소는 `127.0.0.1:5373`(dev), `127.0.0.1:5374`(dev:mock)라 둘을 같이 켤 수 있어요. `INFRADESK_DATA_DIR`을 정하면 5273, 5274예요. 그 포트를 이미 누가 쓰고 있으면 `Port … is already in use`가 나오고 켜지지 않아요. 개발 서버가 꺼지면 앱도 꺼져요
 - `npm test`: main 코드 테스트. 임시 폴더만 써요
 - `npm run dist:mac` / `npm run dist:win`: `dist/`에 설치 파일을 만들어요. 만든 앱은 평소 데이터와 키체인을 써요

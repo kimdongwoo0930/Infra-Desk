@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "dev:mock": "electron-vite dev --mode mock",
+    "start": "electron-vite preview",
     "build": "electron-vite build",
     "dist:mac": "electron-vite build && electron-builder --mac --arm64 --publish never",
     "dist:win": "electron-vite build && electron-builder --win --x64 --publish never",
