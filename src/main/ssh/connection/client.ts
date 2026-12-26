@@ -4,6 +4,8 @@
 // 로그인 정보는 login.ts가 authHandler의 next로만 보낸다
 import type { Socket } from 'node:net'
 import ssh2, { type ClientChannel } from 'ssh2'
+// @ts-expect-error 타입이 없는 ssh2 안의 파일
+import ssh2Constants from 'ssh2/lib/protocol/constants.js'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
@@ -28,12 +30,24 @@ export interface Keepalive {
   countMax: number
 }
 
+export interface Pty {
+  term: string
+  cols: number
+  rows: number
+}
+
+// ssh2의 표에는 IUTF8(RFC 8160의 42번)이 없어서 보내지 못한다. 없으면 리눅스의 줄 입력에서 백스페이스가 한글의 1바이트만 지운다
+const terminalModes = (ssh2Constants as { TERMINAL_MODE: Record<string, number> }).TERMINAL_MODE
+terminalModes['IUTF8'] = 42
+
 /** 지문을 통과했고 서버의 서명까지 확인된 연결 */
 export interface VerifiedConnection {
   /** 한 번만 */
   login(plan: LoginPlan): Promise<LoginResult>
   /** 로그인한 뒤에만. 부르는 곳은 commands/run.ts 하나다 */
   channel(command: string): Promise<ClientChannel>
+  /** 로그인한 뒤에만. 부르는 곳은 commands/shell.ts 하나다. 로캘 같은 환경 값은 보내지 않는다 */
+  shell(pty: Pty): Promise<ClientChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
   /** 살피는 신호에 답이 없어서 끊었다 */
@@ -141,6 +155,15 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
           try {
             client.exec(command, (error, channel) => (error ? reject(error) : resolve(channel)))
+          } catch (error) {
+            reject(error)
+          }
+        }),
+      shell: (pty) =>
+        new Promise((resolve, reject) => {
+          if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
+          try {
+            client.shell({ ...pty, modes: { IUTF8: 1 } as never }, (error, channel) => (error ? reject(error) : resolve(channel)))
           } catch (error) {
             reject(error)
           }

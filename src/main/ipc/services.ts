@@ -7,6 +7,7 @@ import { createOffered } from '../importFrom/offered'
 import { readSshConfig } from '../importFrom/sshConfig/read'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
+import { createTerminals } from '../ssh/terminal/terminals'
 import { createTailscaleOpener } from '../importFrom/tailscale/open'
 import { createTailscaleReader } from '../importFrom/tailscale/read'
 import { watchTailscale } from '../importFrom/tailscale/watch'
@@ -68,7 +69,18 @@ export function createServices(onSettings: () => void) {
     enabled: REAL_FEATURES.serverStatus && !MOCK,
     statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
     infosChanged: (all) => sendToWindows(EVENTS.infosChanged, all),
-    dataChanged: () => sendToWindows(EVENTS.dataChanged)
+    dataChanged: () => sendToWindows(EVENTS.dataChanged),
+    resumed: () => terminals.probe(),
+    listChanged: () => terminals.serversChanged()
+  })
+
+  // 화면을 잇는 조각에서 ipcMain에 올린다. 그때까지 터미널을 만드는 길은 없다
+  const terminals = createTerminals({
+    data,
+    stepOptions,
+    signLine,
+    hostKeyPassed: pool.hostKeyPassed,
+    send: (owner, event) => sendTo(webContents.fromId(owner), 'terminal:event', event)
   })
 
   // ssh config를 읽어 화면에 보여줄 때 여기에 적고, 확인과 저장이 여기를 본다
@@ -126,5 +138,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, commandLog, listen }
+  return { data, checks, pool, terminals, commandLog, listen }
 }

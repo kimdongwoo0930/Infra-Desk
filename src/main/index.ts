@@ -167,6 +167,7 @@ app.on('web-contents-created', (_event, contents) => {
   const cancelChecks = (): void => {
     services.checks.cancelOwner(id)
     services.data.keys.cancelAdd(id)
+    services.terminals.closeOwner(id)
   }
   contents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) cancelChecks()
@@ -205,6 +206,7 @@ app.on('window-all-closed', () => {
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
+  services.terminals.closeAll()
   services.pool.closeAll()
   services.checks.cancelAll()
   // 그만둔 명령의 기록까지 위에서 줄에 섰다

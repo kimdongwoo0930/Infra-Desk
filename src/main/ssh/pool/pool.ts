@@ -39,6 +39,10 @@ export interface PoolOptions extends BoardOptions {
   stepOptions: Omit<CheckStepOptions, 'secrets' | 'key'>
   /** 지문을 저장해서 서버 목록이 바뀜 */
   dataChanged: () => void
+  /** 깨어나거나 네트워크가 바뀌어 연결들을 살필 때. 터미널의 연결도 살핀다 */
+  resumed?: () => void
+  /** 서버 목록이 바뀌었을 때 */
+  listChanged?: () => void
   /** 이 컴퓨터에 네트워크가 있는지. 있다고 인터넷이 된다는 뜻은 아니다 */
   isOnline?: () => boolean
   /** 이 컴퓨터가 지금 붙어 있는 네트워크를 나타내는 글. 달라지면 네트워크가 바뀐 것이다 */
@@ -124,7 +128,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 const retryable = (status: ServerStatus | undefined): boolean =>
   !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -344,6 +348,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
     seenKey = networkKey()
     moved = false
     graceUntil = Date.now() + wakeGraceMs
+    resumed?.()
     // 주소만 바뀐 것(Tailscale을 끈 것도)은 꺼짐을 바로 말한다
     if (returned) attachUntil = graceUntil
     for (const [id, state] of states) {
@@ -704,6 +709,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, statusesCh
 
     /** 서버 목록이 바뀐 뒤에 부른다. 삭제했거나 접속 정보가 바뀐 서버의 연결은 닫는다 */
     serversChanged(): void {
+      listChanged?.()
       const servers = new Map(data.servers.list().map((s) => [s.id, s]))
       for (const [id, state] of states) {
         const now = servers.get(id)
