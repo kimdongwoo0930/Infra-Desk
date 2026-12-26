@@ -4,8 +4,11 @@ import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { REAL_FEATURES, type Features } from '../../../shared/config/features'
 import type { ConnectionCheck, Server, ServerInfo, ServerStatus, ServerSummary } from '../../../shared/models'
 import { fail } from '../../../shared/rules/serverRules'
+import type { TerminalSupport } from './terminal'
 
 export const features: Features = REAL_FEATURES
+// 셸 연결은 아직 없다
+export const terminalSupport: TerminalSupport | null = null
 
 /** 설정이 main으로 옮겨 가기 전에 화면에 저장하던 이름 */
 const LEGACY_SETTINGS = 'infradesk.settings'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { MenuCommand } from '../../../shared/bridge/menu'
-import { api, features } from '../api'
+import { api, features, terminalSupport } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ToastStack, useToasts } from '../components/ui/Toast'
@@ -9,6 +9,7 @@ import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
+import { Terminals } from '../features/terminal/Terminals'
 import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
@@ -209,6 +210,7 @@ export function AppShell() {
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
             {server && tabsOf(tabs, server.id).activeId === 'edit' && <EditServer key={server.id} server={server} />}
             {server && <NotYet serverId={server.id} />}
+            {terminalSupport && <Terminals support={terminalSupport} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}
           <div className="absolute right-4 bottom-4 left-4 z-30 flex justify-end pointer-events-none [&_[aria-live]>*]:pointer-events-auto">

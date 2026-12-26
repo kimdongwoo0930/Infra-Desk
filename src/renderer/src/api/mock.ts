@@ -3,8 +3,12 @@ import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { ALL_FEATURES, type Features } from '../../../shared/config/features'
 import { createMockApi } from '../mocks'
 import { applyScenario } from '../mocks/dev'
+import { SentLog } from '../mocks/terminal/SentLog'
+import { mockShell } from '../mocks/terminal/shell'
+import type { TerminalSupport } from './terminal'
 
 export const features: Features = ALL_FEATURES
 export const api: InfraDeskApi = createMockApi()
+export const terminalSupport: TerminalSupport | null = { open: mockShell, badge: '연습용 셸', Debug: SentLog }
 
 window.dev?.onScenario(applyScenario)

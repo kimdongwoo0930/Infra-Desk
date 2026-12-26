@@ -69,3 +69,10 @@
 [data-os='other'] ::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-ink-muted);
 }
+
+/* 조합 중인 글자. xterm의 기본은 테마와 상관없는 검정 상자다 */
+.terminal.xterm .composition-view {
+  background: var(--color-term-bg);
+  color: var(--color-term-ink);
+  text-decoration: underline;
+}
