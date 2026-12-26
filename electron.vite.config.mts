@@ -46,8 +46,10 @@ export default defineConfig(({ command, mode }) => {
   // `npm run dev:mock`만 예시 데이터를 쓴다. 빌드에는 언제나 진짜가 들어간다
   const mock = command === 'serve' && mode === 'mock'
   const { port, cacheDir } = devServer(mock, Boolean(process.env['INFRADESK_DATA_DIR']))
+  // 화면에 붙는 디버깅 통로. 개발 실행과 CI의 켜 보기용 빌드(--mode smoke)만 연다. 만들 때 정해지고 켤 때는 못 바꾼다
+  const debugBuild = command === 'serve' ? 'dev' : mode === 'smoke' ? 'smoke' : 'none'
   return {
-    main: { plugins: [licenses()] },
+    main: { plugins: [licenses()], define: { __DEBUG_BUILD__: JSON.stringify(debugBuild) } },
     preload: { plugins: [licenses()] },
     renderer: {
       resolve: {

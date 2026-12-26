@@ -12,6 +12,7 @@ import {
 } from 'electron'
 import { IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
+import { closeDebugging } from './app/debugGuard'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
@@ -25,6 +26,11 @@ import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
 import { windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
+
+// 맨 먼저 해야 한다. 앱이 준비된 뒤에 지우면 통로가 이미 열려 있다
+if (__DEBUG_BUILD__ === 'none') closeDebugging(app.commandLine)
+// 이 글이 배포 파일에 있으면 scripts/dist/verify.mjs가 막는다
+if (__DEBUG_BUILD__ === 'smoke') console.warn('infradesk-smoke-build: 디버깅 통로를 열 수 있는 켜 보기용 빌드예요')
 
 /** 켤 수 없는 이유를 창으로 알리고 끝낸다 */
 function refuseToStart(why: string): never {

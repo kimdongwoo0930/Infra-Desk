@@ -18,10 +18,12 @@ jobs:
             name: mac
             script: dist:mac
             installer: dist/*.dmg
+            target: --mac --arm64
           - os: windows-latest
             name: windows
             script: dist:win
             installer: dist/*.exe
+            target: --win --x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -54,8 +56,14 @@ jobs:
         if: matrix.name == 'windows'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      # 내보내는 앱은 디버깅 통로가 막혀 있어서, 눌러 보는 것은 같은 커밋으로 따로 만든 앱으로 한다.
+      # 설치 파일 없이 폴더만 만들고 올리지 않는다
+      - name: 켜 보기용 빌드
+        run: |
+          npx electron-vite build --mode smoke
+          npx electron-builder ${{ matrix.target }} --dir -c.directories.output=dist-smoke --publish never
       - name: 설치해서 켜 보기
-        run: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts dist smoke-shots
+        run: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts dist smoke-shots dist-smoke
         timeout-minutes: 10
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

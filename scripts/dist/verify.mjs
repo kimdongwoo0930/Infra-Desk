@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { listPackage } from '@electron/asar'
+import { extractFile, listPackage } from '@electron/asar'
 import { getCurrentFuseWire } from '@electron/fuses'
 import { fuseName, FUSES } from './fuses.mjs'
 
@@ -33,6 +33,9 @@ const allowed = /^\/(package\.json|out(\/.*)?|node_modules(\/(ssh2|asn1|bcrypt-p
 const extra = files.filter((file) => !allowed.test(file) || /\.(map|ts|tsx)$/.test(file) || /\/(tests?|examples)(\/|\.js$)/.test(file))
 check(extra.length === 0, 'asar에는 out, package.json, 실행 의존성만', extra.slice(0, 10).join(', '))
 check(files.includes('/out/main/index.js') && files.includes('/node_modules/ssh2/lib/index.js'), 'asar에 main과 ssh2가 있음')
+// 켜 보기용 빌드(--mode smoke)는 디버깅 통로가 열린다. 내보내는 것에 섞이지 않았는지
+const main = files.filter((file) => /^\/out\/main\/.*\.js$/.test(file)).map((file) => extractFile(asar, join(...file.slice(1).split('/'))).toString('utf8')).join('\n')
+check(!main.includes('infradesk-smoke-build') && main.includes('remote-debugging-port'), '디버깅 통로를 닫는 빌드')
 const native = [...files, ...readdirSync(resources, { recursive: true })].filter((file) => String(file).endsWith('.node'))
 check(native.length === 0, '네이티브 모듈(.node) 없음', native.join(', '))
 check(!existsSync(join(resources, 'app.asar.unpacked')), 'asar 밖에 푼 파일 없음')

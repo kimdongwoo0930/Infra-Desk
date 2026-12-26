@@ -1,4 +1,7 @@
-// 만든 설치 파일을 설치하고 진짜로 켜 본다: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts [dist] [사진 폴더]
+// 만든 설치 파일을 설치하고 진짜로 켜 본다: node --import ./test/helpers/register.mjs scripts/smoke/smoke.ts [dist] [사진 폴더] [켜 보기용 빌드 폴더]
+//
+// 내보내는 설치 파일의 앱은 켜지고, 죽지 않고, 디버깅 통로가 막혀 있는 것까지 본다.
+// 눌러 보는 것은 같은 커밋의 켜 보기용 빌드(--mode smoke, 통로가 열림)로 한다
 //
 // 패키징한 앱은 시험용 데이터 폴더 설정을 무시하고 그 컴퓨터의 진짜 데이터와 키체인을 쓴다.
 // 그래서 버려지는 GitHub 기계에서만 돈다(guard.ts). 서버는 이 기계의 127.0.0.1에 띄운 연습용이다
@@ -9,13 +12,14 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { server } from '../../test/helpers/pool'
 import { PASSWORD, USER } from '../../test/helpers/ssh-auth'
 import { attach, until, type Page } from './cdp'
+import { probeDebugging } from './debugging'
 import { smokeBlocked } from './guard'
-import { install, pressKeys, screenshot } from './os'
+import { hasRenderer, install, pressKeys, screenshot, unpacked } from './os'
 
 const blocked = smokeBlocked(process.env, process.platform, existsSync)
 if (blocked) throw new Error(blocked)
 
-const [dist = 'dist', shots = 'smoke-shots'] = process.argv.slice(2)
+const [dist = 'dist', shots = 'smoke-shots', smokeDist = 'dist-smoke'] = process.argv.slice(2)
 const windows = process.platform === 'win32'
 const PORT = 9333
 const cleanups: (() => unknown)[] = []
@@ -64,8 +68,27 @@ async function step(label: string, what: () => Promise<unknown>): Promise<void> 
 
 async function main(): Promise<void> {
   const ssh = await server({ after: (fn: () => unknown) => void cleanups.push(fn) } as never)
-  const exe = install(dist)
+  const released = install(dist)
   ok('설치')
+
+  await step('내보내는 앱은 켜지고, 디버깅 통로(포트, 파이프)를 열지 않음', async () => {
+    for (const way of ['port', 'pipe'] as const) {
+      const seen = await probeDebugging(released, way, PORT, async (pid) => {
+        if (!hasRenderer(pid)) throw new Error('화면 프로세스가 없어요')
+        await shoot(`0-released-${way}`)
+      })
+      if (seen.exited) throw new Error(`${way}: 앱이 꺼졌어요`)
+      if (seen.attached) throw new Error(`${way}: 디버깅 통로에 붙었어요`)
+    }
+  })
+
+  const exe = unpacked(smokeDist)
+  // 위의 확인이 붙는 법을 몰라서 통과한 것이 아닌지. 통로가 열린 빌드에는 붙어야 한다
+  await step('켜 보기용 빌드에는 같은 방법으로 붙음', async () => {
+    for (const way of ['port', 'pipe'] as const) {
+      if (!(await probeDebugging(exe, way, PORT)).attached) throw new Error(`${way}: 붙지 못했어요`)
+    }
+  })
 
   const first = await launch(exe)
   await first.see('InfraDesk에 오신 걸 환영해요')

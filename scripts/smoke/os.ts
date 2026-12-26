@@ -37,6 +37,19 @@ export function install(dist: string): string {
   return `${installPlace('darwin', process.env)}/Contents/MacOS/InfraDesk`
 }
 
+/** 설치하지 않은 폴더 빌드의 실행 파일 */
+export function unpacked(dir: string): string {
+  return resolve(dir, windows ? join('win-unpacked', 'InfraDesk.exe') : join('mac-arm64', 'InfraDesk.app', 'Contents', 'MacOS', 'InfraDesk'))
+}
+
+/** 앱이 화면을 그리는 프로세스를 띄웠는지. 디버깅 통로 없이 "켜졌다"를 보는 방법 */
+export function hasRenderer(pid: number): boolean {
+  const list = windows
+    ? powershell(`Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}" | ForEach-Object { $_.CommandLine }`)
+    : run('ps', ['-axo', 'ppid=,command=']).split('\n').filter((line) => Number(line.trim().split(' ')[0]) === pid).join('\n')
+  return list.includes('--type=renderer')
+}
+
 /** 화면 전체를 찍는다. 창 버튼까지 보이게 */
 export function screenshot(file: string): void {
   if (!windows) return void run('screencapture', ['-x', file])
