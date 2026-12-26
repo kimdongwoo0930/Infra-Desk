@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import type { Terminal } from '@xterm/xterm'
 import { cellTextMax } from '../../src/renderer/src/config/terminal'
+import { resetModes } from '../../src/renderer/src/features/terminal/reopen'
 import { limitServerWork } from '../../src/renderer/src/features/terminal/safety'
 
 // xterm.js는 브라우저의 전역 이름을 본다
@@ -63,4 +64,13 @@ test('한 칸의 글자는 상한까지만, 한글 자모와 이모지는 그대
   terminal.reset()
   await write(terminal, '👨\u200d👩\u200d👧 끝')
   assert.equal(screen(terminal)[0], '👨\u200d👩\u200d👧 끝')
+})
+
+test('다시 연결할 때 서버가 바꾼 색을 모두 되돌린다', async () => {
+  const terminal = open()
+  const restored: unknown[] = []
+  const handler = (terminal as unknown as { _core: { _inputHandler: { onColor(listen: (events: { type: number; index?: number }[]) => void): void } } })._core._inputHandler
+  handler.onColor((events) => void restored.push(...events.filter((e) => e.type === 2).map((e) => e.index ?? 'ansi')))
+  await write(terminal, resetModes)
+  assert.deepEqual(restored, ['ansi', 256, 257, 258])
 })
