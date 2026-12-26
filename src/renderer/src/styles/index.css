@@ -76,3 +76,30 @@
   color: var(--color-term-ink);
   text-decoration: underline;
 }
+
+/*
+ * 터미널에서만 쓰는 한글. 같은 IBM Plex Sans KR 파일을 키워 2칸(JetBrains Mono 0.6em × 2)을 채운다.
+ * 글자 폭 0.892em × 134% = 1.195em. 가장 높은 글자의 위아래는 줄 안에 든다(config/terminal.ts).
+ * ascent·descent는 size-adjust까지 곱해져서, 나눈 값을 적으면 JetBrains Mono(102%, 30%)와 같아져 줄의 기준선이 밀리지 않는다
+ */
+@font-face {
+  font-family: 'InfraDesk Terminal Hangul';
+  font-weight: 400;
+  src: url('@fontsource/ibm-plex-sans-kr/files/ibm-plex-sans-kr-korean-400-normal.woff2') format('woff2');
+  size-adjust: 134%;
+  ascent-override: 76.1%;
+  descent-override: 22.4%;
+  line-gap-override: 0%;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
+}
+
+@font-face {
+  font-family: 'InfraDesk Terminal Hangul';
+  font-weight: 500;
+  src: url('@fontsource/ibm-plex-sans-kr/files/ibm-plex-sans-kr-korean-500-normal.woff2') format('woff2');
+  size-adjust: 134%;
+  ascent-override: 76.1%;
+  descent-override: 22.4%;
+  line-gap-override: 0%;
+  unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
+}
