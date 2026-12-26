@@ -68,9 +68,16 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
   const activeTab = (): HTMLElement | null =>
     list.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? null
 
-  // 고른 탭은 보이는 자리로 온다
+  // 고른 탭은 보이는 자리로 온다. 창이 좁아지거나 "끊김"이 붙어 탭이 넓어져도
   useEffect(() => {
-    activeTab()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const reveal = (): void => activeTab()?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    const resized = new ResizeObserver(reveal)
+    for (const element of [list.current!, ...list.current!.children]) resized.observe(element)
+    return () => resized.disconnect()
+  }, [activeId, tabs.length])
+
+  useEffect(() => {
     if (hadFocus.current && document.activeElement === document.body) activeTab()?.focus()
   }, [activeId, tabs.length])
 
@@ -126,6 +133,8 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
                   type="button"
                   aria-label={`${tab.title} 닫기`}
                   title="닫기"
+                  // 누르는 것만으로 포커스를 가져오지 않는다. 보던 터미널에 남아 ⌘W와 같게 된다
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={tab.onClose}
                   className="flex size-6 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted -outline-offset-2 hover:bg-surface-hover hover:text-ink"
                 >

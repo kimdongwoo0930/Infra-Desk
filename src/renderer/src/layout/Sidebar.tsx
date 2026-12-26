@@ -412,6 +412,7 @@ function ServerRow({
                   type="button"
                   aria-label={`${server.name} ${look.title} 닫기`}
                   title="닫기"
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     closeTab(server.id, tab.id)
                     if (event.detail === 0) row.current?.focus()
