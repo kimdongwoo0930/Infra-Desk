@@ -1,9 +1,9 @@
-# main에 올릴 때와 PR: 두 OS에서 타입 검사와 전체 시험. release.yml도 만들기 전에 부른다
+# main과 develop에 올릴 때와 PR: 두 OS에서 타입 검사와 전체 시험. release.yml도 만들기 전에 부른다
 name: check
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_call:
 
