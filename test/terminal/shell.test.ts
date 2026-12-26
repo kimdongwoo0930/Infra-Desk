@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type ssh2 from 'ssh2'
 import { handles } from '../helpers/net'
 import { OTHER, proxy, quiet, until } from '../helpers/pool'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { OWNER, screen, shellServer } from '../helpers/terminal'
 
-test('셸을 열면 xterm-256color와 IUTF8을 달라고 하고, 로캘은 보내지 않는다. 친 것이 오간다', async (t) => {
+test('셸을 열면 xterm-256color와 IUTF8을 달라고 하고, 리눅스에는 로캘을 보내지 않는다. 친 것이 오간다', async (t) => {
   /** 받은 채널 요청(SSH_MSG_CHANNEL_REQUEST, 98)의 원문. 연습 서버의 ssh2는 터미널 모드를 풀지 못한다 */
   const requests: Buffer[] = []
   const ssh = await shellServer(t, {}, {
@@ -37,6 +38,27 @@ test('셸을 열면 xterm-256color와 IUTF8을 달라고 하고, 로캘은 보�
   s.terminals.close(OWNER, info.id)
   await quiet(before, ssh)
 })
+
+const facts = (lines: string) => ({
+  exec: (_command: string, channel: ssh2.ServerChannel) => {
+    channel.write(`@@infradesk:begin\n${lines}\n@@infradesk:end\n`)
+    channel.exit(0)
+    channel.end()
+  }
+})
+
+for (const [name, lines, expected] of [
+  ['macOS 서버에만 LC_CTYPE을 보낸다', 'kernel=Darwin\nrelease=25.0\narch=arm64\nmac=macOS 15.1', ['LC_CTYPE']],
+  ['OS를 모르면 로캘을 보내지 않고 셸은 열린다', 'kernel=Linux', []]
+] as const) {
+  test(name, async (t) => {
+    const ssh = await shellServer(t, {}, facts(lines))
+    const s = screen(t, [ssh.port])
+    const server = await s.add(ssh.port)
+    await s.open(server.id)
+    assert.deepEqual(ssh.shells[0]!.env, expected)
+  })
+}
 
 test('여러 탭을 한꺼번에 열어도 로그인은 한 번, 연결도 하나', async (t) => {
   const ssh = await shellServer(t, { delayMs: 10 })
@@ -225,4 +247,17 @@ test('서버 목록이 바뀌거나 컴퓨터가 깨어나면 조회 연결의 �
   s.pool.sleep()
   s.pool.wake()
   assert.deepEqual(told, ['list', 'resumed'])
+})
+
+test('터미널이 있는 창을 알리고, 마지막 것이 닫히면 없다고 알린다', async (t) => {
+  const ssh = await shellServer(t)
+  const told: [number, boolean][] = []
+  const s = screen(t, [ssh.port], { held: (owner, has) => told.push([owner, has]) })
+  const server = await s.add(ssh.port)
+  const first = await s.open(server.id)
+  const second = await s.open(server.id)
+  s.terminals.close(OWNER, first)
+  assert.deepEqual(told.at(-1), [OWNER, true])
+  s.terminals.close(OWNER, second)
+  assert.deepEqual(told.at(-1), [OWNER, false])
 })

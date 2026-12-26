@@ -114,7 +114,7 @@ test('전체 화면: 채널은 정해 둔 하나이고 preload는 듣기만 연�
   assert.match(main, /watchFullScreen\(window, \(fullScreen\) => sendTo\(window\.webContents, IPC\.fullScreen, fullScreen\)\)/)
 })
 
-test('터미널이 아직 없으면 메뉴의 [새 터미널]은 꺼져 있다', () => {
+test('터미널이 없으면 메뉴의 [새 터미널]은 꺼져 있다', () => {
   for (const terminal of [false, true]) {
     const all = menuTemplate('mac', { send: () => {}, developer: false, terminal }).flatMap((menu) => menu.submenu as MenuItemConstructorOptions[])
     assert.equal(all.find((i) => i.label === '새 터미널')!.enabled, terminal)

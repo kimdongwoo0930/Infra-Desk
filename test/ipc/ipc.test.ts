@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { createCheckService } from '../../src/main/ssh/check/service'
 import { createPool } from '../../src/main/ssh/pool/pool'
 import { createHandlers } from '../../src/main/ipc/handlers'
+import { terminalChannels } from '../../src/main/ipc/terminalHandlers'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import { INVOKE } from '../../src/shared/bridge/bridge'
@@ -64,7 +65,8 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  assert.deepEqual(Object.keys(setup().handlers).sort(), Object.values(INVOKE).sort())
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1))]
+  assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 
 test('형식이 다른 값은 거절하고 아무것도 바꾸지 않는다', async () => {

@@ -5,7 +5,8 @@ import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type ssh2 from 'ssh2'
 import { createSignLine } from '../../src/main/ssh/connection/signLine'
-import { createTerminals, type TerminalEvent, type TerminalsOptions } from '../../src/main/ssh/terminal/terminals'
+import type { TerminalEvent } from '../../src/shared/models/terminal'
+import { createTerminals, type TerminalsOptions } from '../../src/main/ssh/terminal/terminals'
 import { server, setup, until, type SetupOptions } from './pool'
 import { PASSWORD, type Policy } from './ssh-auth'
 import { tempDir } from './temp'
@@ -90,6 +91,7 @@ export function realShell(lang = 'en_US.UTF-8', iutf8 = true) {
 export const OWNER = 7
 
 export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max'>> {
+  held?: TerminalsOptions['held']
   /** false면 다 그렸다고 알리지 않는다 */
   ack?: boolean
 }
@@ -108,6 +110,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     output: options.output,
     settleMs: options.settleMs ?? 50,
     max: options.max,
+    held: options.held,
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
       received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])
