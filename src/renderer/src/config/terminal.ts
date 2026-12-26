@@ -7,3 +7,8 @@ export const terminalFontFamily = '"JetBrains Mono", "InfraDesk Terminal Hangul"
 
 /** 위 줄의 "연결 N분째"를 다시 적는 간격(ms) */
 export const connectedForTick = 15_000
+
+/** 서버가 "이만큼 되풀이"라고 보낸 값의 상한. 화면보다 큰 값은 화면 크기까지만 한다 */
+export const serverRepeatMax = 1000
+/** 글자 한 칸에 붙여 담는 길이(UTF-16). 긴 이모지가 14쯤, 한글 자모 조합이 3 */
+export const cellTextMax = 32

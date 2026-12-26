@@ -13,7 +13,7 @@ import { patchCellStyle, withStyleNonce } from './csp'
 import { patchIme } from './ime/patch'
 import { guardPaste } from './paste'
 import { resetModes, separator } from './reopen'
-import { ignoreServerRequests } from './safety'
+import { ignoreServerRequests, limitServerWork } from './safety'
 import { terminalTheme } from './theme'
 
 export interface TerminalViewEvents {
@@ -72,6 +72,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       terminal.loadAddon(new Unicode11Addon())
       terminal.unicode.activeVersion = '11'
       ignoreServerRequests(terminal)
+      limitServerWork(terminal)
       withStyleNonce(() => terminal.open(element))
       patchCellStyle(terminal)
       flushComposition = patchIme(terminal)

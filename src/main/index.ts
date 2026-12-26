@@ -15,6 +15,7 @@ import { installAppMenu } from './app/appMenu'
 import { closeDebugging } from './app/debugGuard'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
+import { watchRenderer } from './app/rendererGuard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
 import { sendTo } from './ipc/send'
 import { createServices } from './ipc/services'
@@ -150,6 +151,7 @@ function createWindow(): void {
   })
 
   window.once('ready-to-show', () => window.show())
+  watchRenderer(window, (parent, options) => dialog.showMessageBox(parent, options))
   watchFullScreen(window, (fullScreen) => sendTo(window.webContents, IPC.fullScreen, fullScreen))
 
   void window.loadURL(DEV_URL ?? APP_INDEX)

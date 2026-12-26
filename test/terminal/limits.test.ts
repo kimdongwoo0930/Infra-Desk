@@ -1,0 +1,66 @@
+// 서버의 짧은 글로 화면이 멈추지 않게 감싼 것. 진짜 xterm.js를 화면 없이 돌린다
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { test } from 'node:test'
+import type { Terminal } from '@xterm/xterm'
+import { cellTextMax } from '../../src/renderer/src/config/terminal'
+import { limitServerWork } from '../../src/renderer/src/features/terminal/safety'
+
+// xterm.js는 브라우저의 전역 이름을 본다
+Object.assign(globalThis, { window: globalThis, self: globalThis })
+const xterm = createRequire(import.meta.url)('@xterm/xterm') as { Terminal: typeof Terminal }
+
+const write = (terminal: Terminal, data: string): Promise<void> => new Promise((done) => terminal.write(data, done))
+
+function open(): Terminal {
+  const terminal = new xterm.Terminal({ cols: 40, rows: 10, allowProposedApi: true })
+  limitServerWork(terminal)
+  return terminal
+}
+
+const screen = (terminal: Terminal): string[] =>
+  Array.from({ length: terminal.rows }, (_, y) => terminal.buffer.active.getLine(terminal.buffer.active.baseY + y)!.translateToString(true))
+
+test('xterm.js는 6.0.0에 고정 (판을 올리면 감싼 함수를 다시 본다)', () => {
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'))
+  assert.equal(lock.packages['node_modules/@xterm/xterm'].version, '6.0.0')
+})
+
+test('아주 큰 되풀이 값도 바로 끝난다', { timeout: 20_000 }, async () => {
+  const max = 2147483647
+  const terminal = open()
+  const started = performance.now()
+  for (const final of ['L', 'M', 'S', 'T', 'I', 'Z']) await write(terminal, `abc\r\n\x1b[${max}${final}`)
+  await write(terminal, `x\x1b[${max}b`)
+  assert.ok(performance.now() - started < 2000)
+})
+
+test('줄이는 값이 화면 크기라 결과는 그대로다', async () => {
+  const filled = Array.from({ length: 10 }, (_, i) => `line${i}`).join('\r\n')
+  for (const final of ['L', 'M', 'S', 'T']) {
+    const limited = open()
+    const plain = new xterm.Terminal({ cols: 40, rows: 10, allowProposedApi: true })
+    for (const terminal of [limited, plain]) await write(terminal, `${filled}\x1b[3;1H\x1b[500${final}`)
+    assert.deepEqual(screen(limited), screen(plain), final)
+  }
+  const terminal = open()
+  await write(terminal, 'x\x1b[99b')
+  assert.equal(screen(terminal).join(''), 'x'.repeat(100))
+})
+
+test('한 칸의 글자는 상한까지만, 한글 자모와 이모지는 그대로', async () => {
+  const terminal = open()
+  await write(terminal, 'a' + '\u0301'.repeat(100_000))
+  const cell = (): string => terminal.buffer.active.getLine(0)!.getCell(0)!.getChars()
+  assert.equal(cell().length, cellTextMax)
+
+  for (const text of ['\u1112\u1161\u11ab', '❤\ufe0f', 'e\u0301']) {
+    terminal.reset()
+    await write(terminal, text)
+    assert.equal(cell(), text)
+  }
+  terminal.reset()
+  await write(terminal, '👨\u200d👩\u200d👧 끝')
+  assert.equal(screen(terminal)[0], '👨\u200d👩\u200d👧 끝')
+})
