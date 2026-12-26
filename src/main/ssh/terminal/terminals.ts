@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ClientChannel } from 'ssh2'
 import type { HostKey, Server } from '../../../shared/models/server'
+import type { ServerStatus } from '../../../shared/models/status'
 import type { TerminalEvent, TerminalInfo, TerminalStart } from '../../../shared/models/terminal'
 import { openShell, recordShell } from '../../commands/shell'
 import { isMacOs } from '../../commands/server/mac/facts'
@@ -41,9 +42,11 @@ export interface TerminalsOptions {
   max?: number
   /** 그 창에 터미널이 있는지가 바뀌었다(열 때는 열 때마다). 있는 동안 가려진 창의 타이머를 늦추지 않게 한다 */
   held?: (owner: number, has: boolean) => void
+  /** 연결해 본 결과. failed가 없으면 성공. 서버의 상태를 다시 보라는 뜻이고 여기서 정하지 않는다 */
+  looked?: (serverId: string, failed?: ServerStatus) => void
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -70,6 +73,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     const status = await attempt.done.catch(() => undefined)
     signal.removeEventListener('abort', attempt.cancel)
     if (connection && mac) macs.add(connection)
+    // 그만둔 것은 알게 된 것이 없다
+    if (!signal.aborted && (connection || status)) looked?.(server.id, connection ? undefined : status)
     return connection ? { ok: true, connection } : { ok: false, status }
   }
 

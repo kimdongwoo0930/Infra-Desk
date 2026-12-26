@@ -9,6 +9,7 @@ import type { TerminalEvent } from '../../src/shared/models/terminal'
 import { createTerminals, type TerminalsOptions } from '../../src/main/ssh/terminal/terminals'
 import { server, setup, until, type SetupOptions } from './pool'
 import { PASSWORD, type Policy } from './ssh-auth'
+import type { KeyFile } from './ssh-practice'
 import { tempDir } from './temp'
 
 export interface ShellSeen {
@@ -36,7 +37,7 @@ const echo = ({ channel }: ShellSeen): void => {
   })
 }
 
-export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0 }: ShellPolicy = {}, policy: Policy = {}) {
+export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0 }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
   const shells: ShellSeen[] = []
   const open = new Map<ssh2.Connection, number>()
   const ssh = await server(t, {
@@ -60,7 +61,7 @@ export async function shellServer(t: TestContext, { perConnection = 10, run = ec
         }, delayMs)
       })
     }
-  })
+  }, hostKey)
   return { ...ssh, shells }
 }
 
@@ -92,6 +93,7 @@ export const OWNER = 7
 
 export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max'>> {
   held?: TerminalsOptions['held']
+  looked?: TerminalsOptions['looked']
   /** false면 다 그렸다고 알리지 않는다 */
   ack?: boolean
 }
@@ -111,6 +113,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     settleMs: options.settleMs ?? 50,
     max: options.max,
     held: options.held,
+    looked: options.looked,
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
       received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])

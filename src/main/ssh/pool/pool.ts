@@ -102,6 +102,8 @@ interface State {
   steady?: NodeJS.Timeout
   /** Tailscale이 켜진 것을 보고 마지막으로 다시 연결한 때 */
   reattachedAt?: number
+  /** 터미널이 알려 줘서 마지막으로 다시 연결한 때 */
+  lookedAt?: number
   /** 도는 자동 연결의 agent 차례 */
   turn?: Turn
   /** 다음 자동 연결은 사용자가 누른 것. agent 서명을 세지 않는다 */
@@ -563,7 +565,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     state.quickRetried = false
     state.retries = 0
     state.graceUntil = state.flapping = undefined
-    state.settled = undefined
+    state.settled = state.lookedAt = undefined
     state.agentHeld = false
     gate.reset(id)
     board.forget(id)
@@ -597,6 +599,33 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
       connect(id)
       // 이미 도는 중이면 누른 표시를 다음 것에 남기지 않는다
       if (state && !waiting.has(id)) state.pressed = false
+    },
+
+    /**
+     * 터미널이 연결해 보고 알게 된 것(failed가 없으면 성공)이 보이는 상태와 다를 수 있다. 상태는 여기서 다시 확인해 정한다.
+     * 거듭 로그인하지 않게: 쥔 연결은 살피기만 하고(지문 문제만 다시 연결, 로그인 전에 막힌다),
+     * 다시 연결은 서버마다 addressMinMs에 한 번. 다시 해 본 횟수와 agent의 횟수는 그대로 센다
+     */
+    lookAgain(id: string, failed?: ServerStatus): void {
+      const state = states.get(id)
+      if (!state || !enabled || closed || asleep || state.checking || state.auto || waiting.has(id)) return
+      // 방금 agent를 거절했거나 사용자가 해야 할 것이 있으면 또 묻지 않는다
+      if (failed && (failed.kind === 'input-needed' || failed.kind === 'checking' || (failed.kind === 'auth-failed' && failed.agentRefused))) return
+      const hostKey = failed?.kind === 'key-changed' || failed?.kind === 'trust-needed'
+      if (state.held) {
+        if (!failed) return
+        if (!hostKey) return state.held.probe(probeMs)
+        release(state)
+        state.graceUntil = undefined
+        return connect(id)
+      }
+      const { settled } = state
+      if (failed && settled?.kind === failed.kind) return
+      if (performance.now() - (state.lookedAt ?? -Infinity) < addressMinMs) return
+      state.lookedAt = performance.now()
+      // "지문 바뀜"은 화면을 둔 채 확인한다
+      if (settled?.kind === 'key-changed') state.keep = settled
+      connect(id)
     },
 
     /** 잠든다. 예약과 도는 연결을 멈춘다 */
