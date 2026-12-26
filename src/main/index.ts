@@ -29,7 +29,7 @@ import { copyMaxChars } from '../shared/config/limits'
 import { windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 // 맨 먼저 해야 한다. 앱이 준비된 뒤에 지우면 통로가 이미 열려 있다
-if (__DEBUG_BUILD__ === 'none') closeDebugging(app.commandLine)
+if (__DEBUG_BUILD__ === 'none') closeDebugging(app.commandLine, process.argv, platform().os === 'windows')
 // 이 글이 배포 파일에 있으면 scripts/dist/verify.mjs가 막는다
 if (__DEBUG_BUILD__ === 'smoke') console.warn('infradesk-smoke-build: 디버깅 통로를 열 수 있는 켜 보기용 빌드예요')
 

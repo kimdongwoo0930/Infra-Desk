@@ -8,13 +8,24 @@ const read = (path: string): string => readFileSync(new URL(`../../${path}`, imp
 
 test('포트와 파이프 스위치를 모두 지운다', () => {
   const removed: string[] = []
-  closeDebugging({ removeSwitch: (name) => void removed.push(name) })
+  closeDebugging({ removeSwitch: (name) => void removed.push(name) }, ['InfraDesk'], false)
   assert.deepEqual(removed, ['remote-debugging-port', 'remote-debugging-pipe'])
+})
+
+test('인자로 온 스위치는 disable-gpu만 남기고 지운다', () => {
+  const removed = (argv: string[], windows: boolean): string[] => {
+    const names: string[] = []
+    closeDebugging({ removeSwitch: (name) => void names.push(name) }, argv, windows)
+    return names.slice(2)
+  }
+  const argv = ['/Applications/InfraDesk.app/Contents/MacOS/InfraDesk', '--js-flags=--expose-gc', '-enable-blink-features=MojoJS', '--disable-gpu', '--updated', '/Users/me/file', '--']
+  assert.deepEqual(removed(argv, false), ['js-flags', 'enable-blink-features', 'updated'])
+  assert.deepEqual(removed(['InfraDesk.exe', '/JS-Flags=x', '--Disable-GPU', '-Enable-Blink-Features=MojoJS'], true), ['js-flags', 'enable-blink-features'])
 })
 
 test('푸는 조건은 만들 때의 상수 하나. 켤 때의 환경변수·인자·파일은 보지 않는다', () => {
   assert.match(read('electron.vite.config.mts'), /const debugBuild = command === 'serve' \? 'dev' : mode === 'smoke' \? 'smoke' : 'none'\n/)
-  assert.match(read('src/main/index.ts'), /^if \(__DEBUG_BUILD__ === 'none'\) closeDebugging\(app\.commandLine\)$/m)
+  assert.match(read('src/main/index.ts'), /^if \(__DEBUG_BUILD__ === 'none'\) closeDebugging\(app\.commandLine, process\.argv, platform\(\)\.os === 'windows'\)$/m)
   assert.doesNotMatch(read('src/main/app/debugGuard.ts'), /process\.|readFile|isPackaged/)
   // 설치 파일을 만드는 명령은 smoke 모드가 아니다
   for (const [name, script] of Object.entries(JSON.parse(read('package.json')).scripts as Record<string, string>)) {
