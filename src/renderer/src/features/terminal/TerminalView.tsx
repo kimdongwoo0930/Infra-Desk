@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react'
 import type { TerminalChannel } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
 import { patchCellStyle, withStyleNonce } from './csp'
+import { patchIme } from './ime/patch'
 import { terminalTheme } from './theme'
 
 interface Props {
@@ -41,6 +42,7 @@ export function TerminalView({ channel, active, fontSizePx }: Props) {
     terminal.unicode.activeVersion = '11'
     withStyleNonce(() => terminal.open(element))
     patchCellStyle(terminal)
+    patchIme(terminal)
 
     // 가려진 탭(폭 0)에서는 재지 않는다
     const fit = (): void => {
