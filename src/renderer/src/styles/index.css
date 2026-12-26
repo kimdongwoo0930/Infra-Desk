@@ -78,17 +78,17 @@
 }
 
 /*
- * 터미널에서만 쓰는 한글. 같은 IBM Plex Sans KR 파일을 키워 2칸(JetBrains Mono 0.6em × 2)을 채운다.
- * 글자 폭 0.892em × 134% = 1.195em. 가장 높은 글자의 위아래는 줄 안에 든다(config/terminal.ts).
- * ascent·descent는 size-adjust까지 곱해져서, 나눈 값을 적으면 JetBrains Mono(102%, 30%)와 같아져 줄의 기준선이 밀리지 않는다
+ * 터미널에서만 쓰는 한글. 같은 IBM Plex Sans KR 파일을 조금 키운다. 2칸을 꽉 채우는 134%는 영문보다 커 보여서,
+ * 크기가 비슷해 보이는 118%를 쓴다(남는 자간은 xterm이 채워 칸은 어긋나지 않는다).
+ * ascent·descent는 size-adjust까지 곱해져서, 나눈 값(102%, 30% ÷ 1.18)을 적으면 JetBrains Mono와 같아져 줄의 기준선이 밀리지 않는다
  */
 @font-face {
   font-family: 'InfraDesk Terminal Hangul';
   font-weight: 400;
   src: url('@fontsource/ibm-plex-sans-kr/files/ibm-plex-sans-kr-korean-400-normal.woff2') format('woff2');
-  size-adjust: 134%;
-  ascent-override: 76.1%;
-  descent-override: 22.4%;
+  size-adjust: 118%;
+  ascent-override: 86.4%;
+  descent-override: 25.4%;
   line-gap-override: 0%;
   unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
 }
@@ -97,9 +97,9 @@
   font-family: 'InfraDesk Terminal Hangul';
   font-weight: 500;
   src: url('@fontsource/ibm-plex-sans-kr/files/ibm-plex-sans-kr-korean-500-normal.woff2') format('woff2');
-  size-adjust: 134%;
-  ascent-override: 76.1%;
-  descent-override: 22.4%;
+  size-adjust: 118%;
+  ascent-override: 86.4%;
+  descent-override: 25.4%;
   line-gap-override: 0%;
   unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
 }
