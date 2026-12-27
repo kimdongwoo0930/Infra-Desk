@@ -23,6 +23,7 @@ import { resetModes, separator } from './reopen'
 import { afterLastReset, ignoreServerRequests, limitServerWork } from './safety'
 import { watchSelectHint } from './selectHint'
 import { terminalTheme } from './theme'
+import { patchViewport } from './viewport'
 
 export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
@@ -87,6 +88,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       ignoreServerRequests(terminal)
       limitServerWork(terminal)
       withStyleNonce(() => terminal.open(element))
+      patchViewport(terminal)
       patchCellStyle(terminal)
       flushComposition = patchIme(terminal)
     } catch (error) {
