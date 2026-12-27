@@ -1,4 +1,4 @@
-# main과 develop에 올릴 때와 PR: 두 OS에서 타입 검사와 전체 시험. release.yml도 만들기 전에 부른다
+# main과 develop에 올릴 때와 PR: 맥·Windows에서 타입 검사와 전체 시험, 우분투에서 전체 시험. release.yml도 만들기 전에 부른다
 name: check
 
 on:
@@ -29,4 +29,23 @@ jobs:
       - run: npm install -g npm@12.2.3
       - run: npm ci
       - run: npm run typecheck
+      - run: npm test
+
+  # 앱은 리눅스용이 없지만 접속하는 서버는 대부분 리눅스다. 진짜 tmux·zsh·fish가 있어야 도는 시험을 여기서 본다
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tmux zsh fish vim less lsof >/dev/null
+          sudo locale-gen en_US.UTF-8
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
       - run: npm test
