@@ -10,12 +10,14 @@ const KEPT_SWITCHES = ['disable-gpu']
 /**
  * 디버깅 말고도 화면의 보호를 푸는 스위치가 많아서(--js-flags, --enable-blink-features) 인자로 온 것을 모두 지운다.
  * argv에 있는 것만 지워서 Electron이 스스로 넣은 것은 남는다.
- * Chromium은 -- 말고 - 하나(Windows는 /도)도 스위치로 읽고, Windows는 이름을 소문자로 바꿔 둔다
+ * Chromium은 -- 말고 - 하나(Windows는 /도)도 스위치로 읽고, Windows는 이름을 소문자로 바꿔 둔다.
+ * 인자의 앞뒤 빈칸은 잘라 읽어서(" --no-sandbox"도 켜진다) 여기서도 자른 글로 본다
  */
 export function closeDebugging(commandLine: Pick<CommandLine, 'removeSwitch'>, argv: string[], windows: boolean): void {
   for (const name of DEBUG_SWITCHES) commandLine.removeSwitch(name)
   const mark = windows ? /^(--|-|\/)/ : /^--?/
-  for (const arg of argv.slice(1)) {
+  for (const given of argv.slice(1)) {
+    const arg = given.trim()
     const prefix = mark.exec(arg)?.[0]
     if (!prefix) continue
     const written = arg.slice(prefix.length).split('=')[0]!

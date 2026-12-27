@@ -20,6 +20,8 @@ test('인자로 온 스위치는 disable-gpu만 남기고 지운다', () => {
   }
   const argv = ['/Applications/InfraDesk.app/Contents/MacOS/InfraDesk', '--js-flags=--expose-gc', '-enable-blink-features=MojoJS', '--disable-gpu', '--updated', '/Users/me/file', '--']
   assert.deepEqual(removed(argv, false), ['js-flags', 'enable-blink-features', 'updated'])
+  assert.deepEqual(removed(['InfraDesk', ' --no-sandbox', '\t--js-flags=x', '\n  -enable-logging  '], false), ['no-sandbox', 'js-flags', 'enable-logging'])
+  assert.deepEqual(removed(['InfraDesk.exe', ' /No-Sandbox', '\t--Disable-GPU'], true), ['no-sandbox'])
   assert.deepEqual(removed(['InfraDesk.exe', '/JS-Flags=x', '--Disable-GPU', '-Enable-Blink-Features=MojoJS'], true), ['js-flags', 'enable-blink-features'])
 })
 
