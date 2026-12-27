@@ -207,7 +207,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       live.kill()
       const ended = await closed
       if (server) {
-        stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: '터미널 끝내기', command: `tmux kill-session -t ${session}`, result: ended ? 'ok' : 'timeout', ms: Math.round(performance.now() - began) })
+        stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: '터미널 끝내기', command: `tmux kill-session -t =${session}`, result: ended ? 'ok' : 'timeout', ms: Math.round(performance.now() - began) })
       }
       if (ended) await data.terminal.donePendingEnds(serverId, [session])
       channel.close()
@@ -332,7 +332,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       }
       if (terminals.get(id) !== terminal) {
         // 여는 동안 닫았다. 새로 만든 세션은 끝낸다
-        if (made!.tmux && !terminal.session) void endOver(made!.connection, server, [made!.tmux.session], 'user')
+        if (made!.tmux && !terminal.session) {
+          // 끝내지 못해도 다음에 끝내게 먼저 적는다
+          void data.terminal.addPendingEnd(server.id, made!.tmux.session)
+          void endOver(made!.connection, server, [made!.tmux.session], 'user')
+        }
         opened.channel.close()
         return { ok: false, reason: 'cancelled' }
       }

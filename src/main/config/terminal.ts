@@ -41,12 +41,16 @@ export const tmuxInputWindowBytes = 16 * 1024
 export const controlLineMaxBytes = 4 * 1024 * 1024
 /** 보안. 담는 명령 답 하나의 상한(byte). 넘으면 버린다. 기록을 다시 읽는 답이 가장 크다 */
 export const controlReplyMaxBytes = 16 * 1024 * 1024
+/** 보안. 담는 명령 답 하나의 줄 수. 빈 줄은 byte 상한에 잘 안 걸려서 따로 둔다 */
+export const controlReplyMaxLines = 20_000
 /** 보안. 버리는 답이라도 이만큼(byte) 넘게 끝나지 않으면 그 터미널을 닫는다 */
 export const controlDrainMaxBytes = 256 * 1024 * 1024
 /** 다시 채울 때 화면의 줄 수(scrollbackLines)부터 읽고, 답이 상한을 넘으면 이 줄 수로 줄여 다시 읽는다. 0이면 지금 화면만 */
 export const tmuxRefillFallbackLines = [1000, 100, 0] as const
 /** 우리 칸을 알기 전에 온 출력을 들고 있는 상한(byte). 넘으면 오래된 것부터 버린다 */
 export const controlEarlyMaxBytes = 1024 * 1024
+/** 그때 조각 하나를 들고 있는 데 드는 몫(byte). 내용이 빈 조각도 이만큼으로 센다 */
+export const controlEarlyEntryBytes = 128
 /** 3.2보다 낮은 판에서 화면이 이만큼(byte) 밀리면 중간을 버리고, 따라온 뒤 다시 채운다 */
 export const tmuxDropUnackedBytes = 1024 * 1024
 /** 버린 뒤 다시 채우는 가장 짧은 간격(ms) */

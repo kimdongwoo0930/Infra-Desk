@@ -171,6 +171,13 @@ for (const [name, broken] of [
     assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
     await s.shows(id, 'kept')
     await run(id, 'echo again')
+    // 다시 붙지 못한 탭을 ×하면 일반 셸이 아니라 그 세션의 탭을 닫는 것이다
+    await cut(id)
+    writeFileSync(`${dir}/broken`, '')
+    assert.deepEqual(await s.terminals.start(OWNER, id), { ok: false, reason: 'refused' })
+    s.terminals.close(OWNER, id)
+    await sleep(100)
+    assert.deepEqual(s.data.terminal.pendingEnds(s.data.servers.list()[0]!.id), sessions)
   })
 }
 
@@ -199,6 +206,58 @@ test('한 줄이 상한을 넘게 이어진 기록이 있어도 붙는다', skip
   const lines = (await draw(chunks(id))).lines
   assert.ok(lines.includes('200'), lines.slice(-30).join('\n'))
   assert.equal(s.ends.size, 0)
+})
+
+test('친 비밀번호가 tmux의 기록·목록·버퍼·환경 어디에도 남지 않는다', skip, async (t) => {
+  const { ssh, s, type, run, tab } = await start(t)
+  const { id } = await tab()
+  const secret = 'hunter2-FAKE'
+  const hex = [...Buffer.from(secret)].map((byte) => byte.toString(16)).join(' ')
+  // sudo처럼 되울리지 않는 물음
+  type(id, 'stty -echo; read x; stty echo\r')
+  await sleep(300)
+  type(id, `${secret}\r`)
+  await run(id, 'echo read ${#x}')
+  await s.shows(id, `read ${secret.length}`)
+  const [name] = ssh.sessions()
+  const kept = (): string =>
+    [['show-messages'], ['show-messages', '-J', '-T'], ['list-clients', '-F', '#{client_name} #{client_activity}'], ['list-buffers'], ['show-environment', '-g'], ['show-environment', '-t', `=${name}:`], ['capture-pane', '-p', '-t', `=${name}:`]]
+      .map((args) => ssh.tmux(...args))
+      .join('\n')
+  assert.ok(!kept().includes(secret) && !kept().includes(hex), kept())
+  // 다시 붙는 동안의 것도
+  s.terminals.closeOwner(OWNER)
+  await sleep(300)
+  assert.ok(!kept().includes(secret) && !kept().includes(hex), kept())
+})
+
+test('이름이 그렇게 시작하는 다른 세션은 끝내지 않는다', skip, async (t) => {
+  const { ssh, s, saved, tab, cut } = await start(t)
+  const a = await tab()
+  const [name] = ssh.sessions()
+  await cut(a.id)
+  ssh.tmux('kill-session', '-t', `=${name}`)
+  ssh.tmux('new-session', '-d', '-s', `${name}-mine`, 'sleep 60')
+  s.terminals.close(OWNER, a.id)
+  await sleep(100)
+  await tab()
+  await until(() => s.data.terminal.pendingEnds(saved.id).length === 0, '적은 것 지움')
+  assert.ok(ssh.sessions().includes(`${name}-mine`), `${ssh.sessions()}`)
+})
+
+test('새 탭을 여는 중에 ×해도 세션이 남지 않는다', skip, async (t) => {
+  const { ssh, s, saved } = await start(t)
+  for (const ms of [0, 30, 60, 120, 250]) {
+    const info = s.terminals.create(OWNER, saved.id, 80, 24)!
+    const opening = s.terminals.start(OWNER, info.id)
+    await sleep(ms)
+    s.terminals.close(OWNER, info.id)
+    await opening
+  }
+  await sleep(500)
+  // 끝내지 못한 것은 적혀 있어야 한다
+  const left = ssh.sessions().filter((name) => !s.data.terminal.pendingEnds(saved.id).includes(name))
+  assert.deepEqual(left, [])
 })
 
 for (const [program, command, quit] of [

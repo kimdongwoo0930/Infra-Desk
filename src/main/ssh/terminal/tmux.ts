@@ -2,6 +2,7 @@
 // 입력은 send-keys -H로만 보낸다. 친 글이 tmux의 명령으로 읽히지 않는다. 빈 줄은 연결을 끝내므로 보내지 않는다
 import type { ClientChannel } from 'ssh2'
 import {
+  controlEarlyEntryBytes,
   controlEarlyMaxBytes,
   terminalInputQueueMaxBytes,
   terminalUnackedLowBytes,
@@ -13,6 +14,7 @@ import {
   tmuxRefillMinMs
 } from '../../config/terminal'
 import { scrollbackLines } from '../../../shared/config/terminal'
+import { exactPane, exactSession } from '../../commands/terminal/tmux'
 import { createControlParser, unescapeOutput, type ControlLimits, type ControlReply } from './control'
 import { historyTooLarge, REFILL_REPLIES, refillData, refillLine } from './refill'
 
@@ -42,6 +44,7 @@ export type TmuxOpened =
 
 /** 열지 못한 까닭을 가리려고 들고 있는 첫 글의 길이 */
 const HEAD_BYTES = 4096
+const PANE = /^%\d{1,10}$/
 
 export function createTmuxSession(channel: ClientChannel, { session, pc, pausable, overflow, refilled, limits = {} }: TmuxOptions) {
   const { dropBytes = tmuxDropUnackedBytes, lowBytes = terminalUnackedLowBytes, refillMinMs = tmuxRefillMinMs, windowBytes = tmuxInputWindowBytes, inputMaxBytes = terminalInputQueueMaxBytes } = limits
@@ -80,15 +83,16 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
   function leave(): void {
     if (parked) return
     parked = true
-    void command(`new-session -d -s ${park} 'exec sleep ${tmuxParkSeconds}' ; switch-client -t ${park} ; set-option -t ${park} destroy-unattached on`, 3)
+    void command(`new-session -d -s ${park} 'exec sleep ${tmuxParkSeconds}' ; switch-client -t ${exactSession(park)} ; set-option -t ${exactPane(park)} destroy-unattached on`, 3)
   }
 
   function output(from: string, raw: Buffer): void {
     if (mode === 'drop') return
     if (mode === 'hold') {
+      if (!PANE.test(from)) return
       early.push({ pane: from, data: Buffer.from(raw) })
-      earlyBytes += raw.length
-      while (earlyBytes > controlEarlyMaxBytes) earlyBytes -= early.shift()!.data.length
+      earlyBytes += raw.length + controlEarlyEntryBytes
+      while (earlyBytes > controlEarlyMaxBytes) earlyBytes -= early.shift()!.data.length + controlEarlyEntryBytes
       return
     }
     // 같은 소켓의 다른 세션 소식도 온다
@@ -106,6 +110,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
   const parser = createControlParser(
     {
       attached: () => attach(),
+      expected: () => waiting.length > 0,
       output,
       overflow,
       reply(reply) {
@@ -121,22 +126,28 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     limits
   )
 
+  /** 이 뒤로는 읽지 않고, 기다리던 것은 답이 없는 것으로 끝낸다 */
+  function end(): void {
+    if (closed) return
+    closed = true
+    clearTimeout(refillTimer)
+    early = []
+    attach()
+    for (const { done } of waiting.splice(0)) done(undefined)
+  }
+
   const read = (data: Buffer): void => {
     if (mode === 'hold' && head.length < HEAD_BYTES) head += data.toString('utf8', 0, HEAD_BYTES)
   }
   channel.on('data', (data: Buffer) => {
+    if (closed) return
     read(data)
     parser.push(data)
   })
   channel.stderr.on('data', read)
   channel.on('error', () => {})
   channel.stderr.on('error', () => {})
-  channel.once('close', () => {
-    closed = true
-    clearTimeout(refillTimer)
-    attach()
-    for (const { done } of waiting.splice(0)) done(undefined)
-  })
+  channel.once('close', end)
 
   function command(line: string, count = 1): Promise<ControlReply[] | undefined> {
     if (closed || !line) return Promise.resolve(undefined)
@@ -153,7 +164,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     behind = false
     mode = 'drop'
     // 옮겨 가 있었으면 돌아오는 것과 읽는 것을 한 줄로. 빈 세션은 떠나는 순간 사라진다
-    const back = parked ? [`switch-client -t ${session}`] : []
+    const back = parked ? [`switch-client -t ${exactSession(session)}`] : []
     parked = false
     askRefill(back, [scrollbackLines, ...tmuxRefillFallbackLines])
   }
@@ -170,7 +181,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         if (read && historyTooLarge(read) && fewer.length) return askRefill([], fewer)
         refilling = false
         lastRefill = performance.now()
-        if (gone) return void command(`kill-session -t ${park}`)
+        if (gone) return void command(`kill-session -t ${exactSession(park)}`)
         const data = read && refillData(read, history)
         mode = 'live'
         if (!data || !screen) return
@@ -190,19 +201,23 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     /** 붙고, 크기를 알리고, 새 세션인지 본다 */
     async open(cols: number, rows: number, timeoutMs: number): Promise<TmuxOpened> {
       const failed = (): TmuxOpened => ({ ok: false, serverExited: head.includes('server exited unexpectedly') })
-      const timer = setTimeout(() => channel.close(), timeoutMs)
+      // 서버가 닫힘에 답하지 않아도 여기서 끝낸다
+      const timer = setTimeout(() => {
+        end()
+        channel.close()
+      }, timeoutMs)
       try {
         await attached
         // 3.2보다 낮으면 크기를 알리기 전에는 붙어 있지 않은 것으로 쳐서, 다른 PC의 정리에 걸린다
         const size = await command(`refresh-client -C ${cols},${rows}`)
         if (!size?.[0]?.ok) return failed()
-        const found = await command(`display-message -p -t ${session} '#{pane_id}|#{@infradesk}'`)
+        const found = await command(`display-message -p -t ${exactPane(session)} '#{pane_id}|#{@infradesk}'`)
         const line = found?.[0]?.ok ? (found[0].lines[0]?.toString('utf8') ?? '') : ''
         const at = line.indexOf('|')
         pane = line.slice(0, at)
         if (!/^%\d+$/.test(pane)) return failed()
         resumed = line.length > at + 1
-        if (!resumed) await command(`set-option -t ${session} @infradesk "v1 pc=${pc}"`)
+        if (!resumed) await command(`set-option -t ${exactPane(session)} @infradesk "v1 pc=${pc}"`)
         return closed ? failed() : { ok: true, resumed }
       } finally {
         clearTimeout(timer)
@@ -248,8 +263,8 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
       behind = false
       clearTimeout(refillTimer)
       // 빈 세션에 가 있으면 그것까지 지워야 채널이 닫힌다
-      if (parked) void command(`kill-session -t ${session} ; kill-session -t ${park}`, 2)
-      else void command(`kill-session -t ${session}`)
+      if (parked) void command(`kill-session -t ${exactSession(session)} ; kill-session -t ${exactSession(park)}`, 2)
+      else void command(`kill-session -t ${exactSession(session)}`)
     }
   }
 }
@@ -267,7 +282,7 @@ function createKeys({ session, command, windowBytes, maxBytes }: { session: stri
       if (piece.length === first.length) queue.shift()
       else queue[0] = first.subarray(piece.length)
       sent += piece.length
-      void command(`send-keys -t ${session} -H ${piece.toString('hex').replace(/..(?=.)/g, '$& ')}`).then((replies) => {
+      void command(`send-keys -t ${exactPane(session)} -H ${piece.toString('hex').replace(/..(?=.)/g, '$& ')}`).then((replies) => {
         sent -= piece.length
         queued -= piece.length
         if (replies) pump()

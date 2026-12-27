@@ -20,6 +20,11 @@ function checked(value: string, shape: RegExp): string {
   return value
 }
 
+/** 이름이 똑같은 세션만. `=`이 없으면 이름이 그렇게 시작하는 다른 세션에 걸린다 */
+export const exactSession = (name: string): string => `=${name}`
+/** 칸이나 설정의 대상. 3.0a·3.2a는 `:`이 없으면 세션으로 읽지 않는다 */
+export const exactPane = (name: string): string => `=${name}:`
+
 const size = (value: number): number => {
   if (!Number.isInteger(value) || value < 1 || value > terminalSizeMax) throw new Error('터미널 크기가 틀렸어요')
   return value
@@ -66,6 +71,8 @@ export function openCommand(os: TmuxOs, session: string, cols: number, rows: num
     'd="$"',
     [
       `exec tmux -u -L infradesk -f /dev/null -C`,
+      // 맨 앞. 3.2부터 tmux는 받은 명령을 기억해서, send-keys로 간 비밀번호가 show-messages에 남는다
+      set('-s message-limit', 0),
       // 화면이 보여 주는 만큼만. 제어 모드에서는 그 위를 볼 길이 없고 서버의 메모리를 쓴다
       set('-g history-limit', scrollbackLines),
       set('-g status off'),
@@ -83,7 +90,7 @@ export function openCommand(os: TmuxOs, session: string, cols: number, rows: num
 /** 세션들을 끝내고, 아직 남은 것의 이름을 한 줄씩 낸다 */
 export function endCommand(sessions: readonly string[], requester: 'user' | 'app'): Command {
   const names = sessions.map((name) => checked(name, SESSION_NAME))
-  const parts = names.map((name) => `${TMUX} kill-session -t ${name} 2>/dev/null; if ${TMUX} has-session -t ${name} 2>/dev/null; then echo ${name}; fi`)
+  const parts = names.map((name) => `${TMUX} kill-session -t ${exactSession(name)} 2>/dev/null; if ${TMUX} has-session -t ${exactSession(name)} 2>/dev/null; then echo ${name}; fi`)
   return { label: '터미널 끝내기', text: sh([PATHS, `echo ${BEGIN}`, ...parts, `echo ${END}`]), requester, risk: 'change' }
 }
 

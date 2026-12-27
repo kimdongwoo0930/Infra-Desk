@@ -1,4 +1,5 @@
 // tmux가 읽어 준 화면으로 xterm을 처음부터 다시 채우는 글을 만든다
+import { exactPane } from '../../commands/terminal/tmux'
 import type { ControlReply } from './control'
 
 const STATE = [
@@ -17,9 +18,9 @@ const SHELLS = /^-?(?:ba|z|fi|da|a|k|c|tc)?sh$/
  * 가려진 화면은 없을 수 있어 마지막이고 -q다. history는 읽을 기록 줄 수
  */
 export function refillLine(session: string, history: number): string {
-  const capture = `capture-pane -p -e -J -t ${session}`
+  const capture = `capture-pane -p -e -J -t ${exactPane(session)}`
   return [
-    `display-message -p -t ${session} '${STATE.map((name) => `#{${name}}`).join('|')}'`,
+    `display-message -p -t ${exactPane(session)} '${STATE.map((name) => `#{${name}}`).join('|')}'`,
     `${capture} -S -${Math.max(1, history)} -E -1`,
     capture,
     `${capture} -a -q`
@@ -39,7 +40,8 @@ function trimmer(): (line: Buffer) => Buffer {
   return (line) => {
     // latin1은 바이트 하나가 글자 하나라 자른 뒤의 길이가 그대로 바이트 수다
     const text = line.toString('latin1')
-    for (const [, params] of text.matchAll(/\x1b\[([0-9;:]*)m/g)) {
+    // tmux가 쓰는 속성은 짧다. 터무니없이 긴 것은 나누지 않는다
+    for (const [, params] of text.matchAll(/\x1b\[([0-9;:]{0,128})m/g)) {
       const codes = params!.split(';')
       for (let i = 0; i < codes.length; i++) {
         const code = Number(codes[i]!.split(':')[0])
