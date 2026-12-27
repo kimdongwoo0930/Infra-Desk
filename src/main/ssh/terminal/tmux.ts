@@ -10,6 +10,7 @@ import {
   tmuxInputLineBytes,
   tmuxInputWindowBytes,
   tmuxParkSeconds,
+  tmuxRefillDeadlineMs,
   tmuxRefillFallbackLines,
   tmuxRefillMinMs
 } from '../../config/terminal'
@@ -32,10 +33,11 @@ export interface TmuxOptions {
   pausable: boolean
   /** 그 탭의 붙여넣기 감싸기를 마지막으로 본 것. 다시 붙어도 이어 쓴다 */
   paste?: PasteState
+  /** 더 이어 갈 수 없다: 너무 긴 글이 왔거나 다시 채우는 답이 오지 않는다 */
   overflow: () => void
   /** 화면을 비우고 다시 채운다 */
   refilled: () => void
-  limits?: ControlLimits & { dropBytes?: number; lowBytes?: number; refillMinMs?: number; windowBytes?: number; inputMaxBytes?: number }
+  limits?: ControlLimits & { dropBytes?: number; lowBytes?: number; refillMinMs?: number; refillDeadlineMs?: number; windowBytes?: number; inputMaxBytes?: number }
 }
 
 /** tmux가 알려 주지 않아 지나가는 출력에서 본 것. 없으면 본 적이 없다 */
@@ -81,7 +83,7 @@ const HEAD_BYTES = 4096
 const PANE = /^%\d{1,10}$/
 
 export function createTmuxSession(channel: ClientChannel, { session, pc, pausable, paste = {}, overflow, refilled, limits = {} }: TmuxOptions) {
-  const { dropBytes = tmuxDropUnackedBytes, lowBytes = terminalUnackedLowBytes, refillMinMs = tmuxRefillMinMs, windowBytes = tmuxInputWindowBytes, inputMaxBytes = terminalInputQueueMaxBytes } = limits
+  const { dropBytes = tmuxDropUnackedBytes, lowBytes = terminalUnackedLowBytes, refillMinMs = tmuxRefillMinMs, windowBytes = tmuxInputWindowBytes, inputMaxBytes = terminalInputQueueMaxBytes, refillDeadlineMs = tmuxRefillDeadlineMs } = limits
   let closed = false
   let head = ''
   let attach: () => void = () => {}
@@ -103,6 +105,8 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
   let refilling = false
   let lastRefill = 0
   let refillTimer: NodeJS.Timeout | undefined
+  /** 다시 채우는 답을 기다리는 가장 긴 시간. 줄여서 다시 묻는 것까지 합쳐 하나 */
+  let deadline: NodeJS.Timeout | undefined
   /** 다시 채운 글은 밀린 것으로 치지 않는다 */
   let filled = 0
 
@@ -171,7 +175,8 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         next.done(next.replies)
       }
     },
-    limits
+    // 3.2 전의 판만 %end가 앞 줄에 붙는다. 읽기를 멈출 수 없는 판과 같다
+    { ...limits, gluedEnd: !pausable }
   )
 
   /** 이 뒤로는 읽지 않고, 기다리던 것은 답이 없는 것으로 끝낸다 */
@@ -179,6 +184,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     if (closed) return
     closed = true
     clearTimeout(refillTimer)
+    clearTimeout(deadline)
     early = []
     attach()
     for (const { done } of waiting.splice(0)) done(undefined)
@@ -214,6 +220,8 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     // 옮겨 가 있었으면 돌아오는 것과 읽는 것을 한 줄로. 빈 세션은 떠나는 순간 사라진다
     const back = parked ? [`switch-client -t ${exactSession(session)}`] : []
     parked = false
+    // 칸의 글이 답의 끝을 흉내 내면 진짜 답이 오지 않는다. 끊긴 것으로 쳐서 [다시 연결]이 나오게 한다 (세션은 둔다)
+    deadline = setTimeout(overflow, refillDeadlineMs)
     askRefill(back, [scrollbackLines, ...tmuxRefillFallbackLines])
   }
 
@@ -227,6 +235,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         const gone = back.length > 0 && replies !== undefined && !replies[0]?.ok
         const read = gone ? undefined : replies?.slice(back.length)
         if (read && historyTooLarge(read) && fewer.length) return askRefill([], fewer)
+        clearTimeout(deadline)
         refilling = false
         lastRefill = performance.now()
         if (gone) return void command(`kill-session -t ${exactSession(park)}`)

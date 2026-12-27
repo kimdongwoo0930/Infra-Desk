@@ -1,7 +1,7 @@
 // tmux로 여는 터미널: 진짜 tmux와 127.0.0.1의 SSH 서버. 없으면 건너뛴다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { SESSION_NAME } from '../../src/main/commands/terminal/tmux'
@@ -536,3 +536,42 @@ for (const [name, said, tries] of [
     assert.equal(readFileSync(`${dir}/tries`, 'utf8').length, tries * 2)
   })
 }
+
+/** 서버의 답이 흐르다가, 표시 파일이 있으면 다시 채우는 첫 답(상태 줄) 뒤로는 아무것도 내지 않는 필터 */
+const SWALLOW = `
+import os,sys
+held=b''
+quiet=False
+while True:
+  data=os.read(0,65536)
+  if not data: break
+  held+=data
+  *lines,held=held.split(b'\\n')
+  for line in lines:
+    if not quiet:
+      os.write(1,line+b'\\n')
+      quiet = line.count(b'|')>10 and os.path.exists(sys.argv[1])
+`
+
+test('다시 채우는 답이 오지 않으면 끊긴 것으로 끝내고, 세션은 두고 다시 연결할 수 있다', skip, async (t) => {
+  let filter = ''
+  const server = { rewrite: (command: string) => (command.includes('new-session -A') ? `${command} | python3 -I ${filter}/swallow.py ${filter}/on` : command) }
+  const { ssh, s, run, tab, cut, again } = await start(t, { tmuxLimits: { refillDeadlineMs: 1500 } }, server)
+  filter = ssh.home
+  writeFileSync(`${filter}/swallow.py`, SWALLOW)
+  const { id } = await tab()
+  await run(id, 'echo kept')
+  const sessions = ssh.sessions()
+  await cut(id)
+  writeFileSync(`${filter}/on`, '')
+  const began = performance.now()
+  await again(id)
+  await until(() => s.ends.get(id)?.reason === 'lost', '끊김', 10_000)
+  assert.ok(performance.now() - began >= 1400)
+  assert.deepEqual(ssh.sessions(), sessions)
+  rmSync(`${filter}/on`)
+  s.ends.delete(id)
+  s.received.set(id, [])
+  assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
+  await s.shows(id, 'kept')
+})

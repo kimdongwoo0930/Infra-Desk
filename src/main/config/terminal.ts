@@ -47,6 +47,11 @@ export const controlReplyMaxLines = 20_000
 export const controlDrainMaxBytes = 256 * 1024 * 1024
 /** 다시 채울 때 화면의 줄 수(scrollbackLines)부터 읽고, 답이 상한을 넘으면 이 줄 수로 줄여 다시 읽는다. 0이면 지금 화면만 */
 export const tmuxRefillFallbackLines = [1000, 100, 0] as const
+/**
+ * 보안. 다시 채우는 답을 기다리는 전체 시간(ms). 글이 계속 와도 늘지 않는다. 칸의 글이 답의 끝을 흉내 내면 화면이 빈 채 멈춘다.
+ * 보통의 기록(5,000줄, 수 MB)은 몇 초면 오고, 답의 상한(16MiB)까지 찬 것도 2.3Mbps면 들어온다
+ */
+export const tmuxRefillDeadlineMs = 60_000
 /** 우리 칸을 알기 전에 온 출력을 들고 있는 상한(byte). 넘으면 오래된 것부터 버린다 */
 export const controlEarlyMaxBytes = 1024 * 1024
 /** 그때 조각 하나를 들고 있는 데 드는 몫(byte). 내용이 빈 조각도 이만큼으로 센다 */

@@ -30,6 +30,8 @@ export interface ControlLimits {
   replyMaxBytes?: number
   replyMaxLines?: number
   drainMaxBytes?: number
+  /** 답의 끝이 앞 줄에 붙어 오는 판(3.2 전). 아니면 줄 전체가 같아야 끝이다: 칸의 글이 흉내 내기 어렵게 */
+  gluedEnd?: boolean
 }
 
 const NEWLINE = 0x0a
@@ -59,7 +61,7 @@ export function unescapeOutput(data: Buffer): Buffer {
   return out.subarray(0, length)
 }
 
-export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, replyMaxLines = controlReplyMaxLines, drainMaxBytes = controlDrainMaxBytes }: ControlLimits = {}) {
+export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, replyMaxLines = controlReplyMaxLines, drainMaxBytes = controlDrainMaxBytes, gluedEnd = false }: ControlLimits = {}) {
   let parts: Buffer[] = []
   let held = 0
   /** parts 뒤에 이어지는 아직 안 합친 조각 */
@@ -97,12 +99,12 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
 
   /**
    * 이 줄이 답의 끝이면 어디서 시작하는지. 답 안의 글에 %end가 있어도 숫자 셋이 같아야 닫는다.
-   * 줄 끝에 붙어 올 수 있다: 3.0a는 capture-pane의 마지막 줄이 다음 줄로 이어지면 줄바꿈 없이 %end를 보낸다
+   * gluedEnd면 줄 끝에 붙은 것도 끝이다: 3.0a는 capture-pane의 마지막 줄이 다음 줄로 이어지면 줄바꿈 없이 %end를 보낸다
    */
   function closing(text: Buffer, guard: string): { at: number; ok: boolean } | undefined {
     const tail = text.toString('latin1', Math.max(0, text.length - END_MAX))
     for (const [mark, ok] of [['%end ', true], ['%error ', false]] as const) {
-      if (tail.endsWith(mark + guard)) return { at: text.length - mark.length - guard.length, ok }
+      if (tail.endsWith(mark + guard) && (gluedEnd || text.length === mark.length + guard.length)) return { at: text.length - mark.length - guard.length, ok }
     }
     return undefined
   }
