@@ -3,7 +3,7 @@ import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
-import type { DeepPartial, Result, Unsubscribe } from '../models/result'
+import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
@@ -118,7 +118,7 @@ export interface DataBridge {
     /** 편집한 서버를 저장한다. draft.password는 새로 적었을 때만. checkId는 startEdit의 것 */
     update(serverId: string, draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
-    remove(id: string): Promise<Result<void>>
+    remove(id: string): Promise<Result<ServerRemoved | void>>
     /** 저장한 서버의 지금 상태. 메모리에만 있다 */
     statuses(): Promise<Record<string, ServerStatus>>
     onStatuses(cb: (all: Record<string, ServerStatus>) => void): Unsubscribe

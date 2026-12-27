@@ -17,7 +17,7 @@ import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
 import { statusOf } from '../lib/status'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
-import { closeNotices, setNotifier, shortName } from '../stores/notices'
+import { closeNotices, notify, setNotifier, shortName } from '../stores/notices'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, removeTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
@@ -350,6 +350,8 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
     if (!result.ok) return
     if (viewing) goHome()
     onRemoved(server.name)
+    // 확인 창이 이미 남는다고 말했으면 또 알리지 않는다
+    if (result.value?.terminalsMayRemain && !stays) notify({ tone: 'warning', title: '서버에 끝나지 않은 터미널이 남아 있을 수 있어요' })
     await whenServerGone(server.id)
     if (viewing) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-home]')?.focus())
     else recoverFocus()

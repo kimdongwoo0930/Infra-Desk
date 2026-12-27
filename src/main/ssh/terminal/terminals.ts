@@ -195,11 +195,13 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   /** 이 앱의 탭이 쥔 세션. 끊긴 채 열려 있는 탭, 되살린 뒤 아직 연결하지 않은 탭의 것도 */
   const inUse = (session: string): boolean => live(session) || data.terminal.savedSession(session)
 
-  /** 세션들을 끝내고, 확인된 것은 적어 둔 것에서 뺀다 */
-  async function endOver(connection: VerifiedConnection, server: Server, sessions: string[], requester: 'user' | 'app'): Promise<void> {
+  /** 세션들을 끝내고, 확인된 것은 적어 둔 것에서 뺀다. 확인된 것을 준다 */
+  async function endOver(connection: VerifiedConnection, server: Server, sessions: string[], requester: 'user' | 'app'): Promise<string[]> {
     const target = { connection, server: logTarget(server), log: stepOptions.log }
     const result = await runCommand(target, endCommand(sessions, requester), { signal: new AbortController().signal })
-    if (result.ok) await data.terminal.donePendingEnds(server.id, endedSessions(result.stdout, sessions))
+    const ended = result.ok ? endedSessions(result.stdout, sessions) : []
+    if (ended.length) await data.terminal.donePendingEnds(server.id, ended)
+    return ended
   }
 
   /** 전에 끝내지 못한 세션. 그 서버에 붙은 김에 끝낸다 */
@@ -212,10 +214,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
    * × 누른 탭의 세션을 끝낸다. 붙어 있으면 그 채널로 보내고 채널이 닫히는 것이 확인이다
    * (탭이 10개라 채널을 더 못 열 때도 된다). 확인하지 못하면 적어 둔 것이 남아 다음에 끝낸다
    */
-  async function endSession(terminal: Terminal, record: boolean): Promise<void> {
+  async function endSession(terminal: Terminal, record: boolean): Promise<boolean> {
     const { session, serverId, channel, link, tmux: live } = terminal
     const server = link?.server ?? data.servers.get(serverId)
-    if (!session) return
+    if (!session) return true
     if (record) void data.terminal.addPendingEnd(serverId, session)
     if (live && !live.closed && channel && link) {
       const began = performance.now()
@@ -234,11 +236,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       }
       if (ended) await data.terminal.donePendingEnds(serverId, [session])
       channel.close()
-      return
+      return ended
     }
     // 터미널 연결이 끊겼어도 조회 연결이 살아 있으면 지금 끝낸다
     const connection = links.connection(serverId) ?? queryConnection?.(serverId)
-    if (connection && server) await endOver(connection, server, [session], 'user')
+    return connection && server ? (await endOver(connection, server, [session], 'user')).includes(session) : false
   }
 
   /** tmux를 설치할 수 있는 일반 셸. 입력할 길이 있는 것만 */
@@ -357,8 +359,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     return terminal?.owner === owner ? terminal : undefined
   }
 
-  /** end가 있으면 tmux 세션도 끝낸다. record는 끝내지 못했을 때 적어 둘지 */
-  function destroy(terminal: Terminal, end?: { record: boolean }): void {
+  /** end가 있으면 tmux 세션도 끝낸다. record는 끝내지 못했을 때 적어 둘지. 끝내는 중이면 끝난 것을 확인했는지를 준다 */
+  function destroy(terminal: Terminal, end?: { record: boolean }): Promise<boolean> | undefined {
     terminals.delete(terminal.id)
     if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
@@ -376,6 +378,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     terminal.channel = terminal.input = terminal.output = terminal.link = terminal.tmux = undefined
     if (ending) void ending.finally(close)
     else close()
+    return ending
   }
 
   return {
@@ -509,21 +512,36 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       if (connection && server) await endOver(connection, server, [session!], 'user')
     },
 
-    /** 서버를 목록에서 지우기 직전. 연결하지 않은 탭과 끊긴 탭의 세션도 확인 창의 말대로 끝낸다 */
-    async endSaved(serverId: string): Promise<void> {
-      // 붙어 있는 것은 지운 뒤에 그 채널로 끝낸다
-      const attached = new Set([...terminals.values()].flatMap((t) => (t.tmux && !t.tmux.closed && t.session ? [t.session] : [])))
-      const sessions = data.terminal.tabs(serverId).flatMap(({ session }) => (session && !attached.has(session) ? [session] : []))
-      const connection = links.connection(serverId) ?? queryConnection?.(serverId)
+    /**
+     * 서버를 목록에서 지우기 직전. 그 서버의 세션을 확인 창의 말대로 끝낸다. 연결하지 않은 탭, 끊긴 탭, 전에 끝내지 못한 것도.
+     * 끝난 것을 확인하지 못한 것이 있으면 true. 지운 뒤에는 다시 해 볼 길이 없어서 화면이 알린다
+     */
+    async endSaved(serverId: string): Promise<boolean> {
       const server = data.servers.get(serverId)
-      if (!sessions.length || !connection || !server) return
+      if (!server) return false
+      const mine = [...terminals.values()].filter((t) => t.serverId === serverId && t.session)
+      // 붙어 있는 것은 그 채널로 끝낸다. 탭이 많아 채널을 더 못 열 때도 된다
+      const attached = mine.filter((t) => t.tmux && !t.tmux.closed)
+      const used = new Set(attached.map((t) => t.session!))
+      const saved = [...data.terminal.tabs(serverId).map((tab) => tab.session), ...mine.map((t) => t.session), ...data.terminal.pendingEnds(serverId)]
+      const others = [...new Set(saved.filter((session): session is string => Boolean(session) && !used.has(session!)))]
+      const all = [...used, ...others]
+      if (!all.length) return false
+
+      const confirmed = new Set<string>()
+      const connection = queryConnection?.(serverId) ?? links.connection(serverId)
+      // 마지막 탭을 닫으면 터미널 연결도 닫히므로 먼저 보낸다
+      const work: Promise<unknown>[] = connection && others.length ? [endOver(connection, server, others.slice(0, tmuxEndBatch), 'user').then((ended) => ended.forEach((session) => confirmed.add(session)))] : []
+      for (const terminal of attached) {
+        const session = terminal.session!
+        send(terminal.owner, { id: terminal.id, type: 'end', reason: 'removed', at: Date.now() })
+        work.push(destroy(terminal, { record: false })!.then((ended) => ended && confirmed.add(session)))
+      }
       // 소리 없이 죽은 연결이면 답이 오지 않는다. [목록에서 삭제]가 명령의 제한만큼 멈춰 보이지 않게 잠깐만 기다린다
       const waited = new AbortController()
-      await Promise.race([
-        endOver(connection, server, sessions.slice(0, tmuxEndBatch), 'user'),
-        sleep(removeEndWaitMs, undefined, { signal: waited.signal }).catch(() => {})
-      ])
+      await Promise.race([Promise.allSettled(work), sleep(removeEndWaitMs, undefined, { signal: waited.signal }).catch(() => {})])
       waited.abort()
+      return all.some((session) => !confirmed.has(session))
     },
 
     /** 그 화면이 새로 고쳐지거나 없어졌다 */

@@ -37,7 +37,8 @@ export interface HandlerDeps {
   dataChanged: () => void
   settingsChanged: () => void
   /** 서버를 목록에서 지우기 직전에 */
-  beforeServerRemoved?: (id: string) => Promise<void>
+  /** 끝난 것을 확인하지 못한 터미널이 있으면 true */
+  beforeServerRemoved?: (id: string) => Promise<boolean>
 }
 
 /** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts가 맡는다 */
@@ -123,8 +124,10 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
         : invalid(),
     [INVOKE.serversRemove]: async (id) => {
       if (!isId(id)) return invalid()
-      await beforeServerRemoved?.(id).catch(() => {})
-      return changed(data.servers.remove(id))
+      // 끝내다 실패해도 지운다. 남았을 수 있다고 알린다
+      const terminalsMayRemain = (await beforeServerRemoved?.(id).catch(() => true)) ?? false
+      const result = await changed(data.servers.remove(id))
+      return result.ok ? { ok: true, value: { terminalsMayRemain } } : result
     },
 
     [INVOKE.groupsList]: () => data.groups.list(),

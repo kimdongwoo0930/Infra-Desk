@@ -188,18 +188,33 @@ test('연결하기 전에 ×하면 조회 연결로 끝내고, 연결이 없으�
   await next.terminals.forget(server.id, 3)
   assert.equal(ssh.sessions().length, 2)
   assert.deepEqual(next.data.terminal.tabs(server.id).map((saved) => saved.no), [2, 4])
-  // 서버를 지우기 직전: 연결하지 않은 4의 세션을 끝낸다. 붙어 있는 2는 평소의 길이 맡는다
-  await next.terminals.endSaved(server.id)
-  assert.equal(ssh.sessions().length, 1)
+  // 서버를 지우기 직전: 연결하지 않은 4와 붙어 있는 2의 세션을 모두 끝내고 확인한다
+  assert.equal(await next.terminals.endSaved(server.id), false)
+  assert.equal(ssh.sessions().length, 0)
+  assert.equal(next.ends.get(info.id)?.reason, 'removed')
   // 끊긴 채 열려 있는 탭의 것도 서버에 닿으면 끝낸다
+  const open = async (no: number) => {
+    const made = next.terminals.create(OWNER, server.id, 80, 24, undefined, no)!
+    assert.ok((await next.terminals.start(OWNER, made.id)).ok)
+    return made.id
+  }
+  const lost = await open(5)
   for (const socket of ssh.sockets) socket.destroy()
-  await until(() => next.ends.has(info.id), '끊김 알림')
+  await until(() => next.ends.has(lost), '끊김 알림')
+  // 서버에 닿지 못한다: 확인하지 못했다
+  assert.equal(await next.terminals.endSaved(server.id), true)
+  assert.equal(ssh.sessions().length, 1)
   // 서버에 다시 닿은 것: 다른 탭을 연다
-  const other = next.terminals.create(OWNER, server.id, 80, 24, undefined, 5)!
-  assert.ok((await next.terminals.start(OWNER, other.id)).ok)
+  await open(6)
   assert.equal(ssh.sessions().length, 2)
-  await next.terminals.endSaved(server.id)
-  assert.equal(ssh.sessions().length, 1, '붙어 있는 것만 남는다')
+  assert.equal(await next.terminals.endSaved(server.id), false)
+  assert.equal(ssh.sessions().length, 0)
+})
+
+test('저장한 세션이 없는 서버를 지우면 남을 것도 없다', skip, async (t) => {
+  const ssh = await tmuxServer(t)
+  const s = screen(t, [ssh.port], { tmux: () => true })
+  assert.equal(await s.terminals.endSaved((await s.add(ssh.port)).id), false)
 })
 
 test('서버를 지울 때 답이 오지 않으면 잠깐만 기다린다', skip, async (t) => {
@@ -216,7 +231,7 @@ test('서버를 지울 때 답이 오지 않으면 잠깐만 기다린다', skip
   await s.data.terminal.saveTab(server.id, { no: 3, session: newSessionName() })
   silent = true
   const began = performance.now()
-  await s.terminals.endSaved(server.id)
+  assert.equal(await s.terminals.endSaved(server.id), true, '답이 없는 것은 확인하지 못한 것')
   assert.ok(performance.now() - began < 5000)
 })
 

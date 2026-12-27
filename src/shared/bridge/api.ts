@@ -1,6 +1,5 @@
 import type { ScreenBridge } from './bridge'
-import type {
-  AppInfo,
+import type { AppInfo,
   ConnectionCheck,
   DataUsage,
   DeepPartial,
@@ -23,8 +22,7 @@ import type {
   TailscaleList,
   TailscaleOpener,
   Unsubscribe,
-  UpdateCheck
-} from '../models'
+  UpdateCheck, ServerRemoved } from '../models'
 
 // 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
 export interface InfraDeskApi {
@@ -41,7 +39,7 @@ export interface InfraDeskApi {
     /** 편집한 서버를 저장한다. draft.password는 새로 적었을 때만. checkId는 startEdit의 것 */
     update(serverId: string, draft: ServerDraft, checkId?: string): Promise<Result<Server>>
     move(id: string, groupId: string, order: number): Promise<Result<void>>
-    remove(id: string): Promise<Result<void>> // 앱 목록에서만
+    remove(id: string): Promise<Result<ServerRemoved | void>> // 앱 목록에서만
     recheck(id: string): Promise<void>
   }
   groups: {
