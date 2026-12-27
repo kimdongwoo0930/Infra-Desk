@@ -35,6 +35,8 @@ export interface ControlLimits {
 const NEWLINE = 0x0a
 const BACKSLASH = 0x5c
 const SPACE = 0x20
+/** %end 줄의 가장 긴 길이 */
+const END_MAX = 80
 
 const octal = (byte: number | undefined): number => (byte !== undefined && byte >= 0x30 && byte <= 0x37 ? byte - 0x30 : -1)
 
@@ -67,6 +69,11 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
   let broken = false
   /** 답 안의 너무 긴 줄. 줄이 끝날 때까지 담지 않고 흘린다 */
   let skipping = false
+  /** 흘리는 줄의 끝. 답의 끝이 붙어 있는지 본다 */
+  let skipped: Buffer = Buffer.alloc(0)
+  const skip = (data: Buffer): void => {
+    skipped = Buffer.from(Buffer.concat([skipped, data.subarray(-END_MAX)]).subarray(-END_MAX))
+  }
 
   const fail = (): void => {
     broken = true
@@ -88,23 +95,37 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
     block!.lines = []
   }
 
+  /**
+   * 이 줄이 답의 끝이면 어디서 시작하는지. 답 안의 글에 %end가 있어도 숫자 셋이 같아야 닫는다.
+   * 줄 끝에 붙어 올 수 있다: 3.0a는 capture-pane의 마지막 줄이 다음 줄로 이어지면 줄바꿈 없이 %end를 보낸다
+   */
+  function closing(text: Buffer, guard: string): { at: number; ok: boolean } | undefined {
+    const tail = text.toString('latin1', Math.max(0, text.length - END_MAX))
+    for (const [mark, ok] of [['%end ', true], ['%error ', false]] as const) {
+      if (tail.endsWith(mark + guard)) return { at: text.length - mark.length - guard.length, ok }
+    }
+    return undefined
+  }
+
+  /** 우리 것이 아닌 답(여는 명령)은 담지 않는다. 복사해 둔다: 줄은 큰 조각의 일부다 */
+  function keep(text: Buffer): void {
+    grow(text.length + 1)
+    if (!block?.ours || block.over) return
+    // 빈 줄은 byte가 없어도 담는 자리를 쓴다
+    if (block.lines.length >= replyMaxLines) drop()
+    else block.lines.push(Buffer.from(text))
+  }
+
   function line(text: Buffer): void {
     if (block) {
-      // 답 안의 글에 %end가 있어도 숫자 셋이 같아야 닫는다
-      const head = text[0] === 0x25 && text.length < 80 ? text.toString('latin1') : ''
-      const ok = head === `%end ${block.guard}`
-      if (ok || head === `%error ${block.guard}`) {
-        const { ours, lines, over } = block
-        block = undefined
-        if (ours) events.reply({ ok, lines, ...(over && { over }) })
-        return
-      }
-      grow(text.length + 1)
-      // 우리 것이 아닌 답(여는 명령)은 담지 않는다. 복사해 둔다: 줄은 큰 조각의 일부다
-      if (!block?.ours || block.over) return
-      // 빈 줄은 byte가 없어도 담는 자리를 쓴다
-      if (block.lines.length >= replyMaxLines) drop()
-      else block.lines.push(Buffer.from(text))
+      const end = closing(text, block.guard)
+      if (!end) return keep(text)
+      if (end.at > 0) keep(text.subarray(0, end.at))
+      // keep에서 버리는 상한을 넘었으면 닫혔다
+      if (!block) return
+      const { ours, lines, over } = block
+      block = undefined
+      if (ours) events.reply({ ok: end.ok, lines, ...(over && { over }) })
       return
     }
     if (text[0] !== 0x25) return
@@ -125,6 +146,7 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
   function tooLong(bytes: number): void {
     if (!block) return fail()
     skipping = true
+    skipped = Buffer.alloc(0)
     parts = []
     loose = []
     held = 0
@@ -144,6 +166,8 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
         else if (skipping) grow(tail.length + 1)
         if (skipping) {
           skipping = false
+          skip(tail)
+          if (block && closing(skipped, block.guard)) line(skipped)
           continue
         }
         if (broken) return
@@ -155,7 +179,10 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
       }
       if (broken || from >= data.length) return
       const rest = data.subarray(from)
-      if (skipping) return grow(rest.length)
+      if (skipping) {
+        skip(rest)
+        return grow(rest.length)
+      }
       held += rest.length
       if (held > lineMaxBytes) return tooLong(held)
       loose.push(Buffer.from(rest))

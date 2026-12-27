@@ -105,9 +105,12 @@ export function refillData(replies: readonly ControlReply[], keep: number, paste
   if (on('mouse_sgr_flag')) out.push('\x1b[?1006h')
   if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && (paste !== false || SHELL_NAME.test(command)))) out.push('\x1b[?2004h')
   if (value.cursor_flag === '0') out.push('\x1b[?25l')
-  if (seen.cursor) out.push(`\x1b[${seen.cursor} q`)
-  // 마지막. 켜는 순간 xterm이 지금 포커스를 알릴 수 있다
-  if (seen.focus) out.push('\x1b[?1004h')
+  // 앞이 셸이면 쓰지 않는다. 켠 프로그램이 끊긴 동안 끝났을 수 있고, 셸 앞에서 포커스 알림이 켜져 있으면 창을 오갈 때마다 글자가 쳐진다
+  if (!SHELL_NAME.test(command)) {
+    if (seen.cursor) out.push(`\x1b[${seen.cursor} q`)
+    // 마지막. 켜는 순간 xterm이 지금 포커스를 알릴 수 있다
+    if (seen.focus) out.push('\x1b[?1004h')
+  }
 
   return Buffer.concat(out.map((piece) => (typeof piece === 'string' ? Buffer.from(piece, 'utf8') : piece)))
 }

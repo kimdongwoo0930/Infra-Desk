@@ -77,3 +77,5 @@ export const leftoverProgramMaxChars = 32
 /** tmux 설치를 입력한 뒤 생겼는지 조용히 확인하는 간격과 그만두는 때(ms) */
 export const tmuxInstallPollMs = 5000
 export const tmuxInstallWaitMs = 10 * 60_000
+/** 서버를 목록에서 지울 때 남은 세션이 끝나기를 기다리는 가장 긴 시간(ms). 넘으면 기다리지 않고 지운다 */
+export const removeEndWaitMs = 2000

@@ -323,6 +323,20 @@ for (const [how, wipe] of [
   })
 }
 
+test('켠 프로그램이 끊긴 동안 끝나 셸이 앞이면 커서 모양과 포커스 알림을 켜지 않는다', skip, async (t) => {
+  const { s, chunks, type, tab, cut, again } = await start(t)
+  const { id } = await tab()
+  type(id, `printf '\\033[5 q\\033[?1004h'; echo "R""DY"; sleep 2; printf '\\033[?1004l\\033[0 q'\r`)
+  await s.shows(id, 'RDY')
+  await cut(id)
+  await sleep(2500)
+  await again(id)
+  await s.shows(id, 'RDY')
+  await sleep(300)
+  const { terminal } = await draw(chunks(id))
+  assert.equal(terminal.modes.sendFocusMode, false)
+})
+
 test('어떻게 열렸는지는 그 셸의 첫 글보다 먼저 간다', skip, async (t) => {
   const { s, run, tab, cut, again } = await start(t)
   const { id } = await tab()

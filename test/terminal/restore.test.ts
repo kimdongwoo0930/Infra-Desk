@@ -201,3 +201,21 @@ test('연결하기 전에 ×하면 조회 연결로 끝내고, 연결이 없으�
   await next.terminals.endSaved(server.id)
   assert.equal(ssh.sessions().length, 1, '붙어 있는 것만 남는다')
 })
+
+test('서버를 지울 때 답이 오지 않으면 잠깐만 기다린다', skip, async (t) => {
+  let silent = false
+  const ssh = await tmuxServer(t, { rewrite: (command) => (silent && command.includes('kill-session') ? 'sleep 20' : command) })
+  const s = screen(t, [ssh.port], { tmux: () => true, settleMs: 100 })
+  const server = await s.add(ssh.port)
+  const info = s.terminals.create(OWNER, server.id, 80, 24, undefined, 1)!
+  assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+  await s.shows(info.id, 'P> ')
+  // 다른 탭 하나가 연결을 쥐고, 첫 탭의 것은 끝내야 하는 상태로
+  const other = s.terminals.create(OWNER, server.id, 80, 24, undefined, 2)!
+  assert.ok((await s.terminals.start(OWNER, other.id)).ok)
+  await s.data.terminal.saveTab(server.id, { no: 3, session: newSessionName() })
+  silent = true
+  const began = performance.now()
+  await s.terminals.endSaved(server.id)
+  assert.ok(performance.now() - began < 5000)
+})

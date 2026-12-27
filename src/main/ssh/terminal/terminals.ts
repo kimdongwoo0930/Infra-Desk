@@ -12,7 +12,7 @@ import { openCommandChannel, runCommand } from '../../commands/run'
 import { openShell, recordShell } from '../../commands/terminal/shell'
 import { endCommand, endedSessions, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { macLocale, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, tmuxRetryMs } from '../../config/terminal'
+import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -489,7 +489,14 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       const sessions = data.terminal.tabs(serverId).flatMap(({ session }) => (session && !attached.has(session) ? [session] : []))
       const connection = links.connection(serverId) ?? queryConnection?.(serverId)
       const server = data.servers.get(serverId)
-      if (sessions.length && connection && server) await endOver(connection, server, sessions.slice(0, tmuxEndBatch), 'user')
+      if (!sessions.length || !connection || !server) return
+      // 소리 없이 죽은 연결이면 답이 오지 않는다. [목록에서 삭제]가 명령의 제한만큼 멈춰 보이지 않게 잠깐만 기다린다
+      const waited = new AbortController()
+      await Promise.race([
+        endOver(connection, server, sessions.slice(0, tmuxEndBatch), 'user'),
+        sleep(removeEndWaitMs, undefined, { signal: waited.signal }).catch(() => {})
+      ])
+      waited.abort()
     },
 
     /** 그 화면이 새로 고쳐지거나 없어졌다 */

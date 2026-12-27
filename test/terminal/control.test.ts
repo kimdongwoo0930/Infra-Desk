@@ -59,6 +59,16 @@ test('받은 조각을 고쳐 써도 들고 있던 줄은 그대로다', () => {
   assert.deepEqual(seen, ['ok keep|%output'])
 })
 
+test('답의 끝이 마지막 줄에 붙어 와도 닫는다 (3.0a의 이어진 줄)', () => {
+  const { seen, parser } = parse()
+  parser.push(Buffer.from('%begin 1 1 1\none\ntwo%end 1 1 1\n%begin 2 2 1\nbad%error 2 2 1\n%begin 3 3 1\nkeep %end 9 9 1\n%end 3 3 1\n'))
+  assert.deepEqual(seen, ['ok one|two', 'error bad', 'ok keep %end 9 9 1'])
+
+  const long = parse({ lineMaxBytes: 16 })
+  for (const piece of ['%begin 1 1 1\n', 'x'.repeat(40), '%end 1 ', '1 1\n', '%begin 2 2 1\nok\n%end 2 2 1\n']) long.parser.push(Buffer.from(piece))
+  assert.deepEqual(long.seen, ['ok ', 'ok ok'])
+})
+
 test('1byte씩 와서 여러 번 합쳐진 긴 줄도 그대로다', () => {
   const { seen, parser } = parse()
   const text = 'abcdefghij'.repeat(500)
