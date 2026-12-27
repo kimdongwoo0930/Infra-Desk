@@ -1,3 +1,4 @@
+import type { ScreenBridge } from './bridge'
 import type {
   AppInfo,
   ConnectionCheck,
@@ -27,6 +28,7 @@ import type {
 
 // 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
 export interface InfraDeskApi {
+  screen: ScreenBridge
   servers: {
     list(): Promise<Server[]>
     /** 서버·그룹·키 목록이 바뀌면 부른다. 받은 쪽이 list를 다시 읽는다 */

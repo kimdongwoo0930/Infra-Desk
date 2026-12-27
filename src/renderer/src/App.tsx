@@ -3,6 +3,7 @@ import { FirstRun } from './features/first-run/FirstRun'
 import { AppShell } from './layout/AppShell'
 import { TitleBar } from './layout/TitleBar'
 import { startData, useData } from './stores/data'
+import { restoreScreen, useUi } from './stores/ui'
 
 // 빌드한 앱에서는 이 가져오기가 통째로 빠진다
 const Gallery = import.meta.env.DEV ? lazy(() => import('./gallery/Gallery')) : null
@@ -10,9 +11,11 @@ const Gallery = import.meta.env.DEV ? lazy(() => import('./gallery/Gallery')) : 
 export function App() {
   const theme = useData((s) => s.settings?.general.theme)
   const ready = useData((s) => s.settings !== null)
+  const restored = useUi((s) => s.restored)
   const [gallery, setGallery] = useState(false)
 
   useEffect(() => startData(), [])
+  useEffect(() => void restoreScreen(), [])
   useEffect(() => {
     if (!import.meta.env.DEV) return undefined
     return window.dev?.onGallery(() => setGallery(true))
@@ -39,6 +42,6 @@ export function App() {
     )
   }
   // 첫 실행인지 알기 전에는 바탕만 보인다
-  if (!ready) return null
+  if (!ready || !restored) return null
   return theme ? <AppShell /> : <FirstRun />
 }

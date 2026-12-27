@@ -4,6 +4,8 @@ import { terminalInputMaxChars, terminalSizeMax, terminalUnackedHighBytes, termi
 import type { LeftoverCleanup } from '../ssh/terminal/leftovers'
 import type { Terminals } from '../ssh/terminal/terminals'
 import { isId } from './validate'
+import { isTabNo } from '../store/terminalData'
+import { isRecord } from '../store/jsonDoc'
 
 const isSize = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= terminalSizeMax
 /** 한 번에 알릴 수 있는 것은 아직 안 알린 것보다 많지 않다 */
@@ -13,12 +15,17 @@ const isBytes = (value: unknown): value is number =>
 /** owner는 요청을 보낸 창 */
 export function createTerminalHandlers(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'take' | 'end'>) {
   return {
-    create: (serverId: unknown, cols: unknown, rows: unknown, key?: unknown) => {
+    create: (serverId: unknown, cols: unknown, rows: unknown, from?: unknown) => {
       if (!isId(serverId) || !isSize(cols) || !isSize(rows)) return undefined
-      if (key === undefined) return terminals.create(owner, serverId, cols, rows)
+      const { key, tab: no, restored } = isRecord(from) ? from : ({} as Record<string, unknown>)
+      const tab = isTabNo(no) ? no : undefined
+      if (key === undefined) return terminals.create(owner, serverId, cols, rows, undefined, tab, restored === true)
       // main이 알려 준 번호만 받는다
       const session = isId(key) ? leftovers?.take(serverId, key) : undefined
-      return session ? terminals.create(owner, serverId, cols, rows, session) : undefined
+      return session ? terminals.create(owner, serverId, cols, rows, session, tab) : undefined
+    },
+    forget: async (serverId: unknown, tab: unknown): Promise<void> => {
+      if (isId(serverId) && isTabNo(tab)) await terminals.forget(serverId, tab)
     },
     leftoversList: () => leftovers?.list() ?? [],
     leftoversEnd: async (noticeId: unknown): Promise<boolean> => (isId(noticeId) && leftovers ? leftovers.end(noticeId) : false),
@@ -47,6 +54,7 @@ export function terminalChannels(terminals: Terminals, owner: number, leftovers?
     [INVOKE.terminalResize]: h.resize,
     [INVOKE.terminalAck]: h.ack,
     [INVOKE.terminalClose]: h.close,
+    [INVOKE.terminalForget]: h.forget,
     [INVOKE.leftoversList]: h.leftoversList,
     [INVOKE.leftoversEnd]: h.leftoversEnd
   } satisfies Record<string, (...args: unknown[]) => unknown>

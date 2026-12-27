@@ -11,8 +11,8 @@ function fake() {
   let emit: (event: TerminalEvent) => void = () => {}
   const next: { mode?: TerminalMode; result?: TerminalStart } = {}
   const bridge: TerminalBridge = {
-    async create(_server, _cols, _rows, key) {
-      calls.push(`create${key ? ` ${key}` : ''}`)
+    async create(_server, _cols, _rows, from) {
+      calls.push(`create${from?.key ? ` ${from.key}` : ''}${from?.restored ? ' restored' : ''}`)
       return { id: `t${++made}`, user: 'u', host: 'h' }
     },
     async start(id) {
@@ -25,6 +25,7 @@ function fake() {
     resize: async () => {},
     ack: async () => {},
     close: async (id) => void calls.push(`close ${id}`),
+    forget: async (_server, tab) => void calls.push(`forget ${tab}`),
     onEvent: (cb) => ((emit = cb), () => {})
   }
   const support = realTerminal(bridge, { list: async () => [], end: async () => true, onChanged: () => () => {} })
@@ -39,7 +40,7 @@ const lost = (id: string): TerminalEvent => ({ id, type: 'end', reason: 'lost', 
 test('tmux 탭은 끊긴 뒤에도, 다시 열지 못한 뒤에도 같은 번호로 연다. ×에만 닫는다', async () => {
   const { calls, next, support, sink, size, seen, emit } = fake()
   next.mode = { kind: 'tmux', resumed: false }
-  const channel = support.open('s')
+  const channel = support.open('s', { tab: 1 })
   await channel.open(size, sink)
   await channel.open(size, sink)
   emit(lost('t1'))
@@ -56,7 +57,7 @@ test('tmux 탭은 끊긴 뒤에도, 다시 열지 못한 뒤에도 같은 번호
 test('일반 셸은 다시 열 때 앞 번호를 버리고 새 번호를 받는다', async () => {
   const { calls, next, support, sink, size, emit } = fake()
   next.mode = { kind: 'shell', why: 'missing' }
-  const channel = support.open('s')
+  const channel = support.open('s', { tab: 1 })
   await channel.open(size, sink)
   emit(lost('t1'))
   assert.deepEqual(calls, ['create', 'start t1'])
@@ -74,8 +75,21 @@ test('일반 셸은 다시 열 때 앞 번호를 버리고 새 번호를 받는�
 test('남아 있던 터미널을 여는 탭은 처음부터 번호를 지킨다', async () => {
   const { calls, next, support, sink, size } = fake()
   next.result = { ok: false, reason: 'connect' }
-  const channel = support.open('s', 'key1')
+  const channel = support.open('s', { tab: 1, key: 'key1' }, true)
   await channel.open(size, sink)
   await channel.open(size, sink)
   assert.deepEqual(calls, ['create key1', 'start t1', 'start t1'])
+})
+
+test('되살린 탭: tmux는 실패해도 번호를 지키고, 일반 셸은 main이 버린 번호를 다시 쓰지 않는다', async () => {
+  const { calls, next, support, sink, size } = fake()
+  next.result = { ok: false, reason: 'connect' }
+  const tmux = support.open('s', { tab: 1, restored: true }, true)
+  await tmux.open(size, sink)
+  await tmux.open(size, sink)
+  assert.deepEqual(calls.splice(0), ['create restored', 'start t1', 'start t1'])
+  const plain = support.open('s', { tab: 2, restored: true })
+  await plain.open(size, sink)
+  await plain.open(size, sink)
+  assert.deepEqual(calls, ['create restored', 'start t2', 'create restored', 'start t3'])
 })

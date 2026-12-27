@@ -42,6 +42,8 @@ interface Terminal {
   tmux?: ReturnType<typeof createTmuxSession>
   /** 셸이 끝났거나 끊겼다. tmux 탭은 다시 start할 수 있다 */
   ended?: boolean
+  /** 화면의 탭 번호. 앱을 다시 켜면 이 번호로 되살린다 */
+  tab?: number
 }
 
 /** 연 것 */
@@ -69,9 +71,11 @@ export interface TerminalsOptions {
   tmux?: () => boolean
   tmuxEndMs?: number
   tmuxLimits?: Parameters<typeof createTmuxSession>[1]['limits']
+  /** 그 서버의 조회 연결. 터미널 연결이 없는 탭의 세션을 끝낼 때 */
+  connection?: (serverId: string) => VerifiedConnection | undefined
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -174,8 +178,9 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     return channel && { channel, connection, mode: { kind: 'shell', why: tried } }
   }
 
-  /** 이 앱의 탭이 쥔 세션. 끊긴 채 열려 있는 탭의 것도 */
-  const inUse = (session: string): boolean => [...terminals.values()].some((t) => t.session === session)
+  const live = (session: string): boolean => [...terminals.values()].some((t) => t.session === session)
+  /** 이 앱의 탭이 쥔 세션. 끊긴 채 열려 있는 탭, 되살린 뒤 아직 연결하지 않은 탭의 것도 */
+  const inUse = (session: string): boolean => live(session) || data.terminal.savedSession(session)
 
   /** 세션들을 끝내고, 확인된 것은 적어 둔 것에서 뺀다 */
   async function endOver(connection: VerifiedConnection, server: Server, sessions: string[], requester: 'user' | 'app'): Promise<void> {
@@ -226,6 +231,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   function finish(terminal: Terminal, reason: 'exit' | 'lost'): void {
     const { channel, output, id, owner, exitCode } = terminal
     if (!channel) return
+    // 끝난 셸의 탭은 되살리지 않는다
+    if (reason === 'exit' && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     clearTimeout(terminal.settling)
     // 남은 글은 tmux가 있어야 풀린다
     output?.end()
@@ -289,6 +296,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       links.leave(terminal.serverId)
     }
     // 마지막 탭이면 연결도 닫히므로, 끝난 것을 확인한 뒤에 (기다리는 시간에는 상한이 있다)
+    if (end && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     const ending = end && terminal.session ? endSession(terminal, end.record) : undefined
     // 닫은 탭의 끝남은 알리지 않는다
     terminal.channel = terminal.input = terminal.output = terminal.link = terminal.tmux = undefined
@@ -299,14 +307,18 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   return {
     inUse,
     endLeftovers,
-    hasTabs: (serverId: string): boolean => [...terminals.values()].some((t) => t.serverId === serverId),
+    hasTabs: (serverId: string): boolean => [...terminals.values()].some((t) => t.serverId === serverId) || data.terminal.tabs(serverId).length > 0,
 
-    /** session은 서버에 남아 있던 것을 여는 탭. 화면에서 온 값이 아니라 main이 찾은 이름이다 */
-    create(owner: number, serverId: string, cols: number, rows: number, session?: string): TerminalInfo | undefined {
+    /**
+     * session은 서버에 남아 있던 것을 여는 탭. 화면에서 온 값이 아니라 main이 찾은 이름이다.
+     * restored는 되살린 탭. 그 번호로 적어 둔 세션에 붙는다
+     */
+    create(owner: number, serverId: string, cols: number, rows: number, session?: string, tab?: number, restored?: boolean): TerminalInfo | undefined {
       const server = data.servers.get(serverId)
-      if (!server || terminals.size >= max || (session !== undefined && inUse(session))) return undefined
+      if (restored && tab) session = data.terminal.tabs(serverId).find((saved) => saved.no === tab)?.session
+      if (!server || terminals.size >= max || (session !== undefined && live(session))) return undefined
       const id = randomUUID()
-      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {}, ...(session && { session }) })
+      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {}, ...(session && { session }), ...(tab && { tab }) })
       links.enter(serverId)
       held?.(owner, true)
       return { id, user: server.user, host: server.host }
@@ -353,6 +365,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       // 첫 글보다 먼저 가야 화면이 그 글을 맞게 읽는다
       send(owner, { id, type: 'mode', mode: made!.mode })
       wire(terminal, made!, opened.link)
+      if (terminal.tab) void data.terminal.saveTab(server.id, { no: terminal.tab, ...(made!.tmux && { session: made!.tmux.session }) })
       if (made!.tmux) void endLeftovers(made!.connection, server)
       // 여는 동안 크기가 바뀌었다
       else if (terminal.size !== size) opened.channel.setWindow(terminal.size.rows, terminal.size.cols, 0, 0)
@@ -383,6 +396,28 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     close(owner: number, id: string): void {
       const terminal = mine(owner, id)
       if (terminal) destroy(terminal, { record: true })
+    },
+
+    /** ×한 탭의 채널이 없다(되살린 뒤 연결하지 않았다). 적어 둔 것을 지우고 세션을 끝낸다 */
+    async forget(serverId: string, tab: number): Promise<void> {
+      const saved = data.terminal.tabs(serverId).find((t) => t.no === tab)
+      if (!saved) return
+      const { session } = saved
+      // 끝내지 못해도 다음에 끝내게 먼저 적는다
+      const pending = session && !live(session) ? data.terminal.addPendingEnd(serverId, session) : undefined
+      void data.terminal.dropTab(serverId, tab)
+      if (!pending) return
+      const connection = links.connection(serverId) ?? queryConnection?.(serverId)
+      const server = data.servers.get(serverId)
+      if (connection && server) await endOver(connection, server, [session!], 'user')
+    },
+
+    /** 서버를 목록에서 지우기 직전. 연결하지 않은 탭의 세션도 확인 창의 말대로 끝낸다 */
+    async endSaved(serverId: string): Promise<void> {
+      const sessions = data.terminal.tabs(serverId).flatMap(({ session }) => (session && !live(session) ? [session] : []))
+      const connection = links.connection(serverId) ?? queryConnection?.(serverId)
+      const server = data.servers.get(serverId)
+      if (sessions.length && connection && server) await endOver(connection, server, sessions.slice(0, tmuxEndBatch), 'user')
     },
 
     /** 그 화면이 새로 고쳐지거나 없어졌다 */

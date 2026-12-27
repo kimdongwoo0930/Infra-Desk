@@ -21,7 +21,7 @@ import type { AuthKind } from '../server-form/authKind'
 import { BLOCKED_NOTES, ConnectionFields } from '../server-form/ConnectionFields'
 import { ChangedNote, Panel } from '../server-form/parts'
 import { agentPair, changesOf, draftOf, modeOf, passwordNote, valuesOf, type EditValues } from './diff'
-import { backToInput, changeValue, forgetEditTrust, patchEdit, saveEdit, startEditCheck, trustEdit, useEdit, type Edit } from './store'
+import { backToInput, changeValue, ensureEdit, forgetEditTrust, patchEdit, saveEdit, startEditCheck, trustEdit, useEdit, type Edit } from './store'
 
 const SOURCES = { manual: '직접 입력으로', 'ssh-config': 'ssh config에서', tailscale: 'Tailscale에서' }
 
@@ -30,6 +30,9 @@ const METHODS: Record<AuthKind, string> = { key: '키 파일', agent: 'ssh-agent
 export function EditServer({ server }: { server: Server }) {
   const edit = useEdit((s) => s.byServer[server.id])
   const checking = Boolean(edit?.checking)
+
+  // 앱이 되살린 편집 탭은 openEdit을 거치지 않았다
+  useEffect(() => ensureEdit(server.id), [server.id])
 
   // 입력과 확인 화면이 바뀔 때 스크롤은 위에서부터
   useEffect(() => {

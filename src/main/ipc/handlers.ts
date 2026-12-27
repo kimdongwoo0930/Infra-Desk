@@ -36,15 +36,17 @@ export interface HandlerDeps {
   /** 서버·그룹·키 목록이 바뀌었다 */
   dataChanged: () => void
   settingsChanged: () => void
+  /** 서버를 목록에서 지우기 직전에 */
+  beforeServerRemoved?: (id: string) => Promise<void>
 }
 
-/** 터미널 채널은 terminalHandlers.ts가 맡는다 */
-export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}`>, (...args: unknown[]) => unknown>
+/** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts가 맡는다 */
+export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged, beforeServerRemoved }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -119,7 +121,11 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
       isId(id) && isId(groupId) && whole(order) !== null
         ? changed(data.servers.move(id, groupId, order as number))
         : invalid(),
-    [INVOKE.serversRemove]: (id) => (isId(id) ? changed(data.servers.remove(id)) : invalid()),
+    [INVOKE.serversRemove]: async (id) => {
+      if (!isId(id)) return invalid()
+      await beforeServerRemoved?.(id).catch(() => {})
+      return changed(data.servers.remove(id))
+    },
 
     [INVOKE.groupsList]: () => data.groups.list(),
     [INVOKE.groupsCreate]: (name) => (isText(name) ? changed(data.groups.create(name)) : invalid()),

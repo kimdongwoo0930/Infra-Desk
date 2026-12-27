@@ -14,13 +14,15 @@ import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { closeNotices, notify } from '../../stores/notices'
-import { selectServer, setTerminalState, useUi } from '../../stores/ui'
+import { resumeTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
 import { badgeOf } from './badge'
 import { channelOf } from './channels'
 import { failureOf } from './failure'
 import { TerminalView } from './TerminalView'
 
 type Phase =
+  /** 되살린 탭. [다시 연결]을 누르기 전 */
+  | { kind: 'waiting' }
   | { kind: 'opening' }
   | { kind: 'open'; since: number }
   | { kind: 'ended'; end: TerminalEnd }
@@ -29,6 +31,7 @@ type Phase =
 
 const stateOf = (phase: Phase): TerminalState => {
   if (phase.kind === 'opening' || phase.kind === 'open') return phase.kind
+  if (phase.kind === 'waiting') return 'lost'
   if (phase.kind !== 'ended') return 'failed'
   return phase.end.reason === 'exit' ? 'exited' : 'lost'
 }
@@ -51,21 +54,29 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
     const tab = useUi.getState().tabs[server.id]?.tabs.find((t) => t.id === tabId)
     return tab?.kind === 'terminal' ? tab : undefined
   })
+  const waiting = useUi((s) => {
+    const tab = s.tabs[server.id]?.tabs.find((t) => t.id === tabId)
+    return tab?.kind === 'terminal' && tab.restored?.waiting === true
+  })
+  /** 이 서버에서 아직 연결하지 않은 탭들. 글로 이어야 바뀔 때만 다시 그린다 */
+  const others = useUi((s) => (s.tabs[server.id]?.tabs ?? []).flatMap((t) => (t.kind === 'terminal' && t.restored?.waiting ? [t.id] : [])).join(' '))
   /** 화면이 만들어진 뒤에 받는다. 개발 모드가 부품을 두 번 만들 때 첫 글이 버려지지 않게 */
   const [channel, setChannel] = useState<TerminalChannel | null>(null)
   const [mode, setMode] = useState<TerminalMode>()
   /** 서버에 셸이 남는 탭. 열기 전에는 남아 있던 것을 여는 탭만 */
-  const tmux = mode ? mode.kind === 'tmux' : Boolean(started?.leftover)
-  const [phase, setPhase] = useState<Phase>({ kind: 'opening' })
+  const tmux = mode ? mode.kind === 'tmux' : Boolean(started?.leftover || started?.tmux)
+  const [phase, setPhase] = useState<Phase>({ kind: started?.restored?.waiting ? 'waiting' : 'opening' })
   const [who, setWho] = useState(() => nameOf(server))
   const fontSizePx = useData((s) => s.settings?.terminal.fontSizePx ?? DEFAULT_SETTINGS.terminal.fontSizePx)
 
   useEffect(() => {
-    setChannel(channelOf(server.id, tabId, () => support.open(server.id, started?.leftover)))
+    if (waiting) return
+    const from = { tab: tabNoOf(tabId), ...(started?.leftover && { key: started.leftover }), ...(started?.restored && { restored: true }) }
+    setChannel(channelOf(server.id, tabId, () => support.open(server.id, from, Boolean(started?.leftover || started?.tmux))))
     setWho(nameOf(useData.getState().servers.find((s) => s.id === server.id) ?? server))
     // 화면을 만들지 못한 탭은 그 까닭을 둔다
     setPhase((now) => (now.kind === 'broken' ? now : { kind: 'opening' }))
-  }, [attempt])
+  }, [attempt, waiting])
 
   const state = stateOf(phase)
   useEffect(() => setTerminalState(server.id, tabId, state, tmux), [server.id, tabId, state, tmux])
@@ -114,6 +125,18 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
         />
         {active && <FontNotice size={fontSizePx} />}
         {phase.kind === 'opening' && <Opening />}
+        {phase.kind === 'waiting' && (
+          <Card
+            icon={<Unplug />}
+            title={started?.restored?.after === 'reopen' ? '화면을 다시 열어서 연결을 닫아뒀어요' : '앱을 다시 켜서 연결을 닫아뒀어요'}
+            lines={[tmux ? '다시 연결하면 하던 화면이 이어져요' : '이전 화면은 이어지지 않아요']}
+          >
+            {others.includes(' ') && <Button onClick={() => resumeTabs(server.id, others.split(' '))}>{others.split(' ').length}개 모두 다시 연결</Button>}
+            <Button variant="primary" onClick={() => resumeTabs(server.id, [tabId])}>
+              다시 연결
+            </Button>
+          </Card>
+        )}
         {phase.kind === 'ended' && phase.end.reason === 'lost' && (
           <Card
             icon={<Unplug />}

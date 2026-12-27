@@ -15,6 +15,8 @@ import { UPDATE_CHECK_MS } from './timing'
 export function createMockApi(): InfraDeskApi {
   startTicking()
   return {
+    // 예시 데이터는 켤 때마다 새로라 이어갈 화면이 없다
+    screen: { restore: async () => ({ after: 'restart' as const, view: null, servers: {}, terminals: {} }), save: async () => {} },
     servers,
     groups,
     keys,

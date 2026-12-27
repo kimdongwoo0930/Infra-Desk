@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type LeftoverBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
+import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
 import { exposeDevBridge } from './dev'
@@ -94,6 +94,7 @@ const terminal: TerminalBridge = {
   resize: call(INVOKE.terminalResize),
   ack: call(INVOKE.terminalAck),
   close: call(INVOKE.terminalClose),
+  forget: call(INVOKE.terminalForget),
   onEvent: (cb) => listen(EVENTS.terminal, cb)
 }
 
@@ -103,11 +104,17 @@ const leftovers: LeftoverBridge = {
   onChanged: (cb) => listen(EVENTS.leftoversChanged, cb)
 }
 
+const screen: ScreenBridge = {
+  restore: call(INVOKE.screenRestore),
+  save: call(INVOKE.screenSave)
+}
+
 // renderer에 허용할 것만 여기에 더한다
 const bridge: PreloadBridge = {
   store,
   terminal,
   leftovers,
+  screen,
   os: initial?.os ?? 'mac',
   testData: initial?.testData === true,
   initialTheme: initial?.theme === 'light' ? 'light' : 'dark',

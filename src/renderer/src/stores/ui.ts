@@ -1,7 +1,7 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
-import type { LeftoverNotice, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
-import { api } from '../api'
+import type { LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
+import { api, terminalSupport } from '../api'
 import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
@@ -42,6 +42,8 @@ interface UiState {
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
   narrow: boolean
   narrowRight: boolean
+  /** 지난 화면을 되살려 봤다. 그 전에는 그리지도 적지도 않는다 */
+  restored: boolean
 }
 
 export const useUi = create<UiState>()(() => ({
@@ -59,7 +61,8 @@ export const useUi = create<UiState>()(() => ({
   ending: null,
   fontNotice: 0,
   narrow: false,
-  narrowRight: false
+  narrowRight: false,
+  restored: false
 }))
 
 const freshTabs = (serverId: string): ServerTabs => ({
@@ -122,9 +125,23 @@ export function closeTab(serverId: string, tabId: string): void {
   removeTab(serverId, tabId)
 }
 
+/** 되살린 터미널 탭의 [다시 연결]. 여기서부터는 보통 탭과 같다 */
+export function resumeTabs(serverId: string, tabIds: readonly string[]): void {
+  setTabs(serverId, (t) => ({
+    ...t,
+    tabs: t.tabs.map((tab) =>
+      tab.kind === 'terminal' && tab.restored && tabIds.includes(tab.id) ? { ...tab, restored: { ...tab.restored, waiting: false } } : tab
+    )
+  }))
+}
+
+export const tabNoOf = (tabId: string): number => Number(tabId.slice('terminal-'.length))
+
 /** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
 export function removeTab(serverId: string, tabId: string): void {
   closeChannel(serverId, tabId)
+  // 채널이 없던 탭(되살린 뒤 연결하지 않은 것)의 세션도 끝낸다
+  if (tabId.startsWith('terminal-')) terminalSupport?.forget(serverId, tabNoOf(tabId))
   setTabs(serverId, (t) => {
     const index = t.tabs.findIndex((tab) => tab.id === tabId)
     if (index < 0 || t.tabs[index]?.kind === 'overview') return t
@@ -246,4 +263,56 @@ useUi.subscribe(({ view, fresh }, before) => {
     const { [left]: _seen, ...rest } = useUi.getState().fresh
     useUi.setState({ fresh: rest })
   }
+})
+
+function applyScreen({ view, servers, terminals, after }: RestoredScreen): void {
+  const now = useUi.getState()
+  // 되살리는 사이에 벌써 무언가 했으면 그대로 둔다
+  if (now.view.kind !== 'home' || Object.keys(now.tabs).length > 0) return
+  const tabs: Record<string, ServerTabs> = {}
+  const terminalCount: Record<string, number> = {}
+  for (const [serverId, layout] of Object.entries(servers)) {
+    const restored = layout.tabs.map((id): ServerTab => {
+      if (id === 'edit') return { id, kind: 'edit' }
+      const no = tabNoOf(id)
+      terminalCount[serverId] = Math.max(terminalCount[serverId] ?? 0, no)
+      return { id, kind: 'terminal', title: `터미널 ${no}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }
+    })
+    tabs[serverId] = { serverId, tabs: [...freshTabs(serverId).tabs, ...restored], activeId: layout.active }
+  }
+  useUi.setState({ tabs, terminalCount, view: view ? { kind: 'server', serverId: view } : { kind: 'home' } })
+}
+
+let restoring: Promise<void> | undefined
+
+/** 켤 때 한 번. 화면을 다시 열었을 때도 */
+export function restoreScreen(): Promise<void> {
+  return (restoring ??= api.screen
+    .restore()
+    .then(applyScreen)
+    // 되살리지 못해도 앱은 켜진다
+    .catch(() => {})
+    .then(() => useUi.setState({ restored: true })))
+}
+
+/** 설정이나 서버 추가를 보는 중이면 그 뒤에 있는 서버를 적는다 */
+function layoutOf({ view, beforeAdd, beforeSettings, tabs }: UiState): ScreenLayout {
+  let shown = view.kind === 'settings' ? beforeSettings : view
+  if (shown.kind === 'add-server') shown = beforeAdd
+  return {
+    view: shown.kind === 'server' ? shown.serverId : null,
+    servers: Object.fromEntries(
+      Object.entries(tabs).map(([id, t]) => [id, { tabs: t.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit').map((tab) => tab.id), active: t.activeId }])
+    )
+  }
+}
+
+let sent = ''
+useUi.subscribe((state) => {
+  if (!state.restored) return
+  const layout = layoutOf(state)
+  const text = JSON.stringify(layout)
+  if (text === sent) return
+  sent = text
+  void api.screen.save(layout).catch(() => {})
 })

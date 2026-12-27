@@ -10,6 +10,7 @@ import { createPool } from '../ssh/pool/pool'
 import { createLeftovers } from '../ssh/terminal/leftovers'
 import { createTerminals } from '../ssh/terminal/terminals'
 import { terminalChannels } from './terminalHandlers'
+import { createScreenHandlers, screenChannels } from './screenHandlers'
 import { createTailscaleOpener } from '../importFrom/tailscale/open'
 import { createTailscaleReader } from '../importFrom/tailscale/read'
 import { watchTailscale } from '../importFrom/tailscale/watch'
@@ -90,6 +91,7 @@ export function createServices(onSettings: () => void) {
     hostKeyPassed: pool.hostKeyPassed,
     looked: pool.lookAgain,
     tmux: useTmux,
+    connection: (serverId) => pool.connection(serverId),
     send: (owner, event) => sendTo(webContents.fromId(owner), EVENTS.terminal, event),
     // 가려지거나 접은 창은 타이머가 1초~1분으로 늦어진다. 그러면 화면이 못 그려 서버의 명령이 멈춘다
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
@@ -103,6 +105,9 @@ export function createServices(onSettings: () => void) {
     tmux: useTmux,
     changed: (notices) => sendToWindows(EVENTS.leftoversChanged, notices)
   })
+
+  // 자동 연결(과 남은 세션 정리)을 시작하기 전에 만든다
+  const screen = createScreenHandlers(data)
 
   // ssh config를 읽어 화면에 보여줄 때 여기에 적고, 확인과 저장이 여기를 본다
   const offered = createOffered()
@@ -144,6 +149,7 @@ export function createServices(onSettings: () => void) {
     takeProblems: () => problems.splice(0),
     openDataFolder: () => shell.openPath(app.getPath('userData')),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
+    beforeServerRemoved: (id) => terminals.endSaved(id),
     settingsChanged: () => {
       onSettings()
       sendToWindows(EVENTS.settingsChanged, data.settings.get())
@@ -151,7 +157,7 @@ export function createServices(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers) })
+    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...screenChannels(screen) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')

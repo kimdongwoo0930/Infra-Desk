@@ -5,3 +5,5 @@ export const scrollbackLines = 5000
 
 /** 이어 보기에 쓰는 가장 낮은 tmux 판 [큰 수, 작은 수]. 낮으면 일반 셸 */
 export const tmuxMinVersion = [3, 0] as const
+/** 탭 번호의 상한. 파일과 화면에서 온 값을 거른다 */
+export const terminalTabNoMax = 999_999

@@ -62,6 +62,10 @@ store.check.onChanged((check) => {
 })
 
 export const api: InfraDeskApi = {
+  screen: {
+    restore: () => window.api.screen.restore(),
+    save: (layout) => window.api.screen.save(layout)
+  },
   servers: {
     list: listServers,
     changed: (cb) => store.onDataChanged(cb),

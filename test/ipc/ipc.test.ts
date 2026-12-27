@@ -5,14 +5,15 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createCheckService } from '../../src/main/ssh/check/service'
 import { createPool } from '../../src/main/ssh/pool/pool'
-import { createHandlers } from '../../src/main/ipc/handlers'
+import { createHandlers, type HandlerDeps } from '../../src/main/ipc/handlers'
+import { screenChannels } from '../../src/main/ipc/screenHandlers'
 import { terminalChannels } from '../../src/main/ipc/terminalHandlers'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import { INVOKE } from '../../src/shared/bridge/bridge'
 import { tempDir } from '../helpers/temp'
 
-function setup() {
+function setup(more: Partial<HandlerDeps> = {}) {
   const dir = tempDir()
   let changes = 0
   const data = createData({ dir, home: tempDir(), cipher: testCipher, report: () => {} })
@@ -49,7 +50,8 @@ function setup() {
     takeProblems: () => [],
     openDataFolder: async () => '',
     dataChanged: () => changes++,
-    settingsChanged: () => {}
+    settingsChanged: () => {},
+    ...more
   })(1)
   return { dir, data, handlers, changes: () => changes }
 }
@@ -65,7 +67,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 
@@ -122,4 +124,15 @@ test('모르는 필드는 버리고 저장한다', async () => {
   ])
   assert.notEqual(server.id, 'mine')
   assert.equal(server.order, 0)
+})
+
+test('서버를 지우기 직전에 열린 탭의 세션을 끝낼 틈을 준다. 그것이 실패해도 지운다', async () => {
+  const seen: string[] = []
+  const { data, handlers } = setup({ beforeServerRemoved: async (id) => (seen.push(`${id}:${Boolean(data.servers.get(id))}`), Promise.reject(new Error('x'))) })
+  const group = data.groups.list()[0]!
+  const made = await data.servers.save({ name: 'a', groupId: group.id, host: 'h', port: 22, user: 'u', auth: { kind: 'tailscale-ssh' }, source: 'manual' })
+  assert.ok(made.ok)
+  await handlers[INVOKE.serversRemove](made.value.id)
+  assert.deepEqual(seen, [`${made.value.id}:true`])
+  assert.equal(data.servers.get(made.value.id), undefined)
 })

@@ -26,6 +26,9 @@ import { terminalTheme } from './theme'
 import { ignoreTmuxQueries } from './tmuxSafety'
 import { patchViewport } from './viewport'
 
+/** 가려진 탭은 칸을 잴 수 없다. 탭은 모두 같은 자리라 마지막으로 잰 크기로 연다 */
+let measured: { cols: number; rows: number } | undefined
+
 export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
   onMode(mode: TerminalMode): void
@@ -113,7 +116,10 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
 
     // 가려진 탭(폭 0)에서는 재지 않는다
     const fit = (): void => {
-      if (element.clientWidth > 0 && element.clientHeight > 0) fitting.fit()
+      if (element.clientWidth > 0 && element.clientHeight > 0) {
+        fitting.fit()
+        measured = { cols: terminal.cols, rows: terminal.rows }
+      } else if (measured) terminal.resize(measured.cols, measured.rows)
     }
     const gpu = gpuDrawing(terminal)
     current.current = { terminal, fit, gpu }

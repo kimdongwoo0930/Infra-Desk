@@ -1,5 +1,5 @@
 // 진짜 서버의 셸. main이 번호를 만들고, 그 번호의 소식만 여기로 나눠 준다
-import type { LeftoverBridge, TerminalBridge } from '../../../shared/bridge/bridge'
+import type { LeftoverBridge, TerminalBridge, TerminalFrom } from '../../../shared/bridge/bridge'
 import type { TerminalChannel, TerminalEvent, TerminalSink, TerminalSize, TerminalStart } from '../../../shared/models'
 import type { TerminalSupport } from './terminal'
 
@@ -7,14 +7,14 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
   const listeners = new Map<string, (event: TerminalEvent) => void>()
   bridge.onEvent((event) => listeners.get(event.id)?.(event))
 
-  function open(serverId: string, key?: string): TerminalChannel {
+  function open(serverId: string, from: TerminalFrom, tmux = false): TerminalChannel {
     let id: string | undefined
     let closed = false
     let opening: Promise<TerminalStart> | undefined
     let latest: TerminalSize | undefined
     let sink: TerminalSink | undefined
     /** tmux로 연 탭. main이 그 번호로 세션을 쥐고 있어서 같은 번호로 다시 연다 */
-    let kept = key !== undefined
+    let kept = from.key !== undefined || tmux
     /** 일반 셸이 끝난 번호. 다시 열 때 버린다 */
     let spent = false
 
@@ -47,7 +47,7 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
       spent = false
       const again = id !== undefined
       if (!id) {
-        const info = await bridge.create(serverId, size.cols, size.rows, key)
+        const info = await bridge.create(serverId, size.cols, size.rows, from)
         if (!info) return { ok: false, reason: 'unknown' }
         if (closed) {
           void bridge.close(info.id)
@@ -90,5 +90,5 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
     }
   }
 
-  return { open, leftovers }
+  return { open, leftovers, forget: (serverId, tab) => void bridge.forget(serverId, tab) }
 }

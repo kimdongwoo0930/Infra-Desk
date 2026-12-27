@@ -20,6 +20,7 @@ import { NoEncryption, SecretStore, type Cipher, type Place } from './secrets'
 import { serverDoc } from './serverData'
 import { SettingsStore } from './settingsStore'
 import { createTerminalData } from './terminalData'
+import { createScreenData } from './screenData'
 import { nameMaxChars, secretMaxChars } from '../../shared/config/limits'
 
 export interface DataOptions {
@@ -64,6 +65,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
   const sessionPassphrases = new Map<string, string>()
   const queue = new Queue()
   const terminal = createTerminalData(dir, report, write)
+  const screen = createScreenData(dir, report, write)
 
   settings.load(report)
   servers.load(report)
@@ -710,14 +712,16 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
       }),
 
     terminal,
+    screen,
 
     /** 쓰던 것이 있는지 */
     get busy(): boolean {
-      return queue.busy || terminal.busy
+      return queue.busy || terminal.busy || screen.busy
     },
     idle: async (): Promise<void> => {
       await queue.idle()
       await terminal.idle()
+      await screen.idle()
     }
   }
 }

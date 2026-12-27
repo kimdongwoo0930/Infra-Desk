@@ -79,11 +79,15 @@ export function changeValue<F extends keyof EditPatch>(id: string, field: F, val
   patchEdit(id, { patch, errors: { ...edit.errors, [at]: undefined, ...(field === 'authKind' && { key: undefined, password: undefined }) } })
 }
 
+export function ensureEdit(id: string): void {
+  if (serverOf(id) && !useEdit.getState().byServer[id]) useEdit.setState(({ byServer }) => ({ byServer: { ...byServer, [id]: empty() } }))
+}
+
 /** 편집 탭을 연다. 열려 있으면 그 탭으로. reset이면 인증 실패의 까닭을 보이고 인증 칸으로 */
 export function openEdit(id: string, reset = false): void {
   const server = serverOf(id)
   if (!server) return
-  if (!useEdit.getState().byServer[id]) useEdit.setState(({ byServer }) => ({ byServer: { ...byServer, [id]: empty() } }))
+  ensureEdit(id)
   if (reset) {
     dropCheck(id)
     const failure = authFailureOf(server, useData.getState().statuses[id])

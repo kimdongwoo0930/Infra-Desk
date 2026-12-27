@@ -210,13 +210,15 @@ test('화면이 주는 번호는 main이 알려 준 것만 받고, 이름을 바
   const terminals = { create: (...args: unknown[]) => (made.push(args), { id: 'n', user: 'u', host: 'h' }) } as unknown as Terminals
   const leftovers = { list: () => [], take: (_server: string, key: string) => (key === 'known' ? 'idr_session' : undefined), end: async () => true }
   const h = createTerminalHandlers(terminals, OWNER, leftovers)
-  for (const key of ['other', newSessionName(), 5, {}]) assert.equal(h.create('s', 80, 24, key), undefined)
+  for (const key of ['other', newSessionName(), 5, {}]) assert.equal(h.create('s', 80, 24, { key }), undefined)
   assert.equal(made.length, 0)
-  h.create('s', 80, 24, 'known')
-  h.create('s', 80, 24)
+  h.create('s', 80, 24, { key: 'known', tab: 3 })
+  h.create('s', 80, 24, { tab: 4, restored: true })
+  h.create('s', 80, 24, { tab: 'x', restored: 'yes' })
   assert.deepEqual(made, [
-    [OWNER, 's', 80, 24, 'idr_session'],
-    [OWNER, 's', 80, 24]
+    [OWNER, 's', 80, 24, 'idr_session', 3],
+    [OWNER, 's', 80, 24, undefined, 4, true],
+    [OWNER, 's', 80, 24, undefined, undefined, false]
   ])
   assert.equal(await h.leftoversEnd(5), false)
 })

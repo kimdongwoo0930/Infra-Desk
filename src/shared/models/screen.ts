@@ -1,0 +1,20 @@
+// 앱을 다시 켜면 이어가는 화면의 모양. 터미널의 세션 이름과 화면의 글은 들지 않는다
+
+export interface ServerLayout {
+  /** 개요를 뺀 탭의 id, 차례대로 */
+  tabs: string[]
+  active: string
+}
+
+export interface ScreenLayout {
+  /** 고른 서버. null이면 홈 */
+  view: string | null
+  servers: Record<string, ServerLayout>
+}
+
+export interface RestoredScreen extends ScreenLayout {
+  /** 앱을 켠 뒤 처음이면 'restart', 창이나 화면을 다시 연 것이면 'reopen' */
+  after: 'restart' | 'reopen'
+  /** 되살릴 터미널 탭. 서버 id → 탭 id → tmux로 연 것인지 */
+  terminals: Record<string, Record<string, { tmux: boolean }>>
+}

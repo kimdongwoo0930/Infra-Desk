@@ -8,10 +8,18 @@ export type View =
 /** 그 터미널 자신의 연결 상태. 서버의 상태와 다를 수 있다 */
 export type TerminalState = 'opening' | 'open' | 'exited' | 'lost' | 'failed'
 
+export interface RestoredTab {
+  after: 'restart' | 'reopen'
+  waiting: boolean
+}
+
 export type ServerTab =
   | { id: string; kind: 'overview' } // 항상 맨 앞, 닫을 수 없음
-  /** tmux: 서버에 셸이 남는 탭. leftover: 서버에 남아 있던 것을 여는 탭의 번호 */
-  | { id: string; kind: 'terminal'; title: string; state: TerminalState; tmux?: boolean; leftover?: string }
+  /**
+   * tmux: 서버에 셸이 남는 탭. leftover: 서버에 남아 있던 것을 여는 탭의 번호.
+   * restored: 되살린 탭. waiting이면 [다시 연결]을 누르기 전
+   */
+  | { id: string; kind: 'terminal'; title: string; state: TerminalState; tmux?: boolean; leftover?: string; restored?: RestoredTab }
   | { id: string; kind: 'monitoring' }
   | { id: string; kind: 'containers' }
   | { id: string; kind: 'edit' }
