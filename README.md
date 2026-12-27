@@ -6,7 +6,7 @@
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2563EB">
   <img alt="stack" src="https://img.shields.io/badge/Electron-React%20·%20TypeScript-47848F?logo=electron&logoColor=white">
-  <img alt="version" src="https://img.shields.io/badge/version-0.0.1-34D1A6">
+  <img alt="version" src="https://img.shields.io/badge/version-0.0.2-34D1A6">
 </p>
 
 <h3 align="center">내 서버들을 한 화면에서 — SSH 터미널, 파일, 모니터링, Docker까지</h3>
