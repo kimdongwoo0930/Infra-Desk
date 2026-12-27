@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, sym
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { parseProbe } from '../../src/main/commands/terminal/tmux'
+import { installKeys, parseProbe } from '../../src/main/commands/terminal/tmux'
 import { tempDir } from '../helpers/temp'
 import { OWNER, screen } from '../helpers/terminal'
 import { noTmux, tmuxPath, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
@@ -110,6 +110,11 @@ test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, �
   await sleep(200)
   assert.equal(s.terminals.install(OWNER + 1, first.id), false, '다른 창의 것은 받지 않는다')
   assert.equal(s.terminals.install(OWNER, first.id), true)
+  // 입력만 한다. Enter는 사용자가 누른다
+  await s.shows(first.id, 'install -y tmux')
+  await sleep(300)
+  assert.ok(!s.text(first.id).includes('[sudo] password: '), '실행되지 않았다')
+  s.terminals.write(OWNER, first.id, '\r')
   await s.shows(first.id, '[sudo] password: ')
   await sleep(600)
   assert.equal(s.installs.length, 0, '아직 생기지 않았다')
@@ -122,7 +127,7 @@ test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, �
   assert.deepEqual(s.installs.sort((a, b) => a.id.localeCompare(b.id)), [first.id, other.id].sort().map((id) => ({ id, result: 'ready' })))
   assert.ok(!s.text(first.id).includes('half-typedsudo') && s.text(first.id).includes('FAKE apt-get install -y tmux'))
 
-  const logged = s.recorded.filter((entry) => entry.label === 'tmux 설치')
+  const logged = s.recorded.filter((entry) => entry.label === 'tmux 설치 명령 입력')
   assert.deepEqual(logged.map((entry) => [entry.requester, entry.risk, entry.command]), [['user', 'change', command]])
   assert.ok(!JSON.stringify(s.recorded).includes('hunter2'), '비밀번호는 기록에 없다')
   // 여러 번 물었어도 확인은 한 줄
@@ -153,6 +158,7 @@ test('설치한 것이 3.0보다 낮으면 old, 설치하지 않았으면 때가
   await s.shows(info.id, '$ ')
 
   assert.equal(s.terminals.install(OWNER, info.id), true)
+  s.terminals.write(OWNER, info.id, '\r')
   await s.shows(info.id, '[sudo] password: ')
   s.terminals.write(OWNER, info.id, '\x03')
   await sleep(1500)
@@ -192,5 +198,33 @@ for (const shell of ['/bin/bash', '/bin/zsh']) {
     // bash 5.1부터는 명령 앞에 ESC[?2004l과 \r을 찍어서 줄바꿈 바로 뒤가 아니다
     await until(() => /[\r\n]CLEAN-LINE\r/.test(out), '지우고 넣은 명령')
     assert.ok(!/[\r\n]half/.test(out), out)
+  })
+}
+
+for (const [shell, viMode] of [
+  ['/bin/bash', 'set -o vi'],
+  ['/bin/zsh', 'bindkey -v']
+] as const) {
+  test(`vi 모드에서 치다 만 줄이 남아도 아무것도 실행되지 않는다: ${shell}`, { skip: process.platform === 'win32' || !existsSync(shell), timeout: 30_000 }, async (t) => {
+    const dir = tempDir()
+    // 가짜만 부를 수 있는 PATH. 불리면 자국이 남는다
+    for (const name of ['sudo', 'apt-get']) writeFileSync(`${dir}/${name}`, `#!/bin/sh\n: > '${dir}/RAN-${name}'\n`, { mode: 0o755 })
+    const bridge = fileURLToPath(new URL('../helpers/pty-bridge.py', import.meta.url))
+    const child = spawn('python3', ['-I', bridge, '80', '24', dir, 'en_US.UTF-8', '1', shell, dir], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+    t.after(() => child.kill())
+    let out = ''
+    child.stdout!.on('data', (data) => (out += data))
+    await sleep(700)
+    child.stdin!.write(`${viMode}\r`)
+    await sleep(500)
+    // 커서를 앞으로 옮겨 Ctrl+U가 뒤를 남기게
+    child.stdin!.write(`: > ${dir}/HALF\x1b[D\x1b[D\x1b[D\x1b[D`)
+    await sleep(500)
+    child.stdin!.write(installKeys('sudo apt-get install -y tmux'))
+    await sleep(1000)
+    // 줄을 고쳐 그리는 글이 섞여서 화면의 글은 마지막 낱말만 본다
+    // 뒤에 남은 글을 다시 그리는 것을 빼면 친 명령이 그대로 있다
+    assert.ok(out.replaceAll('HALF\b\b\b\b', '').includes('tmux'), JSON.stringify(out))
+    assert.deepEqual(readdirSync(dir).filter((name) => name === 'HALF' || name.startsWith('RAN-')), [])
   })
 }

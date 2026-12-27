@@ -44,8 +44,9 @@ export function TmuxBand({ serverId, install, step, fullScreen, onStep, onDismis
   const full = fullScreen ? '전체 화면 프로그램을 끝낸 뒤에 할 수 있어요' : undefined
   const [title, detail] = {
     offer: ['이 서버에 tmux가 없어서 일반 셸로 열었어요', '연결이 끊기면 이 화면과 실행 중인 명령이 사라져요'],
-    typed: ['터미널에 입력했어요', '설치가 끝나면 여기서 알려드려요'],
-    slow: ['아직 tmux가 보이지 않아요', '설치가 실패했으면 다시 해 보세요'],
+    typed: ['터미널에 입력했어요', 'Enter를 누르면 설치해요. 끝나면 여기서 알려드려요'],
+    // Enter를 아직 안 누른 사람에게도 맞는 말로
+    slow: ['아직 tmux가 보이지 않아요', 'Enter를 눌렀는데 설치가 안 되면 다시 해 보세요'],
     ready: ['tmux를 설치했어요', 'tmux로 다시 열면 끊겨도 이어서 볼 수 있어요. 지금 셸은 닫혀요'],
     old: [`설치한 tmux가 ${tmuxMinVersion.join('.')}보다 낮아서 일반 셸로 계속 써요`, '']
   }[step]
@@ -105,7 +106,7 @@ export function TmuxBand({ serverId, install, step, fullScreen, onStep, onDismis
         title="tmux를 설치할까요?"
         description={
           <div className="flex flex-col gap-3">
-            <p>{MANAGER[install.manager]}로 설치해요. 아래 명령을 이 터미널에 입력해서 실행해요.</p>
+            <p>{MANAGER[install.manager]}로 설치해요. 아래 명령을 이 터미널에 입력해요. Enter를 누르면 실행돼요.</p>
             <code className="block rounded-md border border-line bg-bg px-3 py-2.5 font-mono text-small break-words text-ink">{install.command}</code>
             {/* 도는 프로그램이 있으면 명령이 셸이 아니라 그 프로그램에 들어간다 */}
             <p className="text-small text-ink-secondary">실행 중인 프로그램이 있으면 끝낸 뒤에 눌러 주세요</p>

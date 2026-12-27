@@ -9,6 +9,12 @@ import { INSTALL as LINUX_INSTALL, LOCALE as LINUX_LOCALE, OLD_DISTROS } from '.
 import { INSTALL as MAC_INSTALL, LOCALE as MAC_LOCALE } from './mac/tmux'
 import type { TmuxInstall } from '../../../shared/models'
 
+/**
+ * [tmux 설치]가 셸에 치는 글. 치다 만 줄에 섞이지 않게 줄 끝으로 가서 지우고(Ctrl+E, Ctrl+U) 넣는다.
+ * Enter는 사용자가 누른다: vi 모드의 셸은 다 지우지 못해서, 남은 글이 함께 실행될 수 있다
+ */
+export const installKeys = (command: string): string => `\x05\x15${command}`
+
 export const SESSION_NAME = /^idr_[0-9a-f]{32}$/
 /** 이 컴퓨터에서 만든 세션인지 가리는 난수 */
 export const PC_ID = /^[0-9a-f]{32}$/

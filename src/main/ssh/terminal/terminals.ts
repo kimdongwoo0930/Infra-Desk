@@ -11,7 +11,7 @@ import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart, TmuxInst
 import { openCommandChannel, runCommand } from '../../commands/run'
 import type { CommandEntry, Recorder } from '../../log/record'
 import { openShell, recordShell } from '../../commands/terminal/shell'
-import { endCommand, endedSessions, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
+import { endCommand, endedSessions, installKeys, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
 import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
@@ -473,16 +473,16 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
 
     /**
      * 설치 명령을 그 셸에 입력한다. 화면은 탭 번호만 주고 명령은 여기서 정해 둔 것이다.
-     * 치다 만 줄에 섞이지 않게 줄 끝으로 가서 지우고(Ctrl+E, Ctrl+U) 넣는다
+     * Enter는 누르지 않는다 (installKeys)
      */
     install(owner: number, id: string): boolean {
       const terminal = mine(owner, id)
       const server = terminal && data.servers.get(terminal.serverId)
       if (!terminal || !server || !installable(terminal) || !terminal.install?.ok) return false
       const { command } = terminal.install
-      if (!terminal.input!.write(`\x05\x15${command}\r`)) return false
+      if (!terminal.input!.write(installKeys(command))) return false
       // 입력한 것까지만 안다. sudo 비밀번호는 셸에 바로 치므로 여기를 지나도 적지 않는다
-      stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: 'tmux 설치', command, result: 'ok', ms: 0 })
+      stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: 'tmux 설치 명령 입력', command, result: 'ok', ms: 0 })
       // [다시 설치]면 처음부터 다시 지켜본다
       terminal.watching?.end()
       watchInstall(terminal)
