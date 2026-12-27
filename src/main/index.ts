@@ -8,13 +8,15 @@ import {
   nativeTheme,
   session,
   type IpcMainEvent,
-  type IpcMainInvokeEvent
+  type IpcMainInvokeEvent,
+  type WebContents
 } from 'electron'
 import { IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
 import { closeDebugging } from './app/debugGuard'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
+import { createPasteGate } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
 import { sendTo } from './ipc/send'
@@ -112,9 +114,13 @@ function handleZoom(): void {
   })
 }
 
+const pasteGates = new WeakMap<WebContents, ReturnType<typeof createPasteGate>>()
+
 function handleEdit(): void {
   ipcMain.on(IPC.edit, (event, command: unknown) => {
     if (!fromOurWindow(event) || (command !== 'copy' && command !== 'paste')) return
+    const focused = BrowserWindow.fromWebContents(event.sender)?.isFocused() === true
+    if (command === 'paste' && pasteGates.get(event.sender)?.take(focused) !== true) return
     event.sender[command]()
   })
 }
@@ -179,6 +185,9 @@ app.on('web-contents-created', (_event, contents) => {
     if (event.url !== contents.getURL()) event.preventDefault()
   })
   contents.on('will-attach-webview', (event) => event.preventDefault())
+  const gate = createPasteGate()
+  pasteGates.set(contents, gate)
+  contents.on('input-event', (_input, { type }) => gate.saw(type))
   // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인과 키 추가는 볼 사람이 없다
   const { id } = contents
   const cancelChecks = (): void => {
@@ -199,6 +208,8 @@ void app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false)
   })
+  // 묻는 것(navigator.permissions)도. 없으면 clipboard-read가 허용으로 보인다
+  session.defaultSession.setPermissionCheckHandler(() => false)
 
   // 창을 만들기 전에 지난번 테마를 입힌다
   applyTheme(savedTheme())

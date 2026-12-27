@@ -19,3 +19,5 @@ export const titleBarOverlayHeightPx = 43
 export const cspNonceBytes = 16
 /** 개발 때 부모 프로세스(개발 서버)가 살아 있는지 보는 간격(ms) */
 export const parentCheckMs = 200
+/** 보안. 키나 마우스를 누른 뒤 이 시간(ms) 안의 붙여넣기 요청만 받는다. 화면이 바빠 늦게 올 수 있어 넉넉히 */
+export const pasteAfterInputMs = 2000
