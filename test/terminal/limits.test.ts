@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import type { Terminal } from '@xterm/xterm'
 import { cellTextMax } from '../../src/renderer/src/config/terminal'
 import { resetModes } from '../../src/renderer/src/features/terminal/reopen'
-import { limitServerWork } from '../../src/renderer/src/features/terminal/safety'
+import { afterLastReset, limitServerWork } from '../../src/renderer/src/features/terminal/safety'
 
 // xterm.js는 브라우저의 전역 이름을 본다
 Object.assign(globalThis, { window: globalThis, self: globalThis })
@@ -73,4 +73,21 @@ test('다시 연결할 때 서버가 바꾼 색을 모두 되돌린다', async (
   handler.onColor((events) => void restored.push(...events.filter((e) => e.type === 2).map((e) => e.index ?? 'ansi')))
   await write(terminal, resetModes)
   assert.deepEqual(restored, ['ansi', 256, 257, 258])
+})
+
+test('한 조각에 이어지는 초기화(ESC c)는 마지막 것부터만 그린다', () => {
+  const after = (text: string): string => Buffer.from(afterLastReset(Buffer.from(text))).toString()
+  assert.equal(after('a\x1bcb\x1bcc\x1bc d'), '\x1bc d')
+  assert.equal(after('old\x1b\x00\x07c new'), '\x1b\x00\x07c new')
+  // 초기화가 아닌 것: CAN·SUB가 끊음, 다른 ESC 순서, 보통 글의 c
+  for (const text of ['abc', 'c', '\x1b\x18c', '\x1b(c', '\x1b[c', '한글 c', '']) assert.equal(after(text), text)
+})
+
+test('잘라 그려도 xterm의 화면이 같다', async () => {
+  const sample = 'one\r\n\x1b[?1h\x1b[31mred\x1bctwo\r\n\x1b]0;title\x1bcthree \x1b[1mbold'
+  const [whole, cut] = [new xterm.Terminal({ allowProposedApi: true }), new xterm.Terminal({ allowProposedApi: true })]
+  await write(whole, sample)
+  await write(cut, Buffer.from(afterLastReset(Buffer.from(sample))).toString())
+  const shown = (terminal: Terminal) => [terminal.buffer.active.getLine(0)!.translateToString(true), terminal.buffer.active.cursorX, terminal.modes.applicationCursorKeysMode]
+  assert.deepEqual(shown(cut), shown(whole))
 })

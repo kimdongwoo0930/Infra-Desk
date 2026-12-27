@@ -61,3 +61,21 @@ export function limitServerWork(terminal: Terminal): void {
     if (this.getString(index).length < cellTextMax) add.call(this, index, codePoint, width)
   }
 }
+
+const ESC = 0x1b
+const RIS_FINAL = 0x63 // c
+/** ESC와 c 사이에 끼어도 초기화가 되는 것: 그 자리에서 처리되거나 버려지는 제어 글자. CAN·SUB·ESC는 끊는다 */
+const passes = (byte: number): boolean => byte === 0x7f || (byte < 0x20 && byte !== 0x18 && byte !== 0x1a && byte !== ESC)
+
+/**
+ * 전체 초기화(ESC c)는 한 번에 화면과 스크롤백을 새로 만들어서, 이어 보내면 조각마다 화면이 몇 초 멈춘다.
+ * 초기화 앞의 글은 어차피 지워지므로 한 조각에서는 마지막 초기화부터만 그린다
+ */
+export function afterLastReset(chunk: Uint8Array): Uint8Array {
+  for (let at = chunk.lastIndexOf(RIS_FINAL); at > 0; at = chunk.lastIndexOf(RIS_FINAL, at - 1)) {
+    let before = at - 1
+    while (before >= 0 && passes(chunk[before]!)) before--
+    if (before >= 0 && chunk[before] === ESC) return chunk.subarray(before)
+  }
+  return chunk
+}

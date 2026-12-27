@@ -20,7 +20,7 @@ import { patchIme } from './ime/patch'
 import { terminalKey } from './keys'
 import { guardPaste } from './paste'
 import { resetModes, separator } from './reopen'
-import { ignoreServerRequests, limitServerWork } from './safety'
+import { afterLastReset, ignoreServerRequests, limitServerWork } from './safety'
 import { watchSelectHint } from './selectHint'
 import { terminalTheme } from './theme'
 
@@ -185,7 +185,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
           data: (chunk, drawn) => {
             if (!live) return
             divide()
-            terminal.write(chunk, drawn)
+            terminal.write(typeof chunk === 'string' ? chunk : afterLastReset(chunk), drawn)
           },
           end: (end) => {
             if (!live) return
