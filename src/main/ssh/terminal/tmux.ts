@@ -30,11 +30,21 @@ export interface TmuxOptions {
   pc: string
   /** false면 읽기를 멈출 수 없는 판 */
   pausable: boolean
+  /** 그 탭의 붙여넣기 감싸기를 마지막으로 본 것. 다시 붙어도 이어 쓴다 */
+  paste?: PasteState
   overflow: () => void
   /** 화면을 비우고 다시 채운다 */
   refilled: () => void
   limits?: ControlLimits & { dropBytes?: number; lowBytes?: number; refillMinMs?: number; windowBytes?: number; inputMaxBytes?: number }
 }
+
+/** on이 없으면 본 적이 없다 */
+export interface PasteState {
+  on?: boolean
+}
+
+/** %output 안의 `ESC [?2004` (ESC는 \033으로 온다). 뒤의 h는 켬, l은 끔 */
+const PASTE_MODE = Buffer.from('\\033[?2004')
 
 export type TmuxOpened =
   /** resumed: 남아 있던 세션에 붙었다 */
@@ -46,7 +56,7 @@ export type TmuxOpened =
 const HEAD_BYTES = 4096
 const PANE = /^%\d{1,10}$/
 
-export function createTmuxSession(channel: ClientChannel, { session, pc, pausable, overflow, refilled, limits = {} }: TmuxOptions) {
+export function createTmuxSession(channel: ClientChannel, { session, pc, pausable, paste = {}, overflow, refilled, limits = {} }: TmuxOptions) {
   const { dropBytes = tmuxDropUnackedBytes, lowBytes = terminalUnackedLowBytes, refillMinMs = tmuxRefillMinMs, windowBytes = tmuxInputWindowBytes, inputMaxBytes = terminalInputQueueMaxBytes } = limits
   let closed = false
   let head = ''
@@ -86,8 +96,19 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     void command(`new-session -d -s ${park} 'exec sleep ${tmuxParkSeconds}' ; switch-client -t ${exactSession(park)} ; set-option -t ${exactPane(park)} destroy-unattached on`, 3)
   }
 
+  /** 조각 사이에서 잘린 것을 잇는 꼬리 */
+  let tail: Buffer = Buffer.alloc(0)
+
+  function watchPaste(raw: Buffer): void {
+    for (const text of [Buffer.concat([tail, raw.subarray(0, PASTE_MODE.length)]), raw]) {
+      const at = text.lastIndexOf(PASTE_MODE)
+      const last = at < 0 ? undefined : text[at + PASTE_MODE.length]
+      if (last === 0x68 || last === 0x6c) paste.on = last === 0x68
+    }
+    tail = Buffer.from(raw.length >= PASTE_MODE.length ? raw.subarray(-PASTE_MODE.length) : Buffer.concat([tail, raw]).subarray(-PASTE_MODE.length))
+  }
+
   function output(from: string, raw: Buffer): void {
-    if (mode === 'drop') return
     if (mode === 'hold') {
       if (!PANE.test(from)) return
       early.push({ pane: from, data: Buffer.from(raw) })
@@ -96,7 +117,10 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
       return
     }
     // 같은 소켓의 다른 세션 소식도 온다
-    if (from !== pane || !screen) return
+    if (from !== pane) return
+    // 버리는 동안의 것도 본다
+    watchPaste(raw)
+    if (mode === 'drop' || !screen) return
     if (!pausable && screen.unacked() > dropBytes + filled) {
       // 읽기를 멈추면 서버의 tmux가 메모리를 끝없이 쌓는다. 계속 읽고 버린 뒤, 화면이 따라오면 다시 채운다
       behind = true
@@ -182,7 +206,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         refilling = false
         lastRefill = performance.now()
         if (gone) return void command(`kill-session -t ${exactSession(park)}`)
-        const data = read && refillData(read, history)
+        const data = read && refillData(read, history, paste.on)
         mode = 'live'
         if (!data || !screen) return
         refilled()

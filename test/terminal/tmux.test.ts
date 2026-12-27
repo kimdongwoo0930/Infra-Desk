@@ -260,6 +260,27 @@ test('새 탭을 여는 중에 ×해도 세션이 남지 않는다', skip, async
   assert.deepEqual(left, [])
 })
 
+for (const [name, set, wanted] of [
+  ['켜 둔 것은 켠 채', "printf '\\033[?2004h';", true],
+  ['끈 것은 끈 채', "printf '\\033[?2004l';", false],
+  ['본 적이 없으면 켜고', '', undefined]
+] as const) {
+  test(`앞이 셸이 아닐 때 다시 붙으면 붙여넣기 감싸기는 ${name}`, skip, async (t) => {
+    const { s, chunks, type, tab, cut, again } = await start(t)
+    const { id } = await tab()
+    type(id, `${set} echo "R""DY"; cat\r`)
+    await s.shows(id, 'RDY')
+    await cut(id)
+    await again(id)
+    await s.shows(id, 'RDY')
+    await sleep(300)
+    const { terminal } = await draw(chunks(id))
+    // 3.7부터는 tmux가 알려 줘서 본 적이 없으면 꺼짐이다
+    const knows = !/^tmux 3\.[0-6]/.test(tmuxVersion)
+    assert.equal(terminal.modes.bracketedPasteMode, wanted ?? !knows)
+  })
+}
+
 for (const [program, command, quit] of [
   ['vim', 'vim -u NONE -N long.txt', '\x1b:q!\r'],
   ['less', 'less long.txt', 'q']

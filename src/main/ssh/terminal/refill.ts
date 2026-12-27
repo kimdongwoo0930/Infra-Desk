@@ -10,7 +10,7 @@ const STATE = [
   'pane_current_command'
 ] as const
 
-/** 3.7 전에는 붙여넣기 감싸기를 읽을 수 없다. 앞에 셸이 있으면 켜 둔 것으로 친다 */
+/** 3.7 전에는 붙여넣기 감싸기를 읽을 수 없다. 앞에 셸이 있으면 켜 둔 것으로 친다 (끊긴 동안 입력 줄로 돌아왔을 수 있다) */
 const SHELLS = /^-?(?:ba|z|fi|da|a|k|c|tc)?sh$/
 
 /**
@@ -69,8 +69,11 @@ const count = (value: string | undefined): number => {
 /** 기록의 답이 너무 커서 줄여서 다시 읽어야 한다 */
 export const historyTooLarge = (replies: readonly ControlReply[]): boolean => replies[1]?.over === true
 
-/** 답이 모자라면 undefined. 너무 커서 버린 답은 빈 것으로 채운다. keep이 0이면 기록을 채우지 않는다 */
-export function refillData(replies: readonly ControlReply[], keep: number): Buffer | undefined {
+/** 답이 모자라면 undefined. 너무 커서 버린 답은 빈 것으로 채운다. keep이 0이면 기록을 채우지 않는다.
+ * paste는 붙여넣기 감싸기를 마지막으로 본 것. tmux가 알려 주지 않으면 이것을 쓰고, 본 적이 없으면 켠다:
+ * 꺼진 채 여러 줄을 붙이면 줄마다 바로 실행된다 (`sudo -s`나 `ssh`로 들어간 셸은 앞의 이름이 셸이 아니다)
+ */
+export function refillData(replies: readonly ControlReply[], keep: number, paste?: boolean): Buffer | undefined {
   const [state, history, screen, saved] = replies
   if (!state?.ok || !history?.ok || !screen?.ok) return undefined
   const fields = state.lines[0]?.toString('utf8').split('|') ?? []
@@ -102,7 +105,7 @@ export function refillData(replies: readonly ControlReply[], keep: number): Buff
   if (on('mouse_button_flag')) out.push('\x1b[?1002h')
   if (on('mouse_all_flag')) out.push('\x1b[?1003h')
   if (on('mouse_sgr_flag')) out.push('\x1b[?1006h')
-  if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && SHELLS.test(command))) out.push('\x1b[?2004h')
+  if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && (paste !== false || SHELLS.test(command)))) out.push('\x1b[?2004h')
   if (value.cursor_flag === '0') out.push('\x1b[?25l')
 
   return Buffer.concat(out.map((piece) => (typeof piece === 'string' ? Buffer.from(piece, 'utf8') : piece)))

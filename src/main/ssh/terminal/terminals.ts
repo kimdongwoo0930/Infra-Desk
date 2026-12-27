@@ -21,7 +21,7 @@ import { autoConnect } from '../pool/autoConnect'
 import { createInput, createOutput, type OutputLimits } from './flow'
 import { createLinks, type Connected, type Link } from './links'
 import type { VerifiedConnection } from '../connection/client'
-import { createTmuxSession } from './tmux'
+import { createTmuxSession, type PasteState } from './tmux'
 
 interface Terminal {
   id: string
@@ -37,6 +37,7 @@ interface Terminal {
   settling?: NodeJS.Timeout
   /** 이 탭의 tmux 세션 이름. 탭을 닫을 때까지 같다 */
   session?: string
+  paste: PasteState
   /** tmux로 붙어 있는 동안 */
   tmux?: ReturnType<typeof createTmuxSession>
   /** 셸이 끝났거나 끊겼다. tmux 탭은 다시 start할 수 있다 */
@@ -139,6 +140,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         session,
         pc: data.terminal.pcId(),
         pausable: found.pausable,
+        paste: terminal.paste,
         limits: tmuxLimits,
         overflow: () => finish(terminal, 'lost'),
         refilled: () => send(terminal.owner, { id: terminal.id, type: 'refill' })
@@ -296,7 +298,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       const server = data.servers.get(serverId)
       if (!server || terminals.size >= max) return undefined
       const id = randomUUID()
-      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false })
+      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {} })
       links.enter(serverId)
       held?.(owner, true)
       return { id, user: server.user, host: server.host }
