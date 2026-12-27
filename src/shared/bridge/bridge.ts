@@ -7,7 +7,7 @@ import type { DeepPartial, Result, Unsubscribe } from '../models/result'
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
+import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { MenuCommand } from './menu'
 import type { Os } from '../config/os'
 
@@ -72,7 +72,9 @@ export const INVOKE = {
   terminalWrite: 'terminal:write',
   terminalResize: 'terminal:resize',
   terminalAck: 'terminal:ack',
-  terminalClose: 'terminal:close'
+  terminalClose: 'terminal:close',
+  leftoversList: 'terminal:leftovers',
+  leftoversEnd: 'terminal:leftovers-end'
 } as const
 
 export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
@@ -89,7 +91,9 @@ export const EVENTS = {
   /** 이 컴퓨터의 Tailscale이 켜지거나 꺼졌다 */
   tailscaleChanged: 'tailscale:changed',
   /** 그 터미널을 연 창에만 */
-  terminal: 'terminal:event'
+  terminal: 'terminal:event',
+  /** 남아 있는 터미널의 알림 전부 */
+  leftoversChanged: 'leftovers:changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -176,8 +180,8 @@ export interface DataBridge {
 
 /** 셸에서 오간 글은 화면과 main 사이를 지나가기만 한다. 번호는 main이 만든다 */
 export interface TerminalBridge {
-  /** 없는 서버이거나 터미널이 너무 많으면 undefined */
-  create(serverId: string, cols: number, rows: number): Promise<TerminalInfo | undefined>
+  /** 없는 서버이거나 터미널이 너무 많으면 undefined. key는 남은 터미널을 여는 때의, 알림에 있던 번호 */
+  create(serverId: string, cols: number, rows: number, key?: string): Promise<TerminalInfo | undefined>
   start(id: string): Promise<TerminalStart>
   write(id: string, text: string): Promise<boolean>
   resize(id: string, cols: number, rows: number): Promise<void>
@@ -187,9 +191,18 @@ export interface TerminalBridge {
   onEvent(cb: (event: TerminalEvent) => void): Unsubscribe
 }
 
+/** 서버에 남아 아직 돌고 있는 터미널. 세션 이름은 화면에 오지 않는다 */
+export interface LeftoverBridge {
+  list(): Promise<LeftoverNotice[]>
+  /** 끝낸 것을 확인하지 못하면 false */
+  end(noticeId: string): Promise<boolean>
+  onChanged(cb: (notices: LeftoverNotice[]) => void): Unsubscribe
+}
+
 export interface PreloadBridge {
   store: DataBridge
   terminal: TerminalBridge
+  leftovers: LeftoverBridge
   /** 화면 글을 고를 때 */
   os: Os
   /** 시험용 암호화로 켰다. 화면에 계속 표시한다 */

@@ -1,5 +1,5 @@
 // tmux가 읽어 준 화면으로 xterm을 처음부터 다시 채우는 글을 만든다
-import { exactPane } from '../../commands/terminal/tmux'
+import { exactPane, SHELL_NAME } from '../../commands/terminal/tmux'
 import type { ControlReply } from './control'
 
 const STATE = [
@@ -11,8 +11,6 @@ const STATE = [
 ] as const
 
 /** 3.7 전에는 붙여넣기 감싸기를 읽을 수 없다. 앞에 셸이 있으면 켜 둔 것으로 친다 (끊긴 동안 입력 줄로 돌아왔을 수 있다) */
-const SHELLS = /^-?(?:ba|z|fi|da|a|k|c|tc)?sh$/
-
 /**
  * 상태, 기록, 지금 화면, 가려진 화면을 한 줄로 묻는다. 한 줄이라 그 사이에 칸의 출력이 끼지 않는다.
  * 가려진 화면은 없을 수 있어 마지막이고 -q다. history는 읽을 기록 줄 수
@@ -105,7 +103,7 @@ export function refillData(replies: readonly ControlReply[], keep: number, paste
   if (on('mouse_button_flag')) out.push('\x1b[?1002h')
   if (on('mouse_all_flag')) out.push('\x1b[?1003h')
   if (on('mouse_sgr_flag')) out.push('\x1b[?1006h')
-  if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && (paste !== false || SHELLS.test(command)))) out.push('\x1b[?2004h')
+  if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && (paste !== false || SHELL_NAME.test(command)))) out.push('\x1b[?2004h')
   if (value.cursor_flag === '0') out.push('\x1b[?25l')
 
   return Buffer.concat(out.map((piece) => (typeof piece === 'string' ? Buffer.from(piece, 'utf8') : piece)))

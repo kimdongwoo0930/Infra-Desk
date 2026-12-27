@@ -1,7 +1,8 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
-import type { ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
+import type { LeftoverNotice, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
 import { api } from '../api'
+import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from './data'
@@ -34,6 +35,8 @@ interface UiState {
   removing: string | null
   /** 닫아도 되는지 묻는 터미널 탭 */
   closing: { serverId: string; tabId: string } | null
+  /** 끝내도 되는지 묻는 남은 터미널 */
+  ending: LeftoverNotice | null
   /** 단축키로 글자 크기를 바꾼 횟수. 늘면 터미널이 크기를 잠깐 알린다 */
   fontNotice: number
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
@@ -53,6 +56,7 @@ export const useUi = create<UiState>()(() => ({
   collapsed: {},
   removing: null,
   closing: null,
+  ending: null,
   fontNotice: 0,
   narrow: false,
   narrowRight: false
@@ -82,7 +86,8 @@ export function selectServer(serverId: string, tabId?: string): void {
 export const canOpenTerminal = (serverId: string): boolean =>
   terminalOffReason(statusOf(useData.getState().statuses, serverId)) === undefined
 
-export function openTab(serverId: string, kind: NewTabKind): void {
+/** leftover: 서버에 남아 있던 터미널을 여는 번호 */
+export function openTab(serverId: string, kind: NewTabKind, leftover?: string): void {
   const state = useUi.getState()
   const current = tabsOf(state.tabs, serverId)
   let tab: ServerTab
@@ -90,7 +95,7 @@ export function openTab(serverId: string, kind: NewTabKind): void {
     if (!canOpenTerminal(serverId)) return
     const count = (state.terminalCount[serverId] ?? 0) + 1
     useUi.setState({ terminalCount: { ...state.terminalCount, [serverId]: count } })
-    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, state: 'opening' }
+    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, state: 'opening', ...(leftover && { leftover, tmux: true }) }
   } else {
     // 모니터링·컨테이너·편집은 서버마다 하나
     if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)
@@ -100,24 +105,26 @@ export function openTab(serverId: string, kind: NewTabKind): void {
   useUi.setState({ view: { kind: 'server', serverId } })
 }
 
-export function setTerminalState(serverId: string, tabId: string, state: TerminalState): void {
-  if (!useUi.getState().tabs[serverId]?.tabs.some((t) => t.id === tabId && t.kind === 'terminal' && t.state !== state)) return
+export function setTerminalState(serverId: string, tabId: string, state: TerminalState, tmux: boolean): void {
+  if (!useUi.getState().tabs[serverId]?.tabs.some((t) => t.id === tabId && t.kind === 'terminal' && (t.state !== state || Boolean(t.tmux) !== tmux))) return
   setTabs(serverId, (t) => ({
     ...t,
-    tabs: t.tabs.map((tab) => (tab.id === tabId && tab.kind === 'terminal' ? { ...tab, state } : tab))
+    tabs: t.tabs.map((tab) => (tab.id === tabId && tab.kind === 'terminal' ? { ...tab, state, tmux } : tab))
   }))
 }
 
-/** 셸이 살아 있는 터미널은 묻고 닫는다(설정에서 끌 수 있다) */
+/** 셸이 살아 있는 터미널은 묻고 닫는다(설정에서 끌 수 있다). tmux 탭은 끊겨 있어도 서버에 살아 있다 */
 export function closeTab(serverId: string, tabId: string): void {
   const tab = tabsOf(useUi.getState().tabs, serverId).tabs.find((t) => t.id === tabId)
-  const ask = tab?.kind === 'terminal' && tab.state === 'open' && (useData.getState().settings?.confirm.closeTerminal ?? true)
+  const alive = tab?.kind === 'terminal' && (tab.state === 'open' || (tab.tmux && tab.state !== 'exited'))
+  const ask = alive && (useData.getState().settings?.confirm.closeTerminal ?? true)
   if (ask) return useUi.setState({ closing: { serverId, tabId } })
   removeTab(serverId, tabId)
 }
 
 /** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
 export function removeTab(serverId: string, tabId: string): void {
+  closeChannel(serverId, tabId)
   setTabs(serverId, (t) => {
     const index = t.tabs.findIndex((tab) => tab.id === tabId)
     if (index < 0 || t.tabs[index]?.kind === 'overview') return t
@@ -185,6 +192,7 @@ export function toggleGroup(id: string): void {
 export function pruneServers(ids: Set<string>): void {
   const keep = <T>(record: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(id)))
+  for (const [id, { tabs }] of Object.entries(useUi.getState().tabs)) if (!ids.has(id)) for (const tab of tabs) closeChannel(id, tab.id)
   const alive = (view: View): View =>
     view.kind === 'server' && !ids.has(view.serverId) ? { kind: 'home' } : view
   useUi.setState((s) => ({
@@ -194,7 +202,8 @@ export function pruneServers(ids: Set<string>): void {
     beforeAdd: alive(s.beforeAdd),
     beforeSettings: alive(s.beforeSettings),
     removing: s.removing && ids.has(s.removing) ? s.removing : null,
-    closing: s.closing && ids.has(s.closing.serverId) ? s.closing : null
+    closing: s.closing && ids.has(s.closing.serverId) ? s.closing : null,
+    ending: s.ending && ids.has(s.ending.serverId) ? s.ending : null
   }))
 }
 

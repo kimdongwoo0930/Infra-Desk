@@ -16,6 +16,8 @@ export interface Features {
   terminal: boolean
   /** 터미널을 tmux로 열기 */
   tmux: boolean
+  /** tmux가 없는 서버에 설치를 권하기 */
+  tmuxInstall: boolean
   /** Docker 컨테이너 */
   containers: boolean
 }
@@ -29,6 +31,7 @@ export const REAL_FEATURES: Features = {
   files: false,
   terminal: true,
   tmux: false,
+  tmuxInstall: false,
   containers: false
 }
 
@@ -41,5 +44,6 @@ export const ALL_FEATURES: Features = {
   files: true,
   terminal: true,
   tmux: true,
+  tmuxInstall: true,
   containers: true
 }

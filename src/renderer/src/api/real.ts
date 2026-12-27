@@ -8,7 +8,7 @@ import { realTerminal } from './realTerminal'
 import type { TerminalSupport } from './terminal'
 
 export const features: Features = REAL_FEATURES
-export const terminalSupport: TerminalSupport | null = realTerminal(window.api.terminal)
+export const terminalSupport: TerminalSupport | null = realTerminal(window.api.terminal, window.api.leftovers)
 
 /** 설정이 main으로 옮겨 가기 전에 화면에 저장하던 이름 */
 const LEGACY_SETTINGS = 'infradesk.settings'

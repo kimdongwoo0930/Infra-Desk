@@ -1,10 +1,10 @@
 // tmux를 여는 명령과 끝내는 명령, 판 읽기. 명령에 끼우는 값은 모두 여기서 모양을 검사한다.
 // 서버나 화면이 준 글은 넣지 않는다
 import { randomBytes } from 'node:crypto'
-import { terminalSizeMax, tmuxMinVersion, tmuxPausableVersion } from '../../config/terminal'
-import { scrollbackLines } from '../../../shared/config/terminal'
+import { terminalSizeMax, tmuxPausableVersion } from '../../config/terminal'
+import { scrollbackLines, tmuxMinVersion } from '../../../shared/config/terminal'
 import type { Command } from '../run'
-import { BEGIN, END, PATHS, PROBE, sh, TMUX } from './common/tmux'
+import { BEGIN, END, LEFTOVERS, PATHS, PROBE, PROCESSES, sh, TMUX } from './common/tmux'
 import { LOCALE as LINUX_LOCALE } from './linux/tmux'
 import { LOCALE as MAC_LOCALE } from './mac/tmux'
 
@@ -92,6 +92,117 @@ export function endCommand(sessions: readonly string[], requester: 'user' | 'app
   const names = sessions.map((name) => checked(name, SESSION_NAME))
   const parts = names.map((name) => `${TMUX} kill-session -t ${exactSession(name)} 2>/dev/null; if ${TMUX} has-session -t ${exactSession(name)} 2>/dev/null; then echo ${name}; fi`)
   return { label: '터미널 끝내기', text: sh([PATHS, `echo ${BEGIN}`, ...parts, `echo ${END}`]), requester, risk: 'change' }
+}
+
+/** 앞에 이것만 있으면 입력을 기다리는 셸로 본다 */
+export const SHELL_NAME = /^-?(?:ba|z|fi|da|a|k|c|tc)?sh$/
+
+export const LEFTOVER_LIST: Command = { label: '남은 터미널 확인', text: sh(LEFTOVERS), requester: 'app', risk: 'read' }
+
+/**
+ * 조용한 셸을 끝낸다. 끝내는 순간 누가 붙어 있으면 둔다.
+ * 남은 것의 이름을 낸다 (endedSessions로 읽는다)
+ */
+export function cleanupCommand(sessions: readonly string[]): Command {
+  const parts = sessions.map((value) => {
+    const name = checked(value, SESSION_NAME)
+    return `${TMUX} if-shell -F -t ${exactPane(name)} "#{session_attached}" "" "kill-session -t ${exactSession(name)}" 2>/dev/null; if ${TMUX} has-session -t ${exactSession(name)} 2>/dev/null; then echo ${name}; fi`
+  })
+  return { label: '남은 터미널 정리', text: sh([PATHS, `echo ${BEGIN}`, ...parts, `echo ${END}`]), requester: 'app', risk: 'change' }
+}
+
+export interface Pane {
+  session: string
+  attached: boolean
+  /** 서버 시계의 초 */
+  activity: number
+  pid: number
+  /** @infradesk */
+  mark: string
+  command: string
+}
+
+export interface Process {
+  pid: number
+  ppid: number
+  name: string
+}
+
+export interface Leftovers {
+  /** 서버 시계의 초 */
+  now: number
+  panes: Pane[]
+  /** 읽지 못했으면 없다 */
+  processes?: Process[]
+}
+
+/** 서버의 답은 믿지 않는다. 읽을 수 없으면 undefined. tmux 서버가 없으면 칸이 없는 것이다 */
+export function parseLeftovers(stdout: string, limits: { panes: number; processes: number }): Leftovers | undefined {
+  const from = stdout.lastIndexOf(BEGIN)
+  const to = stdout.indexOf(END, from)
+  if (from < 0 || to < 0) return undefined
+  const [listed = '', listedProcesses = ''] = stdout.slice(from + BEGIN.length, to).split(PROCESSES)
+  const lines = listed.split('\n')
+  const now = Number(/^now=(\d{1,12})$/.exec(lines.find((line) => line.startsWith('now=')) ?? '')?.[1])
+  const rc = lines.find((line) => line.startsWith('rc='))
+  if (!now || !rc) return undefined
+  if (rc !== 'rc=0') return lines.some((line) => /^(no server running on |error connecting to .*No such file)/.test(line)) ? { now, panes: [] } : undefined
+  const panes: Pane[] = []
+  for (const line of lines) {
+    if (!line.startsWith('pane=')) continue
+    // 칸의 줄이 상한보다 많으면 빠진 칸을 모르고 끝내게 된다
+    if (panes.length >= limits.panes) return undefined
+    const [session = '', attached = '', activity = '', pid = '', mark = '', ...command] = line.slice(5).split('|')
+    if (!/^\d{1,12}$/.test(activity) || !/^\d{1,10}$/.test(pid)) continue
+    panes.push({ session, attached: attached !== '0', activity: Number(activity), pid: Number(pid), mark, command: command.join('|') })
+  }
+  const processes: Process[] = []
+  for (const line of listedProcesses.split('\n')) {
+    const found = /^\s*(\d{1,10})\s+(\d{1,10})\s+(.*)$/.exec(line)
+    if (!found) continue
+    if (processes.length >= limits.processes) return { now, panes }
+    processes.push({ pid: Number(found[1]), ppid: Number(found[2]), name: found[3]!.slice(0, 256) })
+  }
+  return processes.length ? { now, panes, processes } : { now, panes }
+}
+
+export interface Sorted {
+  /** 조용한 셸. 묻지 않고 끝낸다 */
+  end: string[]
+  /** 조용하지만 돌고 있는 것이 있다. 알린다. 가장 최근에 출력한 것이 앞 */
+  running: { session: string; program: string; quietSec: number }[]
+  /** 서버에 있는 이 컴퓨터의 세션 수 */
+  ours: number
+}
+
+/** 경로를 떼고 제어 글자를 지운 짧은 이름 */
+function programName(value: string, max: number): string {
+  const clean = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()
+  return (clean.slice(clean.lastIndexOf('/') + 1) || '프로그램').slice(0, max)
+}
+
+/** held는 이 앱의 탭이 쥔 것. quietSec보다 오래 조용한 것만 고른다 */
+export function sortLeftovers({ now, panes, processes }: Leftovers, { pc, held, quietSec, nameMax }: { pc: string; held: (session: string) => boolean; quietSec: number; nameMax: number }): Sorted {
+  const sessions = new Map<string, Pane[]>()
+  for (const pane of panes) {
+    if (!SESSION_NAME.test(pane.session) || pane.mark !== `v1 pc=${pc}`) continue
+    sessions.set(pane.session, [...(sessions.get(pane.session) ?? []), pane])
+  }
+  const sorted: Sorted = { end: [], running: [], ours: sessions.size }
+  const alive = new Set(processes?.map((p) => p.pid))
+  for (const [session, mine] of sessions) {
+    const quiet = now - Math.max(...mine.map((pane) => pane.activity))
+    if (mine.some((pane) => pane.attached) || held(session) || quiet <= quietSec) continue
+    // 프로세스를 모르면 셸 뒤에서 도는 것이 있는지 모른다. 건드리지도 알리지도 않는다
+    if (!processes || !mine.every((pane) => alive.has(pane.pid))) continue
+    const front = mine.find((pane) => !SHELL_NAME.test(pane.command))?.command
+    const child = processes.find((p) => mine.some((pane) => pane.pid === p.ppid))?.name
+    const program = front ?? child
+    if (program === undefined) sorted.end.push(session)
+    else sorted.running.push({ session, program: programName(program, nameMax), quietSec: quiet })
+  }
+  sorted.running.sort((a, b) => a.quietSec - b.quietSec)
+  return sorted
 }
 
 /** 끝난 것이 확인된 세션. 답이 온전하지 않으면 하나도 없다 */

@@ -14,10 +14,12 @@ export interface Failure {
 export function failureOf(
   server: Pick<Server, 'auth' | 'host'>,
   result: Extract<TerminalStart, { ok: false }>,
-  text: Parameters<typeof boxOf>[2] = osTextFor('mac')
+  text: Parameters<typeof boxOf>[2] = osTextFor('mac'),
+  /** 서버에 셸이 남아 있는 탭 */
+  tmux = false
 ): Failure {
   const title = '터미널을 열지 못했어요'
-  if (result.reason === 'refused') return { title, detail: '서버가 셸을 열어 주지 않았어요', overview: false }
+  if (result.reason === 'refused') return { title, detail: tmux ? 'tmux에 다시 붙지 못했어요' : '서버가 셸을 열어 주지 않았어요', overview: false }
   const status = result.reason === 'connect' ? result.status : undefined
   if (!status) return { title, detail: '', overview: false }
   if (status.kind === 'tailscale-off')

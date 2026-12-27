@@ -13,6 +13,7 @@ const SECTION_NEEDS: Partial<Record<string, keyof Features>> = {
 const FEATURE_NAMES: Partial<Record<keyof Features, [name: string, particle: string]>> = {
   terminal: ['터미널', '이'],
   tmux: ['tmux 지원', '이'],
+  tmuxInstall: ['tmux 설치', '가'],
   files: ['파일 보기', '가'],
   metrics: ['모니터링', '이'],
   containers: ['컨테이너', '가']

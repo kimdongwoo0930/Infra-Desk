@@ -1,6 +1,7 @@
 // 화면이 터미널에 보낸 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE } from '../../shared/bridge/bridge'
 import { terminalInputMaxChars, terminalSizeMax, terminalUnackedHighBytes, terminalBatchMaxBytes } from '../config/terminal'
+import type { LeftoverCleanup } from '../ssh/terminal/leftovers'
 import type { Terminals } from '../ssh/terminal/terminals'
 import { isId } from './validate'
 
@@ -10,10 +11,17 @@ const isBytes = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) > 0 && (value as number) <= terminalUnackedHighBytes + terminalBatchMaxBytes * 2
 
 /** owner는 요청을 보낸 창 */
-export function createTerminalHandlers(terminals: Terminals, owner: number) {
+export function createTerminalHandlers(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'take' | 'end'>) {
   return {
-    create: (serverId: unknown, cols: unknown, rows: unknown) =>
-      isId(serverId) && isSize(cols) && isSize(rows) ? terminals.create(owner, serverId, cols, rows) : undefined,
+    create: (serverId: unknown, cols: unknown, rows: unknown, key?: unknown) => {
+      if (!isId(serverId) || !isSize(cols) || !isSize(rows)) return undefined
+      if (key === undefined) return terminals.create(owner, serverId, cols, rows)
+      // main이 알려 준 번호만 받는다
+      const session = isId(key) ? leftovers?.take(serverId, key) : undefined
+      return session ? terminals.create(owner, serverId, cols, rows, session) : undefined
+    },
+    leftoversList: () => leftovers?.list() ?? [],
+    leftoversEnd: async (noticeId: unknown): Promise<boolean> => (isId(noticeId) && leftovers ? leftovers.end(noticeId) : false),
     start: async (id: unknown) => (isId(id) ? terminals.start(owner, id) : ({ ok: false, reason: 'unknown' } as const)),
     write: (id: unknown, text: unknown): boolean =>
       isId(id) && typeof text === 'string' && text.length <= terminalInputMaxChars ? terminals.write(owner, id, text) : false,
@@ -30,14 +38,16 @@ export function createTerminalHandlers(terminals: Terminals, owner: number) {
 }
 
 /** ipcMain에 올리는 모양 */
-export function terminalChannels(terminals: Terminals, owner: number) {
-  const h = createTerminalHandlers(terminals, owner)
+export function terminalChannels(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'take' | 'end'>) {
+  const h = createTerminalHandlers(terminals, owner, leftovers)
   return {
     [INVOKE.terminalCreate]: h.create,
     [INVOKE.terminalStart]: h.start,
     [INVOKE.terminalWrite]: h.write,
     [INVOKE.terminalResize]: h.resize,
     [INVOKE.terminalAck]: h.ack,
-    [INVOKE.terminalClose]: h.close
+    [INVOKE.terminalClose]: h.close,
+    [INVOKE.leftoversList]: h.leftoversList,
+    [INVOKE.leftoversEnd]: h.leftoversEnd
   } satisfies Record<string, (...args: unknown[]) => unknown>
 }

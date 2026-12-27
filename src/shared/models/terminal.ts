@@ -33,24 +33,45 @@ export interface TerminalEnd {
   code?: number
 }
 
-/** refill: 이어지는 data가 화면을 비우고 처음부터 다시 채운다 (다시 붙음, 밀린 출력을 건너뜀) */
-export type TerminalEvent = { id: string; type: 'data'; data: Uint8Array } | { id: string; type: 'refill' } | ({ id: string; type: 'end' } & TerminalEnd)
+/**
+ * mode: 어떻게 열렸는지. 그 셸의 첫 글보다 먼저 온다.
+ * refill: 이어지는 data가 화면을 비우고 처음부터 다시 채운다 (다시 붙음, 밀린 출력을 건너뜀)
+ */
+export type TerminalEvent =
+  | { id: string; type: 'mode'; mode: TerminalMode }
+  | { id: string; type: 'data'; data: Uint8Array }
+  | { id: string; type: 'refill' }
+  | ({ id: string; type: 'end' } & TerminalEnd)
+
+/** 서버에 남아 아직 돌고 있는 터미널의 알림. 세션 이름은 화면에 주지 않고 main이 만든 번호만 준다 */
+export interface LeftoverNotice {
+  id: string
+  serverId: string
+  /** keys: 세션마다 하나. 열 때 create에 준다. 앞의 것이 가장 최근에 출력이 있었다 */
+  keys: string[]
+  /** keys와 같은 차례의 프로그램 이름 */
+  programs: string[]
+  /** 가장 최근 것이 마지막으로 출력한 때 */
+  lastOutputAt: number
+}
 
 /** 셸이 내는 것을 받는 쪽 */
 export interface TerminalSink {
   /** 다 그리면 drawn을 부른다. 안 부르면 밀려서 셸이 멈춘다 */
   data(chunk: string | Uint8Array, drawn: () => void): void
   end(end: TerminalEnd): void
+  mode?(mode: TerminalMode): void
   /** 이어지는 data가 화면을 비우고 다시 채운다. 비우는 글은 data에 들어 있다 */
   refill?(): void
 }
 
-/** 터미널 화면과 셸 사이의 통로 하나. 끝난 뒤 다시 열 때는 새로 만든다. 화면은 상대가 SSH인지 연습용 셸인지 모른다 */
+/** 터미널 탭 하나와 셸 사이의 통로. 화면은 상대가 SSH인지 연습용 셸인지 모른다 */
 export interface TerminalChannel {
-  /** 셸을 연다. 한 번만 (다시 불러도 같은 답) */
+  /** 셸을 연다. 여는 중이거나 열려 있으면 받는 쪽만 바꾸고 같은 답. 끝났거나 열지 못한 뒤에 부르면 다시 연다 */
   open(size: TerminalSize, sink: TerminalSink): Promise<TerminalStart>
   /** 사용자가 친 것을 셸로. 너무 길어 받지 않았으면 false */
   send(data: string): Promise<boolean>
   resize(size: TerminalSize): void
+  /** 사용자가 탭을 닫음. 서버에 남는 셸도 끝낸다 */
   close(): void
 }

@@ -1,19 +1,22 @@
 // 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
 import { CircleAlert, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalStart, TerminalState } from '../../../../shared/models'
+import type { Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart, TerminalState } from '../../../../shared/models'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 import { minuteMs } from '../../../../shared/config/time'
 import type { TerminalSupport } from '../../api/terminal'
 import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
+import { Tip } from '../../components/ui/Tip'
 import { connectedForTick, fontNoticeMs } from '../../config/terminal'
 import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { closeNotices, notify } from '../../stores/notices'
 import { selectServer, setTerminalState, useUi } from '../../stores/ui'
+import { badgeOf } from './badge'
+import { channelOf } from './channels'
 import { failureOf } from './failure'
 import { TerminalView } from './TerminalView'
 
@@ -42,24 +45,31 @@ const DOT: Record<TerminalState, [ServerStatus['kind'], string]> = {
 const nameOf = (server: Server): { text: string; host: string } => ({ text: `${server.user}@${server.name}`, host: server.host })
 
 export function TerminalTab({ server, tabId, support, active }: { server: Server; tabId: string; support: TerminalSupport; active: boolean }) {
-  /** [다시 연결]마다 하나씩 늘고, 그때마다 새 통로를 연다 */
+  /** [다시 연결]마다 하나씩 늘고, 그때마다 같은 통로를 다시 연다 */
   const [attempt, setAttempt] = useState(0)
+  const [started] = useState(() => {
+    const tab = useUi.getState().tabs[server.id]?.tabs.find((t) => t.id === tabId)
+    return tab?.kind === 'terminal' ? tab : undefined
+  })
+  /** 화면이 만들어진 뒤에 받는다. 개발 모드가 부품을 두 번 만들 때 첫 글이 버려지지 않게 */
   const [channel, setChannel] = useState<TerminalChannel | null>(null)
+  const [mode, setMode] = useState<TerminalMode>()
+  /** 서버에 셸이 남는 탭. 열기 전에는 남아 있던 것을 여는 탭만 */
+  const tmux = mode ? mode.kind === 'tmux' : Boolean(started?.leftover)
   const [phase, setPhase] = useState<Phase>({ kind: 'opening' })
   const [who, setWho] = useState(() => nameOf(server))
   const fontSizePx = useData((s) => s.settings?.terminal.fontSizePx ?? DEFAULT_SETTINGS.terminal.fontSizePx)
 
   useEffect(() => {
-    const next = support.open(server.id)
+    setChannel(channelOf(server.id, tabId, () => support.open(server.id, started?.leftover)))
     setWho(nameOf(useData.getState().servers.find((s) => s.id === server.id) ?? server))
     // 화면을 만들지 못한 탭은 그 까닭을 둔다
     setPhase((now) => (now.kind === 'broken' ? now : { kind: 'opening' }))
-    setChannel(next)
-    return () => next.close()
   }, [attempt])
 
   const state = stateOf(phase)
-  useEffect(() => setTerminalState(server.id, tabId, state), [server.id, tabId, state])
+  useEffect(() => setTerminalState(server.id, tabId, state, tmux), [server.id, tabId, state, tmux])
+  const badge = mode && badgeOf(mode)
 
   const reopen = (): void => setAttempt((n) => n + 1)
   const [dot, dotLabel] = DOT[state]
@@ -73,7 +83,13 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
         <span title={who.host} className="truncate font-mono text-small">
           {who.text}
         </span>
-        <span className="flex-none rounded-full bg-surface-hover px-2 text-label text-ink-secondary">{support.badge ?? '일반 셸'}</span>
+        {badge && (
+          <Tip text={badge.why}>
+            <span tabIndex={0} className="flex-none rounded-full bg-surface-hover px-2 text-label text-ink-secondary">
+              {badge.label}
+            </span>
+          </Tip>
+        )}
         <span className="ml-auto flex-none text-small text-ink-muted">
           {phase.kind === 'open' ? <ConnectedFor since={phase.since} /> : dotLabel}
         </span>
@@ -82,6 +98,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
       <div className="relative min-h-0 flex-1 overflow-hidden bg-term-bg">
         <TerminalView
           channel={channel}
+          attempt={attempt}
+          onMode={setMode}
           active={active}
           fontSizePx={fontSizePx}
           dimmed={state === 'lost'}
@@ -100,7 +118,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           <Card
             icon={<Unplug />}
             title="터미널 연결이 끊겼어요"
-            lines={[`${clock(phase.end.at)}에 끊겼어요.`, '이전 화면은 이어지지 않아요']}
+            lines={[`${clock(phase.end.at)}에 끊겼어요.`, tmux ? '다시 연결하면 하던 화면이 이어져요' : '이전 화면은 이어지지 않아요']}
             note="자동으로 다시 연결하지 않아요"
           >
             <Button variant="primary" onClick={reopen}>
@@ -108,7 +126,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             </Button>
           </Card>
         )}
-        {phase.kind === 'failed' && <Failed server={server} result={phase.result} onRetry={reopen} />}
+        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} onRetry={reopen} />}
         {phase.kind === 'broken' && <Card icon={<CircleAlert />} title="터미널 화면을 만들지 못했어요" lines={[phase.message]} />}
       </div>
       {phase.kind === 'ended' && phase.end.reason === 'exit' && (
@@ -176,8 +194,8 @@ function Opening() {
   )
 }
 
-function Failed({ server, result, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; onRetry: () => void }) {
-  const failure = failureOf(server, result, osText)
+function Failed({ server, result, tmux, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; onRetry: () => void }) {
+  const failure = failureOf(server, result, osText, tmux)
   return (
     <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
       {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}

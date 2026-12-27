@@ -131,8 +131,8 @@ export const ITEMS: Item[] = [
 
   item('terminal', '화면', 'fontSize', '글자 크기', `터미널에서 ${keyText('fontBigger')} / ${keyText('fontSmaller')}로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ${keyText('fontReset')}을 누르면 기본값으로 돌아가요`, count('terminal.fontSizePx', 'px')),
   { ...item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')), needs: 'tmux' },
-  { ...item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')), needs: 'tmux' },
-  { ...item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')), needs: 'tmux' },
+  { ...item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '이 시간 넘게 조용한 셸은 서버에 연결할 때 끝내요. 돌고 있는 것은 알려만 줘요', count('terminal.cleanupHours', '시간')), needs: 'tmux' },
+  { ...item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')), needs: 'tmuxInstall' },
 
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
   item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')),

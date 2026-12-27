@@ -29,8 +29,6 @@ export const terminalEndSettleMs = 200
 
 // tmux (제어 모드)
 
-/** 이어 보기에 쓰는 가장 낮은 tmux 판 [큰 수, 작은 수]. 낮으면 일반 셸 */
-export const tmuxMinVersion = [3, 0] as const
 /** 이 판부터는 읽기를 멈춰도 서버의 tmux가 메모리를 쌓지 않는다. 낮으면 main은 계속 읽고 밀린 것을 버린다 */
 export const tmuxPausableVersion = [3, 2] as const
 /** send-keys 한 줄에 담는 입력(byte). tmux가 받는 줄은 9,900자 안팎이라 크게 늘리면 그 줄이 통째로 사라진다 */
@@ -63,3 +61,13 @@ export const tmuxRetryMs = 300
 export const tmuxEndBatch = 20
 /** 3.2 전의 tmux에서 잠깐 옮겨 가 있는 빈 세션이 스스로 끝나는 때(초). 보통은 그 전에 지운다 */
 export const tmuxParkSeconds = 86_400
+
+// 남은 세션 정리
+
+/** 서버의 답에서 읽는 칸과 프로세스의 줄 수 상한 */
+export const leftoverPanesMax = 500
+export const leftoverProcessesMax = 20_000
+/** 찾는 명령의 답 크기(byte). 프로세스가 많은 서버를 생각한다 */
+export const leftoverOutputMaxBytes = 2 * 1024 * 1024
+/** 알림에 보이는 프로그램 이름의 길이 */
+export const leftoverProgramMaxChars = 32

@@ -10,7 +10,8 @@ export type TerminalState = 'opening' | 'open' | 'exited' | 'lost' | 'failed'
 
 export type ServerTab =
   | { id: string; kind: 'overview' } // 항상 맨 앞, 닫을 수 없음
-  | { id: string; kind: 'terminal'; title: string; state: TerminalState }
+  /** tmux: 서버에 셸이 남는 탭. leftover: 서버에 남아 있던 것을 여는 탭의 번호 */
+  | { id: string; kind: 'terminal'; title: string; state: TerminalState; tmux?: boolean; leftover?: string }
   | { id: string; kind: 'monitoring' }
   | { id: string; kind: 'containers' }
   | { id: string; kind: 'edit' }

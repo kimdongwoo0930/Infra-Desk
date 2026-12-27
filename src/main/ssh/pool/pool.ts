@@ -43,6 +43,8 @@ export interface PoolOptions extends BoardOptions {
   resumed?: () => void
   /** 서버 목록이 바뀌었을 때 */
   listChanged?: () => void
+  /** 서버의 조회 연결이 연결됐다. 그 연결로 할 일이 있는 쪽 */
+  connected?: (serverId: string, connection: VerifiedConnection) => void
   /** 이 컴퓨터에 네트워크가 있는지. 있다고 인터넷이 된다는 뜻은 아니다 */
   isOnline?: () => boolean
   /** 이 컴퓨터가 지금 붙어 있는 네트워크를 나타내는 글. 달라지면 네트워크가 바뀐 것이다 */
@@ -74,6 +76,8 @@ interface State {
   /** 연결했거나 연결해 본 때의 서버 */
   server: Server
   held?: Held
+  /** held의 연결 */
+  connection?: VerifiedConnection
   /** 쥔 연결의 로그인에서 나온 주의 글 */
   notes?: string[]
   /** 돌고 있는 자동 연결 */
@@ -130,7 +134,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 const retryable = (status: ServerStatus | undefined): boolean =>
   !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, connected, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
@@ -504,6 +508,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     }
     board.setInfo(id, info)
     show(id, state, { kind: 'connected', since: held.since })
+    state.connection = connection
+    connected?.(id, connection)
     state.agentHeld = false
     // agent를 쓰지 않고 된 로그인(none 등)은 승인받은 것이 아니다
     if (signed) agentPassed(state.server)
@@ -657,6 +663,12 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
         const { auth } = state.server
         if (auth.kind === 'key' && auth.keyId === keyId && state.settled?.kind === 'input-needed' && state.settled.need === 'passphrase') connect(id)
       }
+    },
+
+    /** 지금 쥐고 있는 조회 연결 */
+    connection(id: string): VerifiedConnection | undefined {
+      const state = states.get(id)
+      return state?.held ? state.connection : undefined
     },
 
     /** 예약해 둔 다시 연결의 수 */

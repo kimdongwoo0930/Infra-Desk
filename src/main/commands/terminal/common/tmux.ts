@@ -2,6 +2,7 @@
 // 로그인 셸이 fish나 csh여도 되게 /bin/sh -c '…' 한 줄로 보내고, 따옴표 안에는 ' \ ! 와 줄바꿈을 쓰지 않는다
 export const BEGIN = '@@infradesk:begin'
 export const END = '@@infradesk:end'
+export const PROCESSES = '@@infradesk:processes'
 
 /** 앱 전용 소켓. 사용자의 tmux(기본 소켓)는 건드리지 않는다 */
 export const TMUX = 'tmux -L infradesk'
@@ -20,5 +21,20 @@ export const PROBE: readonly string[] = [
   `echo ${BEGIN}`,
   'echo "kernel=$(uname -s)"',
   'if command -v tmux >/dev/null 2>&1; then echo "tmux=$(tmux -V)"; fi',
+  `echo ${END}`
+]
+
+/**
+ * 남은 세션 찾기: 서버의 지금 시각, 앱 소켓의 칸들, 프로세스의 부모.
+ * rc는 list-panes의 결과. 프로세스 목록은 busybox처럼 -A가 없는 ps도 읽는다
+ */
+export const LEFTOVERS: readonly string[] = [
+  PATHS,
+  `echo ${BEGIN}`,
+  'echo "now=$(date +%s)"',
+  `${TMUX.replace('tmux', 'tmux -u')} list-panes -a -F "pane=#{session_name}|#{session_attached}|#{window_activity}|#{pane_pid}|#{@infradesk}|#{pane_current_command}" 2>&1`,
+  'echo "rc=$?"',
+  `echo ${PROCESSES}`,
+  'ps -A -o pid=,ppid=,comm= 2>/dev/null || ps -o pid,ppid,comm',
   `echo ${END}`
 ]

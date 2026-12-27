@@ -1,12 +1,12 @@
 // xterm.js 한 개. 글자를 어디서 받고 어디로 보내는지는 channel만 안다.
-// 다시 연결하면 channel만 새것이 되고 화면의 글은 위에 남는다
+// 다시 연결해도 화면의 글은 남는다. tmux에 이어 붙으면 서버의 화면으로 다시 채운다
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type IDisposable } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { TerminalChannel, TerminalEnd, TerminalStart } from '../../../../shared/models'
+import type { TerminalChannel, TerminalEnd, TerminalMode, TerminalStart } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
 import { ContextMenu } from '../../components/ui/ContextMenu'
 import { cx } from '../../components/ui/cx'
@@ -23,10 +23,12 @@ import { resetModes, separator } from './reopen'
 import { afterLastReset, ignoreServerRequests, limitServerWork } from './safety'
 import { watchSelectHint } from './selectHint'
 import { terminalTheme } from './theme'
+import { ignoreTmuxQueries } from './tmuxSafety'
 import { patchViewport } from './viewport'
 
 export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
+  onMode(mode: TerminalMode): void
   onEnd(end: TerminalEnd): void
   /** 친 것이나 붙여넣은 것을 받지 않았다 */
   onRejected(): void
@@ -37,6 +39,8 @@ export interface TerminalViewEvents {
 interface Props extends TerminalViewEvents {
   /** 아직 없으면 null */
   channel: TerminalChannel | null
+  /** 늘면 끝난 통로를 다시 연다 */
+  attempt: number
   /** 보이는 탭인지. 보이게 되면 포커스를 가져온다 */
   active: boolean
   fontSizePx: number
@@ -48,15 +52,21 @@ interface Current {
   terminal: Terminal
   fit: () => void
   gpu: ReturnType<typeof gpuDrawing>
-  /** 앞 셸이 끝난 까닭. 새 셸의 첫 글 앞에 구분하는 줄을 넣고 지운다 */
+  /** 앞 셸이 끝난 까닭. 새 셸이 열리면 지운다 */
   ended?: TerminalEnd['reason']
+  /** 앞 셸이 tmux였다 */
+  tmux?: boolean
+  /** 새 셸의 첫 글 앞에 넣을 줄의 글 */
+  divider?: string
+  /** tmux인 동안 버리는 질의 */
+  queries?: IDisposable
 }
 
-export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onEnd, onRejected, onBroken }: Props) {
+export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onStart, onMode, onEnd, onRejected, onBroken }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const current = useRef<Current>(null)
-  const events = useRef<TerminalViewEvents>({ onStart, onEnd, onRejected, onBroken })
-  events.current = { onStart, onEnd, onRejected, onBroken }
+  const events = useRef<TerminalViewEvents>({ onStart, onMode, onEnd, onRejected, onBroken })
+  events.current = { onStart, onMode, onEnd, onRejected, onBroken }
   const shown = useRef(active)
   shown.current = active
 
@@ -172,9 +182,21 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     if (view.ended) terminal.write(resetModes)
     /** 열지 못한 시도는 줄을 남기지 않는다 */
     const divide = (): void => {
-      if (!view.ended) return
-      terminal.write(separator(`${view.ended === 'exit' ? '새 셸' : '다시 연결'} ${clock(Date.now())}`))
+      if (!view.divider) return
+      terminal.write(separator(`${view.divider} ${clock(Date.now())}`))
+      view.divider = undefined
+    }
+    /** 첫 글보다 먼저 온다 */
+    const opened = (mode: TerminalMode): void => {
+      const tmux = mode.kind === 'tmux'
+      // tmux는 셸의 질의에 이미 답했다. xterm의 답까지 가면 셸에 친 글로 들어간다
+      view.queries?.dispose()
+      view.queries = tmux ? ignoreTmuxQueries(terminal) : undefined
+      // 이어 붙었으면 줄 없이 그대로. 서버의 화면으로 다시 채운다
+      if (view.ended && !(tmux && mode.resumed)) view.divider = view.ended === 'exit' ? '새 셸' : view.tmux ? '이어 볼 것이 없어 새로 열었어요' : '다시 연결'
       view.ended = undefined
+      view.tmux = tmux
+      events.current.onMode(mode)
     }
     terminal.options.disableStdin = true
     const typed = terminal.onData((data) => {
@@ -186,6 +208,9 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       .open(
         { cols: terminal.cols, rows: terminal.rows },
         {
+          mode: (mode) => {
+            if (live) opened(mode)
+          },
           data: (chunk, drawn) => {
             if (!live) return
             divide()
@@ -210,7 +235,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       typed.dispose()
       sizes.dispose()
     }
-  }, [channel])
+  }, [channel, attempt])
 
   useEffect(() => {
     if (!current.current) return
@@ -232,7 +257,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       current.current?.terminal.focus()
     })
     return () => window.clearTimeout(timer)
-  }, [active, channel])
+  }, [active, attempt])
 
   /** 메뉴를 연 때의 모습 */
   const [at, setAt] = useState({ selected: false, writable: false, fullScreen: false })

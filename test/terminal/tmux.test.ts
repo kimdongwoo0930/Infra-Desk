@@ -281,6 +281,18 @@ for (const [name, set, wanted] of [
   })
 }
 
+test('어떻게 열렸는지는 그 셸의 첫 글보다 먼저 간다', skip, async (t) => {
+  const { s, run, tab, cut, again } = await start(t)
+  const { id } = await tab()
+  await run(id, 'echo one')
+  await cut(id)
+  await again(id)
+  assert.deepEqual(s.modes.map((m) => [m.id, m.mode, m.before]), [
+    [id, { kind: 'tmux', resumed: false }, 0],
+    [id, { kind: 'tmux', resumed: true }, 0]
+  ])
+})
+
 for (const [program, command, quit] of [
   ['vim', 'vim -u NONE -N long.txt', '\x1b:q!\r'],
   ['less', 'less long.txt', 'q']

@@ -10,12 +10,13 @@ import { openEdit } from '../features/edit-server/store'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
 import { changeFontSize, terminalFocused } from '../features/terminal/fontSize'
+import { endLeftover, useLeftoverNotices } from '../features/terminal/leftovers'
 import { Terminals } from '../features/terminal/Terminals'
 import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
-import { setNotifier, shortName } from '../stores/notices'
+import { closeNotices, setNotifier, shortName } from '../stores/notices'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, removeTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
@@ -121,6 +122,7 @@ export function AppShell() {
   const [preview, setPreview] = useState<{ left?: number; right?: number }>({})
   const { toasts, push, dismiss, dismissTag, clearSuccess } = useToasts()
   useEffect(() => setNotifier(push, dismissTag), [push, dismissTag])
+  useLeftoverNotices(terminalSupport?.leftovers)
   useEffect(() => useUi.subscribe((now, before) => screenOf(now) !== screenOf(before) && clearSuccess()), [clearSuccess])
   const [toastSpace, toastRef] = useHeight()
 
@@ -246,6 +248,7 @@ export function AppShell() {
       </div>
       <StatusBar />
       <CloseTerminalDialog />
+      <EndLeftoverDialog />
       <RemoveServerDialog
         serverId={removing}
         onRemoved={(name) => push({ tone: 'success', title: `${shortName(name)} 서버를 목록에서 삭제했어요` })}
@@ -259,12 +262,14 @@ function CloseTerminalDialog() {
   const closing = useUi((s) => s.closing)
   const tab = useUi((s) => (closing ? s.tabs[closing.serverId]?.tabs.find((t) => t.id === closing.tabId) : undefined))
   const title = tab?.kind === 'terminal' ? tab.title : ''
+  /** 끊긴 tmux 탭. 서버에는 아직 돌고 있다 */
+  const away = tab?.kind === 'terminal' && tab.tmux && (tab.state === 'lost' || tab.state === 'failed')
   const cancel = (): void => useUi.setState({ closing: null })
   return (
     <ConfirmDialog
       open={tab !== undefined}
       title={`${objectOfNumber(title)} 닫을까요?`}
-      description="이 터미널에서 돌던 명령도 끝나요"
+      description={away ? '서버에서 돌던 명령도 끝나요. 지금은 끊겨 있어서 다음에 연결할 때 끝내요' : '이 터미널에서 돌던 명령도 끝나요'}
       dontAskLabel="다음부터 묻지 않기"
       cancelLabel="취소"
       confirmLabel="닫기"
@@ -274,6 +279,31 @@ function CloseTerminalDialog() {
         cancel()
         if (dontAsk) changeSettings(() => ({ confirm: { closeTerminal: false } }))
         removeTab(closing.serverId, closing.tabId)
+        recoverFocus()
+      }}
+    />
+  )
+}
+
+/** 서버에 남은 터미널을 [끝내기] 전 */
+function EndLeftoverDialog() {
+  const ending = useUi((s) => s.ending)
+  const cancel = (): void => useUi.setState({ ending: null })
+  return (
+    <ConfirmDialog
+      open={ending !== null}
+      title="남은 터미널을 끝낼까요?"
+      description={`${ending?.programs.join(', ') ?? ''} · 서버에서 돌던 명령도 끝나요`}
+      dontAskLabel="다음부터 묻지 않기"
+      cancelLabel="취소"
+      confirmLabel="끝내기"
+      onCancel={cancel}
+      onConfirm={(dontAsk) => {
+        if (!ending || !terminalSupport) return
+        cancel()
+        if (dontAsk) changeSettings(() => ({ confirm: { closeTerminal: false } }))
+        closeNotices(`leftover:${ending.id}`)
+        endLeftover(terminalSupport.leftovers, ending.id)
         recoverFocus()
       }}
     />
@@ -326,6 +356,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
+        ...(open.some((t) => t.kind === 'terminal' && t.state !== 'exited') ? ['터미널에서 돌던 명령도 끝나요'] : []),
         ...(features.metrics ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),
         ...(key ? [`${key.name} 키는 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
         ...(auth?.kind === 'password' && auth.saved ? ['저장된 비밀번호도 지워요'] : []),

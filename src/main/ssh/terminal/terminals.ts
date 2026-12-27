@@ -131,6 +131,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (!found) return 'failed'
     if (!found.ok) return found.why
     const session = terminal.session ?? newSessionName()
+    // 남은 것을 찾을 서버. 여는 중에 앱이 꺼져도 남게 열기 전에 적는다
+    void data.terminal.markMade(server.id)
     for (let attempt = 0; ; attempt++) {
       const { cols, rows } = terminal.size
       const target = { connection, server: logTarget(server), log: stepOptions.log }
@@ -172,6 +174,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     return channel && { channel, connection, mode: { kind: 'shell', why: tried } }
   }
 
+  /** 이 앱의 탭이 쥔 세션. 끊긴 채 열려 있는 탭의 것도 */
   const inUse = (session: string): boolean => [...terminals.values()].some((t) => t.session === session)
 
   /** 세션들을 끝내고, 확인된 것은 적어 둔 것에서 뺀다 */
@@ -182,9 +185,9 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   }
 
   /** 전에 끝내지 못한 세션. 그 서버에 붙은 김에 끝낸다 */
-  function endLeftovers(connection: VerifiedConnection, server: Server): void {
+  async function endLeftovers(connection: VerifiedConnection, server: Server): Promise<void> {
     const left = data.terminal.pendingEnds(server.id).filter((session) => !inUse(session))
-    if (left.length) void endOver(connection, server, left.slice(0, tmuxEndBatch), 'app')
+    if (left.length) await endOver(connection, server, left.slice(0, tmuxEndBatch), 'app')
   }
 
   /**
@@ -294,11 +297,16 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   }
 
   return {
-    create(owner: number, serverId: string, cols: number, rows: number): TerminalInfo | undefined {
+    inUse,
+    endLeftovers,
+    hasTabs: (serverId: string): boolean => [...terminals.values()].some((t) => t.serverId === serverId),
+
+    /** session은 서버에 남아 있던 것을 여는 탭. 화면에서 온 값이 아니라 main이 찾은 이름이다 */
+    create(owner: number, serverId: string, cols: number, rows: number, session?: string): TerminalInfo | undefined {
       const server = data.servers.get(serverId)
-      if (!server || terminals.size >= max) return undefined
+      if (!server || terminals.size >= max || (session !== undefined && inUse(session))) return undefined
       const id = randomUUID()
-      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {} })
+      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {}, ...(session && { session }) })
       links.enter(serverId)
       held?.(owner, true)
       return { id, user: server.user, host: server.host }
@@ -342,8 +350,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         opened.channel.close()
         return { ok: false, reason: 'cancelled' }
       }
+      // 첫 글보다 먼저 가야 화면이 그 글을 맞게 읽는다
+      send(owner, { id, type: 'mode', mode: made!.mode })
       wire(terminal, made!, opened.link)
-      if (made!.tmux) endLeftovers(made!.connection, server)
+      if (made!.tmux) void endLeftovers(made!.connection, server)
       // 여는 동안 크기가 바뀌었다
       else if (terminal.size !== size) opened.channel.setWindow(terminal.size.rows, terminal.size.cols, 0, 0)
       return { ok: true, mode: made!.mode }
