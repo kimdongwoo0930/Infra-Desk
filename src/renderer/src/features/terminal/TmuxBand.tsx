@@ -46,7 +46,7 @@ export function TmuxBand({ serverId, install, step, fullScreen, onStep, onDismis
     offer: ['이 서버에 tmux가 없어서 일반 셸로 열었어요', '연결이 끊기면 이 화면과 실행 중인 명령이 사라져요'],
     typed: ['터미널에 입력했어요', 'Enter를 누르면 설치해요. 끝나면 여기서 알려드려요'],
     // Enter를 아직 안 누른 사람에게도 맞는 말로
-    slow: ['아직 tmux가 보이지 않아요', 'Enter를 눌렀는데 설치가 안 되면 다시 해 보세요'],
+    slow: ['아직 tmux가 보이지 않아요', '설치 중이면 기다려 주세요. 안 됐으면 다시 해 보세요'],
     ready: ['tmux를 설치했어요', 'tmux로 다시 열면 끊겨도 이어서 볼 수 있어요. 지금 셸은 닫혀요'],
     old: [`설치한 tmux가 ${tmuxMinVersion.join('.')}보다 낮아서 일반 셸로 계속 써요`, '']
   }[step]
