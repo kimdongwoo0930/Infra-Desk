@@ -2,7 +2,7 @@
 // HOME과 TMUX_TMPDIR이 임시 폴더라 사용자의 tmux 소켓과 설정은 건드리지 않는다.
 // TMUX_TEST_DIR에 tmux가 있는 폴더를 주면 그 판으로 돈다
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { createRequire } from 'node:module'
@@ -10,6 +10,7 @@ import type { Terminal } from '@xterm/xterm'
 import type ssh2 from 'ssh2'
 import { realShell, shellServer } from './terminal'
 import { until } from './pool'
+import { removeDir } from './temp'
 
 const dirs = [process.env['TMUX_TEST_DIR'], ...(process.env['PATH'] ?? '').split(delimiter), '/opt/homebrew/bin', '/usr/local/bin']
 export const tmuxPath = dirs.map((dir) => dir && join(dir, 'tmux')).find((path): path is string => Boolean(path) && existsSync(path!))
@@ -62,7 +63,7 @@ export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '
         // 그 사이에 끝났다
       }
     }
-    rmSync(home, { recursive: true, force: true })
+    removeDir(home)
   })
   return { ...ssh, home, env, commands, tmux, sessions }
 }
