@@ -84,7 +84,8 @@ test('링크, 대소문자, 끝의 /가 달라도 같은 폴더로 본다', () =
   const other = join(root, 'other')
   // 아직 없을 때
   assert.equal(sameFolder(`${normal}/`, normal), true)
-  assert.equal(sameFolder(join(root, 'infradesk-app'), normal), true)
+  // 리눅스의 파일 시스템은 대소문자를 가려서 다른 폴더다 (앱은 맥과 Windows에서만 돈다)
+  assert.equal(sameFolder(join(root, 'infradesk-app'), normal), process.platform !== 'linux')
   symlinkSync(root, `${root}-link`)
   assert.equal(sameFolder(join(`${root}-link`, 'InfraDesk-App'), normal), true)
   assert.equal(sameFolder(other, normal), false)
