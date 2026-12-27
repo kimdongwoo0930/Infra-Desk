@@ -131,17 +131,20 @@ function RowControl({
           ]}
         />
       )
-    case 'switch':
+    case 'switch': {
+      // 혼자만 다른 기능을 기다리는 설정은 묶음에 적을 한 줄이 없어서 말풍선으로
+      const reason = control.unavailable ?? (off && item.needs ? NOT_YET : undefined)
       return (
-        <OffReason reason={control.unavailable}>
+        <OffReason reason={reason}>
           <Switch
             label={name}
             checked={!control.unavailable && Boolean(read(settings, control.key))}
-            disabled={off}
+            disabled={off && !reason}
             onCheckedChange={(value) => write(control.key, value)}
           />
         </OffReason>
       )
+    }
     case 'number': {
       const unit = control.baseUnit ?? control.unit
       return (
