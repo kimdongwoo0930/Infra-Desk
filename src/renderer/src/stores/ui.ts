@@ -28,8 +28,6 @@ interface UiState {
   settingsSection: string
   settingsQuery: string
   tabs: Record<string, ServerTabs>
-  /** 서버마다 지금까지 연 터미널 수 */
-  terminalCount: Record<string, number>
   collapsed: Record<string, boolean>
   /** 목록에서 삭제를 확인하는 서버 */
   removing: string | null
@@ -56,7 +54,6 @@ export const useUi = create<UiState>()(() => ({
   settingsSection: 'general',
   settingsQuery: '',
   tabs: {},
-  terminalCount: {},
   collapsed: {},
   removing: null,
   closing: null,
@@ -92,6 +89,14 @@ export function selectServer(serverId: string, tabId?: string): void {
 export const canOpenTerminal = (serverId: string): boolean =>
   terminalOffReason(statusOf(useData.getState().statuses, serverId)) === undefined
 
+/** 지금 있는 터미널 탭이 쓰지 않는 가장 작은 번호. 끊긴 탭, 끝난 탭, 아직 연결하지 않은 탭도 쓰는 중이다 */
+function freeTabNo(tabs: ServerTabs['tabs']): number {
+  const used = new Set(tabs.map((tab) => tab.id))
+  let no = 1
+  while (used.has(`terminal-${no}`)) no++
+  return no
+}
+
 /** leftover: 서버에 남아 있던 터미널을 여는 번호 */
 export function openTab(serverId: string, kind: NewTabKind, leftover?: string): void {
   const state = useUi.getState()
@@ -99,9 +104,8 @@ export function openTab(serverId: string, kind: NewTabKind, leftover?: string): 
   let tab: ServerTab
   if (kind === 'terminal') {
     if (!canOpenTerminal(serverId)) return
-    const count = (state.terminalCount[serverId] ?? 0) + 1
-    useUi.setState({ terminalCount: { ...state.terminalCount, [serverId]: count } })
-    tab = { id: `terminal-${count}`, kind, title: `터미널 ${count}`, state: 'opening', ...(leftover && { leftover, tmux: true }) }
+    const no = freeTabNo(current.tabs)
+    tab = { id: `terminal-${no}`, kind, title: `터미널 ${no}`, state: 'opening', ...(leftover && { leftover, tmux: true }) }
   } else {
     // 모니터링·컨테이너·편집은 서버마다 하나
     if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)
@@ -219,7 +223,6 @@ export function pruneServers(ids: Set<string>): void {
     view.kind === 'server' && !ids.has(view.serverId) ? { kind: 'home' } : view
   useUi.setState((s) => ({
     tabs: keep(s.tabs),
-    terminalCount: keep(s.terminalCount),
     view: alive(s.view),
     beforeAdd: alive(s.beforeAdd),
     beforeSettings: alive(s.beforeSettings),
@@ -275,17 +278,14 @@ function applyScreen({ view, servers, terminals, after }: RestoredScreen): void 
   // 되살리는 사이에 벌써 무언가 했으면 그대로 둔다
   if (now.view.kind !== 'home' || Object.keys(now.tabs).length > 0) return
   const tabs: Record<string, ServerTabs> = {}
-  const terminalCount: Record<string, number> = {}
   for (const [serverId, layout] of Object.entries(servers)) {
     const restored = layout.tabs.map((id): ServerTab => {
       if (id === 'edit') return { id, kind: 'edit' }
-      const no = tabNoOf(id)
-      terminalCount[serverId] = Math.max(terminalCount[serverId] ?? 0, no)
-      return { id, kind: 'terminal', title: `터미널 ${no}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }
+      return { id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }
     })
     tabs[serverId] = { serverId, tabs: [...freshTabs(serverId).tabs, ...restored], activeId: layout.active }
   }
-  useUi.setState({ tabs, terminalCount, view: view ? { kind: 'server', serverId: view } : { kind: 'home' } })
+  useUi.setState({ tabs, view: view ? { kind: 'server', serverId: view } : { kind: 'home' } })
 }
 
 let restoring: Promise<void> | undefined

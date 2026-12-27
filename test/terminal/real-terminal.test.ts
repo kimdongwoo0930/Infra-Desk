@@ -95,3 +95,15 @@ test('되살린 탭: tmux는 실패해도 번호를 지키고, 일반 셸은 mai
   await plain.open(size, sink)
   assert.deepEqual(calls, ['create restored', 'start t2', 'create restored', 'start t3'])
 })
+
+test('번호를 받기 전에 닫고 같은 번호로 새로 열면, 앞의 것은 새 탭이 시작하기 전에 닫는다', async () => {
+  const { calls, next, support, sink, size } = fake()
+  next.mode = { kind: 'tmux', resumed: false }
+  const old = support.open('s', { tab: 1 })
+  const first = old.open(size, sink)
+  old.close()
+  const second = support.open('s', { tab: 1 }).open(size, sink)
+  assert.deepEqual(await first, { ok: false, reason: 'cancelled' })
+  assert.ok((await second).ok)
+  assert.deepEqual(calls, ['create', 'create', 'close t1', 'start t2'])
+})
