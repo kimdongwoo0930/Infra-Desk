@@ -19,6 +19,7 @@ import { Queue } from './queue'
 import { NoEncryption, SecretStore, type Cipher, type Place } from './secrets'
 import { serverDoc } from './serverData'
 import { SettingsStore } from './settingsStore'
+import { createTerminalData } from './terminalData'
 import { nameMaxChars, secretMaxChars } from '../../shared/config/limits'
 
 export interface DataOptions {
@@ -62,6 +63,7 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
   /** 저장하지 않기로 한 키 암호. 앱이 켜진 동안만 */
   const sessionPassphrases = new Map<string, string>()
   const queue = new Queue()
+  const terminal = createTerminalData(dir, report, write)
 
   settings.load(report)
   servers.load(report)
@@ -707,11 +709,16 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         return done
       }),
 
+    terminal,
+
     /** 쓰던 것이 있는지 */
     get busy(): boolean {
-      return queue.busy
+      return queue.busy || terminal.busy
     },
-    idle: (): Promise<void> => queue.idle()
+    idle: async (): Promise<void> => {
+      await queue.idle()
+      await terminal.idle()
+    }
   }
 }
 
