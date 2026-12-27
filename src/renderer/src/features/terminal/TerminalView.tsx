@@ -76,6 +76,8 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       scrollback: scrollbackLines,
       // 마우스를 받는 프로그램에서도 ⌥를 누르고 끌면 고른다 (Windows는 xterm이 Shift로 한다)
       macOptionClickForcesSelection: true,
+      // 오른쪽 클릭은 메뉴만 연다. 맥의 기본은 누른 단어를 골라서, 복사하려던 고른 글이 바뀐다
+      rightClickSelectsWord: false,
       theme: terminalTheme()
     })
     const fitting = new FitAddon()
@@ -233,10 +235,15 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
   }, [active, channel])
 
   /** 메뉴를 연 때의 모습 */
-  const [at, setAt] = useState({ selected: false, writable: false })
+  const [at, setAt] = useState({ selected: false, writable: false, fullScreen: false })
   const snapshot = (): void => {
     const terminal = current.current?.terminal
-    setAt({ selected: !!terminal?.hasSelection(), writable: !!terminal && !terminal.options.disableStdin })
+    setAt({
+      selected: !!terminal?.hasSelection(),
+      writable: !!terminal && !terminal.options.disableStdin,
+      // vim 같은 전체 화면을 지우면 한 줄만 남고 프로그램은 다시 그리지 않는다
+      fullScreen: terminal?.buffer.active.type === 'alternate'
+    })
   }
   const run = (action: (terminal: Terminal) => void) => (): void => {
     if (current.current) action(current.current.terminal)
@@ -248,7 +255,7 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     // Windows의 Ctrl+A는 셸이 받는다
     { type: 'item', label: '모두 고르기', icon: <TextSelect />, shortcut: mac ? keyText('selectAll') : undefined, onSelect: run((t) => (t.focus(), t.selectAll())) },
     { type: 'separator' },
-    { type: 'item', label: '화면 지우기', icon: <Eraser />, onSelect: run((t) => (t.focus(), t.clear())) }
+    { type: 'item', label: '화면 지우기', icon: <Eraser />, disabled: at.fullScreen, onSelect: run((t) => (t.focus(), t.clear())) }
   ]
 
   return (
