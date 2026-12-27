@@ -19,6 +19,27 @@ function hasGpu(): boolean {
   return gpu
 }
 
+interface GpuRenderer {
+  _updateDimensions(): void
+  dimensions: { css: { canvas: { height: number }; cell: { height: number } } }
+}
+
+/**
+ * addon 0.19.0은 줄 높이(19.5px)에 줄 수를 곱한 값과 canvas 높이(반올림)가 달라진다. 그러면 새 줄마다 스크롤 막대가
+ * 움직인 줄 알아 타이머를 다시 걸고, 쏟아지는 출력이 몇 배 느려진다. DOM 그리기처럼 canvas 높이를 줄 수로 나눈다.
+ * addon을 붙인 뒤에 부른다
+ */
+function patchRowHeight(addon: WebglAddon, terminal: Terminal): void {
+  const renderer = (addon as unknown as { _renderer?: GpuRenderer })._renderer
+  if (!renderer?._updateDimensions) throw new Error('xterm.js의 WebGL 그리기가 0.19.0과 달라요')
+  const update = renderer._updateDimensions.bind(renderer)
+  renderer._updateDimensions = () => {
+    update()
+    renderer.dimensions.css.cell.height = renderer.dimensions.css.canvas.height / terminal.rows
+  }
+  renderer._updateDimensions()
+}
+
 export function gpuDrawing(terminal: Terminal): { on(): void; off(): void } {
   let addon: WebglAddon | undefined
   /** 한 번 실패하거나 잃은 터미널은 다시 시도하지 않는다 */
@@ -51,6 +72,7 @@ export function gpuDrawing(terminal: Terminal): { on(): void; off(): void } {
         })
         addon = next
         terminal.loadAddon(next)
+        patchRowHeight(next, terminal)
       } catch (error) {
         gaveUp = true
         console.warn('WebGL로 그리지 못해요', error)
