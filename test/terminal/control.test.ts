@@ -59,7 +59,7 @@ test('받은 조각을 고쳐 써도 들고 있던 줄은 그대로다', () => {
   assert.deepEqual(seen, ['ok keep|%output'])
 })
 
-test('줄과 답의 상한을 넘으면 알리고 더 읽지 않는다', () => {
+test('답 밖의 줄이 상한을 넘으면 알리고 더 읽지 않는다', () => {
   const long = parse({ lineMaxBytes: 16 })
   long.parser.push(Buffer.from('%output %0 aaaa\n%output %0 '))
   long.parser.push(Buffer.from('b'.repeat(20)))
@@ -69,10 +69,33 @@ test('줄과 답의 상한을 넘으면 알리고 더 읽지 않는다', () => {
   const whole = parse({ lineMaxBytes: 16 })
   whole.parser.push(Buffer.from(`%output %0 ${'b'.repeat(20)}\n`))
   assert.deepEqual(whole.seen, ['overflow'])
+})
 
-  for (const flags of [0, 1]) {
-    const big = parse({ replyMaxBytes: 100 })
-    big.parser.push(Buffer.from(`%begin 1 1 ${flags}\n${'line\n'.repeat(30)}%end 1 1 ${flags}\n`))
+test('답이나 답 안의 줄이 상한을 넘으면 그 답만 버리고 다음 것은 읽는다', () => {
+  for (const body of ['line\n'.repeat(30), `a\n${'b'.repeat(200)}\nc\n`, `%end 9 9 1 ${'x'.repeat(200)}\n`]) {
+    const text = Buffer.from(`%begin 1 1 1\n${body}%end 1 1 1\n%begin 2 2 1\nok\n%end 2 2 1\n%output %0 z\n`)
+    for (const step of [1, 7, text.length]) {
+      const seen: string[] = []
+      const parser = createControlParser(
+        {
+          reply: ({ ok, lines, over }) => seen.push(`${ok} ${lines.join('|')} ${over === true}`),
+          output: (pane) => seen.push(pane),
+          attached: () => {},
+          overflow: () => seen.push('overflow')
+        },
+        { lineMaxBytes: 64, replyMaxBytes: 100 }
+      )
+      for (let at = 0; at < text.length; at += step) parser.push(text.subarray(at, at + step))
+      assert.deepEqual(seen, ['true  true', 'true ok false', '%0'], `${step} ${body.slice(0, 10)}`)
+    }
+  }
+})
+
+test('버리는 답이라도 끝없이 오면 그만 읽는다', () => {
+  for (const chunk of ['line\n', 'b'.repeat(50)]) {
+    const big = parse({ lineMaxBytes: 16, replyMaxBytes: 100, drainMaxBytes: 1000 })
+    big.parser.push(Buffer.from('%begin 1 1 1\n'))
+    for (let i = 0; i < 300; i++) big.parser.push(Buffer.from(chunk))
     assert.deepEqual(big.seen, ['overflow'])
   }
 })

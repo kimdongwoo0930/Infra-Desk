@@ -7,7 +7,7 @@ import { SESSION_NAME } from '../../src/main/commands/terminal/tmux'
 import { handles } from '../helpers/net'
 import { quiet } from '../helpers/pool'
 import { OWNER, screen, type ScreenOptions } from '../helpers/terminal'
-import { draw, leftovers, noTmux, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
+import { draw, leftovers, noTmux, tmuxPath, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
 
 const old = /^tmux (2\.|3\.[01])/.test(tmuxVersion)
 /** 3.0보다 낮으면 일반 셸로 연다 */
@@ -130,6 +130,75 @@ test('끊고 다시 붙으면 기록이 빠짐도 겹침도 없이 이어진다.
   assert.deepEqual(s.refills, [id])
   const numbers = (await draw(chunks(id))).lines.filter((line) => /^\d+$/.test(line)).map(Number)
   assert.deepEqual(numbers, Array.from({ length: 900 }, (_, i) => i + 1))
+})
+
+test('설정에서 tmux를 꺼도 세션이 있는 탭은 자기 세션에 붙고, 새 탭만 일반 셸이다', skip, async (t) => {
+  let on = true
+  const { ssh, s, run, tab, cut, again } = await start(t, { tmux: () => on })
+  const { id } = await tab()
+  await run(id, 'echo kept')
+  const [name] = ssh.sessions()
+  await cut(id)
+  on = false
+  assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
+  await s.shows(id, 'kept')
+  assert.deepEqual(ssh.sessions(), [name])
+  const fresh = s.terminals.create(OWNER, s.data.servers.list()[0]!.id, 80, 24)!
+  assert.deepEqual(await s.terminals.start(OWNER, fresh.id), { ok: true, mode: { kind: 'shell', why: 'off' } })
+})
+
+for (const [name, broken] of [
+  ['붙기가 안 됨', 'exit 1'],
+  ['판이 낮아짐', '[ "$1" = -V ] && { echo tmux 2.7; exit; }; exit 1']
+] as const) {
+  test(`세션이 있는 탭은 다시 붙지 못해도 일반 셸로 열지 않고, 또 해 볼 수 있다. ${name}`, skip, async (t) => {
+    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+    const dir = mkdtempSync('/tmp/idt-swap-')
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(`${dir}/tmux`, `#!/bin/sh\nif [ -e ${dir}/broken ]; then ${broken}; fi\nexec ${tmuxPath} "$@"\n`)
+    chmodSync(`${dir}/tmux`, 0o755)
+    const { ssh, s, run, tab, cut, again } = await start(t, {}, { path: `${dir}:/usr/bin:/bin` })
+    const { id } = await tab()
+    await run(id, 'echo kept')
+    const sessions = ssh.sessions()
+    await cut(id)
+    writeFileSync(`${dir}/broken`, '')
+    assert.deepEqual(await s.terminals.start(OWNER, id), { ok: false, reason: 'refused' })
+    assert.equal(s.text(id), '')
+    assert.ok(!ssh.commands.some((command) => command.includes('kill-session')))
+    rmSync(`${dir}/broken`)
+    assert.deepEqual(ssh.sessions(), sessions)
+    assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
+    await s.shows(id, 'kept')
+    await run(id, 'echo again')
+  })
+}
+
+test('다시 채울 기록이 상한을 넘으면 줄여서 채우고 붙어 있는다', skip, async (t) => {
+  const { s, chunks, run, tab, cut, again } = await start(t, { tmuxLimits: { replyMaxBytes: 60_000, dropBytes: 1e9 } })
+  const { id } = await tab()
+  // 줄마다 색이 달라 판에 상관없이 한 줄이 20byte 남짓이다. 5000줄은 60KB를 넘고 1000줄은 넘지 않는다
+  await run(id, 'clear; i=0; while [ $i -lt 5000 ]; do i=$((i+1)); printf "\\033[38;2;1;2;%dmL%d\\033[0m\\n" $((i%200)) $i; done', 60_000)
+  await cut(id)
+  assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
+  await run(id, 'echo after', 30_000)
+  const numbers = (await draw(chunks(id))).lines.filter((line) => /^L\d+$/.test(line)).map((line) => Number(line.slice(1)))
+  assert.equal(numbers.at(-1), 5000)
+  assert.ok(numbers.length > 500 && numbers.length < 1100, `${numbers.length}`)
+  assert.equal(s.ends.size, 0)
+})
+
+test('한 줄이 상한을 넘게 이어진 기록이 있어도 붙는다', skip, async (t) => {
+  const { s, chunks, run, tab, cut, again } = await start(t, { tmuxLimits: { lineMaxBytes: 32 * 1024, dropBytes: 1e9 } })
+  const { id } = await tab()
+  // 줄바꿈 없는 100KB 한 줄 뒤에 짧은 줄 200개
+  await run(id, "clear; head -c 100000 /dev/zero | tr '\\0' x; echo; seq 200", 60_000)
+  await cut(id)
+  assert.deepEqual(await again(id), { kind: 'tmux', resumed: true })
+  await run(id, 'echo after', 30_000)
+  const lines = (await draw(chunks(id))).lines
+  assert.ok(lines.includes('200'), lines.slice(-30).join('\n'))
+  assert.equal(s.ends.size, 0)
 })
 
 for (const [program, command, quit] of [

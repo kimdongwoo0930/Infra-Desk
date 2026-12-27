@@ -124,7 +124,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
 
   /** tmux로 열지 못하면 그 까닭 */
   async function openTmux(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | Extract<TerminalMode, { kind: 'shell' }>['why']> {
-    if (!tmux()) return 'off'
+    // 설정은 새 탭에만 적용한다. 세션이 있는 탭은 꺼도 자기 세션에 붙는다
+    if (!terminal.session && !tmux()) return 'off'
     const found = await probe(connection, server)
     if (!found) return 'failed'
     if (!found.ok) return found.why
@@ -158,9 +159,12 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     }
   }
 
-  async function openChannel(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | undefined> {
+  /** null은 연결을 더 맺어도 열 수 없는 것 */
+  async function openChannel(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | null | undefined> {
     const tried = await openTmux(connection, server, terminal)
     if (typeof tried !== 'string') return tried
+    // 세션이 있는 탭은 일반 셸로 열지 않는다. 하던 것이 사라진 것처럼 보인다
+    if (terminal.session) return tried === 'failed' ? undefined : null
     const env = macs.has(connection) ? { LC_CTYPE: macLocale } : undefined
     const channel = await openShell({ connection, server: logTarget(server), log: stepOptions.log }, terminal.size, env)
     return channel && { channel, connection, mode: { kind: 'shell', why: tried } }
@@ -311,8 +315,9 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       let made: Opening | undefined
       const opened = await links.open(server, async (connection) => {
         size = terminal.size
-        made = await openChannel(connection, server, terminal)
-        return made?.channel
+        const tried = await openChannel(connection, server, terminal)
+        made = tried ?? undefined
+        return tried === null ? null : tried?.channel
       })
       if (!opened.ok) {
         // 여는 동안 닫아서 새로 만든 세션이 남았다. 다음에 끝낸다

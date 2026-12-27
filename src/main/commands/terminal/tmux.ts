@@ -1,7 +1,8 @@
 // tmux를 여는 명령과 끝내는 명령, 판 읽기. 명령에 끼우는 값은 모두 여기서 모양을 검사한다.
 // 서버나 화면이 준 글은 넣지 않는다
 import { randomBytes } from 'node:crypto'
-import { terminalSizeMax, tmuxHistoryLimit, tmuxMinVersion, tmuxPausableVersion } from '../../config/terminal'
+import { terminalSizeMax, tmuxMinVersion, tmuxPausableVersion } from '../../config/terminal'
+import { scrollbackLines } from '../../../shared/config/terminal'
 import type { Command } from '../run'
 import { BEGIN, END, PATHS, PROBE, sh, TMUX } from './common/tmux'
 import { LOCALE as LINUX_LOCALE } from './linux/tmux'
@@ -65,7 +66,8 @@ export function openCommand(os: TmuxOs, session: string, cols: number, rows: num
     'd="$"',
     [
       `exec tmux -u -L infradesk -f /dev/null -C`,
-      set('-g history-limit', tmuxHistoryLimit),
+      // 화면이 보여 주는 만큼만. 제어 모드에서는 그 위를 볼 길이 없고 서버의 메모리를 쓴다
+      set('-g history-limit', scrollbackLines),
       set('-g status off'),
       set('-g mouse off'),
       set('-g default-terminal xterm-256color'),

@@ -1,6 +1,5 @@
 // tmux가 읽어 준 화면으로 xterm을 처음부터 다시 채우는 글을 만든다
 import type { ControlReply } from './control'
-import { scrollbackLines } from '../../../shared/config/terminal'
 
 const STATE = [
   'alternate_on', 'alternate_saved_x', 'alternate_saved_y', 'cursor_x', 'cursor_y', 'cursor_flag',
@@ -15,13 +14,13 @@ const SHELLS = /^-?(?:ba|z|fi|da|a|k|c|tc)?sh$/
 
 /**
  * 상태, 기록, 지금 화면, 가려진 화면을 한 줄로 묻는다. 한 줄이라 그 사이에 칸의 출력이 끼지 않는다.
- * 가려진 화면은 없을 수 있어 마지막이고 -q다
+ * 가려진 화면은 없을 수 있어 마지막이고 -q다. history는 읽을 기록 줄 수
  */
-export function refillLine(session: string): string {
+export function refillLine(session: string, history: number): string {
   const capture = `capture-pane -p -e -J -t ${session}`
   return [
     `display-message -p -t ${session} '${STATE.map((name) => `#{${name}}`).join('|')}'`,
-    `${capture} -S -${scrollbackLines} -E -1`,
+    `${capture} -S -${Math.max(1, history)} -E -1`,
     capture,
     `${capture} -a -q`
   ].join(' ; ')
@@ -65,8 +64,11 @@ const count = (value: string | undefined): number => {
   return Number.isInteger(n) && n >= 0 && n <= 1_000_000 ? n : 0
 }
 
-/** 답이 모자라면 undefined */
-export function refillData(replies: readonly ControlReply[]): Buffer | undefined {
+/** 기록의 답이 너무 커서 줄여서 다시 읽어야 한다 */
+export const historyTooLarge = (replies: readonly ControlReply[]): boolean => replies[1]?.over === true
+
+/** 답이 모자라면 undefined. 너무 커서 버린 답은 빈 것으로 채운다. keep이 0이면 기록을 채우지 않는다 */
+export function refillData(replies: readonly ControlReply[], keep: number): Buffer | undefined {
   const [state, history, screen, saved] = replies
   if (!state?.ok || !history?.ok || !screen?.ok) return undefined
   const fields = state.lines[0]?.toString('utf8').split('|') ?? []
@@ -79,7 +81,7 @@ export function refillData(replies: readonly ControlReply[]): Buffer | undefined
   // 답마다 글자 속성은 처음부터다
   const trimmed = (lines: readonly Buffer[]): Buffer => join(lines.map(trimmer()))
   // 기록이 없으면 -E -1은 화면의 첫 줄을 준다
-  if (count(value.history_size) > 0 && history.lines.length) out.push(trimmed(history.lines), '\r\n')
+  if (keep > 0 && count(value.history_size) > 0 && history.lines.length) out.push(trimmed(history.lines), '\r\n')
   if (on('alternate_on')) {
     // vim 같은 전체 화면: 기록, 가려진 보통 화면, 지금 화면의 순서. 나가면 보통 화면이 돌아온다
     if (saved?.ok) out.push(trimmed(saved.lines), at(value.alternate_saved_x, value.alternate_saved_y))

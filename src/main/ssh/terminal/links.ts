@@ -23,6 +23,9 @@ export type Opened =
   | { ok: false; reason: 'connect'; status?: ServerStatus }
   | { ok: false; reason: 'refused' | 'cancelled' }
 
+/** 셸 채널을 연다. undefined는 연결을 하나 더 맺어 볼 것, null은 맺어도 같은 것 */
+export type Shell = (connection: VerifiedConnection) => Promise<ClientChannel | null | undefined>
+
 interface Group {
   links: Link[]
   /** 이 서버의 터미널 수 */
@@ -54,7 +57,7 @@ export function createLinks({ connect, lost }: {
     for (const link of group.links.filter((l) => l.shells === 0)) if (group.links.length > 1) drop(group, link)
   }
 
-  async function open(group: Group, turn: number, server: Server, shell: (connection: VerifiedConnection) => Promise<ClientChannel | undefined>): Promise<Opened> {
+  async function open(group: Group, turn: number, server: Server, shell: Shell): Promise<Opened> {
     const { signal } = group.cancel
     for (;;) {
       if (signal.aborted) return { ok: false, reason: 'cancelled' }
@@ -97,8 +100,8 @@ export function createLinks({ connect, lost }: {
         return { ok: true, channel, link }
       }
       // 셸이 하나도 없는 연결에서 거절당하면 연결을 더 맺어도 같다
-      if (link.dead || link.shells === 0) {
-        if (!link.dead) drop(group, link)
+      if (channel === null || link.dead || link.shells === 0) {
+        if (!link.dead && link.shells === 0) drop(group, link)
         return { ok: false, reason: 'refused' }
       }
       link.full = true
@@ -120,7 +123,7 @@ export function createLinks({ connect, lost }: {
       group.cancel.abort()
       for (const link of [...group.links]) drop(group, link)
     },
-    open(server: Server, shell: (connection: VerifiedConnection) => Promise<ClientChannel | undefined>): Promise<Opened> {
+    open(server: Server, shell: Shell): Promise<Opened> {
       const group = groups.get(server.id)
       if (!group) return Promise.resolve({ ok: false, reason: 'cancelled' })
       const turn = ++group.asked

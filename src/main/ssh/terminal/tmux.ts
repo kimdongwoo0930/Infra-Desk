@@ -9,10 +9,12 @@ import {
   tmuxInputLineBytes,
   tmuxInputWindowBytes,
   tmuxParkSeconds,
+  tmuxRefillFallbackLines,
   tmuxRefillMinMs
 } from '../../config/terminal'
+import { scrollbackLines } from '../../../shared/config/terminal'
 import { createControlParser, unescapeOutput, type ControlLimits, type ControlReply } from './control'
-import { REFILL_REPLIES, refillData, refillLine } from './refill'
+import { historyTooLarge, REFILL_REPLIES, refillData, refillLine } from './refill'
 
 /** 화면으로 보내는 쪽 (flow.ts) */
 export interface Screen {
@@ -153,15 +155,23 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     // 옮겨 가 있었으면 돌아오는 것과 읽는 것을 한 줄로. 빈 세션은 떠나는 순간 사라진다
     const back = parked ? [`switch-client -t ${session}`] : []
     parked = false
+    askRefill(back, [scrollbackLines, ...tmuxRefillFallbackLines])
+  }
+
+  /** 기록의 답이 상한을 넘으면 줄여서 다시 묻는다. 그동안의 출력은 다음 답에 들어 있어 계속 버린다 */
+  function askRefill(back: string[], [history = 0, ...fewer]: number[]): void {
     waiting.push({
       count: back.length + REFILL_REPLIES,
       replies: [],
       done(replies) {
+        // 그 사이에 셸이 끝나 세션이 없다. 빈 세션을 지우면 채널이 닫힌다
+        const gone = back.length > 0 && replies !== undefined && !replies[0]?.ok
+        const read = gone ? undefined : replies?.slice(back.length)
+        if (read && historyTooLarge(read) && fewer.length) return askRefill([], fewer)
         refilling = false
         lastRefill = performance.now()
-        // 그 사이에 셸이 끝나 세션이 없다. 빈 세션을 지우면 채널이 닫힌다
-        if (back.length && replies && !replies[0]?.ok) return void command(`kill-session -t ${park}`)
-        const data = replies && refillData(replies.slice(back.length))
+        if (gone) return void command(`kill-session -t ${park}`)
+        const data = read && refillData(read, history)
         mode = 'live'
         if (!data || !screen) return
         refilled()
@@ -169,7 +179,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         screen.add(data)
       }
     })
-    channel.write(`${[...back, refillLine(session)].join(' ; ')}\n`)
+    channel.write(`${[...back, refillLine(session, history)].join(' ; ')}\n`)
   }
 
   return {

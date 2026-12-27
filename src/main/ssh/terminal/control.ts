@@ -2,12 +2,14 @@
 //   %begin <때> <번호> <표시> … %end(%error) <같은 셋>   보낸 명령의 답
 //   %output %<칸> <글>                                   칸의 출력. 제어 글자와 \ 는 \ooo로 온다
 // 그 밖의 %줄은 판마다 달라서 session-changed만 보고 넘긴다
-import { controlLineMaxBytes, controlReplyMaxBytes } from '../../config/terminal'
+import { controlDrainMaxBytes, controlLineMaxBytes, controlReplyMaxBytes } from '../../config/terminal'
 
 export interface ControlReply {
   ok: boolean
   /** 답의 줄들. 그대로의 바이트 */
   lines: Buffer[]
+  /** 줄이나 답이 상한을 넘었다. lines는 비어 있다 */
+  over?: true
 }
 
 export interface ControlEvents {
@@ -17,13 +19,14 @@ export interface ControlEvents {
   output(pane: string, data: Buffer): void
   /** 세션에 붙었다 */
   attached(): void
-  /** 상한을 넘었다. 이 뒤의 글은 읽지 않는다 */
+  /** 답 밖의 줄이 상한을 넘었거나 답이 끝없이 온다. 이 뒤의 글은 읽지 않는다 */
   overflow(): void
 }
 
 export interface ControlLimits {
   lineMaxBytes?: number
   replyMaxBytes?: number
+  drainMaxBytes?: number
 }
 
 const NEWLINE = 0x0a
@@ -51,12 +54,14 @@ export function unescapeOutput(data: Buffer): Buffer {
   return out.subarray(0, length)
 }
 
-export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes }: ControlLimits = {}) {
+export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, drainMaxBytes = controlDrainMaxBytes }: ControlLimits = {}) {
   let parts: Buffer[] = []
   let held = 0
   /** 열린 답. guard는 %begin 뒤의 숫자 셋 */
-  let block: { guard: string; ours: boolean; lines: Buffer[]; bytes: number } | undefined
+  let block: { guard: string; ours: boolean; lines: Buffer[]; bytes: number; over?: true } | undefined
   let broken = false
+  /** 답 안의 너무 긴 줄. 줄이 끝날 때까지 담지 않고 흘린다 */
+  let skipping = false
 
   const fail = (): void => {
     broken = true
@@ -65,21 +70,32 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
     events.overflow()
   }
 
+  /** 답에 온 것을 센다. 상한을 넘으면 담은 것을 버리고 끝(%end)까지 읽기만 한다 */
+  function grow(bytes: number): void {
+    block!.bytes += bytes
+    if (block!.bytes > drainMaxBytes) return fail()
+    if (block!.bytes > replyMaxBytes) drop()
+  }
+
+  function drop(): void {
+    block!.over = true
+    block!.lines = []
+  }
+
   function line(text: Buffer): void {
     if (block) {
       // 답 안의 글에 %end가 있어도 숫자 셋이 같아야 닫는다
       const head = text[0] === 0x25 && text.length < 80 ? text.toString('latin1') : ''
       const ok = head === `%end ${block.guard}`
       if (ok || head === `%error ${block.guard}`) {
-        const { ours, lines } = block
+        const { ours, lines, over } = block
         block = undefined
-        if (ours) events.reply({ ok, lines })
+        if (ours) events.reply({ ok, lines, ...(over && { over }) })
         return
       }
-      block.bytes += text.length + 1
-      if (block.bytes > replyMaxBytes) return fail()
+      grow(text.length + 1)
       // 우리 것이 아닌 답(여는 명령)은 담지 않는다. 복사해 둔다: 줄은 큰 조각의 일부다
-      if (block.ours) block.lines.push(Buffer.from(text))
+      if (block?.ours && !block.over) block.lines.push(Buffer.from(text))
       return
     }
     if (text[0] !== 0x25) return
@@ -96,6 +112,16 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
     } else if (name === '%session-changed') events.attached()
   }
 
+  /** 줄이 상한을 넘었다. 답 안이면 그 답만 버리고, 밖이면 읽기를 끝낸다 */
+  function tooLong(bytes: number): void {
+    if (!block) return fail()
+    skipping = true
+    parts = []
+    held = 0
+    drop()
+    grow(bytes)
+  }
+
   return {
     push(data: Buffer): void {
       let from = 0
@@ -103,17 +129,24 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
         const end = data.indexOf(NEWLINE, from)
         if (end < 0) break
         const tail = data.subarray(from, end)
-        if (held + tail.length > lineMaxBytes) return fail()
+        from = end + 1
+        if (!skipping && held + tail.length > lineMaxBytes) tooLong(held + tail.length)
+        else if (skipping) grow(tail.length + 1)
+        if (skipping) {
+          skipping = false
+          continue
+        }
+        if (broken) return
         const whole = held ? Buffer.concat([...parts, tail]) : tail
         parts = []
         held = 0
-        from = end + 1
         line(whole)
       }
       if (broken || from >= data.length) return
       const rest = data.subarray(from)
+      if (skipping) return grow(rest.length)
       held += rest.length
-      if (held > lineMaxBytes) return fail()
+      if (held > lineMaxBytes) return tooLong(held)
       parts.push(Buffer.from(rest))
     }
   }
