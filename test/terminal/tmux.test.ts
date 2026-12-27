@@ -1,7 +1,7 @@
 // tmux로 여는 터미널: 진짜 tmux와 127.0.0.1의 SSH 서버. 없으면 건너뛴다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { SESSION_NAME } from '../../src/main/commands/terminal/tmux'
