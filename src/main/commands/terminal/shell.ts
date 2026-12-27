@@ -1,9 +1,9 @@
 // 셸을 여는 곳은 여기 하나다. 로그인한 연결의 shell()을 부르는 곳도 여기뿐이다.
 // 기록에는 열었다는 것과 결과만 남긴다. 셸에서 오간 글은 남기지 않는다
 import type { ClientChannel } from 'ssh2'
-import type { LogTarget, Recorder } from '../log/record'
-import type { VerifiedConnection } from '../ssh/connection/client'
-import { terminalOpenTimeoutMs } from '../config/terminal'
+import type { LogTarget, Recorder } from '../../log/record'
+import type { VerifiedConnection } from '../../ssh/connection/client'
+import { terminalOpenTimeoutMs } from '../../config/terminal'
 
 export const SHELL_TERM = 'xterm-256color'
 

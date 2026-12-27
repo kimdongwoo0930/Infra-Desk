@@ -46,7 +46,7 @@ export interface VerifiedConnection {
   login(plan: LoginPlan): Promise<LoginResult>
   /** 로그인한 뒤에만. 부르는 곳은 commands/run.ts 하나다 */
   channel(command: string): Promise<ClientChannel>
-  /** 로그인한 뒤에만. 부르는 곳은 commands/shell.ts 하나다. env는 서버가 받아 주면 쓰이고, 거절해도 셸은 열린다(답을 기다리지 않는다) */
+  /** 로그인한 뒤에만. 부르는 곳은 commands/terminal/shell.ts 하나다. env는 서버가 받아 주면 쓰이고, 거절해도 셸은 열린다(답을 기다리지 않는다) */
   shell(pty: Pty, env?: Record<string, string>): Promise<ClientChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
