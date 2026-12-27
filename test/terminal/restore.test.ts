@@ -219,3 +219,21 @@ test('서버를 지울 때 답이 오지 않으면 잠깐만 기다린다', skip
   await s.terminals.endSaved(server.id)
   assert.ok(performance.now() - began < 5000)
 })
+
+test('터미널 연결이 끊겼어도 조회 연결이 살아 있으면 ×할 때 바로 끝낸다', skip, async (t) => {
+  const ssh = await tmuxServer(t)
+  let pool: ReturnType<typeof createPool> | undefined
+  const s = screen(t, [ssh.port], { tmux: () => true, settleMs: 100, connection: (id) => pool?.connection(id) })
+  const server = await s.add(ssh.port)
+  const info = s.terminals.create(OWNER, server.id, 80, 24, undefined, 1)!
+  assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+  await s.shows(info.id, 'P> ')
+  for (const socket of ssh.sockets) socket.destroy()
+  await until(() => s.ends.has(info.id), '끊김 알림')
+  pool = createPool({ data: s.data, signLine: createSignLine(), stepOptions: { log: { record: quiet }, os: 'mac', home: () => s.home, agentSocket: () => undefined }, enabled: true, statusesChanged: quiet, infosChanged: quiet, dataChanged: quiet })
+  t.after(() => pool!.closeAll())
+  pool.saved(server.id, undefined)
+  await until(() => Boolean(pool!.connection(server.id)), '조회 연결', 10_000)
+  s.terminals.close(OWNER, info.id)
+  await until(() => ssh.sessions().length === 0, '바로 끝남')
+})

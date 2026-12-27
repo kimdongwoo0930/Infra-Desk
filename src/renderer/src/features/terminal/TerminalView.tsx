@@ -283,14 +283,16 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, foc
   }, [active, attempt, focusAsked])
 
   /** 메뉴를 연 때의 모습 */
-  const [at, setAt] = useState({ selected: false, writable: false, fullScreen: false })
+  const [at, setAt] = useState({ selected: false, writable: false, fullScreen: false, away: false })
   const snapshot = (): void => {
     const terminal = current.current?.terminal
     setAt({
       selected: !!terminal?.hasSelection(),
       writable: !!terminal && !terminal.options.disableStdin,
       // vim 같은 전체 화면을 지우면 한 줄만 남고 프로그램은 다시 그리지 않는다
-      fullScreen: terminal?.buffer.active.type === 'alternate'
+      fullScreen: terminal?.buffer.active.type === 'alternate',
+      // 끊긴 tmux 탭은 서버의 기록을 지울 길이 없어서, 지워도 다시 연결하면 모두 돌아온다
+      away: current.current?.tmux === true && current.current.ended === 'lost'
     })
   }
   const run = (action: (terminal: Terminal) => void) => (): void => {
@@ -304,7 +306,7 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, foc
     { type: 'item', label: '모두 고르기', icon: <TextSelect />, shortcut: mac ? keyText('selectAll') : undefined, onSelect: run((t) => (t.focus(), t.selectAll())) },
     { type: 'separator' },
     // 서버에 남는 셸은 서버의 기록도 지운다. 두면 다시 연결할 때 돌아온다
-    { type: 'item', label: '화면 지우기', icon: <Eraser />, disabled: at.fullScreen, onSelect: run((t) => (t.focus(), t.clear(), channel?.clear())) }
+    { type: 'item', label: '화면 지우기', icon: <Eraser />, disabled: at.fullScreen || at.away, onSelect: run((t) => (t.focus(), t.clear(), channel?.clear())) }
   ]
 
   return (

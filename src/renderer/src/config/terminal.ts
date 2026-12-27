@@ -25,3 +25,6 @@ export const cellTextMax = 32
  */
 export const gpuAtlasMaxPx = 2048
 export const gpuAtlasAgainMs = 30_000
+
+/** 설치를 입력한 뒤 이만큼(ms) 지나도 tmux가 안 보이면 띠에 [다시 설치]를 낸다. 확인은 그 뒤에도 main이 계속한다 */
+export const tmuxInstallSlowMs = 30_000

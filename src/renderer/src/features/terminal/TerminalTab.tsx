@@ -9,7 +9,7 @@ import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { Tip } from '../../components/ui/Tip'
-import { connectedForTick, fontNoticeMs } from '../../config/terminal'
+import { connectedForTick, fontNoticeMs, tmuxInstallSlowMs } from '../../config/terminal'
 import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
@@ -90,8 +90,20 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
   useEffect(() => setTerminalState(server.id, tabId, state, tmux), [server.id, tabId, state, tmux])
   const badge = mode && badgeOf(mode)
 
-  const reopen = (): void => retryTabs(server.id, [tabId])
-  const all = offline.includes(' ') && <Button onClick={() => retryTabs(server.id, offline.split(' '))}>{offline.split(' ').length}개 모두 다시 연결</Button>
+  /** 띠나 카드의 단추를 누른 탭에서 바로 칠 수 있게. 누른 단추는 사라져서 포커스가 갈 곳이 없다 */
+  const focus = (): void => setFocusAsked((n) => n + 1)
+  const reconnect = (tabs: readonly string[]): void => {
+    retryTabs(server.id, tabs)
+    focus()
+  }
+  const reopen = (): void => reconnect([tabId])
+  const all = offline.includes(' ') && <Button onClick={() => reconnect(offline.split(' '))}>{offline.split(' ').length}개 모두 다시 연결</Button>
+  // 설치가 실패해도 main은 알 수 없다. 잠깐 안에 안 생기면 다시 해 볼 수 있게 한다
+  useEffect(() => {
+    if (band !== 'typed') return
+    const timer = window.setTimeout(() => setBand('slow'), tmuxInstallSlowMs)
+    return () => window.clearTimeout(timer)
+  }, [band])
   const [dot, dotLabel] = DOT[state]
   const tag = `terminal-paste:${server.id}:${tabId}`
   useEffect(() => () => closeNotices(tag), [tag])
@@ -122,11 +134,12 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           step={band}
           fullScreen={fullScreen}
           onStep={setBand}
+          onDismiss={focus}
           onInstall={() => {
             void channel.install().then((typed) => {
               if (!typed) return notify({ tone: 'warning', title: '터미널에 입력하지 못했어요' })
-              setBand((now) => (now === 'offer' ? 'typed' : now))
-              setFocusAsked((n) => n + 1)
+              setBand((now) => (now === 'offer' || now === 'slow' ? 'typed' : now))
+              focus()
             })
           }}
           onReopen={() => {

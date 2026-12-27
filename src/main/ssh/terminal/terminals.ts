@@ -236,7 +236,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       channel.close()
       return
     }
-    const connection = links.connection(serverId)
+    // 터미널 연결이 끊겼어도 조회 연결이 살아 있으면 지금 끝낸다
+    const connection = links.connection(serverId) ?? queryConnection?.(serverId)
     if (connection && server) await endOver(connection, server, [session], 'user')
   }
 
@@ -482,6 +483,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       if (!terminal.input!.write(`\x05\x15${command}\r`)) return false
       // 입력한 것까지만 안다. sudo 비밀번호는 셸에 바로 치므로 여기를 지나도 적지 않는다
       stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: 'tmux 설치', command, result: 'ok', ms: 0 })
+      // [다시 설치]면 처음부터 다시 지켜본다
+      terminal.watching?.end()
       watchInstall(terminal)
       return true
     },

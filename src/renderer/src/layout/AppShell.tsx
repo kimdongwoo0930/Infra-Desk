@@ -263,8 +263,9 @@ function CloseTerminalDialog() {
   const closing = useUi((s) => s.closing)
   const tab = useUi((s) => (closing ? s.tabs[closing.serverId]?.tabs.find((t) => t.id === closing.tabId) : undefined))
   const title = tab?.kind === 'terminal' ? tab.title : ''
-  /** 끊긴 tmux 탭. 서버에는 아직 돌고 있다 */
-  const away = tab?.kind === 'terminal' && tab.tmux && (tab.state === 'lost' || tab.state === 'failed')
+  /** 서버에 닿지 않는 끊긴 tmux 탭. 지금은 끝낼 수 없다. 서버에 연결돼 있으면(되살린 탭 등) 바로 끝난다 */
+  const reachable = useData((s) => closing !== null && statusOf(s.statuses, closing.serverId) === 'connected')
+  const away = tab?.kind === 'terminal' && tab.tmux && (tab.state === 'lost' || tab.state === 'failed') && !reachable
   const cancel = (): void => useUi.setState({ closing: null })
   return (
     <ConfirmDialog

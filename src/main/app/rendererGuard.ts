@@ -15,7 +15,7 @@ export function watchRenderer(window: BrowserWindow, ask: Ask): void {
     const { response } = await ask(window, {
       type: 'warning',
       message,
-      detail: '화면을 다시 열면 열려 있던 터미널은 끝나요.',
+      detail: 'tmux 터미널은 서버에 남고, 일반 셸은 끝나요.',
       buttons: ['화면 다시 열기', dead ? '창 닫기' : '기다리기'],
       defaultId: dead ? 0 : 1,
       cancelId: 1,

@@ -104,7 +104,7 @@ export function realShell(lang = 'en_US.UTF-8', iutf8 = true, path?: string) {
 
 export const OWNER = 7
 
-export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max' | 'tmux' | 'tmuxEndMs' | 'tmuxLimits' | 'install'>> {
+export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max' | 'tmux' | 'tmuxEndMs' | 'tmuxLimits' | 'install' | 'connection'>> {
   held?: TerminalsOptions['held']
   looked?: TerminalsOptions['looked']
   /** false면 다 그렸다고 알리지 않는다 */
@@ -135,6 +135,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     tmuxEndMs: options.tmuxEndMs,
     tmuxLimits: options.tmuxLimits,
     install: options.install,
+    connection: options.connection,
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
       if (event.type === 'refill') return void refills.push(event.id)
