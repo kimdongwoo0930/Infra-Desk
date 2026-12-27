@@ -28,6 +28,33 @@ test('xterm.js는 6.0.0에 고정 (판을 올리면 감싼 함수를 다시 본�
   assert.equal(lock.packages['node_modules/@xterm/xterm'].version, '6.0.0')
 })
 
+test('맨 아랫줄 끝에서 ESC[1J를 받아도 화면이 살아 있고 위가 모두 지워진다', { timeout: 5_000 }, async () => {
+  const corner = '\x1b[999;999H'
+  const filled = Array.from({ length: 10 }, (_, i) => `line${i}`).join('\r\n')
+  for (const before of ['', '\x1bc', 'a\r\n'.repeat(100)]) {
+    for (const erase of ['\x1b[1J', '\x1b[?1J']) {
+      const terminal = open()
+      await write(terminal, `${before}${filled}${corner}${erase}`)
+      assert.deepEqual(screen(terminal), Array<string>(10).fill(''))
+      // 같은 조각의 뒤에 온 글도 버리지 않는다
+      await write(terminal, `${corner}${erase}\x1b[Hafter`)
+      assert.equal(screen(terminal)[0], 'after')
+    }
+  }
+})
+
+test('해석하다 모르는 예외가 나도 다 그렸다고 알리고 다음 글을 그린다', { timeout: 5_000 }, async (t) => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const terminal = open()
+  terminal.parser.registerCsiHandler({ final: 'y' }, () => {
+    throw new Error('모르는 예외')
+  })
+  await write(terminal, 'a\x1b[yb')
+  await write(terminal, '\r\n한글')
+  assert.equal(screen(terminal)[1], '한글')
+  assert.equal(logged.mock.callCount(), 1)
+})
+
 test('아주 큰 되풀이 값도 바로 끝난다', { timeout: 20_000 }, async () => {
   const max = 2147483647
   const terminal = open()

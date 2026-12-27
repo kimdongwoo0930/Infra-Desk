@@ -37,6 +37,8 @@ export const tmuxInputLineBytes = 512
 export const tmuxInputWindowBytes = 16 * 1024
 /** 보안. 제어 모드에서 담는 한 줄의 상한(byte). 명령 답의 줄이면 그 답만 버리고, 그 밖의 줄이면 그 터미널을 닫는다 */
 export const controlLineMaxBytes = 4 * 1024 * 1024
+/** 보안. 끝나지 않은 줄의 조각이 이만큼 모이면 하나로 합친다. 1byte씩 오면 조각을 담는 자리가 글보다 100배 넘게 크다 */
+export const controlLineMaxParts = 1024
 /** 보안. 담는 명령 답 하나의 상한(byte). 넘으면 버린다. 기록을 다시 읽는 답이 가장 크다 */
 export const controlReplyMaxBytes = 16 * 1024 * 1024
 /** 보안. 담는 명령 답 하나의 줄 수. 빈 줄은 byte 상한에 잘 안 걸려서 따로 둔다 */

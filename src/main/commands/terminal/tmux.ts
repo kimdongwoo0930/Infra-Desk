@@ -138,11 +138,14 @@ export interface Leftovers {
 
 /** 서버의 답은 믿지 않는다. 읽을 수 없으면 undefined. tmux 서버가 없으면 칸이 없는 것이다 */
 export function parseLeftovers(stdout: string, limits: { panes: number; processes: number }): Leftovers | undefined {
-  const from = stdout.lastIndexOf(BEGIN)
-  const to = stdout.indexOf(END, from)
+  // 표시는 한 줄 전체일 때만 본다. 프로그램 이름이 표시와 같은 글일 수 있다
+  const all = stdout.split('\n')
+  const from = all.lastIndexOf(BEGIN)
+  const to = all.indexOf(END, from)
   if (from < 0 || to < 0) return undefined
-  const [listed = '', listedProcesses = ''] = stdout.slice(from + BEGIN.length, to).split(PROCESSES)
-  const lines = listed.split('\n')
+  const marked = all.indexOf(PROCESSES, from)
+  const split = marked < 0 || marked > to ? to : marked
+  const lines = all.slice(from + 1, split)
   const now = Number(/^now=(\d{1,12})$/.exec(lines.find((line) => line.startsWith('now=')) ?? '')?.[1])
   const rc = lines.find((line) => line.startsWith('rc='))
   if (!now || !rc) return undefined
@@ -157,7 +160,7 @@ export function parseLeftovers(stdout: string, limits: { panes: number; processe
     panes.push({ session, attached: attached !== '0', activity: Number(activity), pid: Number(pid), mark, command: command.join('|') })
   }
   const processes: Process[] = []
-  for (const line of listedProcesses.split('\n')) {
+  for (const line of all.slice(split + 1, to)) {
     const found = /^\s*(\d{1,10})\s+(\d{1,10})\s+(.*)$/.exec(line)
     if (!found) continue
     if (processes.length >= limits.processes) return { now, panes }

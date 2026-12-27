@@ -2,7 +2,7 @@
 //   %begin <때> <번호> <표시> … %end(%error) <같은 셋>   보낸 명령의 답
 //   %output %<칸> <글>                                   칸의 출력. 제어 글자와 \ 는 \ooo로 온다
 // 그 밖의 %줄은 판마다 달라서 session-changed만 보고 넘긴다
-import { controlDrainMaxBytes, controlLineMaxBytes, controlReplyMaxBytes, controlReplyMaxLines } from '../../config/terminal'
+import { controlDrainMaxBytes, controlLineMaxBytes, controlLineMaxParts, controlReplyMaxBytes, controlReplyMaxLines } from '../../config/terminal'
 
 export interface ControlReply {
   ok: boolean
@@ -60,6 +60,8 @@ export function unescapeOutput(data: Buffer): Buffer {
 export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, replyMaxLines = controlReplyMaxLines, drainMaxBytes = controlDrainMaxBytes }: ControlLimits = {}) {
   let parts: Buffer[] = []
   let held = 0
+  /** parts 뒤에 이어지는 아직 안 합친 조각 */
+  let loose: Buffer[] = []
   /** 열린 답. guard는 %begin 뒤의 숫자 셋 */
   let block: { guard: string; ours: boolean; lines: Buffer[]; bytes: number; over?: true } | undefined
   let broken = false
@@ -69,6 +71,7 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
   const fail = (): void => {
     broken = true
     parts = []
+    loose = []
     block = undefined
     events.overflow()
   }
@@ -123,6 +126,7 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
     if (!block) return fail()
     skipping = true
     parts = []
+    loose = []
     held = 0
     drop()
     grow(bytes)
@@ -143,8 +147,9 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
           continue
         }
         if (broken) return
-        const whole = held ? Buffer.concat([...parts, tail]) : tail
+        const whole = held ? Buffer.concat([...parts, ...loose, tail]) : tail
         parts = []
+        loose = []
         held = 0
         line(whole)
       }
@@ -153,7 +158,12 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
       if (skipping) return grow(rest.length)
       held += rest.length
       if (held > lineMaxBytes) return tooLong(held)
-      parts.push(Buffer.from(rest))
+      loose.push(Buffer.from(rest))
+      // 합친 것은 다시 합치지 않는다. 다 다시 합치면 긴 줄에서 복사가 제곱으로 는다
+      if (loose.length >= controlLineMaxParts) {
+        parts.push(Buffer.concat(loose))
+        loose = []
+      }
     }
   }
 }

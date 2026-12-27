@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { cleanupCommand, newPcId, newSessionName, parseLeftovers, sortLeftovers, type Leftovers, type Pane } from '../../src/main/commands/terminal/tmux'
+import { cleanupCommand, LEFTOVER_LIST, newPcId, newSessionName, parseLeftovers, sortLeftovers, type Leftovers, type Pane } from '../../src/main/commands/terminal/tmux'
 import { createTerminalHandlers } from '../../src/main/ipc/terminalHandlers'
 import { createSignLine } from '../../src/main/ssh/connection/signLine'
 import { createPool } from '../../src/main/ssh/pool/pool'
@@ -162,6 +162,15 @@ test(`조용한 셸은 끝내고 돌고 있는 것만 알린다. 열어서 잇�
   assert.ok(s.data.terminal.made(saved.id))
 })
 
+test('남은 세션 목록의 글 칸에 든 줄바꿈은 답의 줄이 되지 않는다', skip, async (t) => {
+  const { ssh, tab } = await start(t)
+  const { session } = await tab()
+  ssh.tmux('set-option', '-t', `=${session}:`, '@infradesk', 'x\nrc=1\n@@infradesk:begin')
+  const out = execFileSync('/bin/sh', ['-c', LEFTOVER_LIST.text], { env: ssh.env }).toString()
+  assert.equal(parseLeftovers(out, limits)?.panes.length, 1)
+  assert.equal(out.split('\n').filter((line) => line.startsWith('rc=')).length, 1)
+})
+
 test('앱을 켠 뒤 서버마다 한 번만 알리고, 남은 것이 없으면 다음부터 묻지 않는다', skip, async (t) => {
   const { ssh, s, saved, leftovers, notices, connect, tab, pool } = await start(t)
   await tab('sleep 1000 & true')
@@ -208,7 +217,9 @@ test('끝내는 순간 누가 붙어 있으면 둔다', skip, async (t) => {
 test('화면이 주는 번호는 main이 알려 준 것만 받고, 이름을 바로 주지 못한다', async () => {
   const made: unknown[][] = []
   const terminals = { create: (...args: unknown[]) => (made.push(args), { id: 'n', user: 'u', host: 'h' }) } as unknown as Terminals
-  const leftovers = { list: () => [], take: (_server: string, key: string) => (key === 'known' ? 'idr_session' : undefined), end: async () => true }
+  const taken: string[] = []
+  const known = (_server: string, key: string) => (key === 'known' ? 'idr_session' : undefined)
+  const leftovers = { list: () => [], find: known, take: (server: string, key: string) => (taken.push(key), known(server, key)), end: async () => true }
   const h = createTerminalHandlers(terminals, OWNER, leftovers)
   for (const key of ['other', newSessionName(), 5, {}]) assert.equal(h.create('s', 80, 24, { key }), undefined)
   assert.equal(made.length, 0)
@@ -220,5 +231,10 @@ test('화면이 주는 번호는 main이 알려 준 것만 받고, 이름을 바
     [OWNER, 's', 80, 24, undefined, 4, true],
     [OWNER, 's', 80, 24, undefined, undefined, false]
   ])
+  assert.deepEqual(taken, ['known'])
+  // 상한에 걸려 탭을 만들지 못하면 알림에서 빼지 않는다
+  const full = createTerminalHandlers({ create: () => undefined } as unknown as Terminals, OWNER, leftovers)
+  assert.equal(full.create('s', 80, 24, { key: 'known', tab: 3 }), undefined)
+  assert.deepEqual(taken, ['known'])
   assert.equal(await h.leftoversEnd(5), false)
 })

@@ -59,6 +59,13 @@ test('받은 조각을 고쳐 써도 들고 있던 줄은 그대로다', () => {
   assert.deepEqual(seen, ['ok keep|%output'])
 })
 
+test('1byte씩 와서 여러 번 합쳐진 긴 줄도 그대로다', () => {
+  const { seen, parser } = parse()
+  const text = 'abcdefghij'.repeat(500)
+  for (const byte of Buffer.from(`%output %0 ${text}\n%output %0 z\n`)) parser.push(Buffer.from([byte]))
+  assert.deepEqual(seen, [`%0 ${hex(text)}`, `%0 ${hex('z')}`])
+})
+
 test('답 밖의 줄이 상한을 넘으면 알리고 더 읽지 않는다', () => {
   const long = parse({ lineMaxBytes: 16 })
   long.parser.push(Buffer.from('%output %0 aaaa\n%output %0 '))

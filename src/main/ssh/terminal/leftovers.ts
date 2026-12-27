@@ -104,6 +104,16 @@ export function createLeftovers({ data, log, terminals, connection: connectionOf
     },
 
     /** [열기]: 그 번호의 세션 이름. 한 번만 쓴다. 이 모듈이 알려 준 번호만 받는다 */
+    /** 그 번호의 세션. 알림은 그대로다 */
+    find(serverId: string, key: string): string | undefined {
+      for (const notice of notices.values()) {
+        const found = notice.serverId === serverId ? notice.sessions.find((s) => s.key === key) : undefined
+        if (found) return found.session
+      }
+      return undefined
+    },
+
+    /** 알림에서 빼고 돌려준다. 그 세션의 탭을 만든 뒤에 부른다 */
     take(serverId: string, key: string): string | undefined {
       for (const notice of notices.values()) {
         const at = notice.serverId === serverId ? notice.sessions.findIndex((s) => s.key === key) : -1

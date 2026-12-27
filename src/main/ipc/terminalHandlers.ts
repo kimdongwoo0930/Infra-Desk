@@ -13,7 +13,7 @@ const isBytes = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) > 0 && (value as number) <= terminalUnackedHighBytes + terminalBatchMaxBytes * 2
 
 /** owner는 요청을 보낸 창 */
-export function createTerminalHandlers(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'take' | 'end'>) {
+export function createTerminalHandlers(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'find' | 'take' | 'end'>) {
   return {
     create: (serverId: unknown, cols: unknown, rows: unknown, from?: unknown) => {
       if (!isId(serverId) || !isSize(cols) || !isSize(rows)) return undefined
@@ -21,8 +21,13 @@ export function createTerminalHandlers(terminals: Terminals, owner: number, left
       const tab = isTabNo(no) ? no : undefined
       if (key === undefined) return terminals.create(owner, serverId, cols, rows, undefined, tab, restored === true)
       // main이 알려 준 번호만 받는다
-      const session = isId(key) ? leftovers?.take(serverId, key) : undefined
-      return session ? terminals.create(owner, serverId, cols, rows, session, tab) : undefined
+      if (!isId(key)) return undefined
+      const session = leftovers?.find(serverId, key)
+      if (!session) return undefined
+      // 탭을 만들지 못했으면(상한) 알림이 남아야 다시 열 수 있다
+      const made = terminals.create(owner, serverId, cols, rows, session, tab)
+      if (made) leftovers!.take(serverId, key)
+      return made
     },
     forget: async (serverId: unknown, tab: unknown): Promise<void> => {
       if (isId(serverId) && isTabNo(tab)) await terminals.forget(serverId, tab)
@@ -45,7 +50,7 @@ export function createTerminalHandlers(terminals: Terminals, owner: number, left
 }
 
 /** ipcMain에 올리는 모양 */
-export function terminalChannels(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'take' | 'end'>) {
+export function terminalChannels(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'find' | 'take' | 'end'>) {
   const h = createTerminalHandlers(terminals, owner, leftovers)
   return {
     [INVOKE.terminalCreate]: h.create,

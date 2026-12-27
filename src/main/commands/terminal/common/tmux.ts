@@ -26,13 +26,14 @@ export const PROBE: readonly string[] = [
 
 /**
  * 남은 세션 찾기: 서버의 지금 시각, 앱 소켓의 칸들, 프로세스의 부모.
+ * 글 칸의 =64:는 길이만 줄이는 것이 아니라 줄바꿈 같은 제어 글자도 지운다 (3.0부터). 없으면 이름 하나가 답의 줄을 지어낸다.
  * rc는 list-panes의 결과. 프로세스 목록은 busybox처럼 -A가 없는 ps도 읽는다
  */
 export const LEFTOVERS: readonly string[] = [
   PATHS,
   `echo ${BEGIN}`,
   'echo "now=$(date +%s)"',
-  `${TMUX.replace('tmux', 'tmux -u')} list-panes -a -F "pane=#{session_name}|#{session_attached}|#{window_activity}|#{pane_pid}|#{@infradesk}|#{pane_current_command}" 2>&1`,
+  `${TMUX.replace('tmux', 'tmux -u')} list-panes -a -F "pane=#{=64:session_name}|#{session_attached}|#{window_activity}|#{pane_pid}|#{=64:@infradesk}|#{=64:pane_current_command}" 2>&1`,
   'echo "rc=$?"',
   `echo ${PROCESSES}`,
   'ps -A -o pid=,ppid=,comm= 2>/dev/null || ps -o pid,ppid,comm',
