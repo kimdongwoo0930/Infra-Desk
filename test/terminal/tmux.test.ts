@@ -1,6 +1,7 @@
 // tmux로 여는 터미널: 진짜 tmux와 127.0.0.1의 SSH 서버. 없으면 건너뛴다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { SESSION_NAME } from '../../src/main/commands/terminal/tmux'
@@ -266,7 +267,9 @@ for (const [name, set, wanted] of [
   ['본 적이 없으면 켜고', '', undefined]
 ] as const) {
   test(`앞이 셸이 아닐 때 다시 붙으면 붙여넣기 감싸기는 ${name}`, skip, async (t) => {
-    const { s, chunks, type, tab, cut, again } = await start(t)
+    const { ssh, s, chunks, type, tab, cut, again } = await start(t)
+    // bash 5.1부터는 셸이 스스로 켜고 끄므로 "본 적이 없는" 것이 되지 않는다. 첫 프롬프트 전에 끈다
+    if (set === '') writeFileSync(`${ssh.home}/.inputrc`, 'set enable-bracketed-paste off\n')
     const { id } = await tab()
     type(id, `${set} echo "R""DY"; cat\r`)
     await s.shows(id, 'RDY')

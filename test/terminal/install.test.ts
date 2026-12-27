@@ -1,7 +1,7 @@
 // [tmux 설치]: 무엇을 권하는지(가짜 조회 글), 그리고 가짜 apt-get·sudo로 처음부터 끝까지. 진짜 sudo와 brew는 돌리지 않는다
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -55,6 +55,21 @@ test('권하지 않는 때: 설치 관리자가 없음, sudo가 없음, 설치�
   }
 })
 
+/** 시스템 도구의 자리. 리눅스처럼 거기에 tmux가 있으면 tmux만 뺀 링크 폴더를 만들어 쓴다 */
+function systemPath(dir: string): string {
+  const usual = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+  if (!usual.some((from) => existsSync(`${from}/tmux`))) return usual.join(':')
+  const links = `${dir}/system`
+  mkdirSync(links)
+  for (const from of usual) {
+    for (const name of readdirSync(from)) {
+      // /bin이 /usr/bin의 링크인 곳은 이름이 겹친다
+      if (name !== 'tmux' && !existsSync(`${links}/${name}`)) symlinkSync(`${from}/${name}`, `${links}/${name}`)
+    }
+  }
+  return links
+}
+
 /** 서버에 tmux가 없는 척: 가짜 apt-get·sudo·uname만 앞에 두고 brew의 자리는 뺀다 */
 function fakeDistro(installed = tmuxPath!) {
   const dir = mkdtempSync('/tmp/idt-pkg-')
@@ -65,7 +80,7 @@ function fakeDistro(installed = tmuxPath!) {
   file('uname', 'echo Linux')
   file('sudo', `printf '[sudo] password: '; stty -echo; IFS= read -r pw; stty echo; echo; [ "$pw" = hunter2 ] || exit 1; exec "$@"`)
   file('apt-get', `echo "FAKE apt-get $*"; if [ "$1" = install ]; then ln -sf '${installed}' '${dir}/tmux'; fi`)
-  return { dir, path: `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`, rewrite: (command: string) => command.replaceAll(':/opt/homebrew/bin:/usr/local/bin:/opt/local/bin', '') }
+  return { dir, path: `${dir}:${systemPath(dir)}`, rewrite: (command: string) => command.replaceAll(':/opt/homebrew/bin:/usr/local/bin:/opt/local/bin', '') }
 }
 
 test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, 생긴 것을 알고, 같은 탭 번호로 tmux를 연다 (${tmuxVersion})`, { skip: noTmux || (/^tmux [12]\./.test(tmuxVersion) && '3.0보다 낮은 tmux'), timeout: 90_000 }, async (t) => {
@@ -174,7 +189,8 @@ for (const shell of ['/bin/bash', '/bin/zsh']) {
     child.stdin!.write('echo half typed\x1b[D\x1b[D\x1b[D\x1b[D')
     await sleep(300)
     child.stdin!.write('\x05\x15echo CLEAN"-LINE"\r')
-    await until(() => /\nCLEAN-LINE\r/.test(out), '지우고 넣은 명령')
-    assert.ok(!/\nhalf/.test(out), out)
+    // bash 5.1부터는 명령 앞에 ESC[?2004l과 \r을 찍어서 줄바꿈 바로 뒤가 아니다
+    await until(() => /[\r\n]CLEAN-LINE\r/.test(out), '지우고 넣은 명령')
+    assert.ok(!/[\r\n]half/.test(out), out)
   })
 }

@@ -69,7 +69,7 @@ test('vim, less, top이 화면 전체를 쓰고 돌아온다', { skip, timeout: 
 test('한글이 오가고, IUTF8이면 줄 입력의 백스페이스가 한 글자를 지운다(아니면 1바이트)', { skip }, async (t) => {
   for (const [iutf8, left] of [[true, Buffer.from('가다\n')], [false, Buffer.from([0xea, 0xb0, 0x80, 0xeb, 0x82, 0xeb, 0x8b, 0xa4, 0x0a])]] as const) {
     const s = await bash(t, undefined, iutf8)
-    await s.after("echo '안녕하세요'\r", '\r\n안녕하세요\r\n')
+    await s.after("echo '안녕하세요'\r", '안녕하세요\r\n')
     await s.after('cat > line.txt\r', '\n')
     await sleep(200)
     s.type('가나\x7f다\r')
