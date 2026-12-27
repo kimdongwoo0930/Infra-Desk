@@ -32,6 +32,9 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
     accelerator: keys,
     click: () => send(name)
   })
+  // 맥이 아니면 화면에는 Ctrl+Shift+글자를 적는다. Shift 없는 것은 터미널 밖에서 그대로 돈다(터미널에서는 셸이 먼저 받는다)
+  const plain = (keys: string, name: MenuCommand): MenuItemConstructorOptions[] =>
+    mac ? [] : [{ ...command('', keys, name), visible: false }]
 
   return [
     {
@@ -66,7 +69,8 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
     {
       label: '보기',
       submenu: [
-        command('왼쪽 목록', accelerator('toggleLeft'), 'toggle-left'),
+        command('왼쪽 목록', accelerator('toggleLeft', os), 'toggle-left'),
+        ...plain('CmdOrCtrl+B', 'toggle-left'),
         command('파일 패널', accelerator('toggleRight'), 'toggle-right'),
         separator,
         // 터미널에 포커스가 있으면 글자 크기, 아니면 화면 확대. 화면이 가른다. 둘이 같이 바뀌지 않게 role을 쓰지 않는다
@@ -85,9 +89,12 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
     {
       label: '탭',
       submenu: [
-        { ...command('새 터미널', accelerator('newTerminal'), 'new-terminal'), enabled: terminal },
-        command('서버 편집', accelerator('editServer'), 'edit-server'),
-        command('탭 닫기', accelerator('closeTab'), 'close-tab')
+        { ...command('새 터미널', accelerator('newTerminal', os), 'new-terminal'), enabled: terminal },
+        command('서버 편집', accelerator('editServer', os), 'edit-server'),
+        command('탭 닫기', accelerator('closeTab', os), 'close-tab'),
+        ...plain('CmdOrCtrl+T', 'new-terminal').map((item) => ({ ...item, enabled: terminal })),
+        ...plain('CmdOrCtrl+E', 'edit-server'),
+        ...plain('CmdOrCtrl+W', 'close-tab')
       ]
     },
     {
@@ -96,7 +103,7 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
       submenu: [
         { role: 'minimize', label: '최소화' },
         ...onMac({ role: 'zoom', label: '확대/축소' }),
-        { role: 'close', label: '창 닫기', accelerator: accelerator('closeWindow') },
+        { role: 'close', label: '창 닫기', accelerator: accelerator('closeWindow', os) },
         ...onMac(separator, { role: 'front', label: '모두 앞으로 가져오기' })
       ]
     },

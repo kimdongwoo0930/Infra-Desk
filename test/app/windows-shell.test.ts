@@ -31,7 +31,13 @@ test('맥의 메뉴는 전과 같다', () => {
 })
 
 test('Windows 메뉴: 맥에만 있는 항목이 없고 확대는 화면이 가르는 명령이다', () => {
-  assert.deepEqual(keys('windows'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM, 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
+  // 보이는 것은 Shift를 더한 조합, Shift 없는 것은 터미널 밖에서 도는 숨은 항목
+  assert.deepEqual(keys('windows'), [
+    'CmdOrCtrl+,', 'Shift+CmdOrCtrl+B', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM,
+    'Shift+CmdOrCtrl+T', 'Shift+CmdOrCtrl+E', 'Shift+CmdOrCtrl+W', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Alt+F4'
+  ])
+  const hidden = items('windows').filter((i) => i.visible === false).map((i) => i.accelerator)
+  for (const plain of ['CmdOrCtrl+B', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W']) assert.ok(hidden.includes(plain), plain)
   for (const role of ['hide', 'hideOthers', 'unhide', 'front', 'zoom']) assert.ok(!roles('windows').includes(role), role)
   for (const role of ['undo', 'cut', 'copy', 'paste', 'selectAll', 'togglefullscreen']) {
     assert.ok(roles('windows').includes(role), role)
@@ -55,7 +61,12 @@ test('단축키 글', () => {
   assert.equal(shortcutText('toggleRight', 'mac'), '⌥⌘B')
   assert.equal(shortcutText('toggleRight', 'windows'), 'Ctrl+Alt+B')
   assert.equal(shortcutText('closeWindow', 'mac'), '⇧⌘W')
-  assert.equal(shortcutText('closeWindow', 'linux'), 'Ctrl+Shift+W')
+  assert.equal(shortcutText('closeWindow', 'linux'), 'Alt+F4')
+  assert.equal(shortcutText('closeTab', 'windows'), 'Ctrl+Shift+W')
+  assert.equal(shortcutText('newTerminal', 'windows'), 'Ctrl+Shift+T')
+  assert.equal(shortcutText('newTerminal', 'mac'), '⌘T')
+  assert.equal(shortcutText('copy', 'windows'), 'Ctrl+Shift+C')
+  assert.equal(shortcutText('paste', 'windows'), 'Ctrl+V')
   assert.equal(shortcutText('fontBigger', 'mac'), '⌘+')
   assert.equal(shortcutText('fontBigger', 'windows'), 'Ctrl+=')
   assert.equal(shortcutText('fontSmaller', 'mac'), '⌘−')
