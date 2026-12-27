@@ -141,8 +141,8 @@ test('명령에는 모양이 맞는 이름과 크기만 들어간다', () => {
 })
 
 // 서버의 로그인 셸이 명령 줄을 먼저 읽는다
-for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/csh', '/opt/homebrew/bin/fish']) {
-  test(`${shell}가 읽어도 /bin/sh에 같은 글이 간다`, { skip: !existsSync(shell) }, () => {
+for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/csh', '/usr/bin/fish', '/opt/homebrew/bin/fish']) {
+  test(`${shell}가 읽어도 /bin/sh에 같은 글이 간다`, { skip: !existsSync(shell) && '이 컴퓨터에 없는 셸' }, () => {
     const name = newSessionName()
     for (const { text } of [TMUX_PROBE, openCommand('linux', name, 80, 24), openCommand('mac', name, 80, 24), endCommand([name], 'app')]) {
       const script = text.slice("/bin/sh -c '".length, -1)

@@ -11,8 +11,8 @@ import { closedPort } from '../../helpers/net'
 import { authStep, begin, DENIED, LOGGED, states } from '../../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
+import { NO_PENALTIES, SSHD } from '../../helpers/sshd'
 
-const SSHD = '/usr/sbin/sshd'
 const skip = process.platform === 'win32' || !existsSync(SSHD)
 
 async function sshd(t: TestContext, hostKey: KeyFile, allowed: KeyFile[], extra: string[] = []) {
@@ -24,7 +24,7 @@ async function sshd(t: TestContext, hostKey: KeyFile, allowed: KeyFile[], extra:
   writeFileSync(authorized, allowed.map((k) => `${k.line}\n`).join(''), { mode: 0o600 })
   writeFileSync(
     config,
-    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostKey.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${authorized}`, 'PerSourcePenalties no', 'LogLevel DEBUG3', ...extra].join('\n') + '\n'
+    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostKey.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${authorized}`, ...NO_PENALTIES, 'LogLevel DEBUG3', ...extra].join('\n') + '\n'
   )
   const child = spawn(SSHD, ['-D', '-f', config, '-E', log], { stdio: 'ignore' })
   const exited = new Promise((resolve) => child.once('exit', resolve))

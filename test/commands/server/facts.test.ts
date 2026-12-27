@@ -14,6 +14,7 @@ import { begin, LOGGED, loginServer, secrets, states, PASSWORD, type Policy } fr
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
 import { factValueMaxChars } from '../../../src/main/config/ssh'
+import { NO_PENALTIES, SSHD } from '../../helpers/sshd'
 
 const HOST = makeKey()
 const password = { kind: 'password', saved: false } as const
@@ -147,7 +148,6 @@ async function floodServer(t: TestContext): Promise<number> {
   })
 }
 
-const SSHD = '/usr/sbin/sshd'
 
 async function sshd(t: TestContext, hostKey: KeyFile, key: KeyFile, extra: string[] = []): Promise<number> {
   const dir = tempDir()
@@ -155,7 +155,7 @@ async function sshd(t: TestContext, hostKey: KeyFile, key: KeyFile, extra: strin
   writeFileSync(join(dir, 'authorized_keys'), `${key.line}\n`, { mode: 0o600 })
   writeFileSync(
     join(dir, 'config'),
-    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostKey.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, 'PerSourcePenalties no', ...extra].join('\n') + '\n'
+    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostKey.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, ...NO_PENALTIES, ...extra].join('\n') + '\n'
   )
   const child = spawn(SSHD, ['-D', '-f', join(dir, 'config'), '-E', join(dir, 'log')], { stdio: 'ignore' })
   const exited = new Promise((resolve) => child.once('exit', resolve))

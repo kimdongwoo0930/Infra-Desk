@@ -11,8 +11,8 @@ import { startCheck } from '../../../src/main/ssh/check/runner'
 import { closedPort } from '../../helpers/net'
 import { beforeLogin, makeHome, makeKey } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
+import { SSHD } from '../../helpers/sshd'
 
-const SSHD = '/usr/sbin/sshd'
 
 test('진짜 sshd: 세 종류의 키로 묻고, 신뢰하면 통과하고, 로그인 요청은 가지 않는다', { skip: process.platform === 'win32' || !existsSync(SSHD) }, async (t) => {
   const keys = { ED25519: makeKey('ed25519'), 'ECDSA P-256': makeKey('ecdsa', 256), 'RSA 3072': makeKey('rsa', 3072) }
