@@ -1,5 +1,6 @@
 import type { ScreenBridge } from './bridge'
-import type { AppInfo,
+import type {
+  AppInfo,
   ConnectionCheck,
   DataUsage,
   DeepPartial,
@@ -14,6 +15,7 @@ import type { AppInfo,
   ServerGroup,
   ServerInfo,
   ServerOverview,
+  ServerRemoved,
   ServerStatus,
   ServerSummary,
   Settings,
@@ -22,7 +24,8 @@ import type { AppInfo,
   TailscaleList,
   TailscaleOpener,
   Unsubscribe,
-  UpdateCheck, ServerRemoved } from '../models'
+  UpdateCheck
+} from '../models'
 
 // 화면이 부르는 함수. `watch` 계열은 화면이 보고 있는 동안만 켠다
 export interface InfraDeskApi {
