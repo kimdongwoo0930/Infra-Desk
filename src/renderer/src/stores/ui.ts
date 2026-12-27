@@ -125,13 +125,15 @@ export function closeTab(serverId: string, tabId: string): void {
   removeTab(serverId, tabId)
 }
 
-/** 되살린 터미널 탭의 [다시 연결]. 여기서부터는 보통 탭과 같다 */
-export function resumeTabs(serverId: string, tabIds: readonly string[]): void {
+/** 터미널 탭의 [다시 연결]·[다시 열기]. 되살린 탭은 여기서부터 보통 탭과 같다 */
+export function retryTabs(serverId: string, tabIds: readonly string[]): void {
   setTabs(serverId, (t) => ({
     ...t,
-    tabs: t.tabs.map((tab) =>
-      tab.kind === 'terminal' && tab.restored && tabIds.includes(tab.id) ? { ...tab, restored: { ...tab.restored, waiting: false } } : tab
-    )
+    tabs: t.tabs.map((tab) => {
+      if (tab.kind !== 'terminal' || !tabIds.includes(tab.id)) return tab
+      if (tab.restored?.waiting) return { ...tab, restored: { ...tab.restored, waiting: false } }
+      return { ...tab, retry: (tab.retry ?? 0) + 1 }
+    })
   }))
 }
 

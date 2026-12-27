@@ -93,6 +93,7 @@ const terminal: TerminalBridge = {
   write: call(INVOKE.terminalWrite),
   resize: call(INVOKE.terminalResize),
   ack: call(INVOKE.terminalAck),
+  clear: call(INVOKE.terminalClear),
   close: call(INVOKE.terminalClose),
   forget: call(INVOKE.terminalForget),
   onEvent: (cb) => listen(EVENTS.terminal, cb)

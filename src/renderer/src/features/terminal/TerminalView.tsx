@@ -286,12 +286,14 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
     // Windows의 Ctrl+A는 셸이 받는다
     { type: 'item', label: '모두 고르기', icon: <TextSelect />, shortcut: mac ? keyText('selectAll') : undefined, onSelect: run((t) => (t.focus(), t.selectAll())) },
     { type: 'separator' },
-    { type: 'item', label: '화면 지우기', icon: <Eraser />, disabled: at.fullScreen, onSelect: run((t) => (t.focus(), t.clear())) }
+    // 서버에 남는 셸은 서버의 기록도 지운다. 두면 다시 연결할 때 돌아온다
+    { type: 'item', label: '화면 지우기', icon: <Eraser />, disabled: at.fullScreen, onSelect: run((t) => (t.focus(), t.clear(), channel?.clear())) }
   ]
 
   return (
     <ContextMenu entries={entries} onOpen={snapshot}>
-      <div ref={box} className={cx('absolute inset-x-4 inset-y-3', dimmed && 'opacity-35')} />
+      {/* isolate: xterm의 투명한 층(z-index가 있다)이 위에 뜨는 카드의 단추를 가로채지 않게 */}
+      <div ref={box} className={cx('absolute inset-x-4 inset-y-3 isolate', dimmed && 'opacity-35')} />
     </ContextMenu>
   )
 }

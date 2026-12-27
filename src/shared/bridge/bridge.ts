@@ -73,6 +73,7 @@ export const INVOKE = {
   terminalWrite: 'terminal:write',
   terminalResize: 'terminal:resize',
   terminalAck: 'terminal:ack',
+  terminalClear: 'terminal:clear',
   terminalClose: 'terminal:close',
   terminalForget: 'terminal:forget',
   screenRestore: 'screen:restore',
@@ -191,6 +192,7 @@ export interface TerminalBridge {
   start(id: string): Promise<TerminalStart>
   write(id: string, text: string): Promise<boolean>
   resize(id: string, cols: number, rows: number): Promise<void>
+  clear(id: string): Promise<void>
   /** 화면이 그린 바이트 수 */
   ack(id: string, bytes: number): Promise<void>
   close(id: string): Promise<void>

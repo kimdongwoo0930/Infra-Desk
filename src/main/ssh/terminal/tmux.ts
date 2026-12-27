@@ -38,13 +38,37 @@ export interface TmuxOptions {
   limits?: ControlLimits & { dropBytes?: number; lowBytes?: number; refillMinMs?: number; windowBytes?: number; inputMaxBytes?: number }
 }
 
-/** on이 없으면 본 적이 없다 */
+/** tmux가 알려 주지 않아 지나가는 출력에서 본 것. 없으면 본 적이 없다 */
 export interface PasteState {
+  /** 붙여넣기 감싸기 */
   on?: boolean
+  /** 포커스 알림 */
+  focus?: boolean
+  /** 커서 모양 (CSI Ps SP q의 Ps) */
+  cursor?: number
 }
 
 /** %output 안의 `ESC [?2004` (ESC는 \033으로 온다). 뒤의 h는 켬, l은 끔 */
 const PASTE_MODE = Buffer.from('\\033[?2004')
+const FOCUS_MODE = Buffer.from('\\033[?1004')
+const CURSOR_END = Buffer.from(' q')
+const CSI = '\\033['
+
+/** 마지막으로 켜거나 끈 것. 본 적이 없으면 undefined */
+function lastSwitch(text: Buffer, mode: Buffer): boolean | undefined {
+  const at = text.lastIndexOf(mode)
+  const last = at < 0 ? undefined : text[at + mode.length]
+  return last === 0x68 || last === 0x6c ? last === 0x68 : undefined
+}
+
+/** 마지막으로 정한 커서 모양. ` q`는 보통 글에도 많아서 앞까지 맞는 것을 뒤에서부터 찾는다 */
+function lastCursor(text: Buffer): number | undefined {
+  for (let at = text.lastIndexOf(CURSOR_END); at > 0; at = text.lastIndexOf(CURSOR_END, at - 1)) {
+    const digit = text[at - 1]! - 0x30
+    if (digit >= 0 && digit <= 6 && text.toString('latin1', Math.max(0, at - 1 - CSI.length), at - 1) === CSI) return digit
+  }
+  return undefined
+}
 
 export type TmuxOpened =
   /** resumed: 남아 있던 세션에 붙었다 */
@@ -99,11 +123,11 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
   /** 조각 사이에서 잘린 것을 잇는 꼬리 */
   let tail: Buffer = Buffer.alloc(0)
 
-  function watchPaste(raw: Buffer): void {
+  function watchModes(raw: Buffer): void {
     for (const text of [Buffer.concat([tail, raw.subarray(0, PASTE_MODE.length)]), raw]) {
-      const at = text.lastIndexOf(PASTE_MODE)
-      const last = at < 0 ? undefined : text[at + PASTE_MODE.length]
-      if (last === 0x68 || last === 0x6c) paste.on = last === 0x68
+      paste.on = lastSwitch(text, PASTE_MODE) ?? paste.on
+      paste.focus = lastSwitch(text, FOCUS_MODE) ?? paste.focus
+      paste.cursor = lastCursor(text) ?? paste.cursor
     }
     tail = Buffer.from(raw.length >= PASTE_MODE.length ? raw.subarray(-PASTE_MODE.length) : Buffer.concat([tail, raw]).subarray(-PASTE_MODE.length))
   }
@@ -119,7 +143,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     // 같은 소켓의 다른 세션 소식도 온다
     if (from !== pane) return
     // 버리는 동안의 것도 본다
-    watchPaste(raw)
+    watchModes(raw)
     if (mode === 'drop' || !screen) return
     if (!pausable && screen.unacked() > dropBytes + filled) {
       // 읽기를 멈추면 서버의 tmux가 메모리를 끝없이 쌓는다. 계속 읽고 버린 뒤, 화면이 따라오면 다시 채운다
@@ -206,7 +230,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
         refilling = false
         lastRefill = performance.now()
         if (gone) return void command(`kill-session -t ${exactSession(park)}`)
-        const data = read && refillData(read, history, paste.on)
+        const data = read && refillData(read, history, paste.on, paste)
         mode = 'live'
         if (!data || !screen) return
         refilled()
@@ -276,6 +300,11 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
 
     /** 너무 많이 밀려 있으면 받지 않고 false */
     write: createKeys({ session, command, windowBytes, maxBytes: inputMaxBytes }),
+
+    /** 지금 화면 위의 기록을 지운다. 화면에 보이는 줄은 남는다 */
+    clearHistory(): void {
+      void command(`clear-history -t ${exactPane(session)}`)
+    },
 
     resize(cols: number, rows: number): void {
       void command(`refresh-client -C ${cols},${rows}`)

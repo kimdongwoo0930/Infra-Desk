@@ -83,6 +83,9 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
         latest = size
         if (id) void bridge.resize(id, size.cols, size.rows)
       },
+      clear() {
+        if (id) void bridge.clear(id)
+      },
       close() {
         closed = true
         forget()

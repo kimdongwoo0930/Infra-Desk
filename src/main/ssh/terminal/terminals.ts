@@ -392,6 +392,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       terminal?.tmux?.drawn()
     },
 
+    /** [화면 지우기]. 일반 셸은 서버에 남긴 것이 없다 */
+    clear(owner: number, id: string): void {
+      mine(owner, id)?.tmux?.clearHistory()
+    },
+
     /** 사용자가 탭을 닫음(×). tmux 세션도 끝낸다 */
     close(owner: number, id: string): void {
       const terminal = mine(owner, id)
@@ -412,9 +417,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       if (connection && server) await endOver(connection, server, [session!], 'user')
     },
 
-    /** 서버를 목록에서 지우기 직전. 연결하지 않은 탭의 세션도 확인 창의 말대로 끝낸다 */
+    /** 서버를 목록에서 지우기 직전. 연결하지 않은 탭과 끊긴 탭의 세션도 확인 창의 말대로 끝낸다 */
     async endSaved(serverId: string): Promise<void> {
-      const sessions = data.terminal.tabs(serverId).flatMap(({ session }) => (session && !live(session) ? [session] : []))
+      // 붙어 있는 것은 지운 뒤에 그 채널로 끝낸다
+      const attached = new Set([...terminals.values()].flatMap((t) => (t.tmux && !t.tmux.closed && t.session ? [t.session] : [])))
+      const sessions = data.terminal.tabs(serverId).flatMap(({ session }) => (session && !attached.has(session) ? [session] : []))
       const connection = links.connection(serverId) ?? queryConnection?.(serverId)
       const server = data.servers.get(serverId)
       if (sessions.length && connection && server) await endOver(connection, server, sessions.slice(0, tmuxEndBatch), 'user')

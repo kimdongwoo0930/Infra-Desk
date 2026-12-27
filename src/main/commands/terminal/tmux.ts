@@ -76,6 +76,8 @@ export function openCommand(os: TmuxOs, session: string, cols: number, rows: num
       // 화면이 보여 주는 만큼만. 제어 모드에서는 그 위를 볼 길이 없고 서버의 메모리를 쓴다
       set('-g history-limit', scrollbackLines),
       set('-g status off'),
+      // 3.3부터. 켜 두면 `clear`로 지운 화면이 기록에 남아 다시 연결할 때 돌아온다. 옛 판은 -q로 넘어간다
+      set('-gqw scroll-on-clear off'),
       set('-g mouse off'),
       set('-g default-terminal xterm-256color'),
       // 3.6부터 있는 설정. -q라 옛 판은 넘어간다

@@ -72,6 +72,8 @@ export interface TerminalChannel {
   /** 사용자가 친 것을 셸로. 너무 길어 받지 않았으면 false */
   send(data: string): Promise<boolean>
   resize(size: TerminalSize): void
+  /** [화면 지우기]. 서버에 남는 셸의 기록을 지운다 */
+  clear(): void
   /** 사용자가 탭을 닫음. 서버에 남는 셸도 끝낸다 */
   close(): void
 }

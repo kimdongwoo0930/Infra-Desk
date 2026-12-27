@@ -146,6 +146,7 @@ export function mockShell(serverId = '', key?: string, leftovers?: MockLeftovers
       return () => watchers.delete(cb)
     },
     resize() {},
+    clear() {},
     close() {
       sink = undefined
       stopBusy()

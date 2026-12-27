@@ -281,6 +281,48 @@ for (const [name, set, wanted] of [
   })
 }
 
+test('다시 붙으면 커서 모양과 포커스 알림이 그대로다', skip, async (t) => {
+  const { s, chunks, type, tab, cut, again } = await start(t)
+  const { id } = await tab()
+  type(id, `printf '\\033[5 q\\033[?1004h'; echo "R""DY"; cat\r`)
+  await s.shows(id, 'RDY')
+  await cut(id)
+  await again(id)
+  await s.shows(id, 'RDY')
+  await sleep(300)
+  const { terminal } = await draw(chunks(id))
+  assert.equal(terminal.modes.sendFocusMode, true)
+  const cursor = (terminal as unknown as { _core: { coreService: { decPrivateModes: { cursorStyle?: string; cursorBlink?: boolean } } } })._core.coreService.decPrivateModes
+  assert.deepEqual([cursor.cursorStyle, cursor.cursorBlink], ['bar', true])
+})
+
+for (const [how, wipe] of [
+  ['[화면 지우기]', (s: { terminals: { clear(owner: number, id: string): void } }, id: string) => s.terminals.clear(OWNER, id)],
+  ['셸의 clear', undefined]
+] as const) {
+  // `clear`로 지운 화면이 기록에 남지 않게 하는 설정은 3.3부터다
+  const before33 = !wipe && /^tmux 3\.[0-2]/.test(tmuxVersion)
+  test(`${how} 뒤에 다시 붙어도 지운 글이 돌아오지 않는다`, before33 ? { skip: '3.3보다 낮은 tmux' } : skip, async (t) => {
+    const { s, chunks, type, run, tab, cut, again } = await start(t)
+    const { id } = await tab()
+    await run(id, "i=0; while [ $i -lt 100 ]; do echo old-$i; i=$((i+1)); done")
+    if (wipe) {
+      // 화면에 보이는 줄은 서버에 남는다. 기록만 본다
+      wipe(s, id)
+    } else {
+      type(id, "printf '\\033[H\\033[2J\\033[3J'\r")
+    }
+    await run(id, 'echo after')
+    await cut(id)
+    await again(id)
+    await s.shows(id, 'after')
+    await sleep(300)
+    const { text } = await draw(chunks(id))
+    assert.ok(!text.includes('old-10\n'), text.slice(0, 200))
+    if (!wipe) assert.ok(!text.includes('old-99'), text)
+  })
+}
+
 test('어떻게 열렸는지는 그 셸의 첫 글보다 먼저 간다', skip, async (t) => {
   const { s, run, tab, cut, again } = await start(t)
   const { id } = await tab()

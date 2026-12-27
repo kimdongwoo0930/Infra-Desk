@@ -15,6 +15,7 @@ import { Terminals } from '../features/terminal/Terminals'
 import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
 import { dialogOpen, recoverFocus } from '../lib/focus'
+import { statusOf } from '../lib/status'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
 import { closeNotices, setNotifier, shortName } from '../stores/notices'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, removeTab, tabsOf, useUi } from '../stores/ui'
@@ -329,6 +330,11 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
   const keepDays = useData((s) => s.settings?.monitoring.keepDays ?? DEFAULT_SETTINGS.monitoring.keepDays)
   const tabs = useUi((s) => (serverId ? s.tabs[serverId] : undefined))
   const open = tabs?.tabs.filter((t) => t.kind !== 'overview') ?? []
+  const connected = useData((s) => (serverId ? statusOf(s.statuses, serverId) === 'connected' : false))
+  // 붙어 있는 터미널은 끝낸다. 끊긴 tmux 탭은 서버에 닿을 때만 끝낼 수 있다
+  const terminals = open.filter((t) => t.kind === 'terminal')
+  const ends = terminals.some((t) => t.state === 'opening' || t.state === 'open' || (connected && t.tmux && t.state !== 'exited'))
+  const stays = !connected && terminals.some((t) => t.tmux && (t.state === 'lost' || t.state === 'failed'))
   const auth = server?.auth
   const key = auth?.kind === 'key' ? keys.find((k) => k.id === auth.keyId) : undefined
   const close = (): void => useUi.setState({ removing: null })
@@ -356,7 +362,8 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
-        ...(open.some((t) => t.kind === 'terminal' && t.state !== 'exited') ? ['터미널에서 돌던 명령도 끝나요'] : []),
+        ...(ends ? ['터미널에서 돌던 명령도 끝나요'] : []),
+        ...(stays ? ['끊긴 터미널에서 돌던 명령은 서버에 남아요'] : []),
         ...(features.metrics ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),
         ...(key ? [`${key.name} 키는 키 목록에 남아요. 키 파일도 지우지 않아요`] : []),
         ...(auth?.kind === 'password' && auth.saved ? ['저장된 비밀번호도 지워요'] : []),

@@ -5,7 +5,8 @@ import type { LeftoverNotice } from '../../../../shared/models'
 import { duration } from '../../lib/format'
 import { useData } from '../../stores/data'
 import { closeNotices, notify, shortName } from '../../stores/notices'
-import { canOpenTerminal, openTab, useUi } from '../../stores/ui'
+import { statusOf, terminalOffReason } from '../../lib/status'
+import { openTab, useUi } from '../../stores/ui'
 
 const tagOf = (id: string): string => `leftover:${id}`
 
@@ -57,8 +58,9 @@ export function useLeftoverNotices(bridge: LeftoverBridge | undefined): void {
           {
             label: '열기',
             onClick: () => {
-              // 지금 연결돼 있지 않으면 알림을 둔다
-              if (!canOpenTerminal(server.id)) return
+              // 지금 연결돼 있지 않으면 까닭을 말하고 알림을 둔다
+              const off = terminalOffReason(statusOf(useData.getState().statuses, server.id))
+              if (off) return notify({ tag: `${tag}:off`, tone: 'warning', title: '지금은 열 수 없어요', body: off })
               closeNotices(tag)
               for (const key of notice.keys) openTab(server.id, 'terminal', key)
             }

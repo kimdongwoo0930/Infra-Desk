@@ -71,7 +71,7 @@ export const historyTooLarge = (replies: readonly ControlReply[]): boolean => re
  * paste는 붙여넣기 감싸기를 마지막으로 본 것. tmux가 알려 주지 않으면 이것을 쓰고, 본 적이 없으면 켠다:
  * 꺼진 채 여러 줄을 붙이면 줄마다 바로 실행된다 (`sudo -s`나 `ssh`로 들어간 셸은 앞의 이름이 셸이 아니다)
  */
-export function refillData(replies: readonly ControlReply[], keep: number, paste?: boolean): Buffer | undefined {
+export function refillData(replies: readonly ControlReply[], keep: number, paste?: boolean, seen: { focus?: boolean; cursor?: number } = {}): Buffer | undefined {
   const [state, history, screen, saved] = replies
   if (!state?.ok || !history?.ok || !screen?.ok) return undefined
   const fields = state.lines[0]?.toString('utf8').split('|') ?? []
@@ -105,6 +105,9 @@ export function refillData(replies: readonly ControlReply[], keep: number, paste
   if (on('mouse_sgr_flag')) out.push('\x1b[?1006h')
   if (on('bracket_paste_flag') || (value.bracket_paste_flag === '' && (paste !== false || SHELL_NAME.test(command)))) out.push('\x1b[?2004h')
   if (value.cursor_flag === '0') out.push('\x1b[?25l')
+  if (seen.cursor) out.push(`\x1b[${seen.cursor} q`)
+  // 마지막. 켜는 순간 xterm이 지금 포커스를 알릴 수 있다
+  if (seen.focus) out.push('\x1b[?1004h')
 
   return Buffer.concat(out.map((piece) => (typeof piece === 'string' ? Buffer.from(piece, 'utf8') : piece)))
 }

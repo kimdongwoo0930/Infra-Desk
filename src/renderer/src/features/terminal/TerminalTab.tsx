@@ -14,7 +14,7 @@ import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { closeNotices, notify } from '../../stores/notices'
-import { resumeTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
+import { retryTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
 import { badgeOf } from './badge'
 import { channelOf } from './channels'
 import { failureOf } from './failure'
@@ -49,7 +49,10 @@ const nameOf = (server: Server): { text: string; host: string } => ({ text: `${s
 
 export function TerminalTab({ server, tabId, support, active }: { server: Server; tabId: string; support: TerminalSupport; active: boolean }) {
   /** [다시 연결]마다 하나씩 늘고, 그때마다 같은 통로를 다시 연다 */
-  const [attempt, setAttempt] = useState(0)
+  const attempt = useUi((s) => {
+    const tab = s.tabs[server.id]?.tabs.find((t) => t.id === tabId)
+    return tab?.kind === 'terminal' ? (tab.retry ?? 0) : 0
+  })
   const [started] = useState(() => {
     const tab = useUi.getState().tabs[server.id]?.tabs.find((t) => t.id === tabId)
     return tab?.kind === 'terminal' ? tab : undefined
@@ -58,8 +61,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
     const tab = s.tabs[server.id]?.tabs.find((t) => t.id === tabId)
     return tab?.kind === 'terminal' && tab.restored?.waiting === true
   })
-  /** 이 서버에서 아직 연결하지 않은 탭들. 글로 이어야 바뀔 때만 다시 그린다 */
-  const others = useUi((s) => (s.tabs[server.id]?.tabs ?? []).flatMap((t) => (t.kind === 'terminal' && t.restored?.waiting ? [t.id] : [])).join(' '))
+  /** 이 서버에서 [다시 연결]을 기다리는 탭들. 글로 이어야 바뀔 때만 다시 그린다 */
+  const offline = useUi((s) => (s.tabs[server.id]?.tabs ?? []).flatMap((t) => (t.kind === 'terminal' && (t.state === 'lost' || t.state === 'failed') ? [t.id] : [])).join(' '))
   /** 화면이 만들어진 뒤에 받는다. 개발 모드가 부품을 두 번 만들 때 첫 글이 버려지지 않게 */
   const [channel, setChannel] = useState<TerminalChannel | null>(null)
   const [mode, setMode] = useState<TerminalMode>()
@@ -82,7 +85,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
   useEffect(() => setTerminalState(server.id, tabId, state, tmux), [server.id, tabId, state, tmux])
   const badge = mode && badgeOf(mode)
 
-  const reopen = (): void => setAttempt((n) => n + 1)
+  const reopen = (): void => retryTabs(server.id, [tabId])
+  const all = offline.includes(' ') && <Button onClick={() => retryTabs(server.id, offline.split(' '))}>{offline.split(' ').length}개 모두 다시 연결</Button>
   const [dot, dotLabel] = DOT[state]
   const tag = `terminal-paste:${server.id}:${tabId}`
   useEffect(() => () => closeNotices(tag), [tag])
@@ -131,8 +135,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             title={started?.restored?.after === 'reopen' ? '화면을 다시 열어서 연결을 닫아뒀어요' : '앱을 다시 켜서 연결을 닫아뒀어요'}
             lines={[tmux ? '다시 연결하면 하던 화면이 이어져요' : '이전 화면은 이어지지 않아요']}
           >
-            {others.includes(' ') && <Button onClick={() => resumeTabs(server.id, others.split(' '))}>{others.split(' ').length}개 모두 다시 연결</Button>}
-            <Button variant="primary" onClick={() => resumeTabs(server.id, [tabId])}>
+            {all}
+            <Button variant="primary" onClick={reopen}>
               다시 연결
             </Button>
           </Card>
@@ -144,12 +148,13 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             lines={[`${clock(phase.end.at)}에 끊겼어요.`, tmux ? '다시 연결하면 하던 화면이 이어져요' : '이전 화면은 이어지지 않아요']}
             note="자동으로 다시 연결하지 않아요"
           >
+            {all}
             <Button variant="primary" onClick={reopen}>
               다시 연결
             </Button>
           </Card>
         )}
-        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} onRetry={reopen} />}
+        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} all={all} onRetry={reopen} />}
         {phase.kind === 'broken' && <Card icon={<CircleAlert />} title="터미널 화면을 만들지 못했어요" lines={[phase.message]} />}
       </div>
       {phase.kind === 'ended' && phase.end.reason === 'exit' && (
@@ -217,11 +222,12 @@ function Opening() {
   )
 }
 
-function Failed({ server, result, tmux, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; onRetry: () => void }) {
+function Failed({ server, result, tmux, all, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; onRetry: () => void }) {
   const failure = failureOf(server, result, osText, tmux)
   return (
     <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
       {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}
+      {all}
       <Button variant="primary" onClick={onRetry}>
         다시 연결
       </Button>
@@ -246,7 +252,7 @@ function Card({ icon, title, lines, note, children }: { icon: ReactNode; title: 
             </span>
           ))}
         </p>
-        {children && <div className="mt-1.5 flex gap-2">{children}</div>}
+        {children && <div className="mt-1.5 flex flex-wrap justify-center gap-2">{children}</div>}
         {note && <span className="text-small text-ink-muted">{note}</span>}
       </div>
     </div>

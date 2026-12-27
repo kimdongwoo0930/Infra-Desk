@@ -101,6 +101,8 @@ test('설정을 끄고 켜면 홈에서 시작하고 탭이 없다. 남은 세�
   await data.settings.update({ general: { restoreSession: false } })
   assert.deepEqual(createScreenHandlers(data).restore(), { after: 'restart', view: null, servers: {}, terminals: {} })
   assert.ok(data.terminal.made(id))
+  // 지우는 쓰기가 끝난 뒤에 임시 폴더를 지운다
+  await data.idle()
 })
 
 const skip = { skip: noTmux || (/^tmux [12]\./.test(tmuxVersion) && '3.0보다 낮은 tmux'), timeout: 90_000 }
@@ -189,4 +191,13 @@ test('연결하기 전에 ×하면 조회 연결로 끝내고, 연결이 없으�
   // 서버를 지우기 직전: 연결하지 않은 4의 세션을 끝낸다. 붙어 있는 2는 평소의 길이 맡는다
   await next.terminals.endSaved(server.id)
   assert.equal(ssh.sessions().length, 1)
+  // 끊긴 채 열려 있는 탭의 것도 서버에 닿으면 끝낸다
+  for (const socket of ssh.sockets) socket.destroy()
+  await until(() => next.ends.has(info.id), '끊김 알림')
+  // 서버에 다시 닿은 것: 다른 탭을 연다
+  const other = next.terminals.create(OWNER, server.id, 80, 24, undefined, 5)!
+  assert.ok((await next.terminals.start(OWNER, other.id)).ok)
+  assert.equal(ssh.sessions().length, 2)
+  await next.terminals.endSaved(server.id)
+  assert.equal(ssh.sessions().length, 1, '붙어 있는 것만 남는다')
 })

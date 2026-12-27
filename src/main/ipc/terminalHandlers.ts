@@ -43,6 +43,9 @@ export function createTerminalHandlers(terminals: Terminals, owner: number, left
     ack: (id: unknown, bytes: unknown): void => {
       if (isId(id) && isBytes(bytes)) terminals.ack(owner, id, bytes)
     },
+    clear: (id: unknown): void => {
+      if (isId(id)) terminals.clear(owner, id)
+    },
     close: (id: unknown): void => {
       if (isId(id)) terminals.close(owner, id)
     }
@@ -58,6 +61,7 @@ export function terminalChannels(terminals: Terminals, owner: number, leftovers?
     [INVOKE.terminalWrite]: h.write,
     [INVOKE.terminalResize]: h.resize,
     [INVOKE.terminalAck]: h.ack,
+    [INVOKE.terminalClear]: h.clear,
     [INVOKE.terminalClose]: h.close,
     [INVOKE.terminalForget]: h.forget,
     [INVOKE.leftoversList]: h.leftoversList,
