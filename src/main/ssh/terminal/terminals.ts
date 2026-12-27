@@ -9,6 +9,7 @@ import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
 import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart, TmuxInstall } from '../../../shared/models/terminal'
 import { openCommandChannel, runCommand } from '../../commands/run'
+import type { CommandEntry, Recorder } from '../../log/record'
 import { openShell, recordShell } from '../../commands/terminal/shell'
 import { endCommand, endedSessions, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
@@ -41,7 +42,8 @@ interface Terminal {
   /** tmux가 없어 일반 셸로 연 탭의 설치 방법 */
   install?: TmuxInstall
   /** 설치를 입력해서 생기는지 보는 중 */
-  watching?: NodeJS.Timeout
+  /** 설치 확인 중. end는 그만두고 그동안의 조회를 한 줄로 적는다 */
+  watching?: { timer?: NodeJS.Timeout; end: () => void }
   /** tmux로 붙어 있는 동안 */
   tmux?: ReturnType<typeof createTmuxSession>
   /** 셸이 끝났거나 끊겼다. tmux 탭은 다시 start할 수 있다 */
@@ -124,10 +126,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
 
   const logTarget = (server: Server) => ({ id: server.id, name: server.name })
 
-  async function probe(connection: VerifiedConnection, server: Server): Promise<TmuxProbe | undefined> {
+  async function probe(connection: VerifiedConnection, server: Server, log = stepOptions.log): Promise<TmuxProbe | undefined> {
     const known = probes.get(connection)
     if (known) return known
-    const result = await runCommand({ connection, server: logTarget(server), log: stepOptions.log }, TMUX_PROBE, { signal: new AbortController().signal })
+    const result = await runCommand({ connection, server: logTarget(server), log }, TMUX_PROBE, { signal: new AbortController().signal })
     const found = result.ok ? parseProbe(result.stdout) : undefined
     // 쓸 수 있는 것만 기억한다. 없거나 낮으면 그 사이에 설치했을 수 있다
     if (found?.ok) probes.set(connection, found)
@@ -241,37 +243,59 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   /** tmux를 설치할 수 있는 일반 셸. 입력할 길이 있는 것만 */
   const installable = (terminal: Terminal): boolean => Boolean(terminal.input && !terminal.tmux && terminal.install?.ok)
 
-  /** 설치를 입력한 뒤 tmux가 생겼는지 본다. 조회 연결로, 거기서 채널을 더 못 열면 그 터미널의 연결로 */
+  /**
+   * 설치를 입력한 뒤 tmux가 생겼는지 본다. 조회 연결로, 거기서 채널을 더 못 열면 그 터미널의 연결로.
+   * 같은 조회를 되풀이하므로 명령 기록에는 몇 번 물었는지 붙여 마지막 것 한 줄만 남긴다
+   */
   function watchInstall(terminal: Terminal): void {
     if (terminal.watching) return
     const until = performance.now() + install.waitMs
+    let last: CommandEntry | undefined
+    let count = 0
+    let ended = false
+    const write = (entry: CommandEntry): void => stepOptions.log.record({ ...entry, label: `tmux 설치 확인 (${count}번)` })
+    const log: Recorder = {
+      record(entry) {
+        // 첫 답이 오기 전에 그만뒀으면 그 답이 올 때 적는다
+        const late = ended && count === 0
+        last = entry
+        count++
+        if (late) write(entry)
+      }
+    }
+    const watching: NonNullable<Terminal['watching']> = {
+      end(): void {
+        clearTimeout(watching.timer)
+        ended = true
+        terminal.watching = undefined
+        if (last) write(last)
+      }
+    }
+    const next = (): void => void (watching.timer = setTimeout(() => void look(), install.everyMs))
     const look = async (): Promise<void> => {
       const server = data.servers.get(terminal.serverId)
       let found: TmuxProbe | undefined
       for (const connection of [queryConnection?.(terminal.serverId), terminal.link?.connection]) {
-        if (found || !server || !connection) continue
-        found = await probe(connection, server).catch(() => undefined)
+        if (found || ended || !server || !connection) continue
+        found = await probe(connection, server, log).catch(() => undefined)
       }
       // 그 사이에 셸이 끝났거나 탭을 닫았다
-      if (terminals.get(terminal.id) !== terminal || !installable(terminal)) return
-      if (found && (found.ok || found.why === 'old')) {
-        const result = found.ok ? 'ready' : 'old'
-        // 같은 서버의 다른 일반 셸에도 알린다
-        for (const other of terminals.values()) {
-          if (other.serverId !== terminal.serverId || !installable(other)) continue
-          send(other.owner, { id: other.id, type: 'install', result })
-        }
-        return
+      if (ended) return
+      const done = found && (found.ok || found.why === 'old')
+      if (terminals.get(terminal.id) === terminal && installable(terminal)) {
+        if (done) {
+          const result = found!.ok ? 'ready' : 'old'
+          // 같은 서버의 다른 일반 셸에도 알린다
+          for (const other of terminals.values()) {
+            if (other.serverId !== terminal.serverId || !installable(other)) continue
+            send(other.owner, { id: other.id, type: 'install', result })
+          }
+        } else if (performance.now() < until) return next()
       }
-      if (performance.now() < until) terminal.watching = setTimeout(() => void look(), install.everyMs)
-      else terminal.watching = undefined
+      watching.end()
     }
-    terminal.watching = setTimeout(() => void look(), install.everyMs)
-  }
-
-  const unwatch = (terminal: Terminal): void => {
-    clearTimeout(terminal.watching)
-    terminal.watching = undefined
+    terminal.watching = watching
+    next()
   }
 
   /** 셸이 끝났다. 터미널(탭)은 닫을 때까지 남는다 */
@@ -281,7 +305,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     // 끝난 셸의 탭은 되살리지 않는다
     if (reason === 'exit' && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     clearTimeout(terminal.settling)
-    unwatch(terminal)
+    terminal.watching?.end()
     // 남은 글은 tmux가 있어야 풀린다
     output?.end()
     terminal.channel = terminal.input = terminal.link = terminal.tmux = undefined
@@ -337,7 +361,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     terminals.delete(terminal.id)
     if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
-    unwatch(terminal)
+    terminal.watching?.end()
     terminal.output?.stop()
     const { channel } = terminal
     const close = (): void => {

@@ -110,6 +110,11 @@ test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, �
   const logged = s.recorded.filter((entry) => entry.label === 'tmux 설치')
   assert.deepEqual(logged.map((entry) => [entry.requester, entry.risk, entry.command]), [['user', 'change', command]])
   assert.ok(!JSON.stringify(s.recorded).includes('hunter2'), '비밀번호는 기록에 없다')
+  // 여러 번 물었어도 확인은 한 줄
+  const checks = s.recorded.filter((entry) => entry.label.startsWith('tmux 설치 확인'))
+  assert.equal(checks.length, 1)
+  assert.equal(checks[0]!.requester, 'app')
+  assert.ok(Number(/\((\d+)번\)/.exec(checks[0]!.label)?.[1]) > 1, checks[0]!.label)
 
   // [tmux로 다시 열기]: 새 것을 만들고 앞의 것을 닫은 뒤에 연다
   const next = s.terminals.create(OWNER, server.id, 80, 24, undefined, 1)!
@@ -140,12 +145,22 @@ test('설치한 것이 3.0보다 낮으면 old, 설치하지 않았으면 때가
   await sleep(500)
   assert.equal(ssh.commands.length, asked, '그만 본다')
   assert.equal(s.installs.length, 0)
+  const checked = () => s.recorded.filter((entry) => entry.label.startsWith('tmux 설치 확인')).length
+  assert.equal(checked(), 1, '때가 지나 그만두면 한 줄')
 
   symlinkSync(`${old}/tmux`, `${fake.dir}/tmux`)
   assert.equal(s.terminals.install(OWNER, info.id), true)
   await until(() => s.installs.length === 1, '낮은 판')
   assert.equal(s.installs[0]!.result, 'old')
+  assert.equal(checked(), 2)
   s.terminals.write(OWNER, info.id, '\x03')
+
+  // 확인하는 중에 탭을 닫아도 남는다
+  rmSync(`${fake.dir}/tmux`)
+  assert.equal(s.terminals.install(OWNER, info.id), true)
+  await sleep(400)
+  s.terminals.close(OWNER, info.id)
+  assert.equal(checked(), 3)
 })
 
 for (const shell of ['/bin/bash', '/bin/zsh']) {
