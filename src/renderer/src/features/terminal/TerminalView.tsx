@@ -4,12 +4,13 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { TerminalChannel, TerminalEnd, TerminalStart } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
 import { cx } from '../../components/ui/cx'
 import { clock } from '../../lib/format'
 import { patchCellStyle, withStyleNonce } from './csp'
+import { gpuDrawing } from './gpu'
 import { patchIme } from './ime/patch'
 import { guardPaste } from './paste'
 import { resetModes, separator } from './reopen'
@@ -38,6 +39,7 @@ interface Props extends TerminalViewEvents {
 interface Current {
   terminal: Terminal
   fit: () => void
+  gpu: ReturnType<typeof gpuDrawing>
   /** 앞 셸이 끝난 까닭. 새 셸의 첫 글 앞에 구분하는 줄을 넣고 지운다 */
   ended?: TerminalEnd['reason']
 }
@@ -47,6 +49,8 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
   const current = useRef<Current>(null)
   const events = useRef<TerminalViewEvents>({ onStart, onEnd, onRejected, onBroken })
   events.current = { onStart, onEnd, onRejected, onBroken }
+  const shown = useRef(active)
+  shown.current = active
 
   useEffect(() => {
     const element = box.current!
@@ -88,7 +92,9 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     const fit = (): void => {
       if (element.clientWidth > 0 && element.clientHeight > 0) fitting.fit()
     }
-    current.current = { terminal, fit }
+    const gpu = gpuDrawing(terminal)
+    current.current = { terminal, fit, gpu }
+    if (shown.current) gpu.on()
     const unguard = guardPaste(element, terminal, flushComposition)
     fit()
 
@@ -115,6 +121,8 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       unguard()
       themed.disconnect()
       resized.disconnect()
+      // terminal.dispose()에 맡기면 버리면서 nonce 없는 <style>을 만든다
+      gpu.off()
       terminal.dispose()
     }
     // 글자 크기는 아래에서 바꾼다. 다시 만들면 화면 내용이 사라진다
@@ -175,6 +183,12 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     current.current.terminal.options.fontSize = fontSizePx
     current.current.fit()
   }, [fontSizePx])
+
+  // 칸 크기가 두 그리기에서 조금 다르다. 크기를 재는 ResizeObserver보다 먼저 바꿔야 서버에 두 번 알리지 않는다
+  useLayoutEffect(() => {
+    if (active) current.current?.gpu.on()
+    else current.current?.gpu.off()
+  }, [active])
 
   useEffect(() => {
     if (!active) return
