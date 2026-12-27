@@ -78,7 +78,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           {phase.kind === 'open' ? <ConnectedFor since={phase.since} /> : dotLabel}
         </span>
       </div>
-      <div className="relative min-h-0 flex-1 bg-term-bg">
+      {/* 크기가 바뀌는 사이에 xterm의 스크롤 막대가 앞 크기로 남는다. 넘친 만큼이 바깥의 스크롤 막대가 되지 않게 자른다 */}
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-term-bg">
         <TerminalView
           channel={channel}
           active={active}
@@ -190,8 +191,9 @@ function Failed({ server, result, onRetry }: { server: Server; result: Extract<T
 /** 터미널 위에 뜨는 안내 */
 function Card({ icon, title, lines, note, children }: { icon: ReactNode; title: string; lines: string[]; note?: string; children?: ReactNode }) {
   return (
-    <div className="absolute inset-0 flex items-center justify-center overflow-auto p-6">
-      <div role="alert" className="flex w-100 max-w-full flex-col items-center gap-2.5 rounded-lg border border-line bg-surface p-6 text-center shadow-pop">
+    // 마우스는 카드만 받는다. 끊긴 화면의 글도 고르고 내려 볼 수 있게
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-auto p-6">
+      <div role="alert" className="pointer-events-auto flex w-100 max-w-full flex-col items-center gap-2.5 rounded-lg border border-line bg-surface p-6 text-center shadow-pop">
         <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-full bg-surface-hover text-ink-secondary [&_svg]:size-4">
           {icon}
         </span>
