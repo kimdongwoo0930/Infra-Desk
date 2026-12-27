@@ -26,3 +26,34 @@ export const macLocale = 'en_US.UTF-8'
 export const terminalOpenTimeoutMs = 10_000
 /** 셸이 닫힌 뒤 연결도 끊기는지 보는 시간(ms). 끊기면 "셸이 끝남"이 아니라 "끊김"이다 */
 export const terminalEndSettleMs = 200
+
+// tmux (제어 모드)
+
+/** 이어 보기에 쓰는 가장 낮은 tmux 판 [큰 수, 작은 수]. 낮으면 일반 셸 */
+export const tmuxMinVersion = [3, 0] as const
+/** 이 판부터는 읽기를 멈춰도 서버의 tmux가 메모리를 쌓지 않는다. 낮으면 main은 계속 읽고 밀린 것을 버린다 */
+export const tmuxPausableVersion = [3, 2] as const
+/** 서버의 tmux가 세션마다 쥐는 기록 줄 수. 늘리면 서버의 메모리를 더 쓴다 */
+export const tmuxHistoryLimit = 50_000
+/** send-keys 한 줄에 담는 입력(byte). tmux가 받는 줄은 9,900자 안팎이라 크게 늘리면 그 줄이 통째로 사라진다 */
+export const tmuxInputLineBytes = 512
+/** 답을 받지 않은 채 보내 두는 입력(byte). 16진수로 적어서 실제로는 약 3배가 나간다. 늘리면 큰 붙여넣기가 빨라지고 ^C가 늦게 간다 */
+export const tmuxInputWindowBytes = 16 * 1024
+/** 보안. 제어 모드 한 줄의 상한(byte). 넘으면 그 터미널을 닫는다 */
+export const controlLineMaxBytes = 4 * 1024 * 1024
+/** 보안. 명령 답 하나의 상한(byte). 기록을 다시 읽는 답이 가장 크다 */
+export const controlReplyMaxBytes = 16 * 1024 * 1024
+/** 우리 칸을 알기 전에 온 출력을 들고 있는 상한(byte). 넘으면 오래된 것부터 버린다 */
+export const controlEarlyMaxBytes = 1024 * 1024
+/** 3.2보다 낮은 판에서 화면이 이만큼(byte) 밀리면 중간을 버리고, 따라온 뒤 다시 채운다 */
+export const tmuxDropUnackedBytes = 1024 * 1024
+/** 버린 뒤 다시 채우는 가장 짧은 간격(ms) */
+export const tmuxRefillMinMs = 500
+/** × 뒤 세션이 끝난 것을 기다리는 시간(ms). 지나면 적어 두고 다음에 끝낸다 */
+export const tmuxEndTimeoutMs = 3000
+/** "server exited unexpectedly"면 이만큼(ms) 뒤에 한 번 더 연다 */
+export const tmuxRetryMs = 300
+/** 한 번에 끝내는 남은 세션 수 */
+export const tmuxEndBatch = 20
+/** 3.2 전의 tmux에서 잠깐 옮겨 가 있는 빈 세션이 스스로 끝나는 때(초). 보통은 그 전에 지운다 */
+export const tmuxParkSeconds = 86_400

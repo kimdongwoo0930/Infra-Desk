@@ -1,0 +1,113 @@
+// 제어 모드 해석기와 tmux 명령: 가짜 글로
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { test } from 'node:test'
+import { endCommand, endedSessions, newPcId, newSessionName, openCommand, parseProbe, PC_ID, SESSION_NAME, TMUX_PROBE } from '../../src/main/commands/terminal/tmux'
+import { createControlParser, unescapeOutput, type ControlLimits } from '../../src/main/ssh/terminal/control'
+
+function parse(limits?: ControlLimits) {
+  const seen: string[] = []
+  const parser = createControlParser(
+    {
+      reply: ({ ok, lines }) => seen.push(`${ok ? 'ok' : 'error'} ${lines.join('|')}`),
+      output: (pane, data) => seen.push(`${pane} ${unescapeOutput(data).toString('hex')}`),
+      attached: () => seen.push('attached'),
+      overflow: () => seen.push('overflow')
+    },
+    limits
+  )
+  return { seen, parser }
+}
+
+const hex = (text: string): string => Buffer.from(text).toString('hex')
+
+const SAMPLE = Buffer.concat([
+  Buffer.from('%begin 1 10 0\n%end 1 10 0\n%sessions-changed\n%session-changed $0 idr\n'),
+  Buffer.from('%output %0 한글 a\\015\\012\\134012 \\033[0m\n'),
+  // 답 안의 가짜 끝과 가짜 출력
+  Buffer.from('%begin 2 11 1\n%end 2 99 1\n%error 9 11 1\n%output %0 fake\n%end 2 11 1\n'),
+  Buffer.from('%begin 3 12 1\nbad\n%error 3 12 1\n%unknown-news %0 x\n%output %7 other\n\n%exit\n')
+])
+
+const WANTED = [
+  'attached',
+  `%0 ${hex('한글 a\r\n\\012 \x1b[0m')}`,
+  'ok %end 2 99 1|%error 9 11 1|%output %0 fake',
+  'error bad',
+  `%7 ${hex('other')}`
+]
+
+test('어디서 잘려 와도 같게 읽는다. 답 안의 가짜 %end에 속지 않고 한글의 바이트가 그대로다', () => {
+  for (let cut = 0; cut <= SAMPLE.length; cut++) {
+    const { seen, parser } = parse()
+    parser.push(SAMPLE.subarray(0, cut))
+    parser.push(SAMPLE.subarray(cut))
+    assert.deepEqual(seen, WANTED, `${cut}`)
+  }
+  const { seen, parser } = parse()
+  for (let at = 0; at < SAMPLE.length; at++) parser.push(SAMPLE.subarray(at, at + 1))
+  assert.deepEqual(seen, WANTED)
+})
+
+test('받은 조각을 고쳐 써도 들고 있던 줄은 그대로다', () => {
+  const { seen, parser } = parse()
+  const first = Buffer.from('%begin 1 1 1\nkeep\n%output')
+  parser.push(first)
+  first.fill(0)
+  parser.push(Buffer.from('\n%end 1 1 1\n'))
+  assert.deepEqual(seen, ['ok keep|%output'])
+})
+
+test('줄과 답의 상한을 넘으면 알리고 더 읽지 않는다', () => {
+  const long = parse({ lineMaxBytes: 16 })
+  long.parser.push(Buffer.from('%output %0 aaaa\n%output %0 '))
+  long.parser.push(Buffer.from('b'.repeat(20)))
+  long.parser.push(Buffer.from('\n%output %0 c\n'))
+  assert.deepEqual(long.seen, [`%0 ${hex('aaaa')}`, 'overflow'])
+
+  const whole = parse({ lineMaxBytes: 16 })
+  whole.parser.push(Buffer.from(`%output %0 ${'b'.repeat(20)}\n`))
+  assert.deepEqual(whole.seen, ['overflow'])
+
+  for (const flags of [0, 1]) {
+    const big = parse({ replyMaxBytes: 100 })
+    big.parser.push(Buffer.from(`%begin 1 1 ${flags}\n${'line\n'.repeat(30)}%end 1 1 ${flags}\n`))
+    assert.deepEqual(big.seen, ['overflow'])
+  }
+})
+
+test('tmux 판 읽기', () => {
+  const probe = (tmux?: string, kernel = 'Linux') => parseProbe(`motd\n@@infradesk:begin\nkernel=${kernel}\n${tmux === undefined ? '' : `tmux=${tmux}\n`}@@infradesk:end\n`)
+  assert.deepEqual(probe(), { ok: false, why: 'missing' })
+  for (const old of ['tmux 2.7', 'tmux 2.9a', '', 'tmux master', 'tmux openbsd-7.4']) assert.deepEqual(probe(old), { ok: false, why: 'old' }, old)
+  for (const version of ['tmux 3.0', 'tmux 3.0a', 'tmux 3.1c']) assert.deepEqual(probe(version), { ok: true, os: 'linux', pausable: false }, version)
+  for (const version of ['tmux 3.2a', 'tmux 3.5a', 'tmux next-3.6', 'tmux 3.3-rc2', 'tmux 4.0']) assert.deepEqual(probe(version), { ok: true, os: 'linux', pausable: true }, version)
+  assert.deepEqual(probe('tmux 3.8', 'Darwin'), { ok: true, os: 'mac', pausable: true })
+  assert.equal(parseProbe('nothing'), undefined)
+})
+
+test('명령에는 모양이 맞는 이름과 크기만 들어간다', () => {
+  const name = newSessionName()
+  assert.match(name, SESSION_NAME)
+  assert.match(newPcId(), PC_ID)
+  for (const bad of ['idr_x', `${name}; reboot`, `${name}\n`, '']) {
+    assert.throws(() => openCommand('linux', bad, 80, 24))
+    assert.throws(() => endCommand([bad], 'app'))
+  }
+  for (const size of [0, 1.5, Number.NaN, 100_000]) assert.throws(() => openCommand('linux', name, size, 24))
+  assert.deepEqual(endedSessions(`@@infradesk:begin\nb\n@@infradesk:end\n`, ['a', 'b']), ['a'])
+  assert.deepEqual(endedSessions('@@infradesk:begin\n', ['a']), [])
+})
+
+// 서버의 로그인 셸이 명령 줄을 먼저 읽는다
+for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/csh', '/opt/homebrew/bin/fish']) {
+  test(`${shell}가 읽어도 /bin/sh에 같은 글이 간다`, { skip: !existsSync(shell) }, () => {
+    const name = newSessionName()
+    for (const { text } of [TMUX_PROBE, openCommand('linux', name, 80, 24), openCommand('mac', name, 80, 24), endCommand([name], 'app')]) {
+      const script = text.slice("/bin/sh -c '".length, -1)
+      // sh 대신 받은 인자를 그대로 찍는다
+      assert.equal(execFileSync(shell, ['-c', text.replace('/bin/sh -c', 'printf %s')], { env: { HOME: '/nonexistent' } }).toString(), script)
+    }
+  })
+}
