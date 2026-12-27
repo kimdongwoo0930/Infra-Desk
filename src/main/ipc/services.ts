@@ -81,6 +81,7 @@ export function createServices(onSettings: () => void) {
     signLine,
     hostKeyPassed: pool.hostKeyPassed,
     looked: pool.lookAgain,
+    tmux: () => REAL_FEATURES.tmux && data.settings.get().terminal.useTmux,
     send: (owner, event) => sendTo(webContents.fromId(owner), EVENTS.terminal, event),
     // 가려지거나 접은 창은 타이머가 1초~1분으로 늦어진다. 그러면 화면이 못 그려 서버의 명령이 멈춘다
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)

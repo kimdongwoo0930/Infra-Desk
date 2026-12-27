@@ -45,7 +45,7 @@ test('응답 없던 서버에 터미널이 붙으면 바로 연결됨', async (t
   s.pool.start()
   await s.is(server.id, 'unreachable')
   way.state.down = false
-  assert.deepEqual(await start(s, server.id), { ok: true })
+  assert.deepEqual(await start(s, server.id), { ok: true, mode: { kind: 'shell', why: 'off' } })
   await s.is(server.id, 'connected')
 })
 

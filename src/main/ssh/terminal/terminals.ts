@@ -1,13 +1,18 @@
 // 열린 터미널들. 번호는 여기서 만들고, 만든 창만 그 번호를 다룬다. Electron을 가져오지 않는다.
-// create로 번호를 받고(화면이 듣기 시작) start로 연결한다. 연결하는 동안에도 close할 수 있다
+// create로 번호를 받고(화면이 듣기 시작) start로 연결한다. 연결하는 동안에도 close할 수 있다.
+// tmux로 연 탭은 세션 이름을 닫을 때까지 쥔다: 끝난 뒤 같은 번호로 start하면 같은 세션에 다시 붙고,
+// close(×)는 세션을 끝낸다. 화면이 새로 고쳐지거나 앱이 꺼질 때는 채널만 닫아 세션이 남는다
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { ClientChannel } from 'ssh2'
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
-import type { TerminalEvent, TerminalInfo, TerminalStart } from '../../../shared/models/terminal'
+import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart } from '../../../shared/models/terminal'
+import { openCommandChannel, runCommand } from '../../commands/run'
 import { openShell, recordShell } from '../../commands/terminal/shell'
+import { endCommand, endedSessions, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { macLocale, terminalEndSettleMs, terminalsMax } from '../../config/terminal'
+import { macLocale, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -16,6 +21,7 @@ import { autoConnect } from '../pool/autoConnect'
 import { createInput, createOutput, type OutputLimits } from './flow'
 import { createLinks, type Connected, type Link } from './links'
 import type { VerifiedConnection } from '../connection/client'
+import { createTmuxSession } from './tmux'
 
 interface Terminal {
   id: string
@@ -29,6 +35,20 @@ interface Terminal {
   input?: ReturnType<typeof createInput>
   exitCode?: number
   settling?: NodeJS.Timeout
+  /** 이 탭의 tmux 세션 이름. 탭을 닫을 때까지 같다 */
+  session?: string
+  /** tmux로 붙어 있는 동안 */
+  tmux?: ReturnType<typeof createTmuxSession>
+  /** 셸이 끝났거나 끊겼다. tmux 탭은 다시 start할 수 있다 */
+  ended?: boolean
+}
+
+/** 연 것 */
+interface Opening {
+  channel: ClientChannel
+  mode: TerminalMode
+  connection: VerifiedConnection
+  tmux?: { session: string; live: ReturnType<typeof createTmuxSession>; pausable: boolean }
 }
 
 export interface TerminalsOptions {
@@ -44,12 +64,18 @@ export interface TerminalsOptions {
   held?: (owner: number, has: boolean) => void
   /** 연결해 본 결과. failed가 없으면 성공. 서버의 상태를 다시 보라는 뜻이고 여기서 정하지 않는다 */
   looked?: (serverId: string, failed?: ServerStatus) => void
+  /** tmux로 열기. 기능과 설정이 모두 켜져 있을 때만 true */
+  tmux?: () => boolean
+  tmuxEndMs?: number
+  tmuxLimits?: Parameters<typeof createTmuxSession>[1]['limits']
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
+  /** 연결마다 한 번만 묻는다 */
+  const probes = new WeakMap<VerifiedConnection, TmuxProbe>()
   const holds = (owner: number): boolean => [...terminals.values()].some((t) => t.owner === owner)
 
   /** 연결 확인과 같은 단계(지문 확인 → 로그인). 사용자가 누른 것이라 agent 서명 횟수에 세지 않는다 */
@@ -85,19 +111,127 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     }
   })
 
+  const logTarget = (server: Server) => ({ id: server.id, name: server.name })
+
+  async function probe(connection: VerifiedConnection, server: Server): Promise<TmuxProbe | undefined> {
+    const known = probes.get(connection)
+    if (known) return known
+    const result = await runCommand({ connection, server: logTarget(server), log: stepOptions.log }, TMUX_PROBE, { signal: new AbortController().signal })
+    const found = result.ok ? parseProbe(result.stdout) : undefined
+    if (found) probes.set(connection, found)
+    return found
+  }
+
+  /** tmux로 열지 못하면 그 까닭 */
+  async function openTmux(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | Extract<TerminalMode, { kind: 'shell' }>['why']> {
+    if (!tmux()) return 'off'
+    const found = await probe(connection, server)
+    if (!found) return 'failed'
+    if (!found.ok) return found.why
+    const session = terminal.session ?? newSessionName()
+    for (let attempt = 0; ; attempt++) {
+      const { cols, rows } = terminal.size
+      const target = { connection, server: logTarget(server), log: stepOptions.log }
+      const channel = await openCommandChannel(target, openCommand(found.os, session, cols, rows), terminalOpenTimeoutMs)
+      if (!channel) return 'failed'
+      const live = createTmuxSession(channel, {
+        session,
+        pc: data.terminal.pcId(),
+        pausable: found.pausable,
+        limits: tmuxLimits,
+        overflow: () => finish(terminal, 'lost'),
+        refilled: () => send(terminal.owner, { id: terminal.id, type: 'refill' })
+      })
+      const opened = await live.open(cols, rows, terminalOpenTimeoutMs)
+      if (opened.ok) {
+        // 여는 동안 크기가 바뀌었다
+        if (terminal.size.cols !== cols || terminal.size.rows !== rows) live.resize(terminal.size.cols, terminal.size.rows)
+        return { channel, connection, mode: { kind: 'tmux', resumed: opened.resumed }, tmux: { session, live, pausable: found.pausable } }
+      }
+      channel.close()
+      if (!opened.serverExited || attempt > 0) {
+        // 새로 만들다 만 것이 남았을 수 있다. 쓰던 세션은 건드리지 않는다
+        if (!terminal.session) void data.terminal.addPendingEnd(server.id, session)
+        return 'failed'
+      }
+      await sleep(tmuxRetryMs)
+    }
+  }
+
+  async function openChannel(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | undefined> {
+    const tried = await openTmux(connection, server, terminal)
+    if (typeof tried !== 'string') return tried
+    const env = macs.has(connection) ? { LC_CTYPE: macLocale } : undefined
+    const channel = await openShell({ connection, server: logTarget(server), log: stepOptions.log }, terminal.size, env)
+    return channel && { channel, connection, mode: { kind: 'shell', why: tried } }
+  }
+
+  const inUse = (session: string): boolean => [...terminals.values()].some((t) => t.session === session)
+
+  /** 세션들을 끝내고, 확인된 것은 적어 둔 것에서 뺀다 */
+  async function endOver(connection: VerifiedConnection, server: Server, sessions: string[], requester: 'user' | 'app'): Promise<void> {
+    const target = { connection, server: logTarget(server), log: stepOptions.log }
+    const result = await runCommand(target, endCommand(sessions, requester), { signal: new AbortController().signal })
+    if (result.ok) await data.terminal.donePendingEnds(server.id, endedSessions(result.stdout, sessions))
+  }
+
+  /** 전에 끝내지 못한 세션. 그 서버에 붙은 김에 끝낸다 */
+  function endLeftovers(connection: VerifiedConnection, server: Server): void {
+    const left = data.terminal.pendingEnds(server.id).filter((session) => !inUse(session))
+    if (left.length) void endOver(connection, server, left.slice(0, tmuxEndBatch), 'app')
+  }
+
+  /**
+   * × 누른 탭의 세션을 끝낸다. 붙어 있으면 그 채널로 보내고 채널이 닫히는 것이 확인이다
+   * (탭이 10개라 채널을 더 못 열 때도 된다). 확인하지 못하면 적어 둔 것이 남아 다음에 끝낸다
+   */
+  async function endSession(terminal: Terminal, record: boolean): Promise<void> {
+    const { session, serverId, channel, link, tmux: live } = terminal
+    const server = link?.server ?? data.servers.get(serverId)
+    if (!session) return
+    if (record) void data.terminal.addPendingEnd(serverId, session)
+    if (live && !live.closed && channel && link) {
+      const began = performance.now()
+      const closed = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), tmuxEndMs)
+        channel.once('close', () => {
+          clearTimeout(timer)
+          // 연결이 끊겨서 닫힌 것은 끝난 것이 아니다
+          setTimeout(() => resolve(!link.dead), settleMs)
+        })
+      })
+      live.kill()
+      const ended = await closed
+      if (server) {
+        stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: '터미널 끝내기', command: `tmux kill-session -t ${session}`, result: ended ? 'ok' : 'timeout', ms: Math.round(performance.now() - began) })
+      }
+      if (ended) await data.terminal.donePendingEnds(serverId, [session])
+      channel.close()
+      return
+    }
+    const connection = links.connection(serverId)
+    if (connection && server) await endOver(connection, server, [session], 'user')
+  }
+
   /** 셸이 끝났다. 터미널(탭)은 닫을 때까지 남는다 */
   function finish(terminal: Terminal, reason: 'exit' | 'lost'): void {
     const { channel, output, id, owner, exitCode } = terminal
     if (!channel) return
     clearTimeout(terminal.settling)
-    terminal.channel = terminal.input = terminal.link = undefined
+    // 남은 글은 tmux가 있어야 풀린다
     output?.end()
+    terminal.channel = terminal.input = terminal.link = terminal.tmux = undefined
+    terminal.ended = true
     terminal.output = undefined
     channel.close()
     send(owner, { id, type: 'end', reason, at: Date.now(), ...(reason === 'exit' && exitCode !== undefined && { code: exitCode }) })
   }
 
-  function wire(terminal: Terminal, channel: ClientChannel, link: Link): void {
+  function wire(terminal: Terminal, { channel, tmux: opened }: Opening, link: Link): void {
+    terminal.ended = false
+    terminal.exitCode = undefined
+    terminal.session = opened?.session ?? terminal.session
+    terminal.tmux = opened?.live
     terminal.channel = channel
     terminal.link = link
     const flow = createOutput(
@@ -108,18 +242,25 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         flow.stop()
         finish(terminal, 'lost')
       },
-      output
+      opened ? { ...output, feed: false, pausable: opened.pausable } : output
     )
     terminal.output = flow
+    // 연결이 끊겨도 채널은 닫힌다. 잠깐 뒤에 연결이 살아 있는지 보고 가른다
+    const closed = (): void => {
+      if (terminal.channel !== channel) return
+      terminal.settling = setTimeout(() => finish(terminal, link.dead ? 'lost' : 'exit'), settleMs)
+    }
+    channel.once('close', closed)
+    if (opened) {
+      // tmux의 종료 코드는 셸의 것이 아니라 넘기지 않는다
+      opened.live.start(flow)
+      if (opened.live.closed) closed()
+      return
+    }
     terminal.input = createInput(channel)
     channel.on('error', () => {})
     channel.stderr.on('error', () => {})
     channel.on('exit', (code: number | null) => (terminal.exitCode = code ?? undefined))
-    // 연결이 끊겨도 채널은 닫힌다. 잠깐 뒤에 연결이 살아 있는지 보고 가른다
-    channel.once('close', () => {
-      if (terminal.channel !== channel) return
-      terminal.settling = setTimeout(() => finish(terminal, link.dead ? 'lost' : 'exit'), settleMs)
-    })
   }
 
   function mine(owner: number, id: string): Terminal | undefined {
@@ -127,14 +268,23 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     return terminal?.owner === owner ? terminal : undefined
   }
 
-  function destroy(terminal: Terminal): void {
+  /** end가 있으면 tmux 세션도 끝낸다. record는 끝내지 못했을 때 적어 둘지 */
+  function destroy(terminal: Terminal, end?: { record: boolean }): void {
     terminals.delete(terminal.id)
     if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
     terminal.output?.stop()
-    terminal.channel?.close()
-    terminal.channel = terminal.input = terminal.output = terminal.link = undefined
-    links.leave(terminal.serverId)
+    const { channel } = terminal
+    const close = (): void => {
+      channel?.close()
+      links.leave(terminal.serverId)
+    }
+    // 마지막 탭이면 연결도 닫히므로, 끝난 것을 확인한 뒤에 (기다리는 시간에는 상한이 있다)
+    const ending = end && terminal.session ? endSession(terminal, end.record) : undefined
+    // 닫은 탭의 끝남은 알리지 않는다
+    terminal.channel = terminal.input = terminal.output = terminal.link = terminal.tmux = undefined
+    if (ending) void ending.finally(close)
+    else close()
   }
 
   return {
@@ -148,52 +298,70 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       return { id, user: server.user, host: server.host }
     },
 
-    /** 한 번만 */
+    /** 한 번만. tmux로 열었던 탭은 끝난 뒤에 다시 부르면 같은 세션에 붙는다 */
     async start(owner: number, id: string): Promise<TerminalStart> {
       const terminal = mine(owner, id)
       const server = terminal && data.servers.get(terminal.serverId)
-      if (!terminal || !server || terminal.started) return { ok: false, reason: 'unknown' }
+      if (!terminal || !server || (terminal.started && !(terminal.ended && terminal.session))) return { ok: false, reason: 'unknown' }
       terminal.started = true
+      terminal.ended = false
       const began = performance.now()
       const target = { id: server.id, name: server.name }
       let size = terminal.size
-      const opened = await links.open(server, (connection) => {
+      let made: Opening | undefined
+      const opened = await links.open(server, async (connection) => {
         size = terminal.size
-        return openShell({ connection, server: target, log: stepOptions.log }, size, macs.has(connection) ? { LC_CTYPE: macLocale } : undefined)
+        made = await openChannel(connection, server, terminal)
+        return made?.channel
       })
       if (!opened.ok) {
+        // 여는 동안 닫아서 새로 만든 세션이 남았다. 다음에 끝낸다
+        if (opened.reason === 'cancelled' && made?.tmux && !terminal.session) void data.terminal.addPendingEnd(server.id, made.tmux.session)
         if (opened.reason !== 'refused') recordShell(target, stepOptions.log, opened.reason === 'cancelled' ? 'cancelled' : 'refused', performance.now() - began)
-        // 실패한 번호는 버린다. 다시 연결은 새 번호로
-        if (terminals.get(id) === terminal) destroy(terminal)
+        // 실패한 번호는 버린다. 다시 연결은 새 번호로. 세션이 있는 탭은 남겨서 다시 붙을 수 있게
+        if (terminals.get(id) === terminal) {
+          if (terminal.session) terminal.ended = true
+          else destroy(terminal)
+        }
         return opened
       }
       if (terminals.get(id) !== terminal) {
+        // 여는 동안 닫았다. 새로 만든 세션은 끝낸다
+        if (made!.tmux && !terminal.session) void endOver(made!.connection, server, [made!.tmux.session], 'user')
         opened.channel.close()
         return { ok: false, reason: 'cancelled' }
       }
-      wire(terminal, opened.channel, opened.link)
+      wire(terminal, made!, opened.link)
+      if (made!.tmux) endLeftovers(made!.connection, server)
       // 여는 동안 크기가 바뀌었다
-      if (terminal.size !== size) opened.channel.setWindow(terminal.size.rows, terminal.size.cols, 0, 0)
-      return { ok: true }
+      else if (terminal.size !== size) opened.channel.setWindow(terminal.size.rows, terminal.size.cols, 0, 0)
+      return { ok: true, mode: made!.mode }
     },
 
     /** 셸이 없거나 너무 많이 밀려 있으면 false */
-    write: (owner: number, id: string, text: string): boolean => mine(owner, id)?.input?.write(text) ?? false,
+    write(owner: number, id: string, text: string): boolean {
+      const terminal = mine(owner, id)
+      return (terminal?.tmux ? terminal.tmux.write(text) : terminal?.input?.write(text)) ?? false
+    },
 
     resize(owner: number, id: string, cols: number, rows: number): void {
       const terminal = mine(owner, id)
       if (!terminal) return
       terminal.size = { cols, rows }
-      terminal.channel?.setWindow(rows, cols, 0, 0)
+      if (terminal.tmux) terminal.tmux.resize(cols, rows)
+      else terminal.channel?.setWindow(rows, cols, 0, 0)
     },
 
     ack(owner: number, id: string, bytes: number): void {
-      mine(owner, id)?.output?.ack(bytes)
+      const terminal = mine(owner, id)
+      terminal?.output?.ack(bytes)
+      terminal?.tmux?.drawn()
     },
 
+    /** 사용자가 탭을 닫음(×). tmux 세션도 끝낸다 */
     close(owner: number, id: string): void {
       const terminal = mine(owner, id)
-      if (terminal) destroy(terminal)
+      if (terminal) destroy(terminal, { record: true })
     },
 
     /** 그 화면이 새로 고쳐지거나 없어졌다 */
@@ -206,8 +374,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       for (const terminal of [...terminals.values()]) {
         if (data.servers.get(terminal.serverId)) continue
         send(terminal.owner, { id: terminal.id, type: 'end', reason: 'removed', at: Date.now() })
-        destroy(terminal)
+        // 지운 서버의 것은 적어 두지 않는다
+        destroy(terminal, { record: false })
       }
+      void data.terminal.keepServers(data.servers.list().map((server) => server.id))
     },
 
     /** 깨어나거나 네트워크가 바뀐 뒤 */

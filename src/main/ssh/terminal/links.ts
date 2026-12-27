@@ -132,6 +132,8 @@ export function createLinks({ connect, lost }: {
     probe(timeoutMs: number): void {
       for (const group of groups.values()) for (const link of group.links) link.connection.probe(timeoutMs)
     },
-    count: (serverId: string): number => groups.get(serverId)?.links.length ?? 0
+    count: (serverId: string): number => groups.get(serverId)?.links.length ?? 0,
+    /** 살아 있는 연결 하나 */
+    connection: (serverId: string): VerifiedConnection | undefined => groups.get(serverId)?.links.find((l) => !l.dead)?.connection
   }
 }

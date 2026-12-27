@@ -17,6 +17,10 @@ export interface OutputLimits {
   highBytes?: number
   lowBytes?: number
   heldMaxBytes?: number
+  /** false면 채널의 글을 직접 받지 않고 add로 받는다 (tmux는 글을 풀어서 넣는다) */
+  feed?: boolean
+  /** false면 밀려도 읽기를 멈추지 않는다 */
+  pausable?: boolean
 }
 
 export function createOutput(
@@ -24,7 +28,7 @@ export function createOutput(
   send: (data: Uint8Array) => void,
   /** 서버가 멈추라는 것을 무시하고 계속 보낸다 */
   overflow: () => void,
-  { batchMs = terminalBatchMs, batchMaxBytes = terminalBatchMaxBytes, highBytes = terminalUnackedHighBytes, lowBytes = terminalUnackedLowBytes, heldMaxBytes = terminalHeldMaxBytes }: OutputLimits = {}
+  { batchMs = terminalBatchMs, batchMaxBytes = terminalBatchMaxBytes, highBytes = terminalUnackedHighBytes, lowBytes = terminalUnackedLowBytes, heldMaxBytes = terminalHeldMaxBytes, feed = true, pausable = true }: OutputLimits = {}
 ) {
   let chunks: Buffer[] = []
   let size = 0
@@ -62,21 +66,28 @@ export function createOutput(
     size = 0
     unacked += data.length
     send(data)
-    if (!stopped && !paused() && unacked >= highBytes) pause()
+    if (pausable && !stopped && !paused() && unacked >= highBytes) pause()
   }
 
   function add(data: Buffer): void {
     if (stopped) return
-    chunks.push(data)
-    size += data.length
-    if (size >= batchMaxBytes) flush()
-    else timer ??= setTimeout(flush, batchMs)
+    // 화면은 한 번에 그린 양을 정한 것까지만 알릴 수 있다. 큰 덩어리(다시 채우는 기록)는 나눠 보낸다
+    for (let at = 0; at < data.length; at += batchMaxBytes) {
+      const piece = data.subarray(at, at + batchMaxBytes)
+      chunks.push(piece)
+      size += piece.length
+      if (size >= batchMaxBytes) flush()
+      else timer ??= setTimeout(flush, batchMs)
+    }
   }
 
-  channel.on('data', add)
-  channel.stderr.on('data', add)
+  if (feed) {
+    channel.on('data', add)
+    channel.stderr.on('data', add)
+  }
 
   return {
+    add,
     /** 화면이 다 그린 byte 수 */
     ack(bytes: number): void {
       unacked = Math.max(0, unacked - bytes)

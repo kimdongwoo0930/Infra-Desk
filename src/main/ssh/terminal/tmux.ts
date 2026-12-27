@@ -1,0 +1,277 @@
+// 제어 모드로 붙은 채널 하나(터미널 탭 하나 = tmux 세션 하나, 창 하나, 칸 하나).
+// 입력은 send-keys -H로만 보낸다. 친 글이 tmux의 명령으로 읽히지 않는다. 빈 줄은 연결을 끝내므로 보내지 않는다
+import type { ClientChannel } from 'ssh2'
+import {
+  controlEarlyMaxBytes,
+  terminalInputQueueMaxBytes,
+  terminalUnackedLowBytes,
+  tmuxDropUnackedBytes,
+  tmuxInputLineBytes,
+  tmuxInputWindowBytes,
+  tmuxParkSeconds,
+  tmuxRefillMinMs
+} from '../../config/terminal'
+import { createControlParser, unescapeOutput, type ControlLimits, type ControlReply } from './control'
+import { REFILL_REPLIES, refillData, refillLine } from './refill'
+
+/** 화면으로 보내는 쪽 (flow.ts) */
+export interface Screen {
+  add(data: Buffer): void
+  unacked(): number
+}
+
+export interface TmuxOptions {
+  session: string
+  /** 새 세션에 적는 이 컴퓨터의 난수 */
+  pc: string
+  /** false면 읽기를 멈출 수 없는 판 */
+  pausable: boolean
+  overflow: () => void
+  /** 화면을 비우고 다시 채운다 */
+  refilled: () => void
+  limits?: ControlLimits & { dropBytes?: number; lowBytes?: number; refillMinMs?: number; windowBytes?: number; inputMaxBytes?: number }
+}
+
+export type TmuxOpened =
+  /** resumed: 남아 있던 세션에 붙었다 */
+  | { ok: true; resumed: boolean }
+  /** serverExited: 꺼지는 중이던 tmux 서버에 걸렸다. 한 번 더 열면 된다 */
+  | { ok: false; serverExited: boolean }
+
+/** 열지 못한 까닭을 가리려고 들고 있는 첫 글의 길이 */
+const HEAD_BYTES = 4096
+
+export function createTmuxSession(channel: ClientChannel, { session, pc, pausable, overflow, refilled, limits = {} }: TmuxOptions) {
+  const { dropBytes = tmuxDropUnackedBytes, lowBytes = terminalUnackedLowBytes, refillMinMs = tmuxRefillMinMs, windowBytes = tmuxInputWindowBytes, inputMaxBytes = terminalInputQueueMaxBytes } = limits
+  let closed = false
+  let head = ''
+  let attach: () => void = () => {}
+  const attached = new Promise<void>((resolve) => (attach = resolve))
+
+  /** 보낸 순서대로 기다리는 답. 한 줄에 명령이 여럿이면 답도 여럿 */
+  const waiting: { count: number; replies: ControlReply[]; done: (replies: ControlReply[] | undefined) => void }[] = []
+
+  /** hold: 우리 칸과 새 세션인지를 알기 전 / live: 그대로 보냄 / drop: 다시 채운 것에 들어 있을 글 */
+  let mode: 'hold' | 'live' | 'drop' = 'hold'
+  let pane = ''
+  let early: { pane: string; data: Buffer }[] = []
+  let earlyBytes = 0
+  let screen: Screen | undefined
+  let resumed = false
+
+  /** 화면이 밀려 버리는 중 */
+  let behind = false
+  let refilling = false
+  let lastRefill = 0
+  let refillTimer: NodeJS.Timeout | undefined
+  /** 다시 채운 글은 밀린 것으로 치지 않는다 */
+  let filled = 0
+
+  /**
+   * 3.2 전의 tmux는 다 읽어도 빠르게 쏟아지는 출력을 다 보내지 못해 메모리가 계속 는다.
+   * 밀리면 아무것도 찍지 않는 빈 세션으로 옮겨 가 출력을 끊는다. 입력은 세션 이름으로 보내므로 그대로 간다.
+   * 연결이 끊기면 빈 세션은 스스로 사라진다(destroy-unattached)
+   */
+  const park = session.replace('idr_', 'idrp_')
+  let parked = false
+
+  function leave(): void {
+    if (parked) return
+    parked = true
+    void command(`new-session -d -s ${park} 'exec sleep ${tmuxParkSeconds}' ; switch-client -t ${park} ; set-option -t ${park} destroy-unattached on`, 3)
+  }
+
+  function output(from: string, raw: Buffer): void {
+    if (mode === 'drop') return
+    if (mode === 'hold') {
+      early.push({ pane: from, data: Buffer.from(raw) })
+      earlyBytes += raw.length
+      while (earlyBytes > controlEarlyMaxBytes) earlyBytes -= early.shift()!.data.length
+      return
+    }
+    // 같은 소켓의 다른 세션 소식도 온다
+    if (from !== pane || !screen) return
+    if (!pausable && screen.unacked() > dropBytes + filled) {
+      // 읽기를 멈추면 서버의 tmux가 메모리를 끝없이 쌓는다. 계속 읽고 버린 뒤, 화면이 따라오면 다시 채운다
+      behind = true
+      mode = 'drop'
+      leave()
+      return
+    }
+    screen.add(unescapeOutput(raw))
+  }
+
+  const parser = createControlParser(
+    {
+      attached: () => attach(),
+      output,
+      overflow,
+      reply(reply) {
+        const next = waiting[0]
+        if (!next) return
+        next.replies.push(reply)
+        // 명령이 실패하면 그 줄의 뒤 명령은 돌지 않는다
+        if (reply.ok && next.replies.length < next.count) return
+        waiting.shift()
+        next.done(next.replies)
+      }
+    },
+    limits
+  )
+
+  const read = (data: Buffer): void => {
+    if (mode === 'hold' && head.length < HEAD_BYTES) head += data.toString('utf8', 0, HEAD_BYTES)
+  }
+  channel.on('data', (data: Buffer) => {
+    read(data)
+    parser.push(data)
+  })
+  channel.stderr.on('data', read)
+  channel.on('error', () => {})
+  channel.stderr.on('error', () => {})
+  channel.once('close', () => {
+    closed = true
+    clearTimeout(refillTimer)
+    attach()
+    for (const { done } of waiting.splice(0)) done(undefined)
+  })
+
+  function command(line: string, count = 1): Promise<ControlReply[] | undefined> {
+    if (closed || !line) return Promise.resolve(undefined)
+    return new Promise((done) => {
+      waiting.push({ count, replies: [], done })
+      channel.write(`${line}\n`)
+    })
+  }
+
+  /** 답을 처리하는 것과 출력을 읽는 것이 같은 조각에 있어도 순서가 지켜지게, 약속(await)을 거치지 않는다 */
+  function requestRefill(): void {
+    if (refilling || closed) return
+    refilling = true
+    behind = false
+    mode = 'drop'
+    // 옮겨 가 있었으면 돌아오는 것과 읽는 것을 한 줄로. 빈 세션은 떠나는 순간 사라진다
+    const back = parked ? [`switch-client -t ${session}`] : []
+    parked = false
+    waiting.push({
+      count: back.length + REFILL_REPLIES,
+      replies: [],
+      done(replies) {
+        refilling = false
+        lastRefill = performance.now()
+        // 그 사이에 셸이 끝나 세션이 없다. 빈 세션을 지우면 채널이 닫힌다
+        if (back.length && replies && !replies[0]?.ok) return void command(`kill-session -t ${park}`)
+        const data = replies && refillData(replies.slice(back.length))
+        mode = 'live'
+        if (!data || !screen) return
+        refilled()
+        filled = data.length
+        screen.add(data)
+      }
+    })
+    channel.write(`${[...back, refillLine(session)].join(' ; ')}\n`)
+  }
+
+  return {
+    get closed(): boolean {
+      return closed
+    },
+
+    /** 붙고, 크기를 알리고, 새 세션인지 본다 */
+    async open(cols: number, rows: number, timeoutMs: number): Promise<TmuxOpened> {
+      const failed = (): TmuxOpened => ({ ok: false, serverExited: head.includes('server exited unexpectedly') })
+      const timer = setTimeout(() => channel.close(), timeoutMs)
+      try {
+        await attached
+        // 3.2보다 낮으면 크기를 알리기 전에는 붙어 있지 않은 것으로 쳐서, 다른 PC의 정리에 걸린다
+        const size = await command(`refresh-client -C ${cols},${rows}`)
+        if (!size?.[0]?.ok) return failed()
+        const found = await command(`display-message -p -t ${session} '#{pane_id}|#{@infradesk}'`)
+        const line = found?.[0]?.ok ? (found[0].lines[0]?.toString('utf8') ?? '') : ''
+        const at = line.indexOf('|')
+        pane = line.slice(0, at)
+        if (!/^%\d+$/.test(pane)) return failed()
+        resumed = line.length > at + 1
+        if (!resumed) await command(`set-option -t ${session} @infradesk "v1 pc=${pc}"`)
+        return closed ? failed() : { ok: true, resumed }
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+
+    /** 화면에 보내기 시작한다. 남아 있던 세션이면 먼저 다시 채운다 */
+    start(to: Screen): void {
+      screen = to
+      const kept = early
+      early = []
+      earlyBytes = 0
+      head = ''
+      if (resumed) return requestRefill()
+      mode = 'live'
+      for (const { pane: from, data } of kept) output(from, data)
+    },
+
+    /** 화면이 그렸다고 알린 뒤에 부른다 */
+    drawn(): void {
+      if (!screen || screen.unacked() > lowBytes) return
+      filled = 0
+      if (!behind || refillTimer) return
+      refillTimer = setTimeout(
+        () => {
+          refillTimer = undefined
+          requestRefill()
+        },
+        Math.max(0, lastRefill + refillMinMs - performance.now())
+      )
+    },
+
+    /** 너무 많이 밀려 있으면 받지 않고 false */
+    write: createKeys({ session, command, windowBytes, maxBytes: inputMaxBytes }),
+
+    resize(cols: number, rows: number): void {
+      void command(`refresh-client -C ${cols},${rows}`)
+    },
+
+    /** 세션을 끝낸다. 끝나면 채널이 닫힌다 */
+    kill(): void {
+      mode = 'drop'
+      behind = false
+      clearTimeout(refillTimer)
+      // 빈 세션에 가 있으면 그것까지 지워야 채널이 닫힌다
+      if (parked) void command(`kill-session -t ${session} ; kill-session -t ${park}`, 2)
+      else void command(`kill-session -t ${session}`)
+    }
+  }
+}
+
+/** 친 글을 send-keys -H 줄로. 답을 받지 않은 것이 많으면 기다린다 */
+function createKeys({ session, command, windowBytes, maxBytes }: { session: string; command: (line: string) => Promise<unknown>; windowBytes: number; maxBytes: number }) {
+  const queue: Buffer[] = []
+  let queued = 0
+  let sent = 0
+
+  function pump(): void {
+    while (sent < windowBytes && queue.length) {
+      const first = queue[0]!
+      const piece = first.subarray(0, tmuxInputLineBytes)
+      if (piece.length === first.length) queue.shift()
+      else queue[0] = first.subarray(piece.length)
+      sent += piece.length
+      void command(`send-keys -t ${session} -H ${piece.toString('hex').replace(/..(?=.)/g, '$& ')}`).then((replies) => {
+        sent -= piece.length
+        queued -= piece.length
+        if (replies) pump()
+      })
+    }
+  }
+
+  return (text: string): boolean => {
+    const data = Buffer.from(text, 'utf8')
+    if (queued + data.length > maxBytes) return false
+    if (!data.length) return true
+    queued += data.length
+    queue.push(data)
+    pump()
+    return true
+  }
+}

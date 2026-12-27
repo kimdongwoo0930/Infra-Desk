@@ -117,7 +117,7 @@ test('화면이 보낸 값은 번호, 크기의 범위, 한 번의 크기를 본
   }
   const { id } = h.create(server.id, 80, 24)!
   assert.deepEqual(await h.start({}), { ok: false, reason: 'unknown' })
-  assert.deepEqual(await h.start(id), { ok: true })
+  assert.deepEqual(await h.start(id), { ok: true, mode: { kind: 'shell', why: 'off' } })
   for (const bad of [undefined, 5, Buffer.from('x'), 'x'.repeat(terminalInputMaxChars + 1)]) assert.equal(h.write(id, bad), false)
   h.resize(id, -1, 24)
   h.resize(id, 80, 1e9)

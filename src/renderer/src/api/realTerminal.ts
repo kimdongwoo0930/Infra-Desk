@@ -13,6 +13,7 @@ export function realTerminal(bridge: TerminalBridge): TerminalSupport {
       // 다 그린 만큼만 알린다. 그래야 main이 서버를 멈추고 다시 읽는다
       return sink.data(data, () => sinks.has(id) && void bridge.ack(id, data.byteLength))
     }
+    if (event.type === 'refill') return sink.refill?.()
     sinks.delete(event.id)
     sink.end({ reason: event.reason, at: event.at, code: event.code })
   })

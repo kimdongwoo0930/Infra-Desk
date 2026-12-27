@@ -99,7 +99,7 @@ export function mockShell(): MockShell {
         // ?45h: 줄이 넘어간 뒤의 백스페이스가 윗줄로 올라가게
         print(`\x1b[?45h연습용 셸이에요. 서버에 접속하지 않아요. log, busy, drop, exit\r\n${PROMPT}`)
       }
-      return { ok: true }
+      return { ok: true, mode: { kind: 'shell', why: 'off' } }
     },
     async send(data) {
       if (!sink) return false

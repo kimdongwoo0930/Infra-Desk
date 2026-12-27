@@ -23,7 +23,7 @@ test('셸을 열면 xterm-256color와 IUTF8을 달라고 하고, 리눅스에는
   const before = handles()
   const info = s.terminals.create(OWNER, server.id, 100, 30)!
   assert.deepEqual({ user: info.user, host: info.host }, { user: server.user, host: '127.0.0.1' })
-  assert.deepEqual(await s.terminals.start(OWNER, info.id), { ok: true })
+  assert.deepEqual(await s.terminals.start(OWNER, info.id), { ok: true, mode: { kind: 'shell', why: 'off' } })
   const [shell] = ssh.shells
   assert.equal(`${shell!.pty.cols}x${shell!.pty.rows}`, '100x30')
   const pty = requests.find((r) => r.includes('pty-req'))!

@@ -13,8 +13,14 @@ export interface TerminalInfo {
   host: string
 }
 
+/**
+ * tmux: 끊겨도 서버에 셸이 남는다. resumed는 남아 있던 셸에 이어 붙은 것(화면을 비우고 다시 채운다).
+ * shell: 일반 셸. why는 꺼 둠 / 서버에 없음 / 옛 판 / tmux로 열지 못함
+ */
+export type TerminalMode = { kind: 'tmux'; resumed: boolean } | { kind: 'shell'; why: 'off' | 'missing' | 'old' | 'failed' }
+
 export type TerminalStart =
-  | { ok: true }
+  | { ok: true; mode: TerminalMode }
   /** status는 연결하지 못한 까닭. 개요와 같은 글을 보인다. 없으면 까닭을 모른다 */
   | { ok: false; reason: 'connect'; status?: ServerStatus }
   /** 서버가 셸을 주지 않음 / 여는 동안 닫음 / 모르는 번호 */
@@ -27,13 +33,16 @@ export interface TerminalEnd {
   code?: number
 }
 
-export type TerminalEvent = { id: string; type: 'data'; data: Uint8Array } | ({ id: string; type: 'end' } & TerminalEnd)
+/** refill: 이어지는 data가 화면을 비우고 처음부터 다시 채운다 (다시 붙음, 밀린 출력을 건너뜀) */
+export type TerminalEvent = { id: string; type: 'data'; data: Uint8Array } | { id: string; type: 'refill' } | ({ id: string; type: 'end' } & TerminalEnd)
 
 /** 셸이 내는 것을 받는 쪽 */
 export interface TerminalSink {
   /** 다 그리면 drawn을 부른다. 안 부르면 밀려서 셸이 멈춘다 */
   data(chunk: string | Uint8Array, drawn: () => void): void
   end(end: TerminalEnd): void
+  /** 이어지는 data가 화면을 비우고 다시 채운다. 비우는 글은 data에 들어 있다 */
+  refill?(): void
 }
 
 /** 터미널 화면과 셸 사이의 통로 하나. 끝난 뒤 다시 열 때는 새로 만든다. 화면은 상대가 SSH인지 연습용 셸인지 모른다 */

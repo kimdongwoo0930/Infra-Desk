@@ -20,6 +20,8 @@ export interface ShellSeen {
 }
 
 export interface ShellPolicy {
+  /** 주면 exec 채널을 이것이 받는다 */
+  exec?: (command: string, channel: ssh2.ServerChannel) => void
   /** 연결 하나에서 동시에 받는 셸 */
   perConnection?: number
   /** 셸이 열렸을 때. 없으면 받은 것을 그대로 돌려주고 'exit'에 끝낸다 */
@@ -37,14 +39,25 @@ const echo = ({ channel }: ShellSeen): void => {
   })
 }
 
-export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0 }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
+export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0, exec }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
   const shells: ShellSeen[] = []
   const open = new Map<ssh2.Connection, number>()
   const ssh = await server(t, {
     ...policy,
+    // 기본 exec(지어낸 서버 정보)는 쓰지 않는다
+    ...(exec && { exec: undefined }),
     session: (accept, reject, connection) => {
       if ((open.get(connection) ?? 0) >= perConnection) return reject()
       const session = accept()
+      // exec 채널도 셸과 같은 한도를 쓴다
+      if (exec) {
+        session.on('exec', (ok, _no, info) => {
+          open.set(connection, (open.get(connection) ?? 0) + 1)
+          const channel = ok()
+          channel.on('close', () => open.set(connection, open.get(connection)! - 1)).on('error', () => {})
+          exec(info.command, channel)
+        })
+      }
       let pty: ssh2.PseudoTtyInfo | undefined
       const seen: { sizes: string[]; env: string[] } = { sizes: [], env: [] }
       session.on('pty', (ok, _no, info) => ((pty = info), ok?.()))
@@ -91,7 +104,7 @@ export function realShell(lang = 'en_US.UTF-8', iutf8 = true) {
 
 export const OWNER = 7
 
-export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max'>> {
+export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max' | 'tmux' | 'tmuxEndMs' | 'tmuxLimits'>> {
   held?: TerminalsOptions['held']
   looked?: TerminalsOptions['looked']
   /** false면 다 그렸다고 알리지 않는다 */
@@ -104,6 +117,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   const received = new Map<string, Buffer[]>()
   const ends = new Map<string, Extract<TerminalEvent, { type: 'end' }>>()
   const state = { ack: options.ack ?? true }
+  const refills: string[] = []
   const terminals = createTerminals({
     data: base.data,
     stepOptions: { log: { record: (entry) => void base.recorded.push(entry) }, os: 'mac', home: () => base.home, agentSocket: options.agentSocket ?? (() => undefined), keepalive: options.keepalive },
@@ -114,8 +128,12 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     max: options.max,
     held: options.held,
     looked: options.looked,
+    tmux: options.tmux,
+    tmuxEndMs: options.tmuxEndMs,
+    tmuxLimits: options.tmuxLimits,
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
+      if (event.type === 'refill') return void refills.push(event.id)
       received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])
       if (state.ack) setImmediate(() => terminals.ack(owner, event.id, event.data.length))
     }
@@ -135,5 +153,5 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   }
   const shows = (id: string, wanted: string, ms = 5000) => until(() => text(id).includes(wanted), `화면의 ${JSON.stringify(wanted)}, 지금 ${JSON.stringify(text(id).slice(-300))}`, ms)
   const ended = (id: string) => until(() => ends.has(id), '끝남 알림')
-  return { ...base, terminals, received, ends, state, add, open, text, bytes, shows, ended }
+  return { ...base, terminals, received, ends, refills, state, add, open, text, bytes, shows, ended }
 }
