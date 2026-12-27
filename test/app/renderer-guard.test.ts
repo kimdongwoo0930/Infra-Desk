@@ -6,7 +6,7 @@ import { watchRenderer } from '../../src/main/app/rendererGuard'
 
 function fake() {
   const done: string[] = []
-  const asked: { message: string; signal: AbortSignal; answer(response: number): Promise<void> }[] = []
+  const asked: { message: string; buttons: string[]; signal: AbortSignal; answer(response: number): Promise<void> }[] = []
   let crashed = false
   const contents = Object.assign(new EventEmitter(), {
     isCrashed: () => crashed,
@@ -17,10 +17,11 @@ function fake() {
     },
     reload: () => void done.push('reload')
   })
-  const window = Object.assign(new EventEmitter(), { webContents: contents, isDestroyed: () => false })
+  const window = Object.assign(new EventEmitter(), { webContents: contents, isDestroyed: () => false, close: () => void done.push('close') })
   watchRenderer(window as never, (_window, options) => new Promise((resolve) => {
     asked.push({
       message: options.message,
+      buttons: options.buttons!,
       signal: options.signal!,
       answer: async (response) => {
         resolve({ response, checkboxChecked: false })
@@ -58,4 +59,14 @@ test('죽은 화면은 다시 읽기만 한다. 스스로 끝난 것은 묻지 �
   x.die('oom')
   await x.asked[0].answer(0)
   assert.deepEqual(x.done, ['reload'])
+})
+
+test('죽은 화면은 창 닫기를, 멈춘 화면은 기다리기를 함께 묻는다', async () => {
+  const x = fake()
+  x.window.emit('unresponsive')
+  assert.deepEqual(x.asked[0].buttons, ['화면 다시 열기', '기다리기'])
+  x.die('oom')
+  assert.deepEqual(x.asked[1].buttons, ['화면 다시 열기', '창 닫기'])
+  await x.asked[1].answer(1)
+  assert.deepEqual(x.done, ['close'])
 })

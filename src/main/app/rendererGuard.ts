@@ -8,22 +8,24 @@ export function watchRenderer(window: BrowserWindow, ask: Ask): void {
   let asking: AbortController | null = null
   const contents = window.webContents
 
-  const offer = async (message: string): Promise<void> => {
+  /** dead: 화면이 이미 꺼졌다. 기다려도 돌아오지 않는다 */
+  const offer = async (message: string, dead = false): Promise<void> => {
     asking?.abort()
     const mine = (asking = new AbortController())
     const { response } = await ask(window, {
       type: 'warning',
       message,
       detail: '화면을 다시 열면 열려 있던 터미널은 끝나요.',
-      buttons: ['화면 다시 열기', '기다리기'],
-      defaultId: 1,
+      buttons: ['화면 다시 열기', dead ? '창 닫기' : '기다리기'],
+      defaultId: dead ? 0 : 1,
       cancelId: 1,
       signal: mine.signal
     })
     // 거둔 물음의 답은 버린다
     if (asking !== mine) return
     asking = null
-    if (response !== 0 || window.isDestroyed()) return
+    if (window.isDestroyed()) return
+    if (response !== 0) return dead ? window.close() : undefined
     // 도는 화면은 다시 읽기를 받지 못해서 먼저 끝낸다
     if (contents.isCrashed()) return contents.reload()
     // 끝난 것을 알린 뒤에 읽는다. 바로 읽으면 죽는 중인 화면에 간다
@@ -42,6 +44,6 @@ export function watchRenderer(window: BrowserWindow, ask: Ask): void {
     if (ending) {
       ending = false
       setImmediate(() => !window.isDestroyed() && contents.reload())
-    } else if (details.reason !== 'clean-exit') void offer('화면이 갑자기 꺼졌어요')
+    } else if (details.reason !== 'clean-exit') void offer('화면이 갑자기 꺼졌어요', true)
   })
 }
