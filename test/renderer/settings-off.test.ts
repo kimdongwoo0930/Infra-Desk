@@ -9,9 +9,9 @@ const confirms = (['terminal', 'files', 'containers', 'containers'] as const).ma
 
 test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () => {
   for (const id of ['files', 'monitoring', 'containers']) assert.ok(isOff({ section: id }, REAL_FEATURES), id)
-  // 터미널 분류는 풀렸고 tmux 항목만 꺼져 있다
+  // 터미널 분류와 tmux는 풀렸고 설치 권하기만 꺼져 있다
   assert.ok(!isOff({ section: 'terminal' }, REAL_FEATURES))
-  assert.equal(offNote([{ section: 'terminal', needs: 'tmux' }], REAL_FEATURES), '아직 할 수 없어요. tmux 지원이 생기면 쓸 수 있어요')
+  assert.equal(offNote([{ section: 'terminal', needs: 'tmuxInstall' }], REAL_FEATURES), '아직 할 수 없어요. tmux 설치가 생기면 쓸 수 있어요')
   assert.equal(offNote(inSection('files'), REAL_FEATURES), '아직 할 수 없어요. 파일 보기가 생기면 쓸 수 있어요')
   assert.equal(offNote(confirms.slice(1), REAL_FEATURES), '아직 할 수 없어요. 파일 보기·컨테이너가 생기면 쓸 수 있어요')
   assert.ok(!isOff(confirms[0]!, REAL_FEATURES))

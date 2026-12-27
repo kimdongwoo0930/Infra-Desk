@@ -30,7 +30,7 @@ export const REAL_FEATURES: Features = {
   tailscale: true,
   files: false,
   terminal: true,
-  tmux: false,
+  tmux: true,
   tmuxInstall: false,
   containers: false
 }
