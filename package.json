@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "tokens": "node scripts/build-tokens.mjs",
     "postinstall": "install-electron",
-    "test": "node --import ./test/helpers/register.mjs --test \"test/**/*.test.ts\""
+    "test": "node --import ./test/helpers/register.mjs --test --test-timeout=60000 \"test/**/*.test.ts\""
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",
