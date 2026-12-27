@@ -17,3 +17,10 @@ export const connectedForTick = 15_000
 export const serverRepeatMax = 1000
 /** 글자 한 칸에 붙여 담는 길이(UTF-16). 긴 이모지가 14쯤, 한글 자모 조합이 3 */
 export const cellTextMax = 32
+
+/**
+ * WebGL의 글자 그림판은 (글자, 글자색, 바탕색)마다 담고 비우지 않는다. 색이 계속 바뀌는 글이면 GPU 메모리가 몇 GB가 된다.
+ * 이 폭(px)의 그림판이 생기면 그리기를 새로 만들고, 아래 시간(ms) 안에 또 생기면 그 터미널은 DOM으로 그린다
+ */
+export const gpuAtlasMaxPx = 2048
+export const gpuAtlasAgainMs = 30_000

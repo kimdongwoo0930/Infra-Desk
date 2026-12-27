@@ -2,6 +2,7 @@
 // 브라우저가 내주는 WebGL 개수는 적어서 보이는 탭만 쓰고, 못 쓰거나 잃으면 xterm의 기본(DOM) 그리기로 돌아간다
 import { WebglAddon } from '@xterm/addon-webgl'
 import type { Terminal } from '@xterm/xterm'
+import { gpuAtlasAgainMs, gpuAtlasMaxPx } from '../../config/terminal'
 import { withStyleNonce } from './csp'
 
 /** 버린 canvas의 WebGL은 메모리가 정리될 때까지 개수에 남는다. 바로 돌려줘야 탭을 자주 바꿔도 한도를 넘지 않는다 */
@@ -44,6 +45,7 @@ export function gpuDrawing(terminal: Terminal): { on(): void; off(): void } {
   let addon: WebglAddon | undefined
   /** 한 번 실패하거나 잃은 터미널은 다시 시도하지 않는다 */
   let gaveUp = false
+  let lastFull = -Infinity
 
   const off = (): void => {
     if (!addon) return
@@ -56,28 +58,45 @@ export function gpuDrawing(terminal: Terminal): { on(): void; off(): void } {
     for (const canvas of canvases) release(canvas.getContext('webgl2'))
   }
 
-  return {
-    off,
-    on() {
-      if (addon || gaveUp) return
-      try {
-        if (!hasGpu()) {
-          gaveUp = true
-          return
-        }
-        const next = new WebglAddon()
-        next.onContextLoss(() => {
-          gaveUp = true
-          off()
-        })
-        addon = next
-        terminal.loadAddon(next)
-        patchRowHeight(next, terminal)
-      } catch (error) {
+  /** 그림판이 커지면 버리고 새로. 곧바로 또 커지는 글이면 그만 쓴다 */
+  function refresh(full: WebglAddon): void {
+    // 그 사이에 가려졌거나 이미 버렸다
+    if (addon !== full) return
+    const now = performance.now()
+    gaveUp = now - lastFull < gpuAtlasAgainMs
+    lastFull = now
+    off()
+    on()
+  }
+
+  function on(): void {
+    if (addon || gaveUp) return
+    try {
+      if (!hasGpu()) {
         gaveUp = true
-        console.warn('WebGL로 그리지 못해요', error)
-        off()
+        return
       }
+      const next = new WebglAddon()
+      next.onContextLoss(() => {
+        gaveUp = true
+        off()
+      })
+      let full = false
+      next.onAddTextureAtlasCanvas((canvas) => {
+        if (full || canvas.width < gpuAtlasMaxPx) return
+        full = true
+        // 지금은 그리는 중이다
+        setTimeout(() => refresh(next))
+      })
+      addon = next
+      terminal.loadAddon(next)
+      patchRowHeight(next, terminal)
+    } catch (error) {
+      gaveUp = true
+      console.warn('WebGL로 그리지 못해요', error)
+      off()
     }
   }
+
+  return { off, on }
 }
