@@ -17,25 +17,38 @@ const items = (os: Os, developer = false): MenuItemConstructorOptions[] =>
 const keys = (os: Os): string[] => items(os).flatMap((i) => (i.accelerator ? [i.accelerator] : []))
 const roles = (os: Os, developer = false): string[] => items(os, developer).flatMap((i) => (i.role ? [i.role] : []))
 
+/** 터미널 글자 크기와 화면 확대가 같이 쓰는 키 */
+const ZOOM = ['CmdOrCtrl+Plus', 'CmdOrCtrl+-', 'CmdOrCtrl+0', 'CmdOrCtrl+=', 'CmdOrCtrl+numadd', 'CmdOrCtrl+numsub', 'CmdOrCtrl+num0']
+
 test('맥의 메뉴는 전과 같다', () => {
-  assert.deepEqual(keys('mac'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
+  assert.deepEqual(keys('mac'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM, 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
   assert.deepEqual(roles('mac'), [
     'about', 'hide', 'hideOthers', 'unhide', 'quit',
     'undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll',
-    'zoomIn', 'zoomOut', 'resetZoom', 'togglefullscreen',
+    'togglefullscreen',
     'minimize', 'zoom', 'close', 'front'
   ])
 })
 
-test('Windows 메뉴: 맥에만 있는 항목이 없고 Ctrl+=로도 확대한다', () => {
-  assert.deepEqual(keys('windows'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', 'CmdOrCtrl+=', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
+test('Windows 메뉴: 맥에만 있는 항목이 없고 확대는 화면이 가르는 명령이다', () => {
+  assert.deepEqual(keys('windows'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM, 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
   for (const role of ['hide', 'hideOthers', 'unhide', 'front', 'zoom']) assert.ok(!roles('windows').includes(role), role)
-  for (const role of ['undo', 'cut', 'copy', 'paste', 'selectAll', 'zoomIn', 'zoomOut', 'resetZoom', 'togglefullscreen']) {
+  for (const role of ['undo', 'cut', 'copy', 'paste', 'selectAll', 'togglefullscreen']) {
     assert.ok(roles('windows').includes(role), role)
   }
   assert.ok(roles('windows', true).includes('reload') && roles('windows', true).includes('toggleDevTools'))
   assert.ok(!roles('windows').includes('reload'))
   assert.deepEqual(menuTemplate('linux', { send: () => {}, developer: false, terminal: false }).map((m) => m.label), ['InfraDesk', '편집', '보기', '탭', '창'])
+})
+
+test('확대 키는 role이 아니라 화면에 보낸다. 터미널 글자와 화면이 같이 바뀌지 않게', () => {
+  const sent: string[] = []
+  for (const os of ['mac', 'windows'] as const) {
+    const all = menuTemplate(os, { send: (command) => void sent.push(command), developer: false, terminal: true }).flatMap((menu) => menu.submenu as MenuItemConstructorOptions[])
+    for (const item of all.filter((i) => ZOOM.includes(String(i.accelerator)))) (item.click as () => void)()
+    assert.deepEqual(sent.splice(0), ['zoom-in', 'zoom-out', 'zoom-reset', 'zoom-in', 'zoom-in', 'zoom-out', 'zoom-reset'])
+    assert.ok(!all.some((i) => /zoomIn|zoomOut|resetZoom/.test(i.role ?? '')))
+  }
 })
 
 test('단축키 글', () => {

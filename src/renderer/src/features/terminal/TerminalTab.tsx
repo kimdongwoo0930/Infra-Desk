@@ -1,6 +1,6 @@
 // 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
 import { CircleAlert, Unplug } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalStart, TerminalState } from '../../../../shared/models'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 import { minuteMs } from '../../../../shared/config/time'
@@ -8,12 +8,12 @@ import type { TerminalSupport } from '../../api/terminal'
 import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
-import { connectedForTick } from '../../config/terminal'
+import { connectedForTick, fontNoticeMs } from '../../config/terminal'
 import { clock, duration } from '../../lib/format'
-import { osText } from '../../lib/osText'
+import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { closeNotices, notify } from '../../stores/notices'
-import { selectServer, setTerminalState } from '../../stores/ui'
+import { selectServer, setTerminalState, useUi } from '../../stores/ui'
 import { failureOf } from './failure'
 import { TerminalView } from './TerminalView'
 
@@ -93,6 +93,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           onRejected={() => notify({ tag, tone: 'warning', title: '너무 길어서 붙여넣지 못했어요' })}
           onBroken={(message) => setPhase({ kind: 'broken', message })}
         />
+        {active && <FontNotice size={fontSizePx} />}
         {phase.kind === 'opening' && <Opening />}
         {phase.kind === 'ended' && phase.end.reason === 'lost' && (
           <Card
@@ -118,6 +119,35 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
         </div>
       )}
       {support.Debug && channel && <support.Debug channel={channel} />}
+    </div>
+  )
+}
+
+/** 단축키로 글자 크기를 바꾼 직후에만 오른쪽 위에 */
+function FontNotice({ size }: { size: number }) {
+  const count = useUi((s) => s.fontNotice)
+  /** 이 탭을 보기 전의 것은 알리지 않는다 */
+  const seen = useRef(count)
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (count === seen.current) return
+    seen.current = count
+    setShown(true)
+    const timer = window.setTimeout(() => setShown(false), fontNoticeMs)
+    return () => window.clearTimeout(timer)
+  }, [count])
+  return (
+    <div role="status" className="pointer-events-none absolute top-3 right-4 z-10">
+      {shown && (
+        <div className="flex h-[30px] items-center gap-2.5 rounded-md border border-line bg-surface-hover px-3 text-small text-ink-secondary shadow-pop">
+          <span>
+            글자 크기 <b className="font-semibold text-ink tabular-nums">{size}</b>
+          </span>
+          <span className="text-ink-muted">
+            모든 터미널 · {keyText('fontReset')} 기본값 {DEFAULT_SETTINGS.terminal.fontSizePx}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

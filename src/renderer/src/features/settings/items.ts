@@ -129,7 +129,7 @@ export const ITEMS: Item[] = [
 
   item('servers', '연결', 'keepalive', '연결 신호 간격', '연결돼 있는 서버에 이 간격으로 신호를 보내요. 끊긴 것은 간격의 세 배쯤 뒤에 알아요. 바꾸면 다음에 연결할 때부터 써요', count('servers.keepaliveSec', '초')),
 
-  item('terminal', '화면', 'fontSize', '글자 크기', '모든 터미널 탭에 같이 적용돼요', count('terminal.fontSizePx', 'px')),
+  item('terminal', '화면', 'fontSize', '글자 크기', `터미널에서 ${keyText('fontBigger')} / ${keyText('fontSmaller')}로도 바꿀 수 있어요. 모든 터미널 탭에 같이 적용되고, ${keyText('fontReset')}을 누르면 기본값으로 돌아가요`, count('terminal.fontSizePx', 'px')),
   { ...item('terminal', 'tmux', 'useTmux', '터미널을 tmux로 열기', '끊겨도 다시 연결하면 이전 화면과 기록을 그대로 보여줘요. 앱 전용 설정과 소켓(-L infradesk)을 써서 원래 쓰던 tmux는 건드리지 않아요', toggle('terminal.useTmux')), needs: 'tmux' },
   { ...item('terminal', 'tmux', 'cleanup', '남은 세션 정리', '아무도 붙어 있지 않고 이 시간 동안 활동이 없는 세션을 서버에 접속할 때 끝내요', count('terminal.cleanupHours', '시간')), needs: 'tmux' },
   { ...item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')), needs: 'tmux' },

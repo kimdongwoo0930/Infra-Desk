@@ -5,6 +5,9 @@ export const terminalLineHeight = 1.15
 /** 한글은 JetBrains Mono에 없어서 뒤의 글꼴로 그린다. 그 글꼴의 크기(size-adjust)는 styles/index.css */
 export const terminalFontFamily = '"JetBrains Mono", "InfraDesk Terminal Hangul", "IBM Plex Sans KR", monospace'
 
+/** 단축키로 글자 크기를 바꾼 뒤 알림을 보이는 시간(ms) */
+export const fontNoticeMs = 2000
+
 /** 위 줄의 "연결 N분째"를 다시 적는 간격(ms) */
 export const connectedForTick = 15_000
 

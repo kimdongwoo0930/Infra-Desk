@@ -34,6 +34,8 @@ interface UiState {
   removing: string | null
   /** 닫아도 되는지 묻는 터미널 탭 */
   closing: { serverId: string; tabId: string } | null
+  /** 단축키로 글자 크기를 바꾼 횟수. 늘면 터미널이 크기를 잠깐 알린다 */
+  fontNotice: number
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
   narrow: boolean
   narrowRight: boolean
@@ -51,6 +53,7 @@ export const useUi = create<UiState>()(() => ({
   collapsed: {},
   removing: null,
   closing: null,
+  fontNotice: 0,
   narrow: false,
   narrowRight: false
 }))

@@ -104,6 +104,14 @@ function handleCopyText(): void {
   })
 }
 
+// Chromium의 확대 메뉴와 같은 단계(0.5)
+function handleZoom(): void {
+  ipcMain.on(IPC.zoom, (event, step: unknown) => {
+    if (!fromOurWindow(event) || (step !== -1 && step !== 0 && step !== 1)) return
+    event.sender.setZoomLevel(step === 0 ? 0 : event.sender.getZoomLevel() + step * 0.5)
+  })
+}
+
 /** 지금 창에 입힌 테마 */
 let theme: ThemeName = 'dark'
 
@@ -189,6 +197,7 @@ void app.whenReady().then(() => {
   applyTheme(savedTheme())
   handleTheme()
   handleCopyText()
+  handleZoom()
   services.listen(fromOurWindow)
   installAppMenu(shownOs(app.isPackaged))
   serveApp(RENDERER_DIR)

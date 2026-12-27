@@ -33,7 +33,8 @@ export type ShortcutName = keyof typeof SHORTCUTS
 
 export function accelerator(name: ShortcutName): string {
   const { key, alt, shift }: Shortcut = SHORTCUTS[name]
-  return [alt && 'Alt', shift && 'Shift', 'CmdOrCtrl', key].filter(Boolean).join('+')
+  // Electron은 더하기 키를 Plus라고 부른다
+  return [alt && 'Alt', shift && 'Shift', 'CmdOrCtrl', key === '+' ? 'Plus' : key].filter(Boolean).join('+')
 }
 
 /** 화면에 적는 글. 맥은 `⌥⌘B`, 다른 OS는 `Ctrl+Alt+B` */

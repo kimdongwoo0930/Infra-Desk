@@ -9,6 +9,7 @@ import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
+import { changeFontSize, terminalFocused } from '../features/terminal/fontSize'
 import { Terminals } from '../features/terminal/Terminals'
 import { SettingsBody } from '../features/settings/Settings'
 import { SettingsSidebar } from '../features/settings/SettingsSidebar'
@@ -73,7 +74,14 @@ function toggleRight(): void {
   else changeSettings((s) => ({ general: { rightPanel: !s.general.rightPanel } }))
 }
 
+const ZOOM_STEP = { 'zoom-in': 1, 'zoom-out': -1, 'zoom-reset': 0 } as const
+
 function runCommand(command: MenuCommand): void {
+  // 확대는 창이나 메뉴가 떠 있어도 한다
+  if (command === 'zoom-in' || command === 'zoom-out' || command === 'zoom-reset') {
+    const step = ZOOM_STEP[command]
+    return terminalFocused() ? changeFontSize(step) : window.api.zoom(step)
+  }
   if (dialogOpen()) return
   // 메뉴가 열려 있으면 닫기만 한다
   if (document.querySelector('[role=menu]')) {

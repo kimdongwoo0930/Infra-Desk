@@ -113,7 +113,8 @@ const bridge: PreloadBridge = {
     ipcRenderer.on(IPC.menuCommand, listener)
     return () => ipcRenderer.removeListener(IPC.menuCommand, listener)
   },
-  onFullScreen: fullScreen.on
+  onFullScreen: fullScreen.on,
+  zoom: (step) => ipcRenderer.send(IPC.zoom, step)
 }
 
 contextBridge.exposeInMainWorld('api', bridge)

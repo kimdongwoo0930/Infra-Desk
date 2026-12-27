@@ -16,6 +16,13 @@ export interface MenuParts {
 
 const separator: MenuItemConstructorOptions = { type: 'separator' }
 
+const ZOOM_ALSO = [
+  ['CmdOrCtrl+=', 'zoom-in'],
+  ['CmdOrCtrl+numadd', 'zoom-in'],
+  ['CmdOrCtrl+numsub', 'zoom-out'],
+  ['CmdOrCtrl+num0', 'zoom-reset']
+] as const
+
 /** 맥이 아니면 메뉴 줄은 보이지 않고 단축키만 돈다. 맥에만 있는 항목은 뺀다 */
 export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: MenuParts): MenuItemConstructorOptions[] {
   const mac = os === 'mac'
@@ -62,11 +69,12 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
         command('왼쪽 목록', accelerator('toggleLeft'), 'toggle-left'),
         command('파일 패널', accelerator('toggleRight'), 'toggle-right'),
         separator,
-        { role: 'zoomIn', label: '확대' },
-        // 확대의 기본 키는 Ctrl++라서 Shift 없이 누르는 Ctrl+=도 받는다
-        ...(mac ? [] : [{ role: 'zoomIn' as const, accelerator: 'CmdOrCtrl+=', visible: false }]),
-        { role: 'zoomOut', label: '축소' },
-        { role: 'resetZoom', label: '원래 크기' },
+        // 터미널에 포커스가 있으면 글자 크기, 아니면 화면 확대. 화면이 가른다. 둘이 같이 바뀌지 않게 role을 쓰지 않는다
+        command('확대', accelerator('fontBigger'), 'zoom-in'),
+        command('축소', accelerator('fontSmaller'), 'zoom-out'),
+        command('원래 크기', accelerator('fontReset'), 'zoom-reset'),
+        // Shift 없이 누르는 =와 숫자판
+        ...ZOOM_ALSO.map(([keys, name]) => ({ ...command('', keys, name), visible: false })),
         separator,
         { role: 'togglefullscreen', label: '전체 화면' },
         ...(developer

@@ -18,6 +18,8 @@ export const IPC = {
   initialTheme: 'theme:initial',
   copyText: 'clipboard:write-text',
   menuCommand: 'menu:command',
+  /** 화면이 main에: 화면 전체의 확대·축소·원래 크기 */
+  zoom: 'window:zoom',
   /** main이 화면에: 창이 전체 화면인지 */
   fullScreen: 'window:full-screen'
 } as const
@@ -197,6 +199,8 @@ export interface PreloadBridge {
   /** 주소처럼 짧은 글을 클립보드에 넣는다. 비밀값은 보내지 않는다 */
   copyText(text: string): void
   onMenuCommand(cb: (command: MenuCommand) => void): () => void
+  /** 화면 전체를 한 단계 키우거나(1) 줄인다(-1). 0은 원래 크기 */
+  zoom(step: -1 | 0 | 1): void
   /** 창이 전체 화면인지. 지금 값으로 바로 한 번 부르고, 바뀔 때마다 부른다 */
   onFullScreen(cb: (fullScreen: boolean) => void): () => void
 }
