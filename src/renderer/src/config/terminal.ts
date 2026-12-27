@@ -8,6 +8,9 @@ export const terminalFontFamily = '"JetBrains Mono", "InfraDesk Terminal Hangul"
 /** 단축키로 글자 크기를 바꾼 뒤 알림을 보이는 시간(ms) */
 export const fontNoticeMs = 2000
 
+/** 마우스를 받는 프로그램에서 이만큼(px) 끌면 고르려던 것으로 보고 방법을 알린다 */
+export const selectHintDragPx = 8
+
 /** 위 줄의 "연결 N분째"를 다시 적는 간격(ms) */
 export const connectedForTick = 15_000
 

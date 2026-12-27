@@ -23,6 +23,7 @@ const ALLOWED: [string, string, string][] = [
   ['shared/config/os.ts', "? '키 내용은", '맥의 글'],
   ['shared/config/os.ts', "? '키체인에", '맥의 글'],
   ['shared/config/shortcuts.ts', 'if (mac) return', '맥의 글'],
+  ['features/terminal/selectHint.ts', "mac ? '⌥'", '맥의 글'],
   // 개발 실행에서만 보이는 글과 콘솔에만 적는 글
   ['main/importFrom/tailscale/parse.ts', "macos: 'macOS'", 'Tailscale 목록의 다른 기기 OS 이름'],
   ['main/ipc/services.ts', 'console.warn', '콘솔']

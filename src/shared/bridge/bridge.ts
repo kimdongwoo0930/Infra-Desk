@@ -20,6 +20,8 @@ export const IPC = {
   menuCommand: 'menu:command',
   /** 화면이 main에: 화면 전체의 확대·축소·원래 크기 */
   zoom: 'window:zoom',
+  /** 화면이 main에: 포커스가 있는 곳에 복사·붙여넣기 */
+  edit: 'window:edit',
   /** main이 화면에: 창이 전체 화면인지 */
   fullScreen: 'window:full-screen'
 } as const
@@ -201,6 +203,8 @@ export interface PreloadBridge {
   onMenuCommand(cb: (command: MenuCommand) => void): () => void
   /** 화면 전체를 한 단계 키우거나(1) 줄인다(-1). 0은 원래 크기 */
   zoom(step: -1 | 0 | 1): void
+  /** 편집 메뉴의 복사·붙여넣기와 같은 일 */
+  edit(command: 'copy' | 'paste'): void
   /** 창이 전체 화면인지. 지금 값으로 바로 한 번 부르고, 바뀔 때마다 부른다 */
   onFullScreen(cb: (fullScreen: boolean) => void): () => void
 }

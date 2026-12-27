@@ -112,6 +112,13 @@ function handleZoom(): void {
   })
 }
 
+function handleEdit(): void {
+  ipcMain.on(IPC.edit, (event, command: unknown) => {
+    if (!fromOurWindow(event) || (command !== 'copy' && command !== 'paste')) return
+    event.sender[command]()
+  })
+}
+
 /** 지금 창에 입힌 테마 */
 let theme: ThemeName = 'dark'
 
@@ -198,6 +205,7 @@ void app.whenReady().then(() => {
   handleTheme()
   handleCopyText()
   handleZoom()
+  handleEdit()
   services.listen(fromOurWindow)
   installAppMenu(shownOs(app.isPackaged))
   serveApp(RENDERER_DIR)

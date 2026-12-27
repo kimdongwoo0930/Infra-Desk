@@ -8,10 +8,10 @@ import { useMenuSelect } from './menuSelect'
  * 우클릭으로 여는 메뉴. children은 요소 하나.
  * 키보드로는 그 요소에 포커스를 두고 Shift+F10을 누른다
  */
-export function ContextMenu({ children, entries }: { children: ReactElement; entries: MenuEntry[] }) {
+export function ContextMenu({ children, entries, onOpen }: { children: ReactElement; entries: MenuEntry[]; onOpen?: () => void }) {
   const menu = useMenuSelect()
   return (
-    <Primitive.Root>
+    <Primitive.Root onOpenChange={(open) => open && onOpen?.()}>
       <Primitive.Trigger
         asChild
         onKeyDown={(event) => {

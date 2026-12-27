@@ -4,17 +4,24 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TerminalChannel, TerminalEnd, TerminalStart } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
+import { ContextMenu } from '../../components/ui/ContextMenu'
 import { cx } from '../../components/ui/cx'
+import type { MenuEntry } from '../../components/ui/menuEntries'
 import { clock } from '../../lib/format'
+import { keyText } from '../../lib/osText'
+import { copy, paste } from './clipboard'
 import { patchCellStyle, withStyleNonce } from './csp'
 import { gpuDrawing } from './gpu'
 import { patchIme } from './ime/patch'
+import { terminalKey } from './keys'
 import { guardPaste } from './paste'
 import { resetModes, separator } from './reopen'
 import { ignoreServerRequests, limitServerWork } from './safety'
+import { watchSelectHint } from './selectHint'
 import { terminalTheme } from './theme'
 
 export interface TerminalViewEvents {
@@ -66,6 +73,8 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       fontWeightBold: '500',
       lineHeight: terminalLineHeight,
       scrollback: scrollbackLines,
+      // 마우스를 받는 프로그램에서도 ⌥를 누르고 끌면 고른다 (Windows는 xterm이 Shift로 한다)
+      macOptionClickForcesSelection: true,
       theme: terminalTheme()
     })
     const fitting = new FitAddon()
@@ -96,6 +105,25 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     current.current = { terminal, fit, gpu }
     if (shown.current) gpu.on()
     const unguard = guardPaste(element, terminal, flushComposition)
+    const mac = window.api.os === 'mac'
+    const unhint = watchSelectHint(element, terminal, mac)
+    if (!mac) {
+      terminal.attachCustomKeyEventHandler((event) => {
+        const action = event.type === 'keydown' && terminalKey(event, terminal.hasSelection())
+        if (!action) return true
+        event.preventDefault()
+        if (action === 'paste') paste(terminal)
+        else copy(terminal, action === 'copy-and-unselect')
+        return false
+      })
+    }
+    // 마우스를 받는 프로그램의 오른쪽 클릭은 그 프로그램 것. 메뉴는 ⌥(Shift)를 누르고 연다
+    const keepClick = (event: MouseEvent): void => {
+      if (terminal.modes.mouseTrackingMode === 'none' || (mac ? event.altKey : event.shiftKey)) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    element.addEventListener('contextmenu', keepClick)
     fit()
 
     const resized = new ResizeObserver(fit)
@@ -119,6 +147,8 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
       current.current = null
       document.fonts.removeEventListener('loadingdone', remeasure)
       unguard()
+      unhint()
+      element.removeEventListener('contextmenu', keepClick)
       themed.disconnect()
       resized.disconnect()
       // terminal.dispose()에 맡기면 버리면서 nonce 없는 <style>을 만든다
@@ -200,5 +230,28 @@ export function TerminalView({ channel, active, fontSizePx, dimmed, onStart, onE
     return () => window.clearTimeout(timer)
   }, [active, channel])
 
-  return <div ref={box} className={cx('absolute inset-x-4 inset-y-3', dimmed && 'opacity-35')} />
+  /** 메뉴를 연 때의 모습 */
+  const [at, setAt] = useState({ selected: false, writable: false })
+  const snapshot = (): void => {
+    const terminal = current.current?.terminal
+    setAt({ selected: !!terminal?.hasSelection(), writable: !!terminal && !terminal.options.disableStdin })
+  }
+  const run = (action: (terminal: Terminal) => void) => (): void => {
+    if (current.current) action(current.current.terminal)
+  }
+  const mac = window.api.os === 'mac'
+  const entries: MenuEntry[] = [
+    { type: 'item', label: '복사', icon: <Copy />, shortcut: keyText('copy'), disabled: !at.selected, onSelect: run((t) => copy(t)) },
+    { type: 'item', label: '붙여넣기', icon: <ClipboardPaste />, shortcut: keyText('paste'), disabled: !at.writable, onSelect: run(paste) },
+    // Windows의 Ctrl+A는 셸이 받는다
+    { type: 'item', label: '모두 고르기', icon: <TextSelect />, shortcut: mac ? keyText('selectAll') : undefined, onSelect: run((t) => (t.focus(), t.selectAll())) },
+    { type: 'separator' },
+    { type: 'item', label: '화면 지우기', icon: <Eraser />, onSelect: run((t) => (t.focus(), t.clear())) }
+  ]
+
+  return (
+    <ContextMenu entries={entries} onOpen={snapshot}>
+      <div ref={box} className={cx('absolute inset-x-4 inset-y-3', dimmed && 'opacity-35')} />
+    </ContextMenu>
+  )
 }
