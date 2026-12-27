@@ -21,6 +21,11 @@ export const PROBE: readonly string[] = [
   `echo ${BEGIN}`,
   'echo "kernel=$(uname -s)"',
   'if command -v tmux >/dev/null 2>&1; then echo "tmux=$(tmux -V)"; fi',
+  // 아래는 tmux가 없을 때 설치를 권할지 정하는 것
+  'echo "uid=$(id -u)"',
+  'if command -v sudo >/dev/null 2>&1; then echo has=sudo; fi',
+  'for m in apt-get dnf yum apk brew; do if command -v $m >/dev/null 2>&1; then echo has=$m; fi; done',
+  'grep -E "^(ID|ID_LIKE|VERSION_ID)=" /etc/os-release 2>/dev/null',
   `echo ${END}`
 ]
 

@@ -1,7 +1,7 @@
 // 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
 import { CircleAlert, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart, TerminalState } from '../../../../shared/models'
+import type { InstallResult, Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart, TerminalState } from '../../../../shared/models'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 import { minuteMs } from '../../../../shared/config/time'
 import type { TerminalSupport } from '../../api/terminal'
@@ -19,6 +19,7 @@ import { badgeOf } from './badge'
 import { channelOf } from './channels'
 import { failureOf } from './failure'
 import { TerminalView } from './TerminalView'
+import { TmuxBand, type BandStep } from './TmuxBand'
 
 type Phase =
   /** 되살린 탭. [다시 연결]을 누르기 전 */
@@ -66,6 +67,10 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
   /** 화면이 만들어진 뒤에 받는다. 개발 모드가 부품을 두 번 만들 때 첫 글이 버려지지 않게 */
   const [channel, setChannel] = useState<TerminalChannel | null>(null)
   const [mode, setMode] = useState<TerminalMode>()
+  /** tmux 설치 띠의 차례. 셸이 열릴 때마다 처음부터 */
+  const [band, setBand] = useState<BandStep>('offer')
+  const [fullScreen, setFullScreen] = useState(false)
+  const [focusAsked, setFocusAsked] = useState(0)
   /** 서버에 셸이 남는 탭. 열기 전에는 남아 있던 것을 여는 탭만 */
   const tmux = mode ? mode.kind === 'tmux' : Boolean(started?.leftover || started?.tmux)
   const [phase, setPhase] = useState<Phase>({ kind: started?.restored?.waiting ? 'waiting' : 'opening' })
@@ -98,8 +103,9 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
         <span title={who.host} className="truncate font-mono text-small">
           {who.text}
         </span>
+        {/* 말풍선은 오른쪽: 위의 탭 이름과 아래의 터미널 첫 줄을 가리지 않는다 */}
         {badge && (
-          <Tip text={badge.why}>
+          <Tip text={badge.why} side="right">
             <span tabIndex={0} className="flex-none rounded-full bg-surface-hover px-2 text-label text-ink-secondary">
               {badge.label}
             </span>
@@ -109,12 +115,39 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           {phase.kind === 'open' ? <ConnectedFor since={phase.since} /> : dotLabel}
         </span>
       </div>
+      {mode?.kind === 'shell' && mode.why === 'missing' && mode.install?.ok && channel && state === 'open' && (
+        <TmuxBand
+          serverId={server.id}
+          install={mode.install}
+          step={band}
+          fullScreen={fullScreen}
+          onStep={setBand}
+          onInstall={() => {
+            void channel.install().then((typed) => {
+              if (!typed) return notify({ tone: 'warning', title: '터미널에 입력하지 못했어요' })
+              setBand((now) => (now === 'offer' ? 'typed' : now))
+              setFocusAsked((n) => n + 1)
+            })
+          }}
+          onReopen={() => {
+            setBand('hidden')
+            channel.reopen()
+            reopen()
+          }}
+        />
+      )}
       {/* 크기가 바뀌는 사이에 xterm의 스크롤 막대가 앞 크기로 남는다. 넘친 만큼이 바깥의 스크롤 막대가 되지 않게 자른다 */}
       <div className="relative min-h-0 flex-1 overflow-hidden bg-term-bg">
         <TerminalView
           channel={channel}
           attempt={attempt}
-          onMode={setMode}
+          onMode={(next) => {
+            setMode(next)
+            setBand('offer')
+          }}
+          onInstall={(result: InstallResult) => setBand((now) => (now === 'hidden' ? now : result))}
+          onFullScreen={setFullScreen}
+          focusAsked={focusAsked}
           active={active}
           fontSizePx={fontSizePx}
           dimmed={state === 'lost'}

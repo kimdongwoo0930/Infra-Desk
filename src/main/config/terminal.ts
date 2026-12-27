@@ -73,3 +73,7 @@ export const leftoverProcessesMax = 20_000
 export const leftoverOutputMaxBytes = 2 * 1024 * 1024
 /** 알림에 보이는 프로그램 이름의 길이 */
 export const leftoverProgramMaxChars = 32
+
+/** tmux 설치를 입력한 뒤 생겼는지 조용히 확인하는 간격과 그만두는 때(ms) */
+export const tmuxInstallPollMs = 5000
+export const tmuxInstallWaitMs = 10 * 60_000

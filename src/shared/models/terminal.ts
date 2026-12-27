@@ -17,7 +17,18 @@ export interface TerminalInfo {
  * tmux: 끊겨도 서버에 셸이 남는다. resumed는 남아 있던 셸에 이어 붙은 것(화면을 비우고 다시 채운다).
  * shell: 일반 셸. why는 꺼 둠 / 서버에 없음 / 옛 판 / tmux로 열지 못함
  */
-export type TerminalMode = { kind: 'tmux'; resumed: boolean } | { kind: 'shell'; why: 'off' | 'missing' | 'old' | 'failed' }
+export type TerminalMode = { kind: 'tmux'; resumed: boolean } | { kind: 'shell'; why: 'off' | 'missing' | 'old' | 'failed'; install?: TmuxInstall }
+
+export type PackageManager = 'apt' | 'dnf' | 'yum' | 'apk' | 'brew'
+
+/**
+ * tmux가 없는 서버에서 설치를 권할 수 있는지. command는 main이 정해 둔 표에서 고른 것이다.
+ * manager: 설치 관리자가 없음 / sudo: root도 아니고 sudo도 없음 / distro: 설치해도 3.0보다 낮음
+ */
+export type TmuxInstall = { ok: true; manager: PackageManager; command: string } | { ok: false; why: 'manager' | 'sudo' | 'distro' }
+
+/** 설치를 입력한 뒤에 알게 된 것. old는 설치한 것이 3.0보다 낮음 */
+export type InstallResult = 'ready' | 'old'
 
 export type TerminalStart =
   | { ok: true; mode: TerminalMode }
@@ -41,6 +52,7 @@ export type TerminalEvent =
   | { id: string; type: 'mode'; mode: TerminalMode }
   | { id: string; type: 'data'; data: Uint8Array }
   | { id: string; type: 'refill' }
+  | { id: string; type: 'install'; result: InstallResult }
   | ({ id: string; type: 'end' } & TerminalEnd)
 
 /** 서버에 남아 아직 돌고 있는 터미널의 알림. 세션 이름은 화면에 주지 않고 main이 만든 번호만 준다 */
@@ -63,6 +75,7 @@ export interface TerminalSink {
   mode?(mode: TerminalMode): void
   /** 이어지는 data가 화면을 비우고 다시 채운다. 비우는 글은 data에 들어 있다 */
   refill?(): void
+  install?(result: InstallResult): void
 }
 
 /** 터미널 탭 하나와 셸 사이의 통로. 화면은 상대가 SSH인지 연습용 셸인지 모른다 */
@@ -74,6 +87,10 @@ export interface TerminalChannel {
   resize(size: TerminalSize): void
   /** [화면 지우기]. 서버에 남는 셸의 기록을 지운다 */
   clear(): void
+  /** tmux 설치 명령을 이 셸에 입력한다. 명령은 main이 정한다. 입력하지 못했으면 false */
+  install(): Promise<boolean>
+  /** 지금 셸을 닫고 같은 탭에서 새로 연다. 다음 open이 한다 */
+  reopen(): void
   /** 사용자가 탭을 닫음. 서버에 남는 셸도 끝낸다 */
   close(): void
 }

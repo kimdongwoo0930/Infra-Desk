@@ -1,0 +1,165 @@
+// [tmux 설치]: 무엇을 권하는지(가짜 조회 글), 그리고 가짜 apt-get·sudo로 처음부터 끝까지. 진짜 sudo와 brew는 돌리지 않는다
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { parseProbe } from '../../src/main/commands/terminal/tmux'
+import { tempDir } from '../helpers/temp'
+import { OWNER, screen } from '../helpers/terminal'
+import { noTmux, tmuxPath, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
+
+const planFor = (lines: string[]) => {
+  const found = parseProbe(['@@infradesk:begin', ...lines, '@@infradesk:end', ''].join('\n'))
+  assert.ok(found && !found.ok && found.why === 'missing')
+  return found.install
+}
+const linux = (...lines: string[]) => planFor(['kernel=Linux', 'uid=1000', 'has=sudo', ...lines])
+
+test('설치 관리자마다 정해 둔 명령. root는 sudo 없이, brew는 늘 sudo 없이', () => {
+  assert.deepEqual(linux('has=apt-get', 'ID=ubuntu', 'VERSION_ID="24.04"'), { ok: true, manager: 'apt', command: 'sudo apt-get update && sudo apt-get install -y tmux' })
+  assert.deepEqual(planFor(['kernel=Linux', 'uid=0', 'has=apt-get']), { ok: true, manager: 'apt', command: 'apt-get update && apt-get install -y tmux' })
+  assert.deepEqual(linux('has=dnf', 'has=yum'), { ok: true, manager: 'dnf', command: 'sudo dnf install -y tmux' })
+  assert.deepEqual(linux('has=yum'), { ok: true, manager: 'yum', command: 'sudo yum install -y tmux' })
+  assert.deepEqual(linux('has=apk', 'ID=alpine'), { ok: true, manager: 'apk', command: 'sudo apk add -U tmux' })
+  assert.deepEqual(planFor(['kernel=Darwin', 'uid=501', 'has=sudo', 'has=brew']), { ok: true, manager: 'brew', command: 'brew install tmux' })
+})
+
+test('권하지 않는 때: 설치 관리자가 없음, sudo가 없음, 설치해도 3.0보다 낮은 배포판', () => {
+  assert.deepEqual(linux(), { ok: false, why: 'manager' })
+  assert.deepEqual(linux('has=brew'), { ok: false, why: 'manager' })
+  assert.deepEqual(planFor(['kernel=Darwin', 'uid=501', 'has=sudo']), { ok: false, why: 'manager' })
+  assert.deepEqual(planFor(['kernel=Linux', 'uid=1000', 'has=apt-get']), { ok: false, why: 'sudo' })
+  for (const os of [
+    ['ID=ubuntu', 'VERSION_ID="18.04"'],
+    ['ID=debian', 'VERSION_ID="10"'],
+    ['ID=raspbian', 'VERSION_ID="9"'],
+    ['ID="ol"', 'ID_LIKE="fedora"', 'VERSION_ID="8.10"'],
+    ['ID="rocky"', 'ID_LIKE="rhel centos fedora"', 'VERSION_ID="8.9"'],
+    ['ID="amzn"', 'ID_LIKE="centos rhel fedora"', 'VERSION_ID="2"'],
+    ['ID="centos"', 'VERSION_ID="7"']
+  ])
+    assert.deepEqual(linux('has=apt-get', ...os), { ok: false, why: 'distro' }, os.join())
+  for (const os of [
+    ['ID=ubuntu', 'VERSION_ID="20.04"'],
+    ['ID=debian', 'VERSION_ID="11"'],
+    ['ID=debian'],
+    ['ID="ol"', 'VERSION_ID="9.4"'],
+    ['ID="amzn"', 'ID_LIKE="fedora"', 'VERSION_ID="2023"'],
+    ['ID=fedora', 'VERSION_ID=8'],
+    ['ID=something; reboot', 'VERSION_ID="$(reboot)"']
+  ]) {
+    const plan = linux('has=apt-get', ...os)
+    assert.equal(plan.ok && plan.command, 'sudo apt-get update && sudo apt-get install -y tmux', os.join())
+  }
+})
+
+/** 서버에 tmux가 없는 척: 가짜 apt-get·sudo·uname만 앞에 두고 brew의 자리는 뺀다 */
+function fakeDistro(installed = tmuxPath!) {
+  const dir = mkdtempSync('/tmp/idt-pkg-')
+  const file = (name: string, text: string): void => {
+    writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${text}\n`)
+    chmodSync(`${dir}/${name}`, 0o755)
+  }
+  file('uname', 'echo Linux')
+  file('sudo', `printf '[sudo] password: '; stty -echo; IFS= read -r pw; stty echo; echo; [ "$pw" = hunter2 ] || exit 1; exec "$@"`)
+  file('apt-get', `echo "FAKE apt-get $*"; if [ "$1" = install ]; then ln -sf '${installed}' '${dir}/tmux'; fi`)
+  return { dir, path: `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`, rewrite: (command: string) => command.replaceAll(':/opt/homebrew/bin:/usr/local/bin:/opt/local/bin', '') }
+}
+
+test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, 생긴 것을 알고, 같은 탭 번호로 tmux를 연다 (${tmuxVersion})`, { skip: noTmux || (/^tmux [12]\./.test(tmuxVersion) && '3.0보다 낮은 tmux'), timeout: 90_000 }, async (t) => {
+  const fake = fakeDistro()
+  t.after(() => rmSync(fake.dir, { recursive: true, force: true }))
+  const ssh = await tmuxServer(t, { path: fake.path, rewrite: fake.rewrite })
+  const s = screen(t, [ssh.port], { tmux: () => true, settleMs: 100, install: { everyMs: 200, waitMs: 20_000 } })
+  const server = await s.add(ssh.port)
+  const open = async (tab: number) => {
+    const info = s.terminals.create(OWNER, server.id, 80, 24, undefined, tab)!
+    const result = await s.terminals.start(OWNER, info.id)
+    assert.ok(result.ok)
+    return { id: info.id, mode: result.mode }
+  }
+  const command = 'sudo apt-get update && sudo apt-get install -y tmux'
+  const first = await open(1)
+  assert.deepEqual(first.mode, { kind: 'shell', why: 'missing', install: { ok: true, manager: 'apt', command } })
+  const other = await open(2)
+  await s.shows(first.id, '$ ')
+  // 진짜 sudo가 아닌 것을 먼저 확인한다
+  s.terminals.write(OWNER, first.id, 'command -v sudo apt-get\r')
+  await s.shows(first.id, `${fake.dir}/apt-get`)
+  assert.ok(s.text(first.id).includes(`${fake.dir}/sudo`))
+
+  // 치다 만 줄이 있고 커서가 가운데
+  s.terminals.write(OWNER, first.id, 'echo half-typed\x1b[D\x1b[D\x1b[D')
+  await sleep(200)
+  assert.equal(s.terminals.install(OWNER + 1, first.id), false, '다른 창의 것은 받지 않는다')
+  assert.equal(s.terminals.install(OWNER, first.id), true)
+  await s.shows(first.id, '[sudo] password: ')
+  await sleep(600)
+  assert.equal(s.installs.length, 0, '아직 생기지 않았다')
+  s.terminals.write(OWNER, first.id, 'hunter2\r')
+  await s.shows(first.id, 'FAKE apt-get update')
+  // 두 번째 sudo
+  await until(() => s.text(first.id).split('[sudo] password: ').length > 2, '두 번째 비밀번호')
+  s.terminals.write(OWNER, first.id, 'hunter2\r')
+  await until(() => s.installs.length === 2, '설치한 것을 앎')
+  assert.deepEqual(s.installs.sort((a, b) => a.id.localeCompare(b.id)), [first.id, other.id].sort().map((id) => ({ id, result: 'ready' })))
+  assert.ok(!s.text(first.id).includes('half-typedsudo') && s.text(first.id).includes('FAKE apt-get install -y tmux'))
+
+  const logged = s.recorded.filter((entry) => entry.label === 'tmux 설치')
+  assert.deepEqual(logged.map((entry) => [entry.requester, entry.risk, entry.command]), [['user', 'change', command]])
+  assert.ok(!JSON.stringify(s.recorded).includes('hunter2'), '비밀번호는 기록에 없다')
+
+  // [tmux로 다시 열기]: 새 것을 만들고 앞의 것을 닫은 뒤에 연다
+  const next = s.terminals.create(OWNER, server.id, 80, 24, undefined, 1)!
+  s.terminals.close(OWNER, first.id)
+  assert.deepEqual(await s.terminals.start(OWNER, next.id), { ok: true, mode: { kind: 'tmux', resumed: false } })
+  assert.ok(s.data.terminal.tabs(server.id).some((saved) => saved.no === 1 && saved.session))
+  assert.equal(s.terminals.install(OWNER, next.id), false, 'tmux 탭에는 입력하지 않는다')
+})
+
+test('설치한 것이 3.0보다 낮으면 old, 설치하지 않았으면 때가 지난 뒤 그만 본다', { skip: noTmux, timeout: 60_000 }, async (t) => {
+  const old = mkdtempSync('/tmp/idt-old-')
+  writeFileSync(`${old}/tmux`, '#!/bin/sh\necho tmux 2.7\n')
+  chmodSync(`${old}/tmux`, 0o755)
+  const fake = fakeDistro(`${old}/tmux`)
+  t.after(() => [fake.dir, old].forEach((dir) => rmSync(dir, { recursive: true, force: true })))
+  const ssh = await tmuxServer(t, { path: fake.path, rewrite: fake.rewrite })
+  const s = screen(t, [ssh.port], { tmux: () => true, settleMs: 100, install: { everyMs: 100, waitMs: 1000 } })
+  const server = await s.add(ssh.port)
+  const info = s.terminals.create(OWNER, server.id, 80, 24)!
+  assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+  await s.shows(info.id, '$ ')
+
+  assert.equal(s.terminals.install(OWNER, info.id), true)
+  await s.shows(info.id, '[sudo] password: ')
+  s.terminals.write(OWNER, info.id, '\x03')
+  await sleep(1500)
+  const asked = ssh.commands.length
+  await sleep(500)
+  assert.equal(ssh.commands.length, asked, '그만 본다')
+  assert.equal(s.installs.length, 0)
+
+  symlinkSync(`${old}/tmux`, `${fake.dir}/tmux`)
+  assert.equal(s.terminals.install(OWNER, info.id), true)
+  await until(() => s.installs.length === 1, '낮은 판')
+  assert.equal(s.installs[0]!.result, 'old')
+  s.terminals.write(OWNER, info.id, '\x03')
+})
+
+for (const shell of ['/bin/bash', '/bin/zsh']) {
+  test(`입력하기 전의 Ctrl+E Ctrl+U가 치다 만 줄을 지운다: ${shell}`, { skip: process.platform === 'win32', timeout: 30_000 }, async (t) => {
+    const bridge = fileURLToPath(new URL('../helpers/pty-bridge.py', import.meta.url))
+    const child = spawn('python3', ['-I', bridge, '80', '24', tempDir(), 'en_US.UTF-8', '1', shell], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+    t.after(() => child.kill())
+    let out = ''
+    child.stdout!.on('data', (data) => (out += data))
+    await sleep(700)
+    child.stdin!.write('echo half typed\x1b[D\x1b[D\x1b[D\x1b[D')
+    await sleep(300)
+    child.stdin!.write('\x05\x15echo CLEAN"-LINE"\r')
+    await until(() => /\nCLEAN-LINE\r/.test(out), '지우고 넣은 명령')
+    assert.ok(!/\nhalf/.test(out), out)
+  })
+}

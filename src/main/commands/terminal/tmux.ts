@@ -5,8 +5,9 @@ import { terminalSizeMax, tmuxPausableVersion } from '../../config/terminal'
 import { scrollbackLines, tmuxMinVersion } from '../../../shared/config/terminal'
 import type { Command } from '../run'
 import { BEGIN, END, LEFTOVERS, PATHS, PROBE, PROCESSES, sh, TMUX } from './common/tmux'
-import { LOCALE as LINUX_LOCALE } from './linux/tmux'
-import { LOCALE as MAC_LOCALE } from './mac/tmux'
+import { INSTALL as LINUX_INSTALL, LOCALE as LINUX_LOCALE, OLD_DISTROS } from './linux/tmux'
+import { INSTALL as MAC_INSTALL, LOCALE as MAC_LOCALE } from './mac/tmux'
+import type { TmuxInstall } from '../../../shared/models'
 
 export const SESSION_NAME = /^idr_[0-9a-f]{32}$/
 /** 이 컴퓨터에서 만든 세션인지 가리는 난수 */
@@ -37,10 +38,35 @@ export type TmuxOs = 'mac' | 'linux'
 export type TmuxProbe =
   /** pausable: 읽기를 멈춰도 되는 판 */
   | { ok: true; os: TmuxOs; pausable: boolean }
-  | { ok: false; why: 'missing' | 'old' }
+  | { ok: false; why: 'old' }
+  | { ok: false; why: 'missing'; install: TmuxInstall }
 
 const atLeast = ([major, minor]: readonly [number, number], [wantedMajor, wantedMinor]: readonly [number, number]): boolean =>
   major > wantedMajor || (major === wantedMajor && minor >= wantedMinor)
+
+/** 저장소의 것을 설치해도 3.0보다 낮은 배포판. 모르는 배포판은 권한다 (설치한 뒤에 판을 다시 본다) */
+function oldDistro(value: (key: string) => string | undefined): boolean {
+  const unquoted = (key: string): string => (value(key) ?? '').replace(/["']/g, '').trim().toLowerCase()
+  const id = unquoted('ID')
+  const major = Number(/^\d{1,4}/.exec(unquoted('VERSION_ID'))?.[0])
+  if (!major) return false
+  if (id === 'ubuntu') return major <= OLD_DISTROS.ubuntu
+  if (id === 'debian' || id === 'raspbian') return major <= OLD_DISTROS.debian
+  // 오라클·알마·록키와 Amazon Linux 2. Fedora에서 온 것은 rhel이 아니다
+  const rhel = ['rhel', 'centos', 'rocky', 'almalinux', 'ol'].includes(id) || unquoted('ID_LIKE').split(/\s+/).includes('rhel')
+  return rhel && major <= OLD_DISTROS.rhel
+}
+
+function installOf(lines: readonly string[], value: (key: string) => string | undefined): TmuxInstall {
+  const has = (name: string): boolean => lines.includes(`has=${name}`)
+  if (value('kernel') === 'Darwin') return has(MAC_INSTALL.has) ? { ok: true, manager: MAC_INSTALL.manager, command: MAC_INSTALL.command } : { ok: false, why: 'manager' }
+  const found = LINUX_INSTALL.find((entry) => has(entry.has))
+  if (!found) return { ok: false, why: 'manager' }
+  const root = value('uid') === '0'
+  if (!root && !has('sudo')) return { ok: false, why: 'sudo' }
+  if (oldDistro(value)) return { ok: false, why: 'distro' }
+  return { ok: true, manager: found.manager, command: found.lines.map((line) => (root ? line : `sudo ${line}`)).join(' && ') }
+}
 
 /** `3.0a`, `3.5a`, `next-3.6` 모양. 읽지 못하면 옛 판으로 친다. 표시 사이의 글이 없으면 undefined */
 export function parseProbe(stdout: string): TmuxProbe | undefined {
@@ -50,7 +76,7 @@ export function parseProbe(stdout: string): TmuxProbe | undefined {
   const lines = stdout.slice(from + BEGIN.length, to).split('\n')
   const value = (key: string): string | undefined => lines.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1)
   const tmux = value('tmux')
-  if (tmux === undefined) return { ok: false, why: 'missing' }
+  if (tmux === undefined) return { ok: false, why: 'missing', install: installOf(lines, value) }
   const found = /^tmux (?:next-)?(\d{1,3})\.(\d{1,3})[a-z]?(?:-rc\d*)?\s*$/.exec(tmux)
   if (!found) return { ok: false, why: 'old' }
   const version = [Number(found[1]), Number(found[2])] as const

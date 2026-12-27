@@ -17,6 +17,8 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
     let kept = from.key !== undefined || tmux
     /** 일반 셸이 끝난 번호. 다시 열 때 버린다 */
     let spent = false
+    /** 다음 open에서 지금 셸을 새 것으로 바꾼다 */
+    let replace = false
 
     function listen(event: TerminalEvent): void {
       if (event.type === 'mode') {
@@ -29,6 +31,7 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
         return sink?.data(data, () => listeners.has(from) && void bridge.ack(from, data.byteLength))
       }
       if (event.type === 'refill') return sink?.refill?.()
+      if (event.type === 'install') return sink?.install?.(event.result)
       listeners.delete(event.id)
       opening = undefined
       spent = !kept
@@ -45,9 +48,17 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
     async function start(size: TerminalSize): Promise<TerminalStart> {
       if (spent) forget()
       spent = false
+      // 새 번호를 받은 뒤에 앞의 것을 닫는다. 먼저 닫으면 마지막 탭일 때 연결까지 닫힌다
+      const old = replace ? id : undefined
+      if (old) {
+        listeners.delete(old)
+        id = undefined
+      }
+      replace = false
       const again = id !== undefined
       if (!id) {
         const info = await bridge.create(serverId, size.cols, size.rows, from)
+        if (old) void bridge.close(old)
         if (!info) return { ok: false, reason: 'unknown' }
         if (closed) {
           void bridge.close(info.id)
@@ -85,6 +96,11 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
       },
       clear() {
         if (id) void bridge.clear(id)
+      },
+      install: () => (id ? bridge.install(id) : Promise.resolve(false)),
+      reopen() {
+        replace = true
+        opening = undefined
       },
       close() {
         closed = true

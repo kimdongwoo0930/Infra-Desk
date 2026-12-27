@@ -16,7 +16,7 @@ export const tmuxPath = dirs.map((dir) => dir && join(dir, 'tmux')).find((path):
 export const noTmux = process.platform === 'win32' || !tmuxPath ? 'tmux가 없어요' : false
 export const tmuxVersion = tmuxPath ? execFileSync(tmuxPath, ['-V']).toString().trim() : ''
 
-export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '/bin/bash', path }: { perConnection?: number; shell?: string; path?: string } = {}) {
+export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '/bin/bash', path, rewrite = (command: string) => command }: { perConnection?: number; shell?: string; path?: string; rewrite?: (command: string) => string } = {}) {
   // 유닉스 소켓의 경로는 100자 남짓까지라 /tmp에 만든다
   const home = mkdtempSync('/tmp/idt-')
   writeFileSync(join(home, '.bash_profile'), "PS1='P> '\nexport BASH_SILENCE_DEPRECATION_WARNING=1\n")
@@ -26,7 +26,7 @@ export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '
 
   const exec = (command: string, channel: ssh2.ServerChannel): void => {
     commands.push(command)
-    const child = spawn('/bin/sh', ['-c', command], { env, cwd: home })
+    const child = spawn('/bin/sh', ['-c', rewrite(command)], { env, cwd: home })
     running.add(child)
     child.stdin.on('error', () => {})
     channel.pipe(child.stdin)
@@ -45,7 +45,7 @@ export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '
     })
   }
 
-  const ssh = await shellServer(t, { perConnection, run: realShell(), exec })
+  const ssh = await shellServer(t, { perConnection, run: realShell('en_US.UTF-8', true, path), exec })
 
   /** 시험에서 서버 쪽을 직접 본다 */
   const tmux = (...args: string[]): string => spawnSync(tmuxPath!, ['-L', 'infradesk', ...args], { env, encoding: 'utf8' }).stdout

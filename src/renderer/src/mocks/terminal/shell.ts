@@ -147,6 +147,8 @@ export function mockShell(serverId = '', key?: string, leftovers?: MockLeftovers
     },
     resize() {},
     clear() {},
+    install: async () => false,
+    reopen() {},
     close() {
       sink = undefined
       stopBusy()

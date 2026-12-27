@@ -31,7 +31,7 @@ export const REAL_FEATURES: Features = {
   files: false,
   terminal: true,
   tmux: true,
-  tmuxInstall: false,
+  tmuxInstall: true,
   containers: false
 }
 

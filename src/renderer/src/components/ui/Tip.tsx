@@ -10,7 +10,7 @@ export function Tip({
   children
 }: {
   text: string
-  side?: 'left'
+  side?: 'left' | 'right'
   children: ReactElement<{ 'aria-describedby'?: string }>
 }) {
   const id = useId()

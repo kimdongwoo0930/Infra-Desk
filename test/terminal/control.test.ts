@@ -109,7 +109,7 @@ test('버리는 답이라도 끝없이 오면 그만 읽는다', () => {
 
 test('tmux 판 읽기', () => {
   const probe = (tmux?: string, kernel = 'Linux') => parseProbe(`motd\n@@infradesk:begin\nkernel=${kernel}\n${tmux === undefined ? '' : `tmux=${tmux}\n`}@@infradesk:end\n`)
-  assert.deepEqual(probe(), { ok: false, why: 'missing' })
+  assert.deepEqual(probe(), { ok: false, why: 'missing', install: { ok: false, why: 'manager' } })
   for (const old of ['tmux 2.7', 'tmux 2.9a', '', 'tmux master', 'tmux openbsd-7.4']) assert.deepEqual(probe(old), { ok: false, why: 'old' }, old)
   for (const version of ['tmux 3.0', 'tmux 3.0a', 'tmux 3.1c']) assert.deepEqual(probe(version), { ok: true, os: 'linux', pausable: false }, version)
   for (const version of ['tmux 3.2a', 'tmux 3.5a', 'tmux next-3.6', 'tmux 3.3-rc2', 'tmux 4.0']) assert.deepEqual(probe(version), { ok: true, os: 'linux', pausable: true }, version)

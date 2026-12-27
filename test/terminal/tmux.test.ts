@@ -63,7 +63,7 @@ test(`열면 제어 모드 세션이 생긴다. TERM은 xterm-256color, 한글, 
   assert.match(s.text(id), /30 100/)
   assert.ok(s.text(id).includes('한글😀'))
   s.terminals.resize(OWNER, id, 120, 40)
-  await sleep(200)
+  await sleep(1000)
   await run(id, 'stty size')
   assert.match(s.text(id), /40 120/)
   // 화면에 찍는 \ooo는 글자 그대로다 (두 번 풀지 않는다)

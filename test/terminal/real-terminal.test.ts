@@ -24,6 +24,7 @@ function fake() {
     write: async () => true,
     resize: async () => {},
     clear: async () => {},
+    install: async () => true,
     ack: async () => {},
     close: async (id) => void calls.push(`close ${id}`),
     forget: async (_server, tab) => void calls.push(`forget ${tab}`),

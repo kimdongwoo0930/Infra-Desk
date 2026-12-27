@@ -79,11 +79,11 @@ export async function shellServer(t: TestContext, { perConnection = 10, run = ec
 }
 
 /** 임시 HOME의 진짜 bash를 PTY에 띄운다. 맥과 리눅스만 */
-export function realShell(lang = 'en_US.UTF-8', iutf8 = true) {
+export function realShell(lang = 'en_US.UTF-8', iutf8 = true, path?: string) {
   const home = tempDir()
   const bridge = fileURLToPath(new URL('./pty-bridge.py', import.meta.url))
   return ({ channel, pty, sizes }: ShellSeen): void => {
-    const child = spawn('python3', ['-I', bridge, String(pty.cols), String(pty.rows), home, lang, iutf8 ? '1' : '0'], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+    const child = spawn('python3', ['-I', bridge, String(pty.cols), String(pty.rows), home, lang, iutf8 ? '1' : '0', ...(path ? ['/bin/bash', path] : [])], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
     channel.pipe(child.stdin!)
     child.stdout!.pipe(channel, { end: false })
     child.stdin!.on('error', () => {})
@@ -104,7 +104,7 @@ export function realShell(lang = 'en_US.UTF-8', iutf8 = true) {
 
 export const OWNER = 7
 
-export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max' | 'tmux' | 'tmuxEndMs' | 'tmuxLimits'>> {
+export interface ScreenOptions extends SetupOptions, Partial<Pick<TerminalsOptions, 'output' | 'settleMs' | 'max' | 'tmux' | 'tmuxEndMs' | 'tmuxLimits' | 'install'>> {
   held?: TerminalsOptions['held']
   looked?: TerminalsOptions['looked']
   /** false면 다 그렸다고 알리지 않는다 */
@@ -118,6 +118,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   const ends = new Map<string, Extract<TerminalEvent, { type: 'end' }>>()
   const state = { ack: options.ack ?? true }
   const refills: string[] = []
+  const installs: { id: string; result: string }[] = []
   /** before: 그때까지 받은 글 조각 수 */
   const modes: { id: string; mode: TerminalMode; before: number }[] = []
   const terminals = createTerminals({
@@ -133,10 +134,12 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     tmux: options.tmux,
     tmuxEndMs: options.tmuxEndMs,
     tmuxLimits: options.tmuxLimits,
+    install: options.install,
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
       if (event.type === 'refill') return void refills.push(event.id)
       if (event.type === 'mode') return void modes.push({ id: event.id, mode: event.mode, before: received.get(event.id)?.length ?? 0 })
+      if (event.type === 'install') return void installs.push({ id: event.id, result: event.result })
       received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])
       if (state.ack) setImmediate(() => terminals.ack(owner, event.id, event.data.length))
     }
@@ -156,5 +159,5 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   }
   const shows = (id: string, wanted: string, ms = 5000) => until(() => text(id).includes(wanted), `화면의 ${JSON.stringify(wanted)}, 지금 ${JSON.stringify(text(id).slice(-300))}`, ms)
   const ended = (id: string) => until(() => ends.has(id), '끝남 알림')
-  return { ...base, terminals, received, ends, refills, modes, state, add, open, text, bytes, shows, ended }
+  return { ...base, terminals, received, ends, refills, modes, installs, state, add, open, text, bytes, shows, ended }
 }

@@ -6,7 +6,7 @@ import { Terminal, type IDisposable } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { TerminalChannel, TerminalEnd, TerminalMode, TerminalStart } from '../../../../shared/models'
+import type { InstallResult, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart } from '../../../../shared/models'
 import { scrollbackLines, terminalFontFamily, terminalLineHeight } from '../../config/terminal'
 import { ContextMenu } from '../../components/ui/ContextMenu'
 import { cx } from '../../components/ui/cx'
@@ -32,6 +32,9 @@ let measured: { cols: number; rows: number } | undefined
 export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
   onMode(mode: TerminalMode): void
+  onInstall(result: InstallResult): void
+  /** vim 같은 전체 화면 프로그램이 뜨고 닫힐 때 */
+  onFullScreen(full: boolean): void
   onEnd(end: TerminalEnd): void
   /** 친 것이나 붙여넣은 것을 받지 않았다 */
   onRejected(): void
@@ -49,6 +52,8 @@ interface Props extends TerminalViewEvents {
   fontSizePx: number
   /** 끊긴 화면은 흐리게 */
   dimmed: boolean
+  /** 늘면 포커스를 가져온다. 확인 창에서 터미널에 입력한 뒤 */
+  focusAsked: number
 }
 
 interface Current {
@@ -59,17 +64,21 @@ interface Current {
   ended?: TerminalEnd['reason']
   /** 앞 셸이 tmux였다 */
   tmux?: boolean
+  /** 한 번이라도 열렸다 */
+  opened?: boolean
+  /** 마지막으로 연 차례 */
+  attempt?: number
   /** 새 셸의 첫 글 앞에 넣을 줄의 글 */
   divider?: string
   /** tmux인 동안 버리는 질의 */
   queries?: IDisposable
 }
 
-export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onStart, onMode, onEnd, onRejected, onBroken }: Props) {
+export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, focusAsked, onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const current = useRef<Current>(null)
-  const events = useRef<TerminalViewEvents>({ onStart, onMode, onEnd, onRejected, onBroken })
-  events.current = { onStart, onMode, onEnd, onRejected, onBroken }
+  const events = useRef<TerminalViewEvents>({ onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken })
+  events.current = { onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken }
   const shown = useRef(active)
   shown.current = active
 
@@ -144,6 +153,7 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
       event.stopPropagation()
     }
     element.addEventListener('contextmenu', keepClick)
+    terminal.buffer.onBufferChange((buffer) => events.current.onFullScreen(buffer.type === 'alternate'))
     fit()
 
     const resized = new ResizeObserver(fit)
@@ -184,6 +194,9 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
     const { terminal, fit } = view
     let live = true
     let over = false
+    // 열려 있는 셸을 새 것으로 바꾸는 것([tmux로 다시 열기])은 그 셸이 끝난 것과 같다
+    if (view.opened && !view.ended && view.attempt !== attempt) view.ended = 'exit'
+    view.attempt = attempt
     // 앞 셸이 켜 둔 마우스·대체 화면이 남아 있으면 새 셸에 엉뚱한 글자가 간다
     if (view.ended) terminal.write(resetModes)
     /** 열지 못한 시도는 줄을 남기지 않는다 */
@@ -202,6 +215,7 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
       if (view.ended && !(tmux && mode.resumed)) view.divider = view.ended === 'exit' ? '새 셸' : view.tmux ? '이어 볼 것이 없어 새로 열었어요' : '다시 연결'
       view.ended = undefined
       view.tmux = tmux
+      view.opened = true
       events.current.onMode(mode)
     }
     terminal.options.disableStdin = true
@@ -221,6 +235,9 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
             if (!live) return
             divide()
             terminal.write(typeof chunk === 'string' ? chunk : afterLastReset(chunk), drawn)
+          },
+          install: (result) => {
+            if (live) events.current.onInstall(result)
           },
           end: (end) => {
             if (!live) return
@@ -263,7 +280,7 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, onS
       current.current?.terminal.focus()
     })
     return () => window.clearTimeout(timer)
-  }, [active, attempt])
+  }, [active, attempt, focusAsked])
 
   /** 메뉴를 연 때의 모습 */
   const [at, setAt] = useState({ selected: false, writable: false, fullScreen: false })

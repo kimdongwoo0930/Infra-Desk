@@ -7,12 +7,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { ClientChannel } from 'ssh2'
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
-import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart } from '../../../shared/models/terminal'
+import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart, TmuxInstall } from '../../../shared/models/terminal'
 import { openCommandChannel, runCommand } from '../../commands/run'
 import { openShell, recordShell } from '../../commands/terminal/shell'
 import { endCommand, endedSessions, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { macLocale, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxRetryMs } from '../../config/terminal'
+import { macLocale, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -38,6 +38,10 @@ interface Terminal {
   /** 이 탭의 tmux 세션 이름. 탭을 닫을 때까지 같다 */
   session?: string
   paste: PasteState
+  /** tmux가 없어 일반 셸로 연 탭의 설치 방법 */
+  install?: TmuxInstall
+  /** 설치를 입력해서 생기는지 보는 중 */
+  watching?: NodeJS.Timeout
   /** tmux로 붙어 있는 동안 */
   tmux?: ReturnType<typeof createTmuxSession>
   /** 셸이 끝났거나 끊겼다. tmux 탭은 다시 start할 수 있다 */
@@ -73,9 +77,11 @@ export interface TerminalsOptions {
   tmuxLimits?: Parameters<typeof createTmuxSession>[1]['limits']
   /** 그 서버의 조회 연결. 터미널 연결이 없는 탭의 세션을 끝낼 때 */
   connection?: (serverId: string) => VerifiedConnection | undefined
+  /** tmux 설치를 입력한 뒤 확인하는 간격과 상한 */
+  install?: { everyMs: number; waitMs: number }
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs } }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -123,17 +129,22 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (known) return known
     const result = await runCommand({ connection, server: logTarget(server), log: stepOptions.log }, TMUX_PROBE, { signal: new AbortController().signal })
     const found = result.ok ? parseProbe(result.stdout) : undefined
-    if (found) probes.set(connection, found)
+    // 쓸 수 있는 것만 기억한다. 없거나 낮으면 그 사이에 설치했을 수 있다
+    if (found?.ok) probes.set(connection, found)
     return found
   }
 
   /** tmux로 열지 못하면 그 까닭 */
   async function openTmux(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | Extract<TerminalMode, { kind: 'shell' }>['why']> {
+    terminal.install = undefined
     // 설정은 새 탭에만 적용한다. 세션이 있는 탭은 꺼도 자기 세션에 붙는다
     if (!terminal.session && !tmux()) return 'off'
     const found = await probe(connection, server)
     if (!found) return 'failed'
-    if (!found.ok) return found.why
+    if (!found.ok) {
+      if (found.why === 'missing') terminal.install = found.install
+      return found.why
+    }
     const session = terminal.session ?? newSessionName()
     // 남은 것을 찾을 서버. 여는 중에 앱이 꺼져도 남게 열기 전에 적는다
     void data.terminal.markMade(server.id)
@@ -175,7 +186,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (terminal.session) return tried === 'failed' ? undefined : null
     const env = macs.has(connection) ? { LC_CTYPE: macLocale } : undefined
     const channel = await openShell({ connection, server: logTarget(server), log: stepOptions.log }, terminal.size, env)
-    return channel && { channel, connection, mode: { kind: 'shell', why: tried } }
+    return channel && { channel, connection, mode: { kind: 'shell', why: tried, ...(terminal.install && { install: terminal.install }) } }
   }
 
   const live = (session: string): boolean => [...terminals.values()].some((t) => t.session === session)
@@ -227,6 +238,42 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (connection && server) await endOver(connection, server, [session], 'user')
   }
 
+  /** tmux를 설치할 수 있는 일반 셸. 입력할 길이 있는 것만 */
+  const installable = (terminal: Terminal): boolean => Boolean(terminal.input && !terminal.tmux && terminal.install?.ok)
+
+  /** 설치를 입력한 뒤 tmux가 생겼는지 본다. 조회 연결로, 거기서 채널을 더 못 열면 그 터미널의 연결로 */
+  function watchInstall(terminal: Terminal): void {
+    if (terminal.watching) return
+    const until = performance.now() + install.waitMs
+    const look = async (): Promise<void> => {
+      const server = data.servers.get(terminal.serverId)
+      let found: TmuxProbe | undefined
+      for (const connection of [queryConnection?.(terminal.serverId), terminal.link?.connection]) {
+        if (found || !server || !connection) continue
+        found = await probe(connection, server).catch(() => undefined)
+      }
+      // 그 사이에 셸이 끝났거나 탭을 닫았다
+      if (terminals.get(terminal.id) !== terminal || !installable(terminal)) return
+      if (found && (found.ok || found.why === 'old')) {
+        const result = found.ok ? 'ready' : 'old'
+        // 같은 서버의 다른 일반 셸에도 알린다
+        for (const other of terminals.values()) {
+          if (other.serverId !== terminal.serverId || !installable(other)) continue
+          send(other.owner, { id: other.id, type: 'install', result })
+        }
+        return
+      }
+      if (performance.now() < until) terminal.watching = setTimeout(() => void look(), install.everyMs)
+      else terminal.watching = undefined
+    }
+    terminal.watching = setTimeout(() => void look(), install.everyMs)
+  }
+
+  const unwatch = (terminal: Terminal): void => {
+    clearTimeout(terminal.watching)
+    terminal.watching = undefined
+  }
+
   /** 셸이 끝났다. 터미널(탭)은 닫을 때까지 남는다 */
   function finish(terminal: Terminal, reason: 'exit' | 'lost'): void {
     const { channel, output, id, owner, exitCode } = terminal
@@ -234,6 +281,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     // 끝난 셸의 탭은 되살리지 않는다
     if (reason === 'exit' && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     clearTimeout(terminal.settling)
+    unwatch(terminal)
     // 남은 글은 tmux가 있어야 풀린다
     output?.end()
     terminal.channel = terminal.input = terminal.link = terminal.tmux = undefined
@@ -289,6 +337,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     terminals.delete(terminal.id)
     if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
+    unwatch(terminal)
     terminal.output?.stop()
     const { channel } = terminal
     const close = (): void => {
@@ -395,6 +444,22 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     /** [화면 지우기]. 일반 셸은 서버에 남긴 것이 없다 */
     clear(owner: number, id: string): void {
       mine(owner, id)?.tmux?.clearHistory()
+    },
+
+    /**
+     * 설치 명령을 그 셸에 입력한다. 화면은 탭 번호만 주고 명령은 여기서 정해 둔 것이다.
+     * 치다 만 줄에 섞이지 않게 줄 끝으로 가서 지우고(Ctrl+E, Ctrl+U) 넣는다
+     */
+    install(owner: number, id: string): boolean {
+      const terminal = mine(owner, id)
+      const server = terminal && data.servers.get(terminal.serverId)
+      if (!terminal || !server || !installable(terminal) || !terminal.install?.ok) return false
+      const { command } = terminal.install
+      if (!terminal.input!.write(`\x05\x15${command}\r`)) return false
+      // 입력한 것까지만 안다. sudo 비밀번호는 셸에 바로 치므로 여기를 지나도 적지 않는다
+      stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: 'tmux 설치', command, result: 'ok', ms: 0 })
+      watchInstall(terminal)
+      return true
     },
 
     /** 사용자가 탭을 닫음(×). tmux 세션도 끝낸다 */

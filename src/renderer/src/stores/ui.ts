@@ -37,6 +37,8 @@ interface UiState {
   closing: { serverId: string; tabId: string } | null
   /** 끝내도 되는지 묻는 남은 터미널 */
   ending: LeftoverNotice | null
+  /** tmux 설치 띠에서 [다음에]를 누른 서버. 앱을 끌 때까지 */
+  tmuxLater: Record<string, true>
   /** 단축키로 글자 크기를 바꾼 횟수. 늘면 터미널이 크기를 잠깐 알린다 */
   fontNotice: number
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
@@ -59,6 +61,7 @@ export const useUi = create<UiState>()(() => ({
   removing: null,
   closing: null,
   ending: null,
+  tmuxLater: {},
   fontNotice: 0,
   narrow: false,
   narrowRight: false,
