@@ -4,12 +4,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { readPublicKey } from '../../../src/main/keys/publicKey'
 import { prepareAgent, type AgentRequest } from '../../../src/main/ssh/check/agentLogin'
 import { checkAgentSocket } from '../../../src/main/ssh/connection/agentSocket'
 import { platform, usePlatform } from '../../../src/main/system/platform'
 import { countingAgent } from '../../helpers/fake-agent'
+import { until } from '../../helpers/pool'
 import { authStep, begin, DENIED, LOGGED, loginServer, states } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
 import { tempDir, unixModes } from '../../helpers/temp'
@@ -124,6 +124,5 @@ test('따로 정한 agent로 로그인한다. 거절과 답 없음은 그 agent�
     assert.deepEqual([states(check), authStep(check).detail], [DENIED, `${detail} · ${agent.path}`])
   }
   assert.equal(agent.signs, 3)
-  await sleep(60)
-  assert.equal(server.sockets.size, 0)
+  await until(() => server.sockets.size === 0, '서버에 남은 연결')
 })

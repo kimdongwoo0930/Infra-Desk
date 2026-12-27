@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { loginUrlIn } from '../../../src/main/ssh/connection/banner'
 import { LOGGED_IN } from '../../../src/main/ssh/check/reasons'
 import { handles } from '../../helpers/net'
+import { until } from '../../helpers/pool'
 import { authStep, begin, DENIED, LOGGED, loginServer, secrets, sendBanner, states, type Policy } from '../../helpers/ssh-auth'
 import { makeKey } from '../../helpers/ssh-practice'
 
@@ -63,8 +64,7 @@ const asks = (text: string, ms: number, then: 'accept' | 'close' | 'deny' | 'nev
 })
 
 async function quiet(t: TestContext, server: { sockets: Set<unknown> }): Promise<void> {
-  await sleep(60)
-  assert.equal(server.sockets.size, 0, t.name)
+  await until(() => server.sockets.size === 0, `${t.name}: 서버에 남은 연결`)
 }
 
 test('Tailscale SSH: 아무것도 주지 않고 로그인', async (t) => {

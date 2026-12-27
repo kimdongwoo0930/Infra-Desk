@@ -11,6 +11,7 @@ import { openVerified, type VerifiedOptions } from '../../../src/main/ssh/connec
 import { algorithmsFor } from '../../../src/main/ssh/trust/hostKey'
 import { fakeSsh, MSG, sshBlob } from '../../helpers/fakeSsh'
 import { after, handles, live } from '../../helpers/net'
+import { until } from '../../helpers/pool'
 import { makeKey, sshServer } from '../../helpers/ssh-practice'
 
 const open = (port: number, hostVerifier: VerifiedOptions['hostVerifier'], signal = after(5000)) =>
@@ -27,10 +28,10 @@ test('가짜 서버가 제대로 서명하면 통과하고, 그때까지 로그�
     const seen: Buffer[] = []
     assert.equal(await code(server.port, (key) => Boolean(seen.push(key))), 'ok')
     assert.deepEqual(seen, [server.blob])
-    await sleep(50)
+    // 연결이 닫힌 뒤에는 더 올 것이 없다
+    await until(() => server.sockets.size === 0, '서버에 남은 연결')
     // SERVICE_REQUEST에는 사용자 이름이 없다
     assert.deepEqual(server.received, [MSG.KEXINIT, MSG.KEXDH_INIT, MSG.NEWKEYS, MSG.SERVICE_REQUEST])
-    assert.equal(server.sockets.size, 0)
   }
 })
 
@@ -43,9 +44,8 @@ test('공개 키만 베낀 서버는 서명이 틀려서 통과하지 못하고 
     assert.notDeepEqual(server.blob, real.blob)
     // 지문은 진짜 것으로 보이니 hostVerifier는 통과한다
     assert.equal(await code(server.port, () => true), 'bad-signature')
-    await sleep(50)
+    await until(() => server.sockets.size === 0, '서버에 남은 연결')
     assert.ok(!server.received.includes(MSG.SERVICE_REQUEST) && !server.received.includes(MSG.USERAUTH_REQUEST))
-    assert.equal(server.sockets.size, 0)
   }
 })
 
@@ -54,9 +54,8 @@ test('거절하면 서버가 뒤이어 보낸 답까지 있어도 통과하지 �
     for (const verdict of [() => false, () => 'yes' as unknown as boolean, () => Promise.resolve(true) as unknown as boolean, () => undefined as unknown as boolean, () => { throw new Error('x') }]) {
       const server = await fakeSsh(t, { burst })
       assert.equal(await code(server.port, verdict), 'rejected')
-      await sleep(20)
+      await until(() => server.sockets.size === 0, '서버에 남은 연결')
       assert.deepEqual(server.received.filter((m) => m !== MSG.DISCONNECT), [MSG.KEXINIT, MSG.KEXDH_INIT])
-      assert.equal(server.sockets.size, 0)
     }
   }
 })
@@ -189,8 +188,7 @@ test('SSH가 아니거나 버릇없는 서버는 이유를 가려서 실패하�
     assert.equal(await code(port, () => Boolean(++asked), after(700)), expected, name)
     assert.equal(asked, 0, name)
   }
-  await sleep(800)
-  assert.equal(handles(), before)
+  await until(() => handles() <= before, '남은 타이머와 소켓')
 })
 
 test('취소와 시간 초과', async (t) => {

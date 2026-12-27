@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { LOGGED_IN } from '../../../src/main/ssh/check/reasons'
 import { fingerprintOf } from '../../../src/main/ssh/trust/hostKey'
 import { handles } from '../../helpers/net'
+import { until } from '../../helpers/pool'
 import { ASKING, authStep, begin, DENIED, LOGGED, loginServer, PASSPHRASE, PASSWORD, secrets, states } from '../../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
@@ -28,8 +28,7 @@ function locked(key: KeyFile): string {
 }
 
 async function quiet(t: TestContext, server: { sockets: Set<unknown> }): Promise<void> {
-  await sleep(60)
-  assert.equal(server.sockets.size, 0, t.name)
+  await until(() => server.sockets.size === 0, `${t.name}: 서버에 남은 연결`)
 }
 
 test('비밀번호: 먼저 none, 서버가 받으면 한 번 보낸다', async (t) => {

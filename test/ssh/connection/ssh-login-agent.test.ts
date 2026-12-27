@@ -9,6 +9,7 @@ import { defaultAgentSocket } from '../../../src/main/ssh/connection/agent'
 import { loginFailure } from '../../../src/main/ssh/check/reasons'
 import { handles } from '../../helpers/net'
 import { fakeAgent } from '../../helpers/fake-agent'
+import { until } from '../../helpers/pool'
 import { authStep, begin, DENIED, LOGGED, loginServer, states } from '../../helpers/ssh-auth'
 import { makeKey, type KeyFile } from '../../helpers/ssh-practice'
 import { tempDir } from '../../helpers/temp'
@@ -43,8 +44,7 @@ test('진짜 ssh-agent: ED25519, RSA(SHA-2), ECDSA로 로그인하고 연결을 
     const before = handles()
     const check = await begin(server.port, HOST, agentAuth, { agentSocket: () => socket }).done
     assert.equal(states(check), LOGGED)
-    await sleep(60)
-    assert.deepEqual([server.sockets.size, handles()], [0, before])
+    await until(() => server.sockets.size === 0 && handles() <= before, '남은 연결과 타이머')
   }
 })
 
@@ -72,8 +72,7 @@ test('답 없는 agent와 서명하지 않는 agent에 매달리지 않는다', 
     const agent = await fakeAgent(t, mode, key)
     const check = await begin(server.port, HOST, agentAuth, { agentSocket: () => agent.path, timeoutSec: 1 }).done
     assert.deepEqual([states(check), authStep(check).detail], [DENIED, detail], mode)
-    await sleep(60)
-    assert.deepEqual([agent.sockets.size, server.sockets.size], [0, 0], mode)
+    await until(() => agent.sockets.size === 0 && server.sockets.size === 0, `${mode}: 남은 연결`)
   }
 })
 
@@ -104,6 +103,5 @@ test('답 없는 agent를 기다리는 중에 취소', async (t) => {
   await sleep(200)
   run.cancel()
   assert.equal((await run.done).result, 'cancelled')
-  await sleep(60)
-  assert.deepEqual([agent.sockets.size, server.sockets.size, handles()], [0, 0, 0])
+  await until(() => agent.sockets.size === 0 && server.sockets.size === 0 && handles() === 0, '남은 연결과 타이머')
 })
