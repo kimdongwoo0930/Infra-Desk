@@ -9,11 +9,12 @@ export function ProgressLine({ serverId }: { serverId: string }) {
   const removing = useWork((s) => s.removing[serverId])
   const looking = useWork((s) => s.looking[serverId])
   const moving = useTransfers((s) => s.looking[serverId])
+  const queued = useTransfers((s) => s.queued[serverId] ?? 0)
   return (
     <>
       {[
         looking && { key: 'look', verb: '삭제할 것을 살펴보는 중', name: undefined, cancel: cancelLook },
-        moving && { key: moving, verb: `${wordsOf(moving).what}을 살펴보는 중`, name: undefined, cancel: cancelTransferLook },
+        moving && { key: moving, verb: `${wordsOf(moving).what}을 살펴보는 중${queued > 0 ? ` · 외 ${queued}개` : ''}`, name: undefined, cancel: cancelTransferLook },
         removing !== undefined && { key: 'remove', verb: '삭제하는 중', name: removing, cancel: undefined },
         pasting !== undefined && { key: 'paste', verb: '복사하는 중', name: pasting, cancel: cancelPaste }
       ].map(

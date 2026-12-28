@@ -31,9 +31,11 @@ interface State {
   rows: Row[]
   /** 살펴보는 것이 길어진 서버와 그 방향 */
   looking: Record<string, Transfer['direction']>
+  /** 서버마다 차례를 기다리는 것의 수 */
+  queued: Record<string, number>
 }
 
-export const useTransfers = create<State>()(() => ({ rows: [], looking: {} }))
+export const useTransfers = create<State>()(() => ({ rows: [], looking: {}, queued: {} }))
 
 const warn = (title: string, body?: string): void => notify({ tag: 'transfer', tone: 'warning', title, ...(body && { body }) })
 const without = <T>(all: Record<string, T>, id: string): Record<string, T> => {
@@ -127,14 +129,18 @@ interface Way {
 
 /** 서버마다 살펴보고 묻는 것은 하나씩. 앞의 것이 끝나면 다음 것 */
 const turns = new Map<string, Promise<unknown>>()
-/** 지금 차례의 것. 그만두면 지운다 */
-const preparing = new Map<string, object>()
-const downloading = new Set<string>()
+/** 지금 차례의 것. 그만두면 지운다. picked: 다운로드로 고른 것 */
+const preparing = new Map<string, { picked?: string }>()
+/** 서버마다 기다리거나 살펴보는 다운로드. 고른 것이 똑같은 것만 흘린다 */
+const downloading = new Map<string, Set<string>>()
+const waitingBy = (serverId: string, by: number): void => useTransfers.setState((s) => ({ queued: { ...s.queued, [serverId]: (s.queued[serverId] ?? 0) + by } }))
 const hideLooking = (serverId: string): void => useTransfers.setState((s) => ({ looking: without(s.looking, serverId) }))
 
+/** [취소]: 지금 살펴보는 것만. 기다리는 것은 이어서 한다 */
 export function cancelTransferLook(serverId: string): void {
+  const picked = preparing.get(serverId)?.picked
+  if (picked !== undefined) downloading.get(serverId)?.delete(picked)
   preparing.delete(serverId)
-  downloading.delete(serverId)
   hideLooking(serverId)
   useWork.setState((s) => ({ lookStopped: s.lookStopped + 1 }))
   void api.transfers.lookCancel(serverId).catch(() => {})
@@ -142,8 +148,12 @@ export function cancelTransferLook(serverId: string): void {
 
 type Look = (slowFrom: () => void) => Promise<Result<DownloadLook> | null>
 
-function inTurn(serverId: string, way: Way, look: Look): Promise<void> {
-  const next = (turns.get(serverId) ?? Promise.resolve()).then(() => go(serverId, way, look))
+function inTurn(serverId: string, way: Way, look: Look, picked?: string): Promise<void> {
+  waitingBy(serverId, 1)
+  const next = (turns.get(serverId) ?? Promise.resolve()).then(() => {
+    waitingBy(serverId, -1)
+    return go(serverId, way, look, picked)
+  })
   turns.set(
     serverId,
     next.catch(() => {})
@@ -152,8 +162,10 @@ function inTurn(serverId: string, way: Way, look: Look): Promise<void> {
 }
 
 /** 살펴보고, 같은 이름을 묻고, 시작한다 */
-async function go(serverId: string, way: Way, find: Look): Promise<void> {
-  const mine = {}
+async function go(serverId: string, way: Way, find: Look, picked?: string): Promise<void> {
+  // 기다리는 동안 목록에서 지운 서버
+  if (!useData.getState().servers.some((s) => s.id === serverId)) return
+  const mine = { picked }
   preparing.set(serverId, mine)
   const current = (): boolean => preparing.get(serverId) === mine
   let slow: ReturnType<typeof setTimeout> | undefined
@@ -200,18 +212,27 @@ async function go(serverId: string, way: Way, find: Look): Promise<void> {
 }
 
 export async function download(serverId: string, paths: string[]): Promise<void> {
-  // 받을 것을 살펴보는 동안 또 누른 것은 흘린다
-  if (!paths.length || downloading.has(serverId)) return
+  if (!paths.length) return
   if (paths.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 다운로드할 수 있어요`)
-  downloading.add(serverId)
+  const picked = [...paths].sort().join('\0')
+  const mine = downloading.get(serverId) ?? new Set<string>()
+  downloading.set(serverId, mine)
+  // 똑같은 것을 또 누른 것만 흘린다
+  if (mine.has(picked)) return
+  mine.add(picked)
   const way: Way = { direction: 'download', folder: downloadDir() }
   try {
-    await inTurn(serverId, way, (slowFrom) => {
-      slowFrom()
-      return api.transfers.look(serverId, paths)
-    })
+    await inTurn(
+      serverId,
+      way,
+      (slowFrom) => {
+        slowFrom()
+        return api.transfers.look(serverId, paths)
+      },
+      picked
+    )
   } finally {
-    downloading.delete(serverId)
+    mine.delete(picked)
   }
 }
 
