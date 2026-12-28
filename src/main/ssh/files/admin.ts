@@ -214,9 +214,9 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
 
   function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
-    const input = rootInput(script.script)
+    let started = ''
     return launch(
-      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, script) },
+      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script)) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           let exit: number | null = null
@@ -237,7 +237,7 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
             .on('close', finish)
             // 끝의 표시만 보면 되니 뒤의 것을 남긴다
             .on('data', (data: Buffer) => (out = Buffer.concat([out, data]).subarray(-noiseMaxBytes)))
-          channel.end(input)
+          channel.end(rootInput(started, script.script))
         })
     ).then(({ value }) => value)
   }

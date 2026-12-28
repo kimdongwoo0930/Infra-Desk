@@ -331,10 +331,10 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       return found
     })
 
-  /** from을 임시 이름 temp로 베낀다. 그만두면 서버의 cp를 멈추고 임시 이름을 지운다 */
-  async function copy(serverId: string, target: Target, from: string, temp: string): Promise<void> {
+  /** from을 새 임시 폴더 temp 안의 item으로 베낀다. 그만두면 서버의 cp를 멈추고 임시 폴더를 지운다 */
+  async function copy(serverId: string, target: Target, from: string, temp: string, item: string): Promise<void> {
     const marks = newMarks()
-    const channel: ClientChannel | undefined = await openStdinScript(target, copyScript(from, temp, marks), sftpOpenTimeoutMs)
+    const channel: ClientChannel | undefined = await openStdinScript(target, copyScript(from, temp, item, marks), sftpOpenTimeoutMs)
     if (!channel) throw noCommand()
     let stopped = false
     let cut: NodeJS.Timeout | undefined
@@ -381,34 +381,39 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   /** 파일 위에 파일. 저장과 같은 글로 덮어써서 있던 파일의 inode, 소유자, 권한이 남는다 */
   async function overwrite(serverId: string, session: Session, target: Target, source: string, dest: string): Promise<void> {
     if (busy(serverId, dest)) throw busyNow()
-    const folder = parentOf(dest)
-    const temp = joinPath(folder, tempName())
-    const backup = joinPath(folder, tempName())
+    // 임시 파일과 사본은 붙일 폴더 안의 나만 들어가는 폴더에. /tmp는 큰 파일이면 작을 수 있다
+    const temp = joinPath(parentOf(dest), tempName())
+    const [item, spare] = [tempName(), tempName()]
+    const [fresh, backup] = [joinPath(temp, item), joinPath(temp, spare)]
     let keep = false
     try {
-      await copy(serverId, target, source, temp)
+      await copy(serverId, target, source, temp, item)
       const marks = newMarks()
-      const sums = await said(target, sumsScript(source, temp, dest, marks), marks, removeMs)
+      const sums = await said(target, sumsScript(source, fresh, dest, marks), marks, removeMs)
       if (sums.exit === OP_EXIT.sameFile) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')
       const next = /^new (\d+ \d+)$/m.exec(sums.out)?.[1]
       const expected = /^old (\d+ \d+)$/m.exec(sums.out)?.[1]
       if (!sums.done || !next || !expected) throw new WorkError('failed', '덮어쓰지 못했어요. 파일은 그대로예요')
       const handle = await session.createTemp(backup)
       if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
-      const ran = await runScript(target, overwriteScript({ temp, target: dest, backup, expected, next }, marks), { signal: new AbortController().signal, timeoutMs: removeMs })
+      const script = overwriteScript({ temp: `./${item}`, target: dest, backup: `./${spare}`, within: temp, expected, next }, marks)
+      const ran = await runScript(target, script, { signal: new AbortController().signal, timeoutMs: removeMs })
       if (ran.ok && ran.exit === 0 && ran.stdout.includes(`${marks.done} ${next}\n`)) return
       if (ran.ok && ran.exit === SAVE_EXIT.broken) {
         keep = true
-        throw new WorkError('broken', `덮어쓰다 실패해서 파일이 일부만 남았어요. 원래 내용은 서버의 ${backup}에, 새 내용은 ${temp}에 있어요`)
+        throw new WorkError('broken', `덮어쓰다 실패해서 파일이 일부만 남았어요. 원래 내용은 서버의 ${backup}에, 새 내용은 ${fresh}에 있어요`)
       }
       if (!ran.ok || ran.exit === null) {
         keep = true
-        throw new WorkError('unknown', `덮어쓰기가 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${temp}에 있어요`)
+        throw new WorkError('unknown', `덮어쓰기가 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${fresh}에 있어요`)
       }
       throw new WorkError('failed', '덮어쓰지 못했어요. 파일은 그대로예요')
     } finally {
       // 우리가 만든 것만 지운다. 끊겼으면 남는다
-      if (!keep) for (const path of [temp, backup]) await session.unlink(path).catch(() => {})
+      if (!keep) {
+        for (const path of [fresh, backup]) await session.unlink(path).catch(() => {})
+        await session.rmdir(temp).catch(() => {})
+      }
     }
   }
 
@@ -432,16 +437,18 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       if (mode === 'rename') name = freeName(name, there.keys, from.kind === 'dir')
       else if (there.keys.has(sameNameKey(name))) throw exists()
       const temp = joinPath(folder, tempName())
-      await copy(serverId, target, source, temp)
+      const item = tempName()
+      await copy(serverId, target, source, temp, item)
       const path = joinPath(folder, name)
       try {
         // 있으면 실패한다. 반쯤 된 것이 제 이름으로 보이는 일이 없다
-        await session.rename(temp, path)
+        await session.rename(joinPath(temp, item), path)
       } catch (error) {
         const taken = statusOf(error) === SFTP_STATUS.failure && (await lstat(session, path))
         await discard(target, temp)
         throw taken ? exists() : error
       }
+      await session.rmdir(temp).catch(() => {})
       return path
     })
 

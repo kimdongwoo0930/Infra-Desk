@@ -4,7 +4,7 @@
 // 쓰다가 실패했거나 답을 못 받으면 임시 파일을 남기고 어디 있는지 알린다. 내용은 로그에도 오류 글에도 담지 않는다
 import { randomBytes } from 'node:crypto'
 import type { CommandResult, Script } from '../../commands/run'
-import { createScript, overwriteScript, SAVE_EXIT, type AsRoot } from '../../commands/files/common/save'
+import { guardScript, overwriteScript, SAVE_EXIT, type AsRoot } from '../../commands/files/common/save'
 import { fileCopyMaxMs, fileWriteParallel } from '../../config/serverFiles'
 import { isServerPath, joinPath } from '../../../shared/rules/path'
 import { cksumInPieces } from './cksum'
@@ -237,10 +237,67 @@ const UNTOUCHED: readonly number[] = [
   SAVE_EXIT.noCksum,
   SAVE_EXIT.noBackup,
   SAVE_EXIT.restored,
-  SAVE_EXIT.noCreate,
-  SAVE_EXIT.notWritten,
   SAVE_EXIT.unsafeFolder
 ]
+
+/** root로 만들 때. 위의 폴더를 남이 바꿀 수 있으면 만들지 않는다 */
+async function guard({ path, signal, root, run, copyMs }: SaveJob): Promise<void> {
+  if (!root) return
+  const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
+  const ran = await run(guardScript(path, marks, root), { signal, timeoutMs: copyMs ?? fileCopyMaxMs })
+  if (ran.ok && ran.exit === SAVE_EXIT.unsafeFolder) throw new SaveError('unsafe-folder')
+  if (!ran.ok || !ran.stdout.includes(`${marks.done}\n`)) throw new SaveError('no-command')
+}
+
+/**
+ * 없어진 파일을 다시 만든다. 같은 폴더의 임시 이름을 SFTP로 새로 만들어(이미 있으면 실패) 그 핸들로만 쓰고 권한을 바꾼 뒤,
+ * 보통의 이름 바꾸기(있으면 실패)로 제 이름을 준다. 이름으로 다시 여는 일이 없어 남이 링크로 바꿔도 다른 파일에 쓰지 않는다
+ */
+async function recreate(job: SaveJob): Promise<Saved> {
+  const { session, path, bytes, seen, signal, temps } = job
+  await guard(job)
+  const stage = joinPath(path.slice(0, path.lastIndexOf('/')) || '/', `.infradesk-${randomBytes(12).toString('hex')}`)
+  temps.made(stage)
+  let named = false
+  try {
+    let handle: unknown
+    try {
+      handle = await session.createTemp(stage)
+    } catch (error) {
+      if (statusOf(error) === undefined) throw error
+      temps.gone(stage)
+      throw new SaveError('no-create')
+    }
+    if (!Buffer.isBuffer(handle)) throw new SftpError()
+    try {
+      await makePrivate(session, handle)
+      await upload(job, handle)
+      await session.fchmod(handle, seen.mode & 0o777)
+      if (regular(await session.fstat(handle)).size !== bytes.length) throw new SaveError('upload')
+    } finally {
+      await session.closeHandle(handle).catch(() => {})
+    }
+    if (signal.aborted) throw new FileError('cancelled')
+    await guard(job)
+    named = true
+    temps.keep(stage)
+    try {
+      await session.rename(stage, path)
+    } catch (error) {
+      // 답이 없으면 붙었는지 모른다
+      if (statusOf(error) === undefined) throw new SaveError('unknown', stage)
+      named = false
+      temps.made(stage)
+      // 그사이 생겼으면 묻는다
+      if (await look(session, path)) return await compare(job)
+      throw new SaveError('no-create')
+    }
+    const after = await look(session, path).catch(() => undefined)
+    return { kind: 'saved', uid: after?.uid, snapshot: { size: bytes.length, modifiedAt: after?.modifiedAt ?? 0, mode: after?.mode ?? seen.mode, cksum: await cksumInPieces(bytes) } }
+  } finally {
+    if (!named && (await removeTemp(session, stage))) temps.gone(stage)
+  }
+}
 
 export async function saveFile(job: SaveJob): Promise<Saved> {
   const { session, path, bytes, seen, signal, temps, root } = job
@@ -254,6 +311,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     // 새로 만들려는데 그사이 생겼다
     if (before && seen.gone) return await compare(job)
     if (before) await writable(session, path)
+    if (seen.gone) return await recreate(job)
     // 2
     const made = await createTemp(job)
     spare = [made.path]
@@ -266,17 +324,15 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     }
     if (signal.aborted) throw new FileError('cancelled')
     // 3. 여기서부터는 결과를 알기 전까지 임시 파일이 하나뿐인 온전한 사본일 수 있다
-    if (!seen.gone && seen.cksum === undefined) return await compare(job)
+    if (seen.cksum === undefined) return await compare(job)
     const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
     const written = await cksumInPieces(bytes)
     const name = `infradesk-${randomBytes(12).toString('hex')}`
-    // 덮어쓰면 임시 파일 옆에 사본을, 새로 만들면 그 파일의 폴더에 임시 자리를
-    const side = seen.gone ? joinPath(path.slice(0, path.lastIndexOf('/')) || '/', `.${name}`) : made.path.replace(/[0-9a-f]{24}$/, name.slice(-24))
-    if (!(await reserve(job, side))) throw new SaveError(seen.gone ? 'no-create' : 'untouched')
+    // 임시 파일 옆에 사본을
+    const side = made.path.replace(/[0-9a-f]{24}$/, name.slice(-24))
+    if (!(await reserve(job, side))) throw new SaveError('untouched')
     spare.push(side)
-    const script = seen.gone
-      ? createScript({ temp: made.path, stage: side, target: path, mode: seen.mode, next: written }, marks, root)
-      : overwriteScript({ temp: made.path, target: path, backup: side, expected: seen.cksum!, next: written }, marks, root)
+    const script = overwriteScript({ temp: made.path, target: path, backup: side, expected: seen.cksum, next: written }, marks, root)
     const sent = spare
     for (const file of sent) temps.keep(file)
     spare = []
@@ -303,12 +359,11 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (exit !== null && UNTOUCHED.includes(exit)) {
       spare = sent
       if (exit === SAVE_EXIT.unsafeFolder) throw new SaveError('unsafe-folder')
-      if (exit === SAVE_EXIT.noBackup || exit === SAVE_EXIT.restored || exit === SAVE_EXIT.notWritten) throw new SaveError('untouched')
-      if (exit === SAVE_EXIT.noCreate) throw new SaveError('no-create')
+      if (exit === SAVE_EXIT.noBackup || exit === SAVE_EXIT.restored) throw new SaveError('untouched')
       if (exit === SAVE_EXIT.noTemp) throw new SaveError('upload')
       if (exit === SAVE_EXIT.noCksum) throw new SaveError('no-cksum')
       // 링크나 폴더로 바뀌었으면 그렇게, 없어졌으면 물어본다
-      if (exit === SAVE_EXIT.target && !seen.gone) {
+      if (exit === SAVE_EXIT.target) {
         if (!(await look(session, path))) return gone()
         throw new SaveError('not-file')
       }

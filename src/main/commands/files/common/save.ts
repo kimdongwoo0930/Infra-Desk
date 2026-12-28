@@ -91,6 +91,8 @@ export interface Overwrite {
   /** 마지막으로 본 내용과 새 내용의 cksum 값("CRC 크기") */
   expected: string
   next: string
+  /** temp와 backup이 상대 이름일 때 그 폴더 */
+  within?: string
 }
 
 /** 기록에는 내용의 cksum을 남기지 않는다. 짧은 비밀값이면 짐작해 맞춰 볼 수 있다 */
@@ -100,7 +102,7 @@ const masked = (script: Script, sums: string[]): Script => ({ ...script, logged:
  * cat > 원래 는 먼저 파일을 비운다. 디스크가 꽉 차면 빈 파일이 남아서, 비우기 전에 원래 내용을 옮겨 두고
  * 쓴 것이 새 내용과 다르면 되돌린다. 제대로 끝나면(저장, 되돌림) 임시 파일 둘을 지운다
  */
-export function overwriteScript({ temp, target, backup, expected, next }: Overwrite, marks: SaveMarks, root?: AsRoot): Script {
+export function overwriteScript({ temp, target, backup, expected, next, within }: Overwrite, marks: SaveMarks, root?: AsRoot): Script {
   const write = (file: string): string[] => [
     `now=$(cksum <&4) && [ -n "$now" ] || exit ${SAVE_EXIT.noCksum}`,
     `[ "$now" = ${shQuoted(expected)} ] || exit ${SAVE_EXIT.changed}`,
@@ -118,6 +120,8 @@ export function overwriteScript({ temp, target, backup, expected, next }: Overwr
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ from: temp, to: target, kept: backup }),
+    // 남이 쓸 수 있는 곳에 둔 것은 나만 들어가는 폴더 안의 것을 상대 이름으로 쓴다. 폴더를 바꿔치기해도 들어간 곳은 그대로다
+    ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} && [ -O . ] || exit ${SAVE_EXIT.noTemp}`]),
     `[ -r "$from" ] || exit ${SAVE_EXIT.noTemp}`,
     `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
     `[ -f "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,
@@ -137,36 +141,10 @@ export function overwriteScript({ temp, target, backup, expected, next }: Overwr
   return masked(script, [expected, next])
 }
 
-export interface Create {
-  temp: string
-  /** 같은 폴더의 임시 자리. 앱이 먼저 만들어 둔다 */
-  stage: string
-  target: string
-  mode: number
-  next: string
-}
-
 /**
- * 없어진 파일을 다시 만든다. 원래 이름은 열지 않는다(남이 놓은 FIFO를 열 수 있다): 같은 폴더의 임시 자리에 다 쓰고
- * 이름을 붙인다. 링크(ln)는 이미 있으면 실패한다. 하드 링크가 없는 파일 시스템에서는 이름을 바꾼다
+ * root로 새 파일을 만들기 전과 이름을 붙이기 전에 본다: 위의 폴더를 남이 바꿀 수 없다.
+ * 내용은 스크립트가 쓰지 않는다. SFTP로 만든 핸들에 바로 올린다
  */
-export function createScript({ temp, stage, target, mode, next }: Create, marks: SaveMarks, root?: AsRoot): Script {
-  const rights = (mode & 0o777).toString(8).padStart(3, '0')
-  const script = command([
-    `printf '%s\\n' ${shQuoted(marks.start)}`,
-    ...names({ from: temp, stage, to: target }),
-    `[ -r "$from" ] || exit ${SAVE_EXIT.noTemp}`,
-    `${ours('"$stage"')} || exit ${SAVE_EXIT.noCreate}`,
-    ...(root ? folderGuard(root.uid) : []),
-    `[ ! -e "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,
-    `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
-    `cat <&3 > "$stage" && chmod ${rights} "$stage" && ${same('"$stage"', next)} || exit ${SAVE_EXIT.notWritten}`,
-    `if ! ln "$stage" "$to" 2>/dev/null; then`,
-    `[ ! -e "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,
-    `mv "$stage" "$to" || exit ${SAVE_EXIT.noCreate}`,
-    'fi',
-    'rm -f "$stage" "$from"',
-    written(marks, '"$to"')
-  ])
-  return masked(script, [next])
+export function guardScript(target: string, marks: SaveMarks, root: AsRoot): Script {
+  return command([`printf '%s\\n' ${shQuoted(marks.start)}`, ...names({ to: target }), ...folderGuard(root.uid), `printf '%s\\n' ${shQuoted(marks.done)}`])
 }

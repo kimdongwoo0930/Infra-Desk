@@ -71,20 +71,22 @@ export const countScript = (path: string, max: number, marks: OpMarks): Script =
   ])
 
 /**
- * from을 to(없는 이름)로. 링크는 링크로, 권한과 시각은 그대로. 표준 입력이 닫히면(취소, 끊김) cp를 멈추고 to를 지운다.
+ * from을 새 폴더 temp(0700) 안의 item으로. 남이 쓸 수 있는 곳에 붙여도 들어간 폴더의 상대 이름으로만 써서 링크로
+ * 바꿔치기한 곳에 쓰지 않는다. 링크는 링크로, 권한과 시각은 그대로. 표준 입력이 닫히면(취소, 끊김) cp를 멈추고 지운다.
  * openStdinScript로 보낸다
  */
-export const copyScript = (from: string, to: string, marks: OpMarks): Script =>
+export const copyScript = (from: string, temp: string, item: string, marks: OpMarks): Script =>
   script('복사', 'change', [
     // 끊긴 뒤에 글을 찍다가 죽으면 치우지 못한다
     "trap '' PIPE",
     say(marks.start),
-    ...assign({ s: from, t: to }),
+    ...assign({ s: from, t: temp, i: item }),
     `[ -e "$s" ] || [ -L "$s" ] || exit ${OP_EXIT.noSource}`,
-    `if [ -e "$t" ] || [ -L "$t" ]; then exit ${OP_EXIT.taken}; fi`,
+    `mkdir -m 700 -- "$t" || exit ${OP_EXIT.taken}`,
+    `cd -P -- "$t" && [ -O . ] || exit ${OP_EXIT.taken}`,
     // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다
     'exec 3<&0',
-    'cp -RPp -- "$s" "$t" </dev/null 3<&- &',
+    'cp -RPp -- "$s" "./$i" </dev/null 3<&- &',
     'cp=$!',
     '{ cat <&3; kill "$cp"; } >/dev/null 2>&1 &',
     'watch=$!',
@@ -92,8 +94,9 @@ export const copyScript = (from: string, to: string, marks: OpMarks): Script =>
     'wait "$cp"; r=$?',
     'kill "$watch" 2>/dev/null',
     'if [ "$r" != 0 ]; then',
-    'find "$t" -type d -exec chmod u+w {} + 2>/dev/null',
-    'rm -rf -- "$t"',
+    'find "./$i" -type d -exec chmod u+w {} + 2>/dev/null',
+    'rm -rf -- "./$i"',
+    'cd / && rmdir -- "$t"',
     `exit ${OP_EXIT.notCopied}`,
     'fi',
     say(marks.done)

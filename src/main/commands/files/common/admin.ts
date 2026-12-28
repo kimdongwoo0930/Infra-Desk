@@ -57,7 +57,11 @@ export interface Marks {
 const asRoot = (sudo: string, marks: Marks, then: string): string => {
   const { find, program } = sudoOf(sudo)
   const inner = `${ROOT_PATH}; printf '%s' ${shQuoted(marks.started)}; ${then}`
-  return [...find, `exec ${program} -S -p ${shQuoted(marks.prompt)} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
+  // 서버가 SHELLOPTS=xtrace를 주면 셸이 도는 글을 stderr에 찍는다. 물음이 그대로 찍히면 sudo가 묻지 않았는데 비밀번호를
+  // 보내게 돼서, 물음은 둘로 나눠 적고 sudo를 부르기 전에 끈다
+  const half = marks.prompt.length >> 1
+  const prompt = `${shQuoted(marks.prompt.slice(0, half))}${shQuoted(marks.prompt.slice(half))}`
+  return ['set +x', ...find, `exec ${program} -S -p ${prompt} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
 }
 
 /** sftp-server를 root로. path는 SFTP_SERVERS의 것만 */
@@ -72,15 +76,16 @@ export const adminSftpScript = (sudo: string, marks: Marks, path: string): Scrip
  * 시작 표시를 본 뒤 표준 입력으로 보낼 글. 한 덩어리로 다 읽힌 뒤에 돌아서 끊겨 반만 온 글은 돌지 않고,
  * 안의 명령이 남은 글을 표준 입력으로 먹지 않는다
  */
-export const rootInput = (script: string): string => `{ ${ROOT_PATH}\n${script}\n} </dev/null\n`
+export const rootInput = (started: string, script: string): string => `${started}\n{ ${ROOT_PATH}\n${script}\n} </dev/null\n`
 
 /** 글을 root로. sudo에게 주는 것은 /bin/sh뿐이고 글은 rootInput으로 보낸다. 기록에는 둘 다 남는다 */
 export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => {
-  const launcher = asRoot(sudo, marks, 'exec /bin/sh')
+  // 정한 줄이 올 때까지는 버린다. 묻지 않은 sudo에 비밀번호가 갔어도 명령으로 돌지 않는다
+  const launcher = asRoot(sudo, marks, `while IFS= read -r l; do [ "$l" = ${shQuoted(marks.started)} ] && exec /bin/sh; done`)
   return {
     label: `관리자 권한으로 ${label}`,
     script: launcher,
-    logged: launcher + rootInput(logged ?? script),
+    logged: launcher + rootInput(marks.started, logged ?? script),
     requester: 'user',
     risk
   }

@@ -264,7 +264,7 @@ test('같은 파일을 저장하는 중에는 또 저장하지 않는다', async
 })
 
 test('원래 파일이 그대로인 번호는 임시 파일을 지우고, 되돌리지 못했거나 모르는 번호는 남긴다', async (t) => {
-  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [18, 'no-create', 0], [13, 'broken', 2], [2, 'unknown', 2]] as const) {
+  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [13, 'broken', 2], [2, 'unknown', 2]] as const) {
     t.diagnostic(`exit ${exit}`)
     const s = await fake(t, { exit })
     const result = await s.save(await s.open())

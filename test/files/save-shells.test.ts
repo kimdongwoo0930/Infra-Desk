@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, wri
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { adminScript, probeScript, rootInput } from '../../src/main/commands/files/common/admin'
-import { createScript, overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
+import { guardScript, overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
 import { scriptLine, stdinScriptLine } from '../../src/main/commands/run'
 import { cksum } from '../../src/main/ssh/files/cksum'
 import { fakeSudo } from '../helpers/fake-sudo'
@@ -30,13 +30,8 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
     mkdirSync(folder)
     const temp = join(root, 'infradesk-temp')
     const backup = join(root, 'infradesk-backup')
-    const stage = join(folder, '.infradesk-stage')
     /** 앱이 SFTP로 먼저 만들어 두는 빈 자리 */
     const reserve = (file: string): void => writeFileSync(file, '', { mode: 0o600 })
-    const make = (target: string) => {
-      reserve(stage)
-      return createScript({ temp, stage, target, mode: 0o600, next: cksum(Buffer.from('new\n')) }, MARKS).script
-    }
     const over = (target: string, seen: string) => overwriteScript({ temp, target, backup, expected: cksum(Buffer.from(seen)), next: cksum(Buffer.from('new\n')) }, MARKS)
     const run = (script: string) => (reserve(backup), spawnSync(shell, ['-c', scriptLine(script)], { cwd: root, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } }))
     for (const name of names) {
@@ -52,14 +47,11 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
       writeFileSync(temp, 'new\n')
       // 본 것과 다르면 손대지 않는다
       assert.equal(run(over(target, 'old\n').script).status, SAVE_EXIT.changed, shell)
-      // 있는 것은 새로 만들지 않는다
-      assert.equal(run(make(target)).status, SAVE_EXIT.target, shell)
       rmSync(target)
       assert.equal(run(over(target, 'new\n').script).status, SAVE_EXIT.target, shell)
-      writeFileSync(temp, 'new\n')
-      const made = run(make(target))
-      assert.deepEqual([made.status, made.stdout], [0, `mark-start\nmark-done ${cksum(Buffer.from('new\n'))}\n`], shell)
-      assert.deepEqual([readFileSync(target, 'utf8'), statSync(target).mode & 0o777, existsSync(stage), existsSync(temp)], ['new\n', 0o600, false, false])
+      // root로 새로 만들기 전에 보는 글도 이름에 상관없이 돈다
+      const guarded = run(guardScript(target, MARKS, { uid: process.getuid!() }).script)
+      assert.ok(guarded.status === 0 ? guarded.stdout === 'mark-start\nmark-done\n' : guarded.status === SAVE_EXIT.unsafeFolder, `${shell}: ${guarded.status} ${guarded.stderr}`)
     }
     rmSync(temp, { force: true })
     assert.equal(run(over(join(folder, names[1]!), 'new\n').script).status, SAVE_EXIT.noTemp, shell)
@@ -77,13 +69,27 @@ test('관리자 글은 어느 로그인 셸에서도 비밀번호를 읽고, sud
     const script = adminScript(sudo.path, marks, { label: '', script: body, requester: 'user', risk: 'read' }).script
     assert.ok(!script.includes('touch ran'), script)
     const run = (input: string) => spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${sudo.password}\n${input}`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
-    const cut = run(rootInput(body).slice(0, -'\n} </dev/null\n'.length))
+    const cut = run(rootInput(marks.started, body).slice(0, -'\n} </dev/null\n'.length))
     assert.notEqual(cut.status, 0, shell)
     assert.deepEqual([cut.stdout, existsSync(join(root, 'ran'))], ['go-mark', false], shell)
     // 안의 cat은 남은 글을 먹지 않는다
-    const ran = run(rootInput(body))
+    const ran = run(rootInput(marks.started, body))
     assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, 'go-mark[]', 'ask-mark:'], `${shell}: ${ran.stderr}`)
     assert.deepEqual(sudo.received(), [sudo.password, sudo.password], shell)
+  }
+})
+
+// 서버가 SHELLOPTS=xtrace를 주면 셸이 도는 글을 stderr에 찍는다
+test('xtrace를 켠 서버에서도 물음이 stderr에 찍히지 않고, 묻지 않은 sudo에 간 비밀번호는 명령으로 돌지 않는다', { skip: windows }, () => {
+  for (const shell of shells) {
+    const root = tempDir()
+    const sudo = fakeSudo('nopasswd', 'pw')
+    const marks = { prompt: 'infradesk-ask-0123456789abcdef:', started: 'go-mark' }
+    const body = 'printf done\n'
+    const script = adminScript(sudo.path, marks, { label: '', script: body, requester: 'user', risk: 'read' }).script
+    const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `touch leaked\n${rootInput(marks.started, body)}`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin', SHELLOPTS: 'xtrace' } })
+    assert.deepEqual([ran.status, ran.stdout, existsSync(join(root, 'leaked'))], [0, 'go-markdone', false], `${shell}: ${ran.stderr}`)
+    assert.ok(!ran.stderr.includes(marks.prompt), `${shell}: ${ran.stderr}`)
   }
 })
 
@@ -94,7 +100,7 @@ test('관리자 글은 아무리 길어도 sudo의 인자에 싣지 않는다', 
   const body = `long='${long}'; printf '%s' "${'$'}{#long}"\n`
   const script = adminScript(sudo.path, { prompt: 'ask-mark:', started: 'go-mark' }, { label: '', script: body, requester: 'user', risk: 'read' }).script
   assert.ok(script.length < 600, String(script.length))
-  const ran = spawnSync('/bin/sh', ['-c', stdinScriptLine(script)], { cwd: root, input: `pw\n${rootInput(body)}`, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+  const ran = spawnSync('/bin/sh', ['-c', stdinScriptLine(script)], { cwd: root, input: `pw\n${rootInput('go-mark', body)}`, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
   assert.deepEqual([ran.status, ran.stdout], [0, `go-mark${long.length}`], ran.stderr)
 })
 
@@ -118,8 +124,6 @@ test('사본이나 임시 자리가 앱이 만든 보통 파일이 아니면 쓰
     plant()
     const over = run(overwriteScript({ temp, target, backup: side, expected: sum('old\n'), next: sum('new\n') }, MARKS).script)
     assert.deepEqual([over.status, readFileSync(target, 'utf8')], [SAVE_EXIT.noBackup, 'old\n'])
-    const made = run(createScript({ temp, stage: side, target: join(root, 'fresh'), mode: 0o600, next: sum('new\n') }, MARKS).script)
-    assert.deepEqual([made.status, existsSync(join(root, 'fresh')), existsSync(join(root, 'elsewhere'))], [SAVE_EXIT.noCreate, false, false])
   }
 })
 
@@ -127,7 +131,7 @@ test('아주 긴 경로도 로그인 셸에 주는 글이 인자 상한을 넘�
   const long = `/${"'".repeat(4095)}`
   const sums = '4294967295 10485760'
   const over = overwriteScript({ temp: '/tmp/infradesk-temp', target: long, backup: '/tmp/infradesk-side', expected: sums, next: sums }, MARKS, { uid: 1000 }).script
-  const made = createScript({ temp: '/tmp/infradesk-temp', stage: `${long}/.infradesk-side`, target: long, mode: 0o600, next: sums }, MARKS).script
+  const made = guardScript(long, MARKS, { uid: 0 }).script
   // 리눅스의 인자 하나는 128KB까지
   assert.ok(scriptLine(over).length < 128 * 1024 && scriptLine(made).length < 192 * 1024, `${scriptLine(over).length} ${scriptLine(made).length}`)
 })
