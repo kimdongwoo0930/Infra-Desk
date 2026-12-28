@@ -1,6 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
+import type { FileList } from '../models/files'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
@@ -77,6 +78,8 @@ export const INVOKE = {
   terminalInstall: 'terminal:install',
   terminalClose: 'terminal:close',
   terminalForget: 'terminal:forget',
+  filesHome: 'files:home',
+  filesList: 'files:list',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   leftoversList: 'terminal:leftovers',
@@ -184,6 +187,12 @@ export interface DataBridge {
   onDataChanged(cb: () => void): Unsubscribe
 }
 
+/** 서버의 파일. 경로는 main이 정리한다 */
+export interface FilesBridge {
+  home(serverId: string): Promise<Result<string>>
+  list(serverId: string, path: string): Promise<Result<FileList>>
+}
+
 /** 셸에서 오간 글은 화면과 main 사이를 지나가기만 한다. 번호는 main이 만든다 */
 export interface TerminalBridge {
   /** 없는 서버이거나 터미널이 너무 많으면 undefined */
@@ -224,6 +233,7 @@ export interface LeftoverBridge {
 
 export interface PreloadBridge {
   store: DataBridge
+  files: FilesBridge
   terminal: TerminalBridge
   leftovers: LeftoverBridge
   screen: ScreenBridge

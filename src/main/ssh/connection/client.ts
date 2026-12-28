@@ -40,6 +40,18 @@ export interface Pty {
 const terminalModes = (ssh2Constants as { TERMINAL_MODE: Record<string, number> }).TERMINAL_MODE
 terminalModes['IUTF8'] = 42
 
+/** ssh2의 SFTP에서 우리가 쓰는 것. 답의 모양은 서버가 정하므로 받는 쪽이 확인한다 */
+export type SftpCallback<T = unknown> = (error?: (Error & { code?: unknown }) | null, value?: T) => void
+export interface SftpChannel {
+  realpath(path: string, done: SftpCallback): void
+  stat(path: string, done: SftpCallback): void
+  opendir(path: string, done: SftpCallback): void
+  readdir(handle: Buffer, options: { full: true }, done: SftpCallback): void
+  close(handle: Buffer, done: SftpCallback<void>): void
+  end(): void
+  on(event: 'error' | 'end' | 'close', listener: () => void): unknown
+}
+
 /** 지문을 통과했고 서버의 서명까지 확인된 연결 */
 export interface VerifiedConnection {
   /** 한 번만 */
@@ -48,6 +60,8 @@ export interface VerifiedConnection {
   channel(command: string): Promise<ClientChannel>
   /** 로그인한 뒤에만. 부르는 곳은 commands/terminal/shell.ts 하나다. env는 서버가 받아 주면 쓰이고, 거절해도 셸은 열린다(답을 기다리지 않는다) */
   shell(pty: Pty, env?: Record<string, string>): Promise<ClientChannel>
+  /** 로그인한 뒤에만. 부르는 곳은 ssh/files/links.ts 하나다 */
+  sftp(): Promise<SftpChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
   /** 살피는 신호에 답이 없어서 끊었다 */
@@ -164,6 +178,15 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
           try {
             client.shell({ ...pty, modes: { IUTF8: 1 } as never }, env ? { env } : {}, (error, channel) => (error ? reject(error) : resolve(channel)))
+          } catch (error) {
+            reject(error)
+          }
+        }),
+      sftp: () =>
+        new Promise((resolve, reject) => {
+          if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
+          try {
+            client.sftp((error, channel) => (error ? reject(error) : resolve(channel as unknown as SftpChannel)))
           } catch (error) {
             reject(error)
           }
@@ -320,6 +343,13 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           push(protocol, recipient, ...rest)
         }) as never
       }
+      // ssh2의 SFTP는 이상한 답을 받으면 'error'를 낸다. 채널을 우리에게 넘기기 전이나 처음 오류 뒤에는
+      // 듣는 곳이 없어 앱이 죽는다. 채널이 생기자마자 하나 붙여 둔다
+      const confirm = handlers['CHANNEL_OPEN_CONFIRMATION']!.bind(handlers) as (...args: unknown[]) => void
+      handlers['CHANNEL_OPEN_CONFIRMATION'] = ((protocol: unknown, info: { recipient: number }) => {
+        confirm(protocol, info)
+        ;(channels.get(info.recipient) as { on?: (event: 'error', listener: () => void) => void } | null | undefined)?.on?.('error', () => {})
+      }) as never
       handlers['USERAUTH_FAILURE'] = ((protocol: unknown, methods: string[], partial: boolean) => {
         failure = { type: 'failure', methods: [...methods], partial }
         // 추가 인증은 하지 않는다. ssh2가 다음 것을 보내기 전에 끝낸다

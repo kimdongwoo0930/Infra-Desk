@@ -7,6 +7,9 @@ import { createOffered } from '../importFrom/offered'
 import { readSshConfig } from '../importFrom/sshConfig/read'
 import { createCheckService } from '../ssh/check/service'
 import { createPool } from '../ssh/pool/pool'
+import { userConnect } from '../ssh/pool/userConnect'
+import { createServerFiles } from '../ssh/files/files'
+import { fileChannels } from './fileHandlers'
 import { createLeftovers } from '../ssh/terminal/leftovers'
 import { createTerminals } from '../ssh/terminal/terminals'
 import { terminalChannels } from './terminalHandlers'
@@ -73,8 +76,12 @@ export function createServices(onSettings: () => void) {
     statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
     infosChanged: (all) => sendToWindows(EVENTS.infosChanged, all),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
-    resumed: () => terminals.probe(),
+    resumed: () => {
+      terminals.probe()
+      files.probe()
+    },
     listChanged: () => {
+      files.serversChanged()
       terminals.serversChanged()
       leftovers.serversChanged()
     },
@@ -95,6 +102,11 @@ export function createServices(onSettings: () => void) {
     send: (owner, event) => sendTo(webContents.fromId(owner), EVENTS.terminal, event),
     // 가려지거나 접은 창은 타이머가 1초~1분으로 늦어진다. 그러면 화면이 못 그려 서버의 명령이 멈춘다
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
+  })
+
+  const files = createServerFiles({
+    data,
+    connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
 
   const leftovers = createLeftovers({
@@ -157,7 +169,7 @@ export function createServices(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...screenChannels(screen) })
+    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...screenChannels(screen) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -166,5 +178,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, terminals, commandLog, listen }
+  return { data, checks, pool, terminals, files, commandLog, listen }
 }

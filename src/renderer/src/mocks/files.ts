@@ -1,15 +1,18 @@
 import type { InfraDeskApi } from '../../../shared/bridge/api'
 import type { FileEntry } from '../../../shared/models'
+import { joinPath, normalizePath } from '../../../shared/rules/path'
 import { delay, fail, ok, state } from './store'
 import { DAY } from './timing'
 
-// 이름이 /로 끝나면 폴더
+// 이름이 /로 끝나면 폴더. 이름>dir, 이름>file, 이름>broken은 링크
 const trees: Record<string, Record<string, string[]>> = {
   'discord-bot': {
-    '/home/ubuntu': ['app/', 'backups/', '.env', 'README.md'],
+    '/home/ubuntu': ['app/', 'backups/', 'private/', 'many/', 'current>dir', 'notes>file', 'old-logs>broken', '.env', 'README.md'],
     '/home/ubuntu/app': ['logs/', 'bot.py', 'config.py', 'docker-compose.yml'],
     '/home/ubuntu/app/logs': ['bot.log', 'error.log'],
-    '/home/ubuntu/backups': ['redis-dump.rdb']
+    '/home/ubuntu/current': ['logs/', 'bot.py'],
+    '/home/ubuntu/backups': ['redis-dump.rdb'],
+    '/home/ubuntu/many': Array.from({ length: 5000 }, (_, i) => `log-${String(i).padStart(4, '0')}.txt`)
   },
   'oci-db': {
     '/home/ubuntu': ['.ssh/', 'backups/', '.bashrc', '.profile'],
@@ -24,6 +27,9 @@ const trees: Record<string, Record<string, string[]>> = {
   }
 }
 
+/** 있지만 권한이 없는 폴더 */
+const denied = new Set(['/home/ubuntu/private', '/root'])
+
 /** 새로 추가한 서버는 로그인 폴더에 기본 파일만 있다 */
 function homeOf(serverId: string): string {
   const user = state.servers.find((s) => s.id === serverId)?.user ?? 'ubuntu'
@@ -31,29 +37,37 @@ function homeOf(serverId: string): string {
   return user === 'root' ? '/root' : `/home/${user}`
 }
 
+function entryOf(folder: string, raw: string): FileEntry {
+  const [text = raw, target] = raw.split('>')
+  const dir = text.endsWith('/')
+  const name = dir ? text.slice(0, -1) : text
+  return {
+    name,
+    path: joinPath(folder, name),
+    kind: target ? 'link' : dir ? 'dir' : 'file',
+    ...(target && { linkTo: target as FileEntry['linkTo'] }),
+    size: dir ? 4096 : 200 + name.length * 137,
+    modifiedAt: Date.now() - name.length * DAY,
+    mode: dir ? 0o040755 : target ? 0o120777 : 0o100644,
+    uid: 1000,
+    gid: 1000
+  }
+}
+
 export const files: InfraDeskApi['files'] = {
   async home(serverId) {
     await delay()
-    if (state.statuses[serverId]?.kind !== 'connected') return fail('not-connected', '파일을 볼 수 없어요')
+    if (state.statuses[serverId]?.kind !== 'connected') return fail('failed', '폴더를 읽지 못했어요')
     return ok(homeOf(serverId))
   },
 
-  async list(serverId, path) {
+  async list(serverId, input) {
     await delay()
-    if (state.statuses[serverId]?.kind !== 'connected') return fail('not-connected', '파일을 볼 수 없어요')
+    if (state.statuses[serverId]?.kind !== 'connected') return fail('failed', '폴더를 읽지 못했어요')
+    const path = normalizePath(input)
+    if (denied.has(path)) return fail('permission', '권한이 없어서 볼 수 없어요')
     const names = (trees[serverId] ?? { [homeOf(serverId)]: ['.bashrc', '.profile'] })[path]
     if (!names) return fail('not-found', '없는 폴더예요')
-    const entries = names.map((raw): FileEntry => {
-      const dir = raw.endsWith('/')
-      const name = dir ? raw.slice(0, -1) : raw
-      return {
-        name,
-        path: `${path}/${name}`,
-        kind: dir ? 'dir' : 'file',
-        size: dir ? 4096 : 200 + name.length * 137,
-        modifiedAt: Date.now() - name.length * DAY
-      }
-    })
-    return ok(entries)
+    return ok({ path, entries: names.map((raw) => entryOf(path, raw)), truncated: false })
   }
 }

@@ -12,3 +12,7 @@ export const dragStartPx = 5
 export const dragScrollEdgePx = 28
 /** 끄는 동안 한 화면 갱신마다 스크롤하는 거리(px). 늘리면 빨리 넘어간다 */
 export const dragScrollStepPx = 8
+/** 파일 트리 한 줄의 높이(px). 작은 버튼 높이와 같다. 보이는 줄만 그릴 때 이 값으로 자리를 잰다 */
+export const treeRowPx = 28
+/** 파일 트리에서 보이는 곳 위아래로 더 그려 두는 줄 수. 늘리면 빨리 굴려도 덜 비지만 그리는 일이 는다 */
+export const treeOverscanRows = 12

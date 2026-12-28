@@ -15,6 +15,8 @@ const FEATURE_NAMES: Partial<Record<keyof Features, [name: string, particle: str
   tmux: ['tmux 지원', '이'],
   tmuxInstall: ['tmux 설치', '가'],
   files: ['파일 보기', '가'],
+  editor: ['편집기', '가'],
+  transfer: ['업로드·다운로드', '가'],
   metrics: ['모니터링', '이'],
   containers: ['컨테이너', '가']
 }

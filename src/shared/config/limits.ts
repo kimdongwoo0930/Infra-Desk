@@ -22,3 +22,5 @@ export const portMax = 65535
 export const idMaxChars = 128
 /** 화면에서 주소를 보일 때 적지 않는 포트 */
 export const sshDefaultPort = 22
+/** 화면이 보내는 서버 파일 경로의 길이(byte, 리눅스의 PATH_MAX). 줄이면 깊은 곳의 폴더를 열 수 없다 */
+export const serverPathMaxBytes = 4096

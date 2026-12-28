@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
+import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
 import { exposeDevBridge } from './dev'
@@ -87,6 +87,11 @@ const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: 
 const fullScreen = fullScreenFeed(initial?.fullScreen)
 ipcRenderer.on(IPC.fullScreen, (_event, value: unknown) => fullScreen.set(value))
 
+const files: FilesBridge = {
+  home: call(INVOKE.filesHome),
+  list: call(INVOKE.filesList)
+}
+
 const terminal: TerminalBridge = {
   create: call(INVOKE.terminalCreate),
   start: call(INVOKE.terminalStart),
@@ -115,6 +120,7 @@ const screen: ScreenBridge = {
 const bridge: PreloadBridge = {
   store,
   terminal,
+  files,
   leftovers,
   screen,
   os: initial?.os ?? 'mac',

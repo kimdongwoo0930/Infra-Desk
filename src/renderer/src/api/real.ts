@@ -131,8 +131,8 @@ export const api: InfraDeskApi = {
     }
   },
   files: {
-    home: () => unavailable('파일 보기는 아직 할 수 없어요'),
-    list: () => unavailable('파일 보기는 아직 할 수 없어요')
+    home: (serverId) => later(async () => window.api.files.home(serverId)),
+    list: (serverId, path) => later(async () => window.api.files.list(serverId, path))
   },
   settings: {
     async get() {

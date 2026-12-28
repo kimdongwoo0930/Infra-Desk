@@ -11,3 +11,11 @@ export const shown = (value: string, max = SHOWN_MAX): string => {
   const clean = printable(value.slice(0, max * 4))
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
+
+/** 제어 문자는 ␀~␡로, 방향 바꿈·폭 없는 문자·줄 바꿈은 <U+202E>처럼. 글자를 잇는 U+200C·200D는 둔다 */
+export const revealed = (value: string): string =>
+  value.replace(/[\p{Cc}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/gu, (mark) => {
+    const code = mark.codePointAt(0)!
+    if (code < 0x20) return String.fromCodePoint(0x2400 + code)
+    return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
+  })

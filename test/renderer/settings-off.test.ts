@@ -8,12 +8,16 @@ const inSection = (...sections: string[]) => sections.map((section) => ({ sectio
 const confirms = (['terminal', 'files', 'containers', 'containers'] as const).map((needs) => ({ section: 'confirm', needs }))
 
 test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () => {
-  for (const id of ['files', 'monitoring', 'containers']) assert.ok(isOff({ section: id }, REAL_FEATURES), id)
+  for (const id of ['monitoring', 'containers']) assert.ok(isOff({ section: id }, REAL_FEATURES), id)
+  // 파일 트리는 켜졌고, 편집기와 업로드·다운로드의 설정만 꺼져 있다
+  assert.ok(!isOff({ section: 'files' }, REAL_FEATURES))
+  assert.equal(offNote([{ section: 'files', needs: 'editor' }], REAL_FEATURES), '아직 할 수 없어요. 편집기가 생기면 쓸 수 있어요')
+  assert.equal(offNote([{ section: 'files', needs: 'transfer' }], REAL_FEATURES), '아직 할 수 없어요. 업로드·다운로드가 생기면 쓸 수 있어요')
   // 터미널 분류와 tmux, 설치 권하기까지 풀렸다
   assert.ok(!isOff({ section: 'terminal' }, REAL_FEATURES))
   assert.equal(offNote([{ section: 'terminal', needs: 'tmuxInstall' }], REAL_FEATURES), undefined)
-  assert.equal(offNote(inSection('files'), REAL_FEATURES), '아직 할 수 없어요. 파일 보기가 생기면 쓸 수 있어요')
-  assert.equal(offNote(confirms.slice(1), REAL_FEATURES), '아직 할 수 없어요. 파일 보기·컨테이너가 생기면 쓸 수 있어요')
+  assert.equal(offNote(inSection('monitoring'), REAL_FEATURES), '아직 할 수 없어요. 모니터링이 생기면 쓸 수 있어요')
+  assert.equal(offNote(confirms.slice(2), REAL_FEATURES), '아직 할 수 없어요. 컨테이너가 생기면 쓸 수 있어요')
   assert.ok(!isOff(confirms[0]!, REAL_FEATURES))
 })
 

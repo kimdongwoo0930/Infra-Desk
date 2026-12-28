@@ -1,17 +1,20 @@
-import { ChevronDown, ChevronRight, File, Folder, FolderOpen, Lock, RefreshCw } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, File, FileSymlink, FileX, Folder, FolderOpen, FolderSymlink, Lock, RefreshCw } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
+import { revealed } from '../../../shared/rules/text'
 import { features } from '../api'
+import { Button } from '../components/ui/Button'
 import { cx } from '../components/ui/cx'
 import { EmptyState } from '../components/ui/EmptyState'
 import { inputClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
+import { treeOverscanRows, treeRowPx } from '../config/layout'
 import { useReturnFocus } from '../lib/focus'
 import { statusOf } from '../lib/status'
 import { useData } from '../stores/data'
-import { goToPath, openTree, refreshTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
+import { goToPath, openTree, refreshTree, retryTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
 
 const blocked = {
   unreachable: { icon: <FolderOpen />, text: '서버가 응답하지 않아서 파일을 볼 수 없어요' },
@@ -19,7 +22,8 @@ const blocked = {
   'tailscale-off': { icon: <FolderOpen />, text: 'Tailscale이 꺼져서 파일을 볼 수 없어요' },
   'key-changed': { icon: <Lock />, text: '호스트 키가 달라서 연결을 막아 파일을 볼 수 없어요' },
   'key-blocked': { icon: <Lock />, text: '호스트 키 때문에 연결을 막아 파일을 볼 수 없어요' },
-  unknown: { icon: <FolderOpen />, text: '파일 보기는 아직 할 수 없어요' }
+  unknown: { icon: <FolderOpen />, text: '파일 보기는 아직 할 수 없어요' },
+  waiting: { icon: <FolderOpen />, text: '서버에 연결되면 파일을 볼 수 있어요' }
 }
 
 const reason = ({ icon, text }: (typeof blocked)['unknown']) => ({ icon, title: text })
@@ -32,12 +36,18 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
     return full?.kind === 'key-changed' && full.reason !== 'changed-app' && full.reason !== 'changed-known'
   })
   const tree = useFiles((s) => s.trees[server.id])
+  const failed = useFiles((s) => s.failed[server.id])
   const connected = status === 'connected'
   const panel = useReturnFocus<HTMLElement>()
 
+  // 이 패널이 펴져 있을 때만 있으므로, 접혀 있으면 연결하지 않는다
+  const empty = tree === undefined
   useEffect(() => {
     if (connected && features.files) void openTree(server.id)
-  }, [server.id, connected])
+  }, [server.id, connected, empty])
+
+  const rootFolder = tree?.folders[tree.root]
+  const rootError = rootFolder && !rootFolder.entries ? rootFolder.error : undefined
 
   return (
     <aside ref={panel} aria-label="파일" style={{ width }} className="flex flex-none flex-col border-l border-line bg-surface">
@@ -57,15 +67,25 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
                   ? status === 'key-changed' && otherKeyBlock
                     ? 'key-blocked'
                     : status
-                  : 'unknown'
+                  : features.files
+                    ? 'waiting'
+                    : 'unknown'
               ]
             )}
           />
         </div>
       ) : (
         <>
-          <PathInput key={`path:${server.id}`} serverId={server.id} root={tree?.root ?? ''} disabled={!connected} />
-          {tree && connected ? <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} /> : <Ghost />}
+          <PathInput key={`path:${server.id}`} serverId={server.id} root={tree?.root ?? ''} disabled={!connected || !tree} />
+          {!tree && failed ? (
+            <Failure text={failed} retry={() => retryTree(server.id)} />
+          ) : tree && rootError ? (
+            <Failure text={rootError} retry={() => refreshTree(server.id)} />
+          ) : tree ? (
+            <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} />
+          ) : (
+            <Ghost />
+          )}
         </>
       )}
     </aside>
@@ -119,118 +139,236 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
   )
 }
 
+function Failure({ text, retry }: { text: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-1 items-center justify-center">
+      <EmptyState
+        icon={<FolderOpen />}
+        title={text}
+        action={
+          <Button size="sm" onClick={retry}>
+            다시 시도
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
 type Row =
-  | { type: 'entry'; entry: FileEntry; level: number; open: boolean; parent: string }
-  | { type: 'loading' | 'empty' | 'error'; key: string; level: number; text?: string }
+  | { type: 'entry'; entry: FileEntry; level: number; open: boolean; parent: string; position: number; of: number }
+  | { type: 'loading' | 'note' | 'error'; key: string; level: number; text?: string }
 
-const byKindAndName = (a: FileEntry, b: FileEntry): number =>
-  Number(a.kind !== 'dir') - Number(b.kind !== 'dir') || a.name.localeCompare(b.name)
+/** 펼칠 수 있는 것. 폴더와 폴더를 가리키는 링크 */
+const isFolder = (entry: FileEntry): boolean => entry.kind === 'dir' || entry.linkTo === 'dir'
 
-function flatten(tree: Tree, showHidden: boolean, path = tree.root, level = 1): Row[] {
-  const folder = tree.folders[path]
-  if (!folder?.entries) {
-    return folder?.error
-      ? [{ type: 'error', key: `${path}:error`, level, text: folder.error }]
-      : [{ type: 'loading', key: `${path}:loading`, level }]
+const names = new Intl.Collator()
+const sortedLists = new WeakMap<FileEntry[], FileEntry[]>()
+/** 폴더 먼저, 이름순. 같은 목록은 한 번만 정렬한다 */
+function sorted(entries: FileEntry[]): FileEntry[] {
+  let done = sortedLists.get(entries)
+  if (!done) {
+    done = [...entries].sort((a, b) => Number(!isFolder(a)) - Number(!isFolder(b)) || names.compare(a.name, b.name))
+    sortedLists.set(entries, done)
   }
-  const entries = folder.entries.filter((e) => showHidden || !e.name.startsWith('.')).sort(byKindAndName)
-  if (entries.length === 0) return [{ type: 'empty', key: `${path}:empty`, level, text: '빈 폴더예요' }]
-  return entries.flatMap((entry): Row[] => {
-    const open = entry.kind === 'dir' && Boolean(tree.expanded[entry.path])
-    const row: Row = { type: 'entry', entry, level, open, parent: path }
-    return open ? [row, ...flatten(tree, showHidden, entry.path, level + 1)] : [row]
+  return done
+}
+
+/** 보이는 줄을 위에서부터 rows에 담는다 */
+function flatten(tree: Tree, showHidden: boolean, rows: Row[] = [], path = tree.root, level = 1): Row[] {
+  const folder = tree.folders[path]
+  if (folder?.error) rows.push({ type: 'error', key: `${path}:error`, level, text: folder.error })
+  if (!folder?.entries) {
+    if (!folder?.error) rows.push({ type: 'loading', key: `${path}:loading`, level })
+    return rows
+  }
+  const entries = sorted(folder.entries).filter((e) => showHidden || !e.name.startsWith('.'))
+  if (entries.length === 0) rows.push({ type: 'note', key: `${path}:empty`, level, text: '빈 폴더예요' })
+  entries.forEach((entry, i) => {
+    const open = isFolder(entry) && !entry.unopenable && Boolean(tree.expanded[entry.path])
+    rows.push({ type: 'entry', entry, level, open, parent: path, position: i + 1, of: entries.length })
+    if (open) flatten(tree, showHidden, rows, entry.path, level + 1)
   })
+  if (folder.truncated) {
+    rows.push({ type: 'note', key: `${path}:more`, level, text: `너무 많아서 ${folder.entries.length.toLocaleString('ko-KR')}개만 보여요` })
+  }
+  return rows
 }
 
 /** 단계마다 들여쓰기 */
 const indent = (level: number): number => 8 + (level - 1) * 16
 
+/** 서버와 위치마다 굴린 자리를 기억한다 */
+const scrolls = new Map<string, number>()
+
+function lookOf(entry: FileEntry, open: boolean): { icon: ReactNode; folder: boolean; note?: string } {
+  if (entry.kind === 'link') {
+    if (entry.linkTo === 'broken') return { icon: <FileX />, folder: false, note: '끊긴 링크' }
+    return { icon: entry.linkTo === 'dir' ? <FolderSymlink /> : <FileSymlink />, folder: entry.linkTo === 'dir', note: '링크' }
+  }
+  if (entry.kind === 'dir') return { icon: open ? <FolderOpen /> : <Folder />, folder: true }
+  return { icon: <File />, folder: false }
+}
+
+/** 줄 높이가 같아서 보이는 줄만 그린다 */
 function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   const showHidden = useData((s) => s.settings?.files.showHidden ?? true)
-  const rows = flatten(tree, showHidden)
-  const entries = rows.filter((r) => r.type === 'entry')
+  const { root, folders, expanded } = tree
+  const rows = useMemo(() => flatten(tree, showHidden), [root, folders, expanded, showHidden])
+  const entries = useMemo(() => rows.flatMap((row, index) => (row.type === 'entry' ? [{ row, index }] : [])), [rows])
   const [focused, setFocused] = useState<string | null>(null)
+  const [view, setView] = useState({ top: 0, height: 0 })
   const box = useRef<HTMLDivElement>(null)
+  /** 아직 안 그린 줄로 옮길 때, 그린 뒤에 포커스를 준다 */
+  const wanted = useRef<number | null>(null)
   // Tab으로 들어올 자리는 하나: 마지막으로 있던 항목, 없으면 고른 항목이나 첫 항목
   const current =
-    entries.find((r) => r.entry.path === focused)?.entry.path ??
-    entries.find((r) => r.entry.path === tree.selected)?.entry.path ??
-    entries[0]?.entry.path
+    entries.find((e) => e.row.entry.path === focused) ?? entries.find((e) => e.row.entry.path === tree.selected) ?? entries[0]
 
-  const focus = (path: string | undefined): void => {
-    if (!path) return
-    box.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus()
+  useLayoutEffect(() => {
+    const element = box.current!
+    const measure = (): void => setView({ top: element.scrollTop, height: element.clientHeight })
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const place = `${serverId}\0${root}`
+  useLayoutEffect(() => {
+    const element = box.current!
+    element.scrollTop = scrolls.get(place) ?? 0
+    setView({ top: element.scrollTop, height: element.clientHeight })
+  }, [place])
+
+  useLayoutEffect(() => {
+    if (wanted.current === null) return
+    const row = box.current?.querySelector<HTMLElement>(`[data-row="${wanted.current}"]`)
+    if (!row) return
+    wanted.current = null
+    row.focus({ preventScroll: true })
+  })
+
+  const focus = (target: { row: Row; index: number } | undefined): void => {
+    const element = box.current
+    if (!target || target.row.type !== 'entry' || !element) return
+    const top = target.index * treeRowPx
+    if (top < element.scrollTop) element.scrollTop = top
+    else if (top + treeRowPx > element.scrollTop + element.clientHeight) element.scrollTop = top + treeRowPx * 1.5 - element.clientHeight
+    wanted.current = target.index
+    setFocused(target.row.entry.path)
+    setView({ top: element.scrollTop, height: element.clientHeight })
   }
 
   const activate = (entry: FileEntry): void => {
+    if (entry.unopenable) return
     selectPath(serverId, entry.path)
-    if (entry.kind === 'dir') toggleFolder(serverId, entry.path)
+    if (isFolder(entry)) toggleFolder(serverId, entry.path)
+  }
+
+  const first = Math.max(0, Math.floor(view.top / treeRowPx) - treeOverscanRows)
+  const last = Math.min(rows.length, Math.ceil((view.top + view.height) / treeRowPx) + treeOverscanRows)
+  const drawn = Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i)
+  // Tab의 자리와 포커스가 있는 줄은 굴려서 벗어나도 남긴다
+  if (current && (current.index < first || current.index >= last)) {
+    if (current.index < first) drawn.unshift(current.index)
+    else drawn.push(current.index)
+  }
+
+  const line = (index: number): ReactNode => {
+    const row = rows[index]!
+    const at = { position: 'absolute', top: index * treeRowPx, left: 0, right: 0, height: treeRowPx } as const
+    if (row.type === 'loading') {
+      return (
+        <div key={row.key} style={at}>
+          <GhostRow level={row.level} />
+        </div>
+      )
+    }
+    if (row.type !== 'entry') {
+      return (
+        <p
+          key={row.key}
+          title={row.text}
+          className={cx('truncate pr-2 text-small leading-[28px]', row.type === 'error' ? 'text-danger' : 'text-ink-muted')}
+          style={{ ...at, paddingLeft: indent(row.level) + 20 }}
+        >
+          {row.text}
+        </p>
+      )
+    }
+    const { entry, level, open, parent } = row
+    const expandable = isFolder(entry) && !entry.unopenable
+    const { icon, folder, note } = lookOf(entry, open)
+    const name = revealed(entry.name)
+    const order = entries.findIndex((e) => e.index === index)
+    return (
+      <div
+        key={entry.path}
+        role="treeitem"
+        data-row={index}
+        aria-level={level}
+        aria-posinset={row.position}
+        aria-setsize={row.of}
+        aria-expanded={expandable ? open : undefined}
+        aria-selected={tree.selected === entry.path}
+        aria-disabled={entry.unopenable}
+        tabIndex={current?.index === index ? 0 : -1}
+        onFocus={() => setFocused(entry.path)}
+        onClick={() => activate(entry)}
+        onKeyDown={(event) => {
+          const keys: Record<string, () => void> = {
+            ArrowDown: () => focus(entries[order + 1]),
+            ArrowUp: () => focus(entries[order - 1]),
+            Home: () => focus(entries[0]),
+            End: () => focus(entries.at(-1)),
+            ArrowRight: () => {
+              if (expandable && !open) toggleFolder(serverId, entry.path)
+              else if (expandable) focus(entries[order + 1])
+            },
+            ArrowLeft: () => {
+              if (expandable && open) toggleFolder(serverId, entry.path)
+              else focus(entries.find((e) => e.row.entry.path === parent))
+            },
+            Enter: () => activate(entry),
+            ' ': () => activate(entry)
+          }
+          const action = keys[event.key]
+          if (!action) return
+          event.preventDefault()
+          action()
+        }}
+        style={{ ...at, paddingLeft: indent(level) }}
+        title={entry.unopenable ? `${name} · 이름이 UTF-8이 아니라 열 수 없어요` : note ? `${name} · ${note}` : name}
+        className={cx(
+          'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
+          (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted'
+        )}
+      >
+        <span className="flex w-3 flex-none text-ink-muted [&_svg]:size-3">{expandable && (open ? <ChevronDown /> : <ChevronRight />)}</span>
+        <span aria-hidden="true" className={cx('flex flex-none [&_svg]:size-3.5', folder ? 'text-accent' : 'text-ink-muted')}>
+          {icon}
+        </span>
+        <span className="min-w-0 truncate">{name}</span>
+        {note && <span className="sr-only">, {note}</span>}
+      </div>
+    )
   }
 
   return (
-    <div ref={box} role="tree" aria-label="파일 트리" className="min-h-0 flex-1 overflow-auto px-1.5 py-2">
-      {rows.map((row) => {
-        if (row.type === 'loading') return <GhostRow key={row.key} level={row.level} />
-        if (row.type !== 'entry') {
-          return (
-            <p key={row.key} className={cx('py-1 text-small', row.type === 'error' ? 'text-danger' : 'text-ink-muted')} style={{ paddingLeft: indent(row.level) + 20 }}>
-              {row.text}
-            </p>
-          )
-        }
-        const { entry, level, open, parent } = row
-        const dir = entry.kind === 'dir'
-        const index = entries.indexOf(row)
-        return (
-          <div
-            key={entry.path}
-            role="treeitem"
-            data-path={entry.path}
-            aria-level={level}
-            aria-expanded={dir ? open : undefined}
-            aria-selected={tree.selected === entry.path}
-            tabIndex={current === entry.path ? 0 : -1}
-            onFocus={() => setFocused(entry.path)}
-            onClick={() => activate(entry)}
-            onKeyDown={(event) => {
-              const keys: Record<string, () => void> = {
-                ArrowDown: () => focus(entries[index + 1]?.entry.path),
-                ArrowUp: () => focus(entries[index - 1]?.entry.path),
-                Home: () => focus(entries[0]?.entry.path),
-                End: () => focus(entries.at(-1)?.entry.path),
-                ArrowRight: () => {
-                  if (dir && !open) toggleFolder(serverId, entry.path)
-                  else if (dir) focus(entries[index + 1]?.entry.path)
-                },
-                ArrowLeft: () => {
-                  if (dir && open) toggleFolder(serverId, entry.path)
-                  else focus(parent)
-                },
-                Enter: () => activate(entry),
-                ' ': () => activate(entry)
-              }
-              const action = keys[event.key]
-              if (!action) return
-              event.preventDefault()
-              action()
-            }}
-            style={{ paddingLeft: indent(level) }}
-            title={entry.name}
-            className={cx(
-              'flex h-control-sm cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-selected:bg-surface-selected',
-              entry.name.startsWith('.') && 'text-ink-muted'
-            )}
-          >
-            <span className="flex w-3 flex-none text-ink-muted [&_svg]:size-3">
-              {dir && (open ? <ChevronDown /> : <ChevronRight />)}
-            </span>
-            <span className={cx('flex flex-none [&_svg]:size-3.5', dir ? 'text-accent' : 'text-ink-muted')}>
-              {dir ? <Folder /> : <File />}
-            </span>
-            <span className="min-w-0 truncate">{entry.name}</span>
-          </div>
-        )
-      })}
+    <div
+      ref={box}
+      role="tree"
+      aria-label="파일 트리"
+      className="min-h-0 flex-1 overflow-auto px-1.5 py-2"
+      onScroll={(event) => {
+        const { scrollTop, clientHeight } = event.currentTarget
+        scrolls.set(place, scrollTop)
+        setView({ top: scrollTop, height: clientHeight })
+      }}
+    >
+      <div role="none" className="relative" style={{ height: rows.length * treeRowPx }}>
+        {drawn.map(line)}
+      </div>
     </div>
   )
 }

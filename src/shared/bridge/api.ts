@@ -4,7 +4,7 @@ import type {
   ConnectionCheck,
   DataUsage,
   DeepPartial,
-  FileEntry,
+  FileList,
   KeyInput,
   KeyInspection,
   KeyRemoveResult,
@@ -98,7 +98,7 @@ export interface InfraDeskApi {
   files: {
     /** 로그인 폴더 */
     home(serverId: string): Promise<Result<string>>
-    list(serverId: string, path: string): Promise<Result<FileEntry[]>>
+    list(serverId: string, path: string): Promise<Result<FileList>>
   }
   settings: {
     get(): Promise<Settings>

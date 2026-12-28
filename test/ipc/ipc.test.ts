@@ -7,6 +7,7 @@ import { createCheckService } from '../../src/main/ssh/check/service'
 import { createPool } from '../../src/main/ssh/pool/pool'
 import { createHandlers, type HandlerDeps } from '../../src/main/ipc/handlers'
 import { screenChannels } from '../../src/main/ipc/screenHandlers'
+import { fileChannels } from '../../src/main/ipc/fileHandlers'
 import { terminalChannels } from '../../src/main/ipc/terminalHandlers'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
@@ -67,7 +68,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 

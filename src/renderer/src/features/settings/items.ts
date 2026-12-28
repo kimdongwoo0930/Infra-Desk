@@ -131,9 +131,9 @@ export const ITEMS: Item[] = [
   { ...item('terminal', 'tmux', 'suggestTmux', 'tmux가 없을 때 설치 권하기', '일반 셸로 열고 위에 [tmux 설치]를 보여줘요', toggle('terminal.suggestTmux')), needs: 'tmuxInstall' },
 
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
-  item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')),
-  item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'button', label: '바꾸기' }),
-  item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·붙여넣기에서 같은 이름의 파일을 만나면', {
+  { ...item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')), needs: 'editor' },
+  { ...item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'button', label: '바꾸기' }), needs: 'transfer' },
+  { ...item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·붙여넣기에서 같은 이름의 파일을 만나면', {
     kind: 'select',
     key: 'files.onSameName',
     options: [
@@ -142,7 +142,7 @@ export const ITEMS: Item[] = [
       { value: 'skip', label: '건너뛰기' },
       { value: 'rename', label: '이름 바꿔서 업로드' }
     ]
-  }),
+  }), needs: 'transfer' },
 
   item('monitoring', '읽는 간격', 'normalInterval', '일반', '앱이 켜져 있는 동안 모든 서버를 이 간격으로 읽고 기록해요', count('monitoring.normalMin', '분')),
   item('monitoring', '읽는 간격', 'watchingInterval', '개요·모니터링 탭', '화면에만 보여주고, 기록은 평소 간격으로 남겨요', count('monitoring.watchingSec', '초')),
@@ -159,7 +159,7 @@ export const ITEMS: Item[] = [
   item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')),
 
   { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', '돌던 명령도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
-  { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'files' },
+  { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'editor' },
   { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers' },
   { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers' },
   item('confirm', '항상 묻는 확인', 'alwaysDelete', '파일 삭제', '서버에는 휴지통이 없어요', always),
