@@ -32,7 +32,7 @@ test('비운 뒤에 디스크가 꽉 차면 임시 파일이 온전히 남고, �
   root('rm -rf /small/r && mkdir /small/r && printf old > /small/r/a && printf old > /small/r/b && printf new > /small/r/ta && head -c 1500000 /dev/zero > /small/r/tb')
   const script = replaceScript([{ temp: '/small/r/ta', target: '/small/r/a' }, { temp: '/small/r/tb', target: '/small/r/b' }, { temp: '/small/r/none', target: '/small/r/a' }], { start: 'S', done: 'D' })
   assert.equal(root(`sh -c ${quote(script.script)} 2>/dev/null`), 'S\nD 0 0\nD 1 13\nD 2 10\n')
-  assert.equal(root('cat /small/r/a; echo; wc -c < /small/r/tb; ls /small/r'), 'new\n1500000\na\nb\ntb\n')
+  assert.equal(root('cat /small/r/a; echo; wc -c < /small/r/tb; ls /small/r'), 'new\n1500000\na\nb\ntb\ntb.began\n')
 })
 
 test('남도 쓸 수 있는 폴더에서 다른 계정이 임시 이름을 링크와 계속 바꿔도 내 비밀 파일이 옮겨 담기지 않는다', { skip, timeout: 60_000 }, async (t) => {
@@ -80,6 +80,10 @@ test('앞의 덮어쓰기가 아직 도는지 pid와 그 지금 폴더로 안다
   const ask = (): string => root(`sh -c ${quote(script)}`)
   assert.equal(ask(), '')
   root('kill "$(cat /srv/run/run)"; sleep 1')
+  assert.equal(ask(), 'D\n')
+  // 죽었는데 부모가 거두지 않은 좀비(init 없이 띄운 컨테이너). kill -0은 되고 지금 폴더는 읽히지 않는다
+  root('cd /srv/run && { sh -c \'sleep 1 & echo $! > run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 2')
+  assert.equal(root('cut -d" " -f3 "/proc/$(cat /srv/run/run)/stat"; kill -0 "$(cat /srv/run/run)" && echo there'), 'Z\nthere\n')
   assert.equal(ask(), 'D\n')
   // 그 pid를 다른 곳의 프로세스가 쓰고 있다
   root('cd / && { sh -c \'echo $$ > /srv/run/run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 1')
