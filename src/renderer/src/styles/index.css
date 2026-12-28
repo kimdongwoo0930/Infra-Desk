@@ -103,3 +103,15 @@
   line-gap-override: 0%;
   unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7FF;
 }
+
+/*
+ * 편집기의 단추 말풍선. Monaco는 창 전체를 쓰는 화면을 전제해서 창 너비에 맞춰 놓는데, 탭 영역 안에서는
+ * 오른쪽 끝에서 글이 두 줄로 접혀 단추를 덮는다. 창을 기준으로 놓고, 덮더라도 누르는 것은 지나가게 한다
+ */
+.context-view {
+  position: fixed !important;
+}
+.context-view:has(.workbench-hover),
+.context-view:has(.workbench-hover) * {
+  pointer-events: none !important;
+}
