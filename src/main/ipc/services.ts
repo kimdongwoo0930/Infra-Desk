@@ -21,7 +21,7 @@ import { tailscaleWatchMs } from '../config/importFrom'
 import { createSignLine } from '../ssh/connection/signLine'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
-import { homeDir, MOCK, useTestCipher } from '../system/env'
+import { homeDir, MOCK, sudoProgram, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
 import { tildify } from '../system/paths'
 import { platform } from '../system/platform'
@@ -110,6 +110,7 @@ export function createServices(onSettings: () => void) {
   const files = createServerFiles({
     data,
     log: commandLog,
+    sudo: sudoProgram(),
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
 

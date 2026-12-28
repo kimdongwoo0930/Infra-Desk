@@ -43,3 +43,14 @@ export const settleEveryMs = 3000
 export const settleRetries = 3
 /** 서버 안에서 임시 파일을 원래 파일에 옮겨 담는 시간(ms). 늘리면 느린 디스크를 더 기다린다 */
 export const fileCopyMaxMs = 60_000
+
+/** 관리자 권한(sudo)을 마지막으로 쓴 뒤 비밀번호를 기억하는 시간(ms). 늘리면 덜 묻지만 비밀번호가 메모리에 오래 남는다 */
+export const adminIdleMs = 15 * 60_000
+/** 관리자 통로(root의 sftp-server)를 쓰고 나서 이만큼 쉬면 닫는다. 늘리면 다시 여는 일이 줄지만 root로 도는 것이 서버에 오래 남는다 */
+export const adminChannelIdleMs = 30_000
+/** sudo의 물음이나 시작 표시를 기다리는 시간(ms). 늘리면 느린 서버를 더 기다리고, 답 없는 sudo(2단계 인증 등)를 늦게 포기한다 */
+export const sudoWaitMs = 20_000
+/** 시작 표시 앞에 서버가 찍는 글(.bashrc 등)을 참는 크기(byte). 늘리면 수다스러운 서버도 받지만 메모리를 더 쓴다 */
+export const sudoNoiseMaxBytes = 64 * 1024
+/** 화면이 잠기거나 잠자기에 들어가면 관리자 비밀번호를 지운다 */
+export const adminForgetOnLock = true

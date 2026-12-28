@@ -25,10 +25,11 @@ import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
 import { platform, shownOs } from './system/platform'
-import { watchPower } from './system/power'
+import { watchLock, watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
+import { adminForgetOnLock } from './config/serverFiles'
 import { quitSilentMs, unsavedNamesMax, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 // 맨 먼저 해야 한다. 앱이 준비된 뒤에 지우면 통로가 이미 열려 있다
@@ -272,6 +273,7 @@ void app.whenReady().then(() => {
   // 창이 먼저 뜨고 그 뒤에 자동 연결을 시작한다
   services.pool.start()
   watchPower(services.pool.sleep, services.pool.wake)
+  if (adminForgetOnLock) watchLock(services.files.forgetAdmin)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

@@ -22,8 +22,40 @@ export const SAVE_EXIT = {
   /** 그 폴더에 파일을 만들 수 없다 */
   noCreate: 18,
   /** 새 파일을 다 쓰지 못해 지웠다 */
-  notWritten: 19
+  notWritten: 19,
+  /** root로 쓰기에는 남이 바꿀 수 있는 폴더다 */
+  unsafeFolder: 15
 } as const
+
+/** root로 쓸 때. uid는 로그인한 사용자 */
+export interface AsRoot {
+  uid?: number
+}
+
+/**
+ * 연 파일에 대고 쓸 수 없는 곳(/proc이 없는 macOS, 새로 만들기)에서 root로 쓰기 전에 본다: 그 파일까지의 폴더가 모두
+ * root나 로그인한 사용자의 것이고 남이 쓸 수 없다. 남이 링크로 바꿔 놓아 root가 다른 곳에 쓰는 것을 막는다.
+ * sticky 폴더(/tmp)는 그 안의 다음 것이 root나 사용자의 것이면 남이 바꿀 수 없어서 지난다.
+ * 그룹 0(wheel)과 80(맥의 admin)이 쓸 수 있는 것은 지난다. 그 그룹은 sudo를 쓸 수 있는 사람들이다
+ */
+const folderGuard = (target: string, uid = 0): string[] => [
+  'set -f',
+  `c=${shQuoted(target)}`,
+  'while [ "$c" != / ]; do',
+  'p=${c%/*}; [ -n "$p" ] || p=/',
+  'set -- $(ls -ldn "$p"); m=$1; o=$3; g=$4',
+  `[ -n "$m" ] && { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } || exit ${SAVE_EXIT.unsafeFolder}`,
+  'w=',
+  'case $m in ????????w*) w=1;; esac',
+  'case $m in ?????w*) [ "$g" = 0 ] || [ "$g" = 80 ] || w=1;; esac',
+  'if [ -n "$w" ]; then',
+  `case $m in ?????????[tT]*) ;; *) exit ${SAVE_EXIT.unsafeFolder};; esac`,
+  `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
+  'fi',
+  'c=$p',
+  'done',
+  'set +f'
+]
 
 /**
  * 스크립트가 진짜로 돌았는지 보는 난수 둘. sftp-server만 도는 계정은 무엇을 보내도 아무것도 하지 않고 0으로 끝난다.
@@ -54,7 +86,7 @@ export interface Overwrite {
  * cat > 원래 는 먼저 파일을 비운다. 디스크가 꽉 차면 빈 파일이 남아서, 비우기 전에 원래 내용을 옮겨 두고
  * 쓴 것이 새 내용과 다르면 되돌린다. 제대로 끝나면(저장, 되돌림) 임시 파일 둘을 지운다
  */
-export function overwriteScript({ temp, target, backup, expected, next }: Overwrite, marks: SaveMarks): Script {
+export function overwriteScript({ temp, target, backup, expected, next }: Overwrite, marks: SaveMarks, root?: AsRoot): Script {
   const from = shQuoted(temp)
   const to = shQuoted(target)
   const kept = shQuoted(backup)
@@ -85,6 +117,7 @@ export function overwriteScript({ temp, target, backup, expected, next }: Overwr
     ...write('/proc/self/fd/4'),
     // /proc이 없는 곳(macOS)
     'else',
+    ...(root ? folderGuard(target, root.uid) : []),
     ...write(to),
     'fi'
   ])
@@ -93,13 +126,14 @@ export function overwriteScript({ temp, target, backup, expected, next }: Overwr
 }
 
 /** 없어진 파일을 다시 만든다. 만드는 동안에도 남이 읽지 못하게 하고 있던 권한을 준다 */
-export function createScript(temp: string, target: string, mode: number, next: string, marks: SaveMarks): Script {
+export function createScript(temp: string, target: string, mode: number, next: string, marks: SaveMarks, root?: AsRoot): Script {
   const from = shQuoted(temp)
   const to = shQuoted(target)
   const rights = (mode & 0o777).toString(8).padStart(3, '0')
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     `[ -r ${from} ] || exit ${SAVE_EXIT.noTemp}`,
+    ...(root ? folderGuard(target, root.uid) : []),
     `[ ! -e ${to} ] && [ ! -L ${to} ] || exit ${SAVE_EXIT.target}`,
     'umask 077',
     'set -C',

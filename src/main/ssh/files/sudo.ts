@@ -1,0 +1,117 @@
+// sudo로 띄운 것 하나를 시작시킨다. 비밀번호는 sudo의 물음(난수)이 stderr에 온 뒤에만, 한 번만 표준 입력으로 보낸다.
+// root의 셸이 시작 표시를 찍은 뒤에야 넘겨준다. 서버가 쓴 글은 어디로도 내보내지 않는다
+import { randomBytes } from 'node:crypto'
+import type { ClientChannel } from 'ssh2'
+import type { Marks } from '../../commands/files/common/admin'
+import { openStdinScript, type Script, type Target } from '../../commands/run'
+
+export type SudoFailure =
+  /** 물었는데 줄 비밀번호가 없다 */
+  | 'need-password'
+  /** 비밀번호가 틀렸거나 sudo를 쓸 수 없는 계정. 횟수 제한이 1인 서버와 가를 수 없다 */
+  | 'wrong'
+  /** 시간 안에 물음도 표시도 없다(2단계 인증 같은 다른 물음) */
+  | 'unusable'
+  | 'failed'
+
+export class SudoError extends Error {
+  readonly kind: SudoFailure
+  constructor(kind: SudoFailure) {
+    super(kind)
+    this.kind = kind
+  }
+}
+
+export interface Launch {
+  target: Target
+  sudo: string
+  script: (sudo: string, marks: Marks) => Script
+  /** 부른 쪽의 것. 여기서는 읽기만 한다 */
+  password?: Buffer
+  waitMs: number
+  noiseMaxBytes: number
+}
+
+const newMarks = (): Marks => ({ prompt: `infradesk-ask-${randomBytes(16).toString('hex')}:`, started: `infradesk-go-${randomBytes(16).toString('hex')}` })
+
+const count = (text: Buffer, mark: string): number => {
+  let found = 0
+  for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + mark.length)) found++
+  return found
+}
+
+/**
+ * started는 시작 표시를 본 그 자리에서(다음 글을 받기 전에) 불린다. 채널의 'data'를 거기서 붙인다.
+ * asked는 sudo가 물어서 비밀번호를 보냈는지. 물었는데 시작했으면 그 비밀번호가 맞는 것이다
+ */
+export async function launch<T>(
+  { target, sudo, script, password, waitMs, noiseMaxBytes }: Launch,
+  started: (channel: ClientChannel) => T
+): Promise<{ value: T; asked: boolean }> {
+  const marks = newMarks()
+  const channel = await openStdinScript(target, script(sudo, marks), waitMs)
+  if (!channel) throw new SudoError('failed')
+  return new Promise((resolve, reject) => {
+    let out = Buffer.alloc(0)
+    let err = Buffer.alloc(0)
+    let sent = false
+    let done = false
+    const stop = (): void => {
+      done = true
+      clearTimeout(timer)
+      channel.removeListener('data', onOut)
+      channel.stderr.removeListener('data', onErr)
+      channel.removeListener('close', onClose)
+      // 읽어야 창이 막히지 않는다
+      channel.stderr.resume()
+    }
+    const fail = (kind: SudoFailure): void => {
+      if (done) return
+      stop()
+      channel.resume()
+      try {
+        channel.close()
+      } catch {
+        // 이미 끊긴 연결
+      }
+      reject(new SudoError(kind))
+    }
+    const onErr = (data: Buffer): void => {
+      if (done) return
+      err = Buffer.concat([err, data])
+      if (err.length > noiseMaxBytes) return fail('failed')
+      const asked = count(err, marks.prompt)
+      // 두 번 물었으면 틀린 것이다. 다시 보내지 않는다(계정이 잠길 수 있다)
+      if (asked >= 2) return fail('wrong')
+      if (asked === 1 && !sent) {
+        if (!password) return fail('need-password')
+        sent = true
+        const line = Buffer.concat([password, Buffer.from('\n')])
+        channel.write(line, () => line.fill(0))
+      }
+    }
+    const onOut = (data: Buffer): void => {
+      if (done) return
+      out = Buffer.concat([out, data])
+      const at = out.indexOf(marks.started)
+      if (at < 0) return void (out.length > noiseMaxBytes && fail('failed'))
+      // 표시 뒤에는 우리가 말을 걸기 전이라 아무것도 없어야 한다
+      if (at + marks.started.length !== out.length) return fail('failed')
+      stop()
+      try {
+        resolve({ value: started(channel), asked: sent })
+      } catch {
+        channel.close()
+        reject(new SudoError('failed'))
+      }
+    }
+    // 종료 코드 없이 닫힌 것은 연결이 끊긴 것
+    const onClose = (code?: number | null): void => fail(typeof code === 'number' ? 'wrong' : 'failed')
+    const timer = setTimeout(() => fail('unusable'), waitMs)
+    channel.on('error', () => {})
+    channel.stderr.on('error', () => {})
+    channel.stderr.on('data', onErr)
+    channel.on('close', onClose)
+    channel.on('data', onOut)
+  })
+}

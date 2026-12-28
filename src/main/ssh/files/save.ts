@@ -3,14 +3,15 @@
 // 1·2에서 그만두거나 3이 손대기 전에 그만두면 원래 파일은 그대로고 임시 파일을 지운다.
 // 쓰다가 실패했거나 답을 못 받으면 임시 파일을 남기고 어디 있는지 알린다. 내용은 로그에도 오류 글에도 담지 않는다
 import { randomBytes } from 'node:crypto'
-import { runScript, type Target } from '../../commands/run'
-import { createScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
+import type { CommandResult, Script } from '../../commands/run'
+import { createScript, overwriteScript, SAVE_EXIT, type AsRoot } from '../../commands/files/common/save'
 import { fileCopyMaxMs, fileWriteParallel } from '../../config/serverFiles'
 import { isServerPath, joinPath } from '../../../shared/rules/path'
 import { cksumInPieces } from './cksum'
 import { attrsOf, FileError, whole } from './list'
 import { BOM, decode, readCurrent, regular, type Attrs, type ReadLimits } from './read'
 import { SFTP_STATUS, SftpError, type Session } from './session'
+import { SudoError } from './sudo'
 
 /** 마지막으로 본 서버의 모습. 그것과 다르면 덮어쓰기 전에 묻는다 */
 export interface Snapshot {
@@ -36,6 +37,7 @@ export type SaveFailure =
   | 'no-create'
   /** 되돌리지도 못해 원래 파일이 일부만 남았다 */
   | 'broken'
+  | 'unsafe-folder'
   | 'disconnected'
   | 'unknown'
 
@@ -60,8 +62,10 @@ export type Saved =
 
 export interface SaveJob {
   session: Session
-  /** 3번의 명령을 보내는 곳. 파일 연결과 같은 연결이다 */
-  target: Target
+  /** 3번의 명령을 돌린다. 파일 연결과 같은 연결이다 */
+  run(script: Script, limits: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult>
+  /** 관리자 권한으로 저장한다. session과 run이 root의 것이다 */
+  root?: AsRoot
   /** 연 때의 실제 경로. 링크를 다시 풀지 않는다 */
   path: string
   /** BOM까지 담은 새 내용 */
@@ -119,11 +123,13 @@ async function safeTmp(session: Session): Promise<boolean> {
 }
 
 /** 임시 파일을 만든다. /tmp가 안 되면 로그인 폴더에. 이름에 원래 파일 이름을 넣지 않는다 */
-async function createTemp({ session, temps }: SaveJob): Promise<{ path: string; handle: Buffer }> {
+async function createTemp({ session, temps, root }: SaveJob): Promise<{ path: string; handle: Buffer }> {
   const name = `infradesk-${randomBytes(12).toString('hex')}`
   const places = [
     async () => ((await safeTmp(session)) ? `/tmp/${name}` : undefined),
+    // root의 임시 파일은 /tmp에만. 사용자의 로그인 폴더에서는 바꿔 놓을 수 있다
     async () => {
+      if (root) return undefined
       const home = await session.realpath('.')
       return isServerPath(home) ? joinPath(home, `.${name}`) : undefined
     }
@@ -209,11 +215,12 @@ const UNTOUCHED: readonly number[] = [
   SAVE_EXIT.noBackup,
   SAVE_EXIT.restored,
   SAVE_EXIT.noCreate,
-  SAVE_EXIT.notWritten
+  SAVE_EXIT.notWritten,
+  SAVE_EXIT.unsafeFolder
 ]
 
 export async function saveFile(job: SaveJob): Promise<Saved> {
-  const { session, target, path, bytes, seen, signal, temps } = job
+  const { session, path, bytes, seen, signal, temps, root } = job
   const gone = (): Saved => ({ kind: 'gone', snapshot: { size: 0, modifiedAt: 0, mode: seen.mode, gone: true } })
   /** 지워도 되는 임시 파일 */
   let temp: string | undefined
@@ -242,11 +249,15 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     // 임시 파일과 같은 폴더의 같은 모양 이름
     const backup = made.path.replace(/[0-9a-f]{24}$/, randomBytes(12).toString('hex'))
     const script = seen.gone
-      ? createScript(made.path, path, seen.mode, written, marks)
-      : overwriteScript({ temp: made.path, target: path, backup, expected: seen.cksum!, next: written }, marks)
+      ? createScript(made.path, path, seen.mode, written, marks, root)
+      : overwriteScript({ temp: made.path, target: path, backup, expected: seen.cksum!, next: written }, marks, root)
     temps.keep(made.path)
     temp = undefined
-    const ran = await runScript(target, script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs })
+    const ran = await job.run(script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs }).catch((error: unknown) => {
+      // sudo가 시작하지 못했으면 원래 파일에 손댄 것이 없다
+      if (error instanceof SudoError) temp = made.path
+      throw error
+    })
     // 명령을 받지 않았거나 스크립트가 시작하지 않고 끝났으면 원래 파일에 손댄 것이 없다(답 없이 끊긴 것은 모른다)
     const notRun = ran.ok ? ran.exit !== null && !ran.stdout.includes(`${marks.start}\n`) : ran.code === 'refused'
     if (notRun) {
@@ -264,6 +275,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     // 원래 파일이 그대로인 것
     if (exit !== null && UNTOUCHED.includes(exit)) {
       temp = made.path
+      if (exit === SAVE_EXIT.unsafeFolder) throw new SaveError('unsafe-folder')
       if (exit === SAVE_EXIT.noBackup || exit === SAVE_EXIT.restored || exit === SAVE_EXIT.notWritten) throw new SaveError('untouched')
       if (exit === SAVE_EXIT.noCreate) throw new SaveError('no-create')
       if (exit === SAVE_EXIT.noTemp) throw new SaveError('upload')
@@ -277,7 +289,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     }
     throw new SaveError('unknown', made.path, seen.gone ? undefined : backup)
   } catch (error) {
-    if (error instanceof SaveError) throw error
+    if (error instanceof SaveError || error instanceof SudoError) throw error
     if (statusOf(error) === SFTP_STATUS.permissionDenied) throw new SaveError('permission')
     if (error instanceof FileError && error.kind === 'not-file') throw new SaveError('not-file')
     if (error instanceof FileError && error.kind === 'permission') throw new SaveError('permission')

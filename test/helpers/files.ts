@@ -30,6 +30,8 @@ export async function filesAt(t: TestContext, port: number, options: FilesOption
   const logged: CommandEntry[] = []
   const files = createServerFiles({
     log: { record: (entry) => void logged.push(entry) },
+    // 이 컴퓨터의 진짜 sudo가 불리면 안 된다. 관리자 권한을 보는 시험은 가짜의 절대 경로를 넘긴다
+    sudo: '/nonexistent/infradesk-test-sudo',
     ...options,
     data: base.data,
     connect: (to, signal) =>

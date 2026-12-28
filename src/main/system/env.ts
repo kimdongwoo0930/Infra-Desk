@@ -26,6 +26,12 @@ export const userDataDir = (): string =>
 /** 시험용으로 켰으면 사용자의 키체인에 항목을 만들지 않는다. 배포한 앱에서는 켜지지 않는다 */
 export const useTestCipher = (): boolean => !app.isPackaged && dataDirOverride !== undefined
 
+/**
+ * 서버에서 부를 sudo. 시험용으로 켠 앱은 이 컴퓨터의 연습용 서버에 붙어서, 주어진 가짜가 아니면 없는 경로를 쓴다
+ * (이 컴퓨터의 진짜 sudo가 불리지 않게). 배포한 앱에서는 늘 sudo다
+ */
+export const sudoProgram = (): string => (useTestCipher() ? (override('INFRADESK_SUDO') ?? '/nonexistent/infradesk-sudo') : 'sudo')
+
 const homeOverride = override('INFRADESK_HOME_DIR')
 
 /** `~`를 푸는 곳은 모두 이 함수를 지난다 */

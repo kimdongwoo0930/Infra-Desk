@@ -50,14 +50,19 @@ export interface Target {
   log: Recorder
 }
 
+const octal = (text: string): string => [...Buffer.from(text, 'utf8')].map((byte) => `\\${byte.toString(8).padStart(3, '0')}`).join('')
+
 /**
  * 값이 드는 명령은 이 입구로만 보낸다. 로그인 셸(csh, tcsh, fish)은 작은따옴표 안의 줄바꿈 같은 것을 다르게 읽어서
  * 이름 속의 글이 명령으로 돌 수 있다. 글 전체를 8진수로 바꿔 보내면 로그인 셸은 숫자와 \만 본다
  */
-export function scriptLine(script: string): string {
-  const octal = [...Buffer.from(script, 'utf8')].map((byte) => `\\${byte.toString(8).padStart(3, '0')}`).join('')
-  return `printf '${octal}' | /bin/sh`
-}
+export const scriptLine = (script: string): string => `printf '${octal(script)}' | /bin/sh`
+
+/**
+ * scriptLine과 같지만 /bin/sh의 표준 입력이 채널로 남는다(sudo의 비밀번호, sftp-server).
+ * 글은 명령 치환으로 받아 돈다. 로그인 셸은 여기서도 숫자와 \만 본다
+ */
+export const stdinScriptLine = (script: string): string => `/bin/sh -c 'eval "$(printf "${octal(script)}")"'`
 
 export const runScript = (target: Target, { script, logged, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
   send(target, { ...rest, text: scriptLine(script) }, logged ?? script, limits)
@@ -141,7 +146,8 @@ function send(
 export function openCommandChannel(
   { connection, server, log }: Target,
   { text, label, requester, risk }: Command,
-  timeoutMs: number
+  timeoutMs: number,
+  written = text
 ): Promise<ClientChannel | undefined> {
   const began = performance.now()
   return new Promise((resolve) => {
@@ -150,7 +156,7 @@ export function openCommandChannel(
       if (done) return void channel?.close()
       done = true
       clearTimeout(timer)
-      log.record({ server, requester, risk, label, command: text, result, ms: Math.round(performance.now() - began) })
+      log.record({ server, requester, risk, label, command: written, result, ms: Math.round(performance.now() - began) })
       resolve(channel)
     }
     const timer = setTimeout(() => finish(undefined, 'timeout'), timeoutMs)
@@ -160,3 +166,7 @@ export function openCommandChannel(
     )
   })
 }
+
+/** 표준 입력을 열어 두는 글(stdinScriptLine)의 채널. 기록에는 script만 남고 채널로 오가는 것(비밀번호, 파일)은 남지 않는다 */
+export const openStdinScript = (target: Target, { script, logged, ...rest }: Script, timeoutMs: number): Promise<ClientChannel | undefined> =>
+  openCommandChannel(target, { ...rest, text: stdinScriptLine(script) }, timeoutMs, logged ?? script)

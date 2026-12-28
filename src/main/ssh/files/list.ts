@@ -6,6 +6,17 @@ import { fileNameMaxBytes, folderMaxEntries, folderReadMaxMs, linkLookupMax, lin
 import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
 export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'not-file' | 'not-text' | 'not-utf8' | 'too-slow' | 'disconnected' | 'cancelled' | 'no-sftp' | 'noisy' | 'failed'
+  /** 관리자 권한으로 열 수 있다(비밀번호가 필요하다) */
+  | 'need-admin'
+  /** 맥이 보호하는 내 폴더 */
+  | 'mac-protected'
+  /** 관리자 권한으로도 거절됐다 */
+  | 'admin-denied'
+  /** 이 서버에는 관리자 통로로 쓸 sftp-server가 없다 */
+  | 'no-admin'
+  /** 앱에서 쓸 수 없는 sudo(다른 것을 묻거나 답이 없다) */
+  | 'sudo-unusable'
+  | 'wrong-password'
 
 export class FileError extends Error {
   readonly kind: FileFailure

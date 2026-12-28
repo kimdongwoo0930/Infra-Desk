@@ -8,12 +8,16 @@ import { fail } from '../../../shared/rules/serverRules'
 import { isCleanPath } from '../../../shared/rules/path'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
-import { fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
+import { adminChannelIdleMs, adminIdleMs, fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
+import { runScript } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
+import { createAdmin, type AdminWork } from './admin'
+import { boundTo, sameBound, stillBound, type Bound } from './bound'
 import { createFileLinks, type FileLinksOptions } from './links'
-import { FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
+import { SudoError } from './sudo'
+import { attrsOf, FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
 import { cksumInPieces } from './cksum'
 import { look, removeTemp, saveFile, SaveError, type SaveFailure, type Snapshot } from './save'
 import { BOM, readCurrent, readFile, readLimits, type ReadLimits } from './read'
@@ -32,13 +36,20 @@ const MESSAGES: Record<FileFailure, string> = {
   cancelled: '읽기를 그만뒀어요',
   'no-sftp': '이 서버는 SFTP를 지원하지 않아요',
   noisy: NOISY_SHELL.message,
-  failed: '폴더를 읽지 못했어요'
+  failed: '폴더를 읽지 못했어요',
+  'need-admin': '권한이 필요해요',
+  'mac-protected': '맥이 이 폴더를 보호하고 있어요',
+  'admin-denied': '관리자 권한으로도 열 수 없어요',
+  'no-admin': '이 서버에서는 관리자 권한으로 열 수 없어요',
+  'sudo-unusable': '이 서버의 sudo는 앱에서 쓸 수 없어요',
+  'wrong-password': '비밀번호가 틀렸거나 sudo를 쓸 수 없는 계정이에요'
 }
 
 /** 파일을 열 때는 말이 다르다 */
 const FILE_MESSAGES: Record<FileFailure, string> = {
   ...MESSAGES,
   permission: '권한이 없어서 열 수 없어요',
+  'mac-protected': '맥이 이 파일을 보호하고 있어요',
   'not-found': '없는 파일이에요',
   disconnected: '연결이 끊겨서 읽지 못했어요',
   failed: '파일을 읽지 못했어요'
@@ -54,27 +65,20 @@ const SAVE_MESSAGES: Record<Exclude<SaveFailure, 'unknown' | 'broken'>, string> 
   'no-command': '이 서버에서는 저장할 수 없어요',
   untouched: '저장하지 못했어요. 서버의 파일은 그대로예요. 디스크가 꽉 찼을 수 있어요',
   'no-create': '이 폴더에 쓸 권한이 없어요',
+  'unsafe-folder': '남이 바꿀 수 있는 폴더라서 관리자 권한으로 저장하지 않았어요',
   disconnected: '연결이 끊겨서 저장하지 못했어요. 서버의 파일은 그대로예요'
 }
-
-/** 파일을 묶어 두는 곳. 하나라도 바뀌면 같은 경로라도 다른 서버의 것일 수 있다 */
-interface Bound {
-  address: string
-  /** 처음 연결하며 적기 전일 수 있다 */
-  fingerprint?: string
-}
-const boundTo = (server: Server): Bound => ({ address: [server.host, server.port, server.user].join('\0'), fingerprint: server.hostKey?.fingerprint })
-const stillBound = (bound: Bound, server: Server): boolean => {
-  const now = boundTo(server)
-  return sameBound(bound, now)
-}
-/** then의 지문이 아직 없었으면 주소와 사용자만 본다 */
-const sameBound = (then: Bound, now: Bound): boolean => now.address === then.address && (then.fingerprint === undefined || now.fingerprint === then.fingerprint)
 
 export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   data: DataService
   /** 저장의 명령을 적는 곳 */
   log: Recorder
+  /** sudo의 이름이나 절대 경로. 시험은 늘 가짜의 절대 경로를 준다(이 컴퓨터의 sudo가 불리면 안 된다) */
+  sudo: string
+  /** 아래 셋은 시험에서 작은 값을 쓴다 */
+  adminIdleMs?: number
+  adminChannelIdleMs?: number
+  sudoWaitMs?: number
   idleMs?: () => number
   openMs?: number
   requestMs?: number
@@ -97,6 +101,8 @@ interface Held {
   whole: boolean
   /** 연 때의 실제 경로. 저장은 여기에 한다 */
   real: string
+  /** 관리자 권한으로 읽었다 */
+  admin?: true
   snapshot: Snapshot
   /** 다툼이나 없어짐을 알리며 준 번호. 화면이 본 그 모습에만 듣고 한 번만 쓴다 */
   offer?: { ticket: number; snapshot: Snapshot }
@@ -109,10 +115,14 @@ interface Unsure {
   /** 원래 내용의 사본이 남았을 수 있는 곳 */
   backup?: string
   bound: Bound
+  /** root의 것이라 관리자 통로로만 지운다 */
+  admin?: true
 }
 
-export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
+
+  const admin = createAdmin({ sudo, log, idleMs: rememberMs, channelIdleMs: channelMs, waitMs, noiseMaxBytes: sudoNoiseMaxBytes, requestMs })
 
   /** 아래 셋은 서버 id와 경로마다 하나 */
   const held = new Map<string, Held>()
@@ -121,6 +131,8 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
   const unsure = new Map<string, Unsure[]>()
   /** 서버마다 아직 못 지운 임시 파일. 앱이 켜져 있는 동안 기억했다가 다음 연결에서 지운다 */
   const leftover = new Map<string, Set<string>>()
+  /** 그 가운데 관리자 권한으로 만든 것 */
+  const rootLeftover = new Map<string, Set<string>>()
   const openedKey = (serverId: string, path: string): string => `${serverId}\0${path}`
   let tickets = 0
 
@@ -139,10 +151,51 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
   }
 
   /** 끊겨서 남은 임시 파일을 지운다. 올리는 중인 것이 있는 서버는 다음에 */
-  async function sweep(serverId: string, session: Session): Promise<void> {
-    const paths = leftover.get(serverId)
+  async function sweep(serverId: string, session: Session, from = leftover): Promise<void> {
+    const paths = from.get(serverId)
     if (!paths?.size || [...saving.keys()].some((key) => key.startsWith(`${serverId}\0`))) return
     for (const path of [...paths]) if (await removeTemp(session, path)) paths.delete(path)
+  }
+
+  /** 맥은 자기 것이어도 몇 폴더를 원격 로그인에게 주지 않는다. 권한 비트는 있는데 거절되면 그것이다 */
+  async function ownedButDenied(session: Session, path: string, uid: number, write: boolean): Promise<boolean> {
+    const attrs = attrsOf(await session.stat(path).catch(() => undefined))
+    const mode = typeof attrs['mode'] === 'number' ? attrs['mode'] : 0
+    const need = (mode & 0o170000) === 0o040000 ? 0o500 : write ? 0o600 : 0o400
+    return attrs['uid'] === uid && (mode & need) === need
+  }
+
+  /** 권한이 없다는 답을 받은 뒤에 관리자 권한으로 어떻게 할 수 있는지. 안 되면 까닭을 던진다 */
+  async function adminRoute(server: Server, session: Session, connection: VerifiedConnection, path: string, write = false) {
+    // 명령을 돌릴 수 없는 계정은 관리자 권한도 없다
+    const probe = await admin.probe(server, connection).catch(() => {
+      throw new FileError('permission')
+    })
+    if (probe.uid === 0) throw new FileError('permission')
+    if (probe.mac && probe.uid !== undefined && (await ownedButDenied(session, path, probe.uid, write))) throw new FileError('mac-protected')
+    if (probe.sudo === 'none') throw new FileError('permission')
+    if (!probe.sftpServer) throw new FileError('no-admin')
+    return probe
+  }
+
+  const sudoFailure = (error: SudoError): FileError => new FileError(error.kind === 'unusable' ? 'sudo-unusable' : error.kind === 'failed' ? 'failed' : 'need-admin')
+
+  /** 그냥 해 보고, 권한이 없을 때만 관리자 권한으로. 비밀번호가 필요하면 묻지 않고 need-admin */
+  async function either<T>(server: Server, session: Session, connection: VerifiedConnection, path: string, work: (session: Session) => Promise<T>): Promise<{ value: T; admin: boolean }> {
+    try {
+      return { value: await work(session), admin: false }
+    } catch (error) {
+      if (!(error instanceof FileError && error.kind === 'permission')) throw error
+      const probe = await adminRoute(server, session, connection, path)
+      if (probe.sudo !== 'nopass' && !admin.ready(server, connection)) throw new FileError('need-admin')
+      try {
+        return { value: await admin.use(server, connection, (root) => work(root.session)), admin: true }
+      } catch (failed) {
+        if (failed instanceof SudoError) throw sudoFailure(failed)
+        if (failed instanceof FileError && failed.kind === 'permission') throw new FileError(probe.mac ? 'mac-protected' : 'admin-denied')
+        throw failed
+      }
+    }
   }
 
   async function ask<T>(serverId: string, work: (session: Session, connection: VerifiedConnection) => Promise<T>, messages = MESSAGES): Promise<Result<T>> {
@@ -170,17 +223,20 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     const max = data.settings.get().files.editMaxMB * 1024 * 1024
     const result = await ask(
       serverId,
-      async (session) => {
+      async (session, connection) => {
         if (mine.cancel.signal.aborted) throw new FileError('cancelled')
         const server = data.servers.get(serverId)
         if (!server) throw new FileError('failed')
-        // 링크면 가리키는 파일을 지금 정해서 읽고, 저장도 거기에 한다. 모르면 받은 경로 그대로
-        const target = await session.realpath(path).catch(() => undefined)
-        const real = isCleanPath(target) ? target : path
-        const { file, snapshot } = await readFile(session, real, { ...readLimits(max), ...smaller }, mine.cancel.signal, (got, total) => (mine.progress = { got, total }))
+        const { value, admin: root } = await either(server, session, connection, path, async (using) => {
+          // 링크면 가리키는 파일을 지금 정해서 읽고, 저장도 거기에 한다. 모르면 받은 경로 그대로
+          const target = await using.realpath(path).catch(() => undefined)
+          const real = isCleanPath(target) ? target : path
+          return { real, ...(await readFile(using, real, { ...readLimits(max), ...smaller }, mine.cancel.signal, (got, total) => (mine.progress = { got, total }))) }
+        })
+        const { real, file, snapshot } = value
         if (mine.cancel.signal.aborted) throw new FileError('cancelled')
-        const ticket = hold(key, { bound: boundTo(server), bom: file.bom, whole: file.content.kind === 'whole', real, snapshot })
-        return { ticket, ...file, ...(real !== path && { realPath: real }) }
+        const ticket = hold(key, { bound: boundTo(server), bom: file.bom, whole: file.content.kind === 'whole', real, snapshot, ...(root && { admin: true as const }) })
+        return { ticket, ...file, ...(real !== path && { realPath: real }), ...(root && { admin: true as const }) }
       },
       FILE_MESSAGES
     )
@@ -188,9 +244,9 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     return mine.cancel.signal.aborted ? fail('cancelled', FILE_MESSAGES.cancelled) : result
   }
 
-  const temporaries = (serverId: string): Set<string> => {
-    const temps = leftover.get(serverId) ?? new Set<string>()
-    leftover.set(serverId, temps)
+  const temporaries = (serverId: string, from = leftover): Set<string> => {
+    const temps = from.get(serverId) ?? new Set<string>()
+    from.set(serverId, temps)
     return temps
   }
 
@@ -198,7 +254,7 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
   async function forgetUnsure(serverId: string, key: string, bound: Bound, session: Session): Promise<void> {
     for (const entry of unsure.get(key) ?? []) {
       if (!sameBound(entry.bound, bound)) continue
-      for (const path of [entry.temp, entry.backup]) if (path && !(await removeTemp(session, path))) temporaries(serverId).add(path)
+      for (const path of [entry.temp, entry.backup]) if (path && !(await removeTemp(session, path))) temporaries(serverId, entry.admin ? rootLeftover : leftover).add(path)
     }
     unsure.delete(key)
   }
@@ -211,7 +267,8 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     ...(saved.uid !== undefined && { uid: saved.uid })
   })
 
-  async function save(serverId: string, path: string, ticket: number, text: string): Promise<Result<SaveOutcome>> {
+  /** asAdmin: 사용자가 창에서 관리자 권한으로 저장하겠다고 했다 */
+  async function save(serverId: string, path: string, ticket: number, text: string, asAdmin = false): Promise<Result<SaveOutcome>> {
     const key = openedKey(serverId, path)
     const server = data.servers.get(serverId)
     const known = held.get(key)
@@ -229,18 +286,23 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     const bytes = known.bom ? Buffer.concat([BOM, body]) : body
     if (bytes.length > max) return tooBig
 
+    if (known.admin && !asAdmin) return fail('need-admin', '관리자 권한이 필요해요')
+
     const cancel = new AbortController()
     saving.set(key, cancel)
     delete known.offer
-    const temps = temporaries(serverId)
+    const temps = temporaries(serverId, asAdmin ? rootLeftover : leftover)
     let kept: string | undefined
     let started = false
     try {
       const saved = await links.use(server, async (session, connection) => {
         started = true
+        const target = { connection, server: { id: server.id, name: server.name }, log }
+        const write = async (using: Session, run: AdminWork['run'], root?: { uid?: number }) => {
         const result = await saveFile({
-          session,
-          target: { connection, server: { id: server.id, name: server.name }, log },
+          session: using,
+          run,
+          root,
           path: known.real,
           bytes,
           seen: offered?.snapshot ?? known.snapshot,
@@ -256,8 +318,24 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
             }
           }
         })
-        if (result.kind === 'saved') await forgetUnsure(serverId, key, known.bound, session)
+        if (result.kind === 'saved') await forgetUnsure(serverId, key, known.bound, using)
         return result
+        }
+        if (!asAdmin) {
+          try {
+            return await write(session, (script, limits) => runScript(target, script, limits))
+          } catch (error) {
+            // 권한이 없으면 관리자 권한으로 저장할 수 있는지 본다
+            if (!(error instanceof SaveError && error.kind === 'permission')) throw error
+            await adminRoute(server, session, connection, known.real, true)
+            throw new FileError('need-admin')
+          }
+        }
+        const probe = await adminRoute(server, session, connection, known.real, true)
+        return admin.use(server, connection, async (root) => {
+          await sweep(serverId, root.session, rootLeftover)
+          return write(root.session, root.run, { uid: probe.uid })
+        })
       })
       // 저장하는 동안 탭을 닫았거나 다시 읽었으면 기억할 것이 없다
       const current = held.get(key) === known
@@ -272,11 +350,13 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
         if (error.kind === 'broken') return fail('broken', `저장하다 실패해서 서버의 파일이 일부만 남았어요. 원래 내용은 서버의 ${error.backup}에, 새 내용은 ${error.temp}에 있어요`)
         if (error.kind !== 'unknown') return fail(error.kind, SAVE_MESSAGES[error.kind])
         const sum = await cksumInPieces(bytes)
-        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, ...(error.backup && { backup: error.backup }), cksum: sum, bound: known.bound }])
+        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, ...(error.backup && { backup: error.backup }), cksum: sum, bound: known.bound, ...(asAdmin && { admin: true as const }) }])
         return fail('unknown', `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${error.temp}에 있어요`)
       }
       // 명령을 보낸 뒤의 일은 saveFile이 unknown으로 알린다. 여기는 그 전이다
       if (kept) temps.add(kept)
+      const why = error instanceof SudoError ? sudoFailure(error) : error instanceof FileError ? error : undefined
+      if (why && why.kind !== 'failed' && why.kind !== 'disconnected') return fail(why.kind, why.kind === 'permission' ? SAVE_MESSAGES.permission : FILE_MESSAGES[why.kind])
       return fail('disconnected', started ? SAVE_MESSAGES.upload : SAVE_MESSAGES.disconnected)
     } finally {
       saving.delete(key)
@@ -294,20 +374,25 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     const last = unsure.get(key)?.at(-1)
     if (!server || !known || !last || !stillBound(last.bound, server) || !sameBound(last.bound, known.bound) || saving.has(key)) return null
     const max = data.settings.get().files.editMaxMB * 1024 * 1024
-    const result = await ask(serverId, async (session) => {
-      let read = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
-      let sum = read.bytes && (await cksumInPieces(read.bytes))
-      // 옛것도 새것도 아니면 서버에서 아직 쓰는 중일 수 있다. 몇 번 더 본다
-      for (let i = 0; i < settleRetries && sum !== last.cksum && sum !== known.snapshot.cksum; i++) {
-        await new Promise((resolve) => setTimeout(resolve, settleMs))
-        read = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
-        sum = read.bytes && (await cksumInPieces(read.bytes))
+    const result = await ask(serverId, async (session, connection) => {
+      const look = async (using: Session) => {
+        let read = await readCurrent(using, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
+        let sum = read.bytes && (await cksumInPieces(read.bytes))
+        // 옛것도 새것도 아니면 서버에서 아직 쓰는 중일 수 있다. 몇 번 더 본다
+        for (let i = 0; i < settleRetries && sum !== last.cksum && sum !== known.snapshot.cksum; i++) {
+          await new Promise((resolve) => setTimeout(resolve, settleMs))
+          read = await readCurrent(using, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
+          sum = read.bytes && (await cksumInPieces(read.bytes))
+        }
+        const { attrs, bytes } = read
+        if (!bytes || sum !== last.cksum || held.get(key) !== known) return null
+        await forgetUnsure(serverId, key, last.bound, using)
+        const snapshot: Snapshot = { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: last.cksum }
+        return outcome({ snapshot, uid: attrs.uid }, hold(key, { ...known, offer: undefined, snapshot }))
       }
-      const { attrs, bytes } = read
-      if (!bytes || sum !== last.cksum || held.get(key) !== known) return null
-      await forgetUnsure(serverId, key, last.bound, session)
-      const snapshot: Snapshot = { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: last.cksum }
-      return outcome({ snapshot, uid: attrs.uid }, hold(key, { ...known, offer: undefined, snapshot }))
+      // 저절로 하는 것이라 비밀번호를 묻지 않는다
+      if (!known.admin && !last.admin) return look(session)
+      return admin.ready(server, connection) ? admin.use(server, connection, (root) => look(root.session)) : null
     })
     return result.ok ? result.value : null
   }
@@ -319,12 +404,17 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     const server = data.servers.get(serverId)
     // 저절로 하는 확인이라 로그인하지 않는다. 닫혀 있으면 넘어간다(저장할 때 어차피 견준다)
     if (!known || !server || saving.has(key) || !links.isOpen(server)) return null
-    const result = await ask(serverId, async (session): Promise<FileState> => {
-      const now = await look(session, path)
-      if (!now) return 'gone'
-      // 서버의 값끼리만 견준다
-      // 고친 때 0은 저장한 뒤에 보지 못한 것이다
-      return now.size === known.snapshot.size && (known.snapshot.modifiedAt === 0 || now.modifiedAt === known.snapshot.modifiedAt) ? 'same' : 'changed'
+    const result = await ask(serverId, async (session, connection): Promise<FileState | null> => {
+      const state = async (using: Session): Promise<FileState> => {
+        const now = await look(using, path)
+        if (!now) return 'gone'
+        // 서버의 값끼리만 견준다
+        // 고친 때 0은 저장한 뒤에 보지 못한 것이다
+        return now.size === known.snapshot.size && (known.snapshot.modifiedAt === 0 || now.modifiedAt === known.snapshot.modifiedAt) ? 'same' : 'changed'
+      }
+      if (!known.admin) return state(session)
+      // 관리자 파일은 통로가 열려 있을 때만. 저절로 sudo를 부르지 않는다
+      return admin.isOpen(server, connection) ? admin.use(server, connection, (root) => state(root.session)) : null
     })
     // 보는 동안 저장했거나 다시 읽었으면 낡은 답이다
     return result.ok && held.get(key) === known ? result.value : null
@@ -344,17 +434,62 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     },
     home: (serverId: string): Promise<Result<string>> => ask(serverId, loginFolder),
     /** path는 정리한 절대 경로 */
-    list: (serverId: string, path: string): Promise<Result<FileList>> => ask(serverId, (session) => listFolder(session, path, limits)),
+    list: (serverId: string, path: string): Promise<Result<FileList>> =>
+      ask(serverId, async (session, connection) => {
+        const server = data.servers.get(serverId)
+        if (!server) throw new FileError('failed')
+        const { value, admin: root } = await either(server, session, connection, path, (using) => listFolder(using, path, limits))
+        return { ...value, ...(root && { admin: true as const }) }
+      }),
+    /** 관리자 권한으로 하려면 비밀번호를 받아야 하는지 */
+    sudoAsks: async (serverId: string): Promise<Result<boolean>> =>
+      ask(serverId, async (_session, connection) => {
+        const server = data.servers.get(serverId)
+        if (!server) throw new FileError('failed')
+        const probe = await admin.probe(server, connection)
+        return probe.sudo !== 'nopass' && !admin.ready(server, connection)
+      }),
+    /** 비밀번호가 맞으면 기억하고 관리자 통로를 연다. 비밀번호가 지나는 길은 여기 하나다 */
+    async unlock(serverId: string, password: string): Promise<Result<true>> {
+      const bytes = Buffer.from(password, 'utf8')
+      try {
+        return await ask(
+          serverId,
+          async (_session, connection): Promise<true> => {
+            const server = data.servers.get(serverId)
+            if (!server) throw new FileError('failed')
+            const probe = await admin.probe(server, connection)
+            if (probe.sudo === 'none') throw new FileError('sudo-unusable')
+            if (!probe.sftpServer) throw new FileError('no-admin')
+            try {
+              await admin.unlock(server, connection, bytes)
+            } catch (error) {
+              if (!(error instanceof SudoError)) throw error
+              throw new FileError(error.kind === 'wrong' || error.kind === 'need-password' ? 'wrong-password' : sudoFailure(error).kind)
+            }
+            return true
+          },
+          FILE_MESSAGES
+        )
+      } finally {
+        bytes.fill(0)
+      }
+    },
+    /** 화면 잠금, 잠자기. 기억한 비밀번호를 지우고 통로를 닫는다 */
+    forgetAdmin: (): void => admin.forgetAll(),
+    remembersAdmin: admin.remembered,
     serversChanged: (): void => {
+      admin.serversChanged((id) => data.servers.get(id))
       links.serversChanged((id) => data.servers.get(id))
       for (const key of [...held.keys(), ...reading.keys()]) if (!data.servers.get(key.slice(0, key.indexOf('\0')))) forget(key)
-      for (const id of [...leftover.keys()]) if (!data.servers.get(id)) leftover.delete(id)
+      for (const temps of [leftover, rootLeftover]) for (const id of [...temps.keys()]) if (!data.servers.get(id)) temps.delete(id)
       for (const key of [...unsure.keys()]) if (!data.servers.get(key.slice(0, key.indexOf('\0')))) unsure.delete(key)
     },
     probe: links.probe,
     closeAll: (): void => {
       for (const key of [...held.keys(), ...reading.keys()]) forget(key)
       for (const cancel of saving.values()) cancel.abort()
+      admin.forgetAll()
       links.closeAll()
     },
     count: links.count

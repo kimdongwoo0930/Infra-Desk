@@ -7,6 +7,7 @@ import ssh2, { type ClientChannel } from 'ssh2'
 // @ts-expect-error 타입이 없는 ssh2 안의 파일
 import ssh2Constants from 'ssh2/lib/protocol/constants.js'
 import { isTimeout } from './abort'
+import { mountSftp } from './execSftp'
 import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
 import { channelPacketMinBytes, greetingPeekMaxChars, kexAlgorithms, sshCompression, unsentMaxBytes } from '../../config/ssh'
@@ -73,6 +74,8 @@ export interface VerifiedConnection {
   shell(pty: Pty, env?: Record<string, string>): Promise<ClientChannel>
   /** 로그인한 뒤에만. 부르는 곳은 ssh/files/links.ts 하나다 */
   sftp(): Promise<SftpChannel>
+  /** channel()로 띄운 것이 sftp-server일 때 그 채널 위에 SFTP를 올린다. 그 뒤로 channel은 쓰지 않는다 */
+  sftpOver(channel: ClientChannel): Promise<SftpChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
   /** 살피는 신호에 답이 없어서 끊었다 */
@@ -205,6 +208,13 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
             reject(error)
           }
         }),
+      sftpOver: (channel) => {
+        if (!authenticated || !allowed()) return Promise.reject(new Error('로그인한 연결이 아니에요'))
+        return new Promise((resolve, reject) => {
+          noisy = () => reject(new Error(SFTP_NOISE))
+          mountSftp(client, channel).then(resolve, reject)
+        })
+      },
       keyChanged: () => rejected,
       wentSilent: () => silent,
       onClose(listener) {
