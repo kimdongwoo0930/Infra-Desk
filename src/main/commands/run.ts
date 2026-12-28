@@ -35,8 +35,8 @@ export interface Script {
 
 export type CommandResult =
   | { ok: true; stdout: string; exit: number | null }
-  /** refused: 서버가 채널이나 실행을 받지 않음 */
-  | { ok: false; code: 'refused' | 'too-big' | 'timeout' | 'cancelled' }
+  /** refused: 서버가 채널이나 실행을 받지 않음. noChannel은 그중 채널을 더 열어 주지 않은 것(실행을 받지 않는 계정과 다르다) */
+  | { ok: false; code: 'refused' | 'too-big' | 'timeout' | 'cancelled'; noChannel?: true }
 
 export interface CommandLimits {
   signal: AbortSignal
@@ -140,7 +140,8 @@ function send(
         // 입력을 기다리는 강제 명령이 있다
         if (!keepStdin) opened.end()
       },
-      () => finish({ ok: false, code: 'refused' })
+      // ssh2는 채널이 거절되면 'Channel open failure', 실행이 거절되면 'Unable to exec'
+      (error: unknown) => finish({ ok: false, code: 'refused', ...(error instanceof Error && error.message.includes('Channel open failure') && { noChannel: true as const }) })
     )
   })
 }

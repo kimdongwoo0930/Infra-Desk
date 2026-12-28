@@ -60,9 +60,17 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
   const cut = (): void => {
     for (const socket of open) socket.destroy()
   }
+  /** 말없이 죽은 연결. 지금 열린 것은 아무것도 오가지 않고, 새로 거는 것은 통한다 */
+  const freeze = (): void => {
+    for (const socket of open) {
+      socket.unpipe()
+      socket.removeAllListeners('data')
+      socket.pause()
+    }
+  }
   t.after(() => {
     cut()
     front.close()
   })
-  return { port: (front.address() as AddressInfo).port, cut, moved, accepted: (): number => accepted }
+  return { port: (front.address() as AddressInfo).port, cut, moved, freeze, accepted: (): number => accepted }
 }

@@ -5,6 +5,7 @@ import { runScript, type CommandResult, type Script } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { Session } from '../files/session'
+import { inTurn } from './channels'
 
 export interface Hands {
   session: Session
@@ -15,5 +16,5 @@ export interface Hands {
 
 export const userHands = (server: Server, session: Session, connection: VerifiedConnection, log: Recorder): Hands => ({
   session,
-  run: (script, limits) => runScript({ connection, server: { id: server.id, name: server.name }, log }, script, limits)
+  run: (script, limits) => inTurn(connection, limits.signal, () => runScript({ connection, server: { id: server.id, name: server.name }, log }, script, limits))
 })

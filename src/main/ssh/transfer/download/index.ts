@@ -23,7 +23,7 @@ import type { Recorder } from '../../../log/record'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import type { Partial as Kept } from '../resume/ledger'
 import { remoteHash } from '../resume/remoteHash'
-import { AskError, paused } from '../resume/signals'
+import { AskError, paused, Interrupted } from '../resume/signals'
 import { looksSent, sameStamp, verify } from '../resume/verify'
 import { PART_NAME } from './plan'
 import { DownloadError, downloadFile, type Begun, type DownloadFailure, type Opened } from './file'
@@ -309,7 +309,8 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           }
         } catch (error) {
           const stopped = paused(signal) || session.dead
-          if (error instanceof AskError) {
+          if (error instanceof Interrupted) temp = undefined
+          else if (error instanceof AskError) {
             // 덮어쓸 것이 바뀐 것은 받은 것을 둔다. 보낼 것이 바뀐 것은 처음부터다
             if (error.ask.kind === 'target') temp = undefined
             else set(undefined)

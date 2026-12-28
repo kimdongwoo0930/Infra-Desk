@@ -102,13 +102,27 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     one.failed(error)
   }
 
+  /** 같은 폴더를 지금 묻고 있으면 그 답을 같이 쓴다. 파일마다 묻지 않는다 */
+  const asking = new Map<string, Promise<boolean>>()
+  function ended(serverId: string, hands: Hands, folder: string): Promise<boolean> {
+    const key = `${serverId}\0${folder}`
+    let answer = asking.get(key)
+    if (!answer) {
+      const done = `infradesk-done-${randomBytes(12).toString('hex')}`
+      answer = hands
+        .run(runningScript(folder, { done }), { signal: closing.signal })
+        .then((ran) => ran.ok && ran.stdout.includes(done))
+        .finally(() => asking.delete(key))
+      asking.set(key, answer)
+    }
+    return answer
+  }
+
   /** folders에서 덮던 글이 끝났는지 한 번 묻고, 끝난 것은 잊는다 */
   async function ask(server: Server, hands: Hands, folders: Iterable<string>): Promise<Set<string>> {
     const running = new Set<string>()
     for (const folder of new Set(folders)) {
-      const done = `infradesk-done-${randomBytes(12).toString('hex')}`
-      const ran = await hands.run(runningScript(folder, { done }), { signal: closing.signal })
-      if (ran.ok && ran.stdout.includes(done)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
+      if (await ended(server.id, hands, folder)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
       else running.add(folder)
     }
     return running
@@ -208,7 +222,11 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           if (!going.length) return
           const script = replaceScript(going.map(({ item }) => ({ temp: item.temp, target: item.target })), marks)
           const bytes = going.reduce((sum, { item }) => sum + item.size, 0)
-          const ran = await hands.run(script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) })
+          const ran = await hands.run(script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) }).catch((error: unknown) => {
+            // 채널이 없어 보내지 못했다. 서버에서 도는 것이 없다
+            for (const one of sent) forget(server.id, one)
+            throw error
+          })
           const out = ran.ok ? ran.stdout.split('\n') : []
           // 명령을 받지 않았거나 글이 시작하지 않고 끝났다(sftp만 되는 계정)
           const notRun = ran.ok ? ran.exit !== null && !out.includes(marks.start) : ran.code === 'refused'
@@ -218,6 +236,8 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             const { temp } = one.item
             if (exit !== undefined || notRun) forget(server.id, sent[n]!)
             if (exit === 0) settle(one)
+            // 끊긴 연결에 보낸 것이라 돌지 않았다. 올려 둔 것을 두고 이어 한다
+            else if (notRun && session.dead) settle(one, new Interrupted())
             else if (one.item.began && (notRun || exit !== undefined)) settle(one, new Warned(`덮어쓰지 못했어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
             else if (notRun || (exit !== undefined && UNTOUCHED_EXITS.includes(exit))) {
               if (exit === REPLACE_EXIT.folder) one.item.own.spoiled = true
@@ -235,9 +255,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
         }
         await tidy(server, session)
       })
-    } catch {
-      // 열린 연결이 없다. 시작하지 않은 것이다
-      for (const one of open) refuse(one, new UploadError('disconnected'), true)
+    } catch (error) {
+      // 열린 연결이나 채널이 없다. 시작하지 않은 것이다
+      for (const one of open) refuse(one, error instanceof Interrupted ? error : new UploadError('disconnected'), true)
     }
   }
 

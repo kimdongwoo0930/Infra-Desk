@@ -6,6 +6,10 @@ export const transferChunkBytes = 31 * 1024
 export const transferReadParallel = 32
 /** 한 서버에서 옮기는 데 쓰는 SFTP 채널 수. 늘리면 먼 서버에서 그만큼 빨라지지만, 서버가 연결 하나에 주는 채널 수(보통 10) 안이어야 한다 */
 export const transferFilesPerServer = 2
+/** 전송 연결 하나에서 한꺼번에 도는 글(해시, 덮어쓰기, 확인)의 수. SFTP 채널(먼저 연 것, transferFilesPerServer, 관리자 통로)과 더해 서버가 연결에 주는 수(보통 10)보다 작아야 한다 */
+export const transferScriptsMax = 4
+/** 혼자 돌려도 서버가 채널을 열어 주지 않을 때 다시 해 보기까지(ms). 방금 닫은 채널이 서버에서 닫히기를 기다린다. 다 쓰면 줄을 멈추고 나중에 이어 한다 */
+export const transferChannelRetryMs = [100, 300, 1000]
 /** 한 번에 고른 것과 그 안의 항목 수. 넘으면 시작하지 않는다. 늘리면 목록을 그만큼 메모리에 쥔다 */
 export const transferMaxEntries = 50_000
 /** 폴더를 따라 들어가는 깊이. 서버가 끝없는 폴더를 지어내도 여기서 멈춘다 */

@@ -21,7 +21,7 @@ const profile = (box: string): string =>
   `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "${box}") (literal "/dev/null") (regex #"^/dev/fd/[0-9]+$") (regex #"^/private/tmp/infradesk-[0-9a-f]+$"))`
 
 /** bin: 상자 안의 가짜 명령을 앞에 두는 PATH. restricted: SFTP만 주는 계정처럼 */
-export async function boxedSshd(t: TestContext, { bin = false, restricted = false } = {}) {
+export async function boxedSshd(t: TestContext, { bin = false, restricted = false, maxSessions }: { bin?: boolean; restricted?: boolean; maxSessions?: number } = {}) {
   const box = realpathSync(tempDir())
   const rules = realpathSync(tempDir())
   const wrap = join(rules, 'wrap.sh')
@@ -32,7 +32,10 @@ export async function boxedSshd(t: TestContext, { bin = false, restricted = fals
     home: box,
     ...(bin && { path: () => `${join(box, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }),
     subsystem: () => (mac ? '/usr/libexec/sftp-server' : 'internal-sftp'),
-    lines: mac ? [`ForceCommand ${SANDBOX} -f ${join(rules, 'box.sb')} /bin/sh ${wrap}`, 'PermitUserRC no', 'AllowTcpForwarding no', 'PermitTunnel no'] : []
+    lines: [
+      ...(maxSessions === undefined ? [] : [`MaxSessions ${maxSessions}`]),
+      ...(mac ? [`ForceCommand ${SANDBOX} -f ${join(rules, 'box.sb')} /bin/sh ${wrap}`, 'PermitUserRC no', 'AllowTcpForwarding no', 'PermitTunnel no'] : [])
+    ]
   })
   if (mac && !restricted) await assertBoxed(server.port, readFileSync(server.key.path), box)
   return { ...server, box }

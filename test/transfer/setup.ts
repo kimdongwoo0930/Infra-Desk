@@ -67,8 +67,8 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
 }
 
 /** 진짜 sshd. 서버는 상자 밖에 쓰지 못한다 */
-export async function boxed(t: TestContext, options: Options = {}, { bin, restricted, slow }: { bin?: boolean; restricted?: boolean; slow?: Slow } = {}) {
-  const server = await boxedSshd(t, { bin, restricted })
+export async function boxed(t: TestContext, options: Options = {}, { bin, restricted, slow, maxSessions }: { bin?: boolean; restricted?: boolean; slow?: Slow; maxSessions?: number } = {}) {
+  const server = await boxedSshd(t, { bin, restricted, maxSessions })
   const proxy = slow && (await slowProxy(t, server.port, slow))
   const port = proxy?.port ?? server.port
   const made = await transfersAt(t, port, `[127.0.0.1]:${port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username)

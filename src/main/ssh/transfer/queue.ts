@@ -16,6 +16,7 @@ import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { createSlots, type Share, type Slots } from './slots'
 import type { Recorder } from '../../log/record'
+import { shortOfChannels } from './channels'
 import { userHands, type Hands } from './hands'
 import { Ledger, type AskKind } from './resume/ledger'
 import { createRetry } from './resume/retry'
@@ -607,7 +608,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       await links.use(server, async (primary, connection) => {
         quiet.delete(serverId)
         retry.attached(serverId)
-        const own = await links.another(server).catch(() => undefined)
+        // 채널이 모자랐던 연결에서는 더 열지 않는다. 글을 돌릴 자리를 남긴다
+        const own = shortOfChannels(connection) ? undefined : await links.another(server).catch(() => undefined)
         // 서버가 채널을 더 주지 않으면 남는 줄 하나가 먼저 연 채널로 옮긴다
         if (!own && lanes.get(serverId)! > 1) {
           refused = true
