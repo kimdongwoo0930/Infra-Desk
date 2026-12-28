@@ -5,9 +5,11 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { adminScript } from '../../src/main/commands/files/common/admin'
 import { createScript, overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
-import { scriptLine } from '../../src/main/commands/run'
+import { scriptLine, stdinScriptLine } from '../../src/main/commands/run'
 import { cksum } from '../../src/main/ssh/files/cksum'
+import { fakeSudo } from '../helpers/fake-sudo'
 import { tempDir } from '../helpers/temp'
 
 const windows = process.platform === 'win32'
@@ -55,5 +57,18 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
     rmSync(temp, { force: true })
     assert.equal(run(over(join(folder, names[1]!), 'new\n').script).status, SAVE_EXIT.noTemp, shell)
     assert.ok(!existsSync(join(root, 'pwned')) && !existsSync(join(folder, 'pwned')), shell)
+  }
+})
+
+// sudo에 보내는 글: 로그인 셸을 거쳐도 표준 입력이 sudo까지 남아야 하고, 비밀번호 뒤의 입력은 명령에 닿지 않아야 한다
+test('관리자 글은 어느 로그인 셸에서도 비밀번호를 읽고, 남은 입력은 다음 명령에 흘리지 않는다', { skip: windows }, () => {
+  for (const shell of shells) {
+    const root = tempDir()
+    const sudo = fakeSudo('password', `p ss"w'rd $HOME \`x\``)
+    const marks = { prompt: 'ask-mark:', started: 'go-mark' }
+    const script = adminScript(sudo.path, marks, { label: '', script: `printf '[%s]' "$(cat)"\n`, requester: 'user', risk: 'read' }).script
+    const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${sudo.password}\nleft over\n`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
+    assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, 'go-mark[]', 'ask-mark:'], `${shell}: ${ran.stderr}`)
+    assert.deepEqual(sudo.received(), [sudo.password], shell)
   }
 })
