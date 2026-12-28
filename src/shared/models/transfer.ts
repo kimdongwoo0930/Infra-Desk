@@ -6,8 +6,12 @@ export type TransferState =
   | 'scanning'
   | 'running'
   | 'done'
-  /** message에 까닭 */
+  /** message에 까닭. left가 있으면 그 파일만 다시 할 수 있다 */
   | 'stopped'
+  /** 끊겼거나 앱을 껐다 켰다. auto면 연결되면 저절로 이어지고, 아니면 눌러야 한다 */
+  | 'paused'
+  /** ask에 물을 것. 답하면 이어진다 */
+  | 'asking'
   | 'cancelled'
 
 /** 목록의 한 줄. 폴더도 한 줄이다 */
@@ -24,6 +28,14 @@ export interface Transfer {
   bytesDone: number
   state: TransferState
   message?: string
+  /** 'paused'에서 */
+  auto?: true
+  /** 'asking'에서. source: 보낼 파일이 바뀌었다, target: 덮어쓸 파일이 바뀌었다 */
+  ask?: { kind: 'source' | 'target'; count: number }
+  /** 'stopped'에서 다시 해 볼 수 있는 파일 수 */
+  left?: number
+  /** 이어 붙이기 전에 앞부분을 견주는 중 */
+  checking?: true
   /** 폴더에서 실패한 파일의 자리(줄 아래의 상대 경로). 앞의 몇 개만 */
   failures?: string[]
   /** 덮어쓰는 중. 취소해도 이 파일은 끝까지 한다 */
@@ -93,6 +105,9 @@ export interface TransferBridge {
   /** 끝났거나 멈췄거나 취소한 줄 하나를 목록에서 지운다 */
   remove(id: number): Promise<void>
   cancel(id: number): Promise<void>
+  /** 멈춘 줄을 이어 하거나('paused', left가 있는 'stopped'), 물은 것에 답한다('asking'). 답하지 않으려면 cancel */
+  resume(id: number, answer?: 'source' | 'target'): Promise<void>
+  resumeAll(serverId: string): Promise<void>
   cancelAll(serverId: string): Promise<void>
   clearDone(serverId: string): Promise<void>
   /** 받은 것을 Finder·탐색기에서 보인다 */

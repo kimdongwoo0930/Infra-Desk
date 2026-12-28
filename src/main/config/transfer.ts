@@ -41,3 +41,22 @@ export const replaceWaitPollMs = 1000
 export const replaceWaitMaxMs = 60_000
 /** 한 번에 서버에 폴더를 읽고 만드는 수. 늘리면 폴더가 많을 때 먼 서버에서 빨라지지만 서버에 한꺼번에 많이 묻는다 */
 export const transferFolderParallel = 8
+/** 끊긴 파일을 이어 붙이는 가장 작은 watermark(byte). 이보다 적게 옮긴 것은 처음부터 한다(확인하는 왕복이 더 비싸다) */
+export const resumeMinBytes = 8 * 1024 * 1024
+/** 이어 붙이기 전에 watermark 앞의 이만큼(byte)을 연 손잡이로 읽어 견준다 */
+export const resumeTailBytes = 1024 * 1024
+/** 앞부분의 해시를 재는 명령을 기다리는 시간(ms): 이만큼에 크기를 아래 속도로 나눈 것을 더한다. 넘으면 처음부터 */
+export const resumeHashBaseMs = 60_000
+export const resumeHashMinBytesPerSecond = 10_000_000
+/** 조회 연결은 살아 있는데 전송 연결만 끊겼을 때 스스로 다시 해 보는 간격(ms). 다 쓰면 다음에 연결됐을 때나 단추를 눌렀을 때 */
+export const resumeRetryMs = [3000, 15_000, 60_000]
+/** 다시 붙은 뒤 이만큼 옮겼거나(byte) 이만큼 붙어 있었으면(ms) 위의 횟수를 처음부터 센다 */
+export const resumeRetryResetBytes = 8 * 1024 * 1024
+export const resumeRetryResetMs = 60_000
+/** 앞의 덮어쓰기가 아직 끝나지 않아 멈춘 줄에 다시 물어보는 간격(ms) */
+export const resumeBusyRetryMs = 60_000
+/** 전송 목록을 도는 동안 디스크에 적는 간격(ms). 강제로 꺼지면 마지막에 적은 데까지 남는다 */
+export const resumeSaveMs = 3000
+/** 저장해 둔 전송 목록의 상한: 줄의 수와 계획 파일 하나의 크기(byte) */
+export const resumeLinesMax = 500
+export const resumePlanMaxBytes = 128 * 1024 * 1024
