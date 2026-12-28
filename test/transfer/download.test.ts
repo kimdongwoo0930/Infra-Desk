@@ -286,7 +286,7 @@ test('덮어쓰기를 고른 뒤 이 PC의 파일이 바뀌면 덮지 않는다:
   appendFileSync(join(s.into, 'd', 'getting'), 'mine\n')
   go = true
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.ask, line!.filesDone], ['asking', { kind: 'target', count: 2 }, 1])
+  assert.deepEqual([line!.state, line!.ask, line!.filesDone], ['asking', { kind: 'target', count: 2, places: ['asked', 'getting'] }, 1])
   assert.deepEqual(['asked', 'getting', 'other'].map((name) => readFileSync(join(s.into, 'd', name), 'utf8')), ['old\nmine\n', 'old\nmine\n', 'new other'])
   s.transfers.resume(line!.id, 'target')
   const [answered] = await s.settled()

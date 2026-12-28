@@ -31,7 +31,7 @@ export interface Transfer {
   /** 'paused'에서 */
   auto?: true
   /** 'asking'에서. source: 보낼 파일이 바뀌었다, target: 덮어쓸 파일이 바뀌었다 */
-  ask?: { kind: 'source' | 'target'; count: number }
+  ask?: { kind: 'source' | 'target'; count: number; /** 폴더에서만. 물은 파일의 자리 몇 개 */ places?: string[] }
   /** 'stopped'에서 다시 해 볼 수 있는 파일 수 */
   left?: number
   /** 이어 붙이기 전에 앞부분을 견주는 중 */
@@ -102,11 +102,13 @@ export interface TransferBridge {
   /** 이름 바꾸기로 적은 이름을 쓸 수 있는지. 못 쓰면 까닭 */
   checkName(serverId: string, ticket: number, key: number, name: string): Promise<string | null>
   list(): Promise<Transfer[]>
+  /** 켤 때 멈춘 채 되살린 줄. 한 번 켜는 동안 한 번만 온다 */
+  takeRestored(): Promise<Transfer[]>
   /** 끝났거나 멈췄거나 취소한 줄 하나를 목록에서 지운다 */
   remove(id: number): Promise<void>
   cancel(id: number): Promise<void>
-  /** 멈춘 줄을 이어 하거나('paused', left가 있는 'stopped'), 물은 것에 답한다('asking'). 답하지 않으려면 cancel */
-  resume(id: number, answer?: 'source' | 'target'): Promise<void>
+  /** 멈춘 줄을 이어 하거나('paused', left가 있는 'stopped'), 물은 것에 답한다('asking', count는 보고 답한 물음의 수). 답하지 않으려면 cancel */
+  resume(id: number, answer?: 'source' | 'target', count?: number): Promise<void>
   resumeAll(serverId: string): Promise<void>
   cancelAll(serverId: string): Promise<void>
   clearDone(serverId: string): Promise<void>

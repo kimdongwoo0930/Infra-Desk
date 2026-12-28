@@ -131,6 +131,11 @@ export class Ledger {
     return answered
   }
 
+  /** 그 종류로 물은 파일들 */
+  asked(kind: AskKind): number[] {
+    return [...this.asks].filter(([, ask]) => ask.kind === kind).map(([index]) => index)
+  }
+
   /** 먼저 물을 것의 종류와 그 수 */
   asking(): { kind: AskKind; count: number } | undefined {
     const first = this.asks.values().next().value

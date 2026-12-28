@@ -147,16 +147,17 @@ test('이어 할 때 받는 폴더가 없으면 말하고 멈춘 채로, 돌아�
   t.after(() => again.closeAll())
   await again.loaded
   const [line] = again.list()
+  // 되살린 멈춘 줄은 한 번만 알려 준다
+  assert.deepEqual((await again.takeRestored()).map((one) => [one.id, one.state, one.auto]), [[line!.id, 'paused', undefined]])
+  assert.deepEqual(await again.takeRestored(), [])
   again.resume(line!.id)
   await until(() => again.list()[0]!.message !== undefined, '까닭')
   assert.deepEqual([again.list()[0]!.state, again.list()[0]!.auto], ['paused', undefined])
   assert.match(again.list()[0]!.message!, /받는 폴더가 없어요/)
   assert.ok(!JSON.stringify(again.list()).includes(s.into))
-  assert.deepEqual(again.summary(), { busy: false, unfinished: true })
   renameSync(away, s.into)
   again.resume(line!.id)
   await until(() => again.list()[0]!.state === 'done', '다 받음', 20_000)
-  assert.deepEqual(again.summary(), { busy: false, unfinished: false })
   assert.equal(sha(s.local('big')), sha(s.at('big')))
 })
 

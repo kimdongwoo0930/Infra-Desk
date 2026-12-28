@@ -334,7 +334,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       })
     }
     if (line.closed || ledger.pending) return
-    const asking = ledger.asking()
+    const asking = askOf(line)
     if (asking) {
       shown.state = 'asking'
       shown.ask = asking
@@ -709,8 +709,15 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     update()
   }
 
-  /** 단추. 멈춘 줄을 이어 하거나, 실패한 파일을 다시 하거나, 물은 것에 답한다 */
-  function resume(id: number, answer?: AskKind): void {
+  /** 화면에 물을 것. 폴더는 어느 파일인지 몇 개를 같이 보낸다 */
+  function askOf({ ledger, work, shown }: Line): Transfer['ask'] {
+    const asking = ledger.asking()
+    if (!asking || !shown.isFolder) return asking
+    return { ...asking, places: ledger.asked(asking.kind).slice(0, transferFailuresKept).map((index) => work.where(index)) }
+  }
+
+  /** 단추. 멈춘 줄을 이어 하거나, 실패한 파일을 다시 하거나, 물은 것에 답한다. count는 화면이 보고 답한 물음의 수 */
+  function resume(id: number, answer?: AskKind, count?: number): void {
     const line = lines.get(id)
     if (!line) return
     const { shown, ledger } = line
@@ -718,11 +725,17 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     retry.reset(line.server.id)
     if (answer) {
       if (!open(line) && shown.state !== 'paused') return
+      // 그사이에 물을 것이 늘었다. 보지 않은 파일까지 덮지 않게 다시 보인다
+      const now = ledger.asking()
+      if (count !== undefined && now && (now.kind !== answer || now.count !== count)) {
+        shown.ask = askOf(line)!
+        return update()
+      }
       if (!ledger.answer(answer).length) return
       dirty(true)
       // 다른 파일이 도는 중이면 그 줄이 이어서 한다
       if (shown.state === 'running' || shown.state === 'waiting') {
-        const next = ledger.asking()
+        const next = askOf(line)
         if (next) shown.ask = next
         else delete shown.ask
         for (const wake of wakers.get(line.server.id) ?? []) wake()
@@ -773,14 +786,6 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       lines.set(saved.id, line)
       if (!sameBound(line.bound, boundTo(server))) stop(line, '서버 정보가 바뀌었어요')
       update()
-    },
-    /** 아직 끝나지 않은 것과, 끝난 것 가운데 잘 안 된 것이 있는지 */
-    summary(): { busy: boolean; unfinished: boolean } {
-      const all = [...lines.values()]
-      return {
-        busy: all.some(busy),
-        unfinished: all.some((line) => line.shown.state !== 'done' && line.shown.state !== 'cancelled')
-      }
     },
     async checkName(serverId: string, ticket: number, key: number, name: string): Promise<string | null> {
       const found = looks.get(serverId)
@@ -838,9 +843,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       update()
     },
     probe: (): void => links.probe(),
-    /** 도는 줄의 수. 끄기 전에 묻는다 */
+    /** 도는 줄의 수 */
     running: (): number => [...lines.values()].filter((line) => open(line) && line.shown.state !== 'asking' || line.finishing > 0).length,
-    uploading: (): boolean => [...lines.values()].some((line) => line.shown.direction === 'upload' && (open(line) && line.shown.state !== 'asking' || line.finishing > 0)),
     use: links.use,
     useOpen: links.useOpen,
     closeAll(): void {

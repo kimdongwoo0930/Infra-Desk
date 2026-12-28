@@ -401,7 +401,7 @@ test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다:
   await until(() => s.there().some((name) => /\/infradesk-[0-9a-f]{24}$/.test(name) && statSync(join(s.srv, name)).size > 100_000), '큰 것을 올리는 중')
   appendFileSync(join(s.srv, 'd', 'sending'), 'one more\n')
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.ask, line!.filesDone], ['asking', { kind: 'target', count: 2 }, 1])
+  assert.deepEqual([line!.state, line!.ask, line!.filesDone], ['asking', { kind: 'target', count: 2, places: ['asked', 'sending'] }, 1])
   assert.deepEqual(['asked', 'sending', 'other'].map((name) => read(join(s.srv, 'd', name))), ['old\none more\n', 'old\none more\n', 'new other'])
   // [그래도 덮어쓰기]. 올려 둔 것은 다시 올리지 않는다
   const sent = s.proxy!.moved.up

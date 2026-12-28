@@ -83,7 +83,10 @@ export function createTransfers(options: TransfersOptions) {
       if (!kept.has(part[1]) && downloadRoot({ root: part[0] }) && below(part[0], part[1])) await removeKeptPart(part[0], part[1])
     }
     store!.open()
+    restored = queue.list().filter((line) => line.state === 'paused').map((line) => line.id)
   }
+  /** 아직 알리지 않은, 되살린 멈춘 줄 */
+  let restored: number[] = []
   const loaded = store ? load().catch((error: unknown) => console.warn('전송 목록을 되살리지 못했어요', (error as NodeJS.ErrnoException).code ?? '')) : Promise.resolve()
 
   return {
@@ -92,6 +95,11 @@ export function createTransfers(options: TransfersOptions) {
     start: async (...args: Parameters<typeof start>) => (await loaded, start(...args)),
     /** 적어 둔 것을 다 되살렸다 */
     loaded,
+    async takeRestored() {
+      await loaded
+      const ids = new Set(restored.splice(0))
+      return queue.list().filter((line) => ids.has(line.id) && line.state === 'paused')
+    },
     /** 적는 중 */
     get saving(): boolean {
       return store?.busy ?? false

@@ -112,6 +112,7 @@ export const INVOKE = {
   transfersStart: 'transfers:start',
   transfersCheckName: 'transfers:checkName',
   transfersList: 'transfers:list',
+  transfersTakeRestored: 'transfers:takeRestored',
   transfersRemove: 'transfers:remove',
   transfersCancel: 'transfers:cancel',
   transfersCancelAll: 'transfers:cancelAll',

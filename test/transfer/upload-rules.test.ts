@@ -202,13 +202,14 @@ test('이어 하기 IPC: 줄 번호와 답의 모양, 저장한 서버만', () =
   const data = { servers: { get: (id: string) => (id === 'abc' ? {} : undefined) } }
   const called: unknown[][] = []
   const h = createTransferHandlers({ resume: (...args: unknown[]) => void called.push(args), resumeAll: (...args: unknown[]) => void called.push(args) } as never, data as never, async () => null, async () => null)
-  for (const [id, answer] of [['1', undefined], [-1, undefined], [1.5, undefined], [1, 'both'], [1, {}], [1, true]]) h.resume(id, answer)
+  // 답에는 보고 답한 물음의 수가 있어야 한다
+  for (const [id, answer, count] of [['1', undefined], [-1, undefined], [1.5, undefined], [1, 'both', 1], [1, {}, 1], [1, true, 1], [1, 'target'], [1, 'target', '1'], [1, 'source', -1]]) h.resume(id, answer, count)
   h.resumeAll('nope')
   h.resumeAll(7)
   assert.deepEqual(called, [])
-  h.resume(1, undefined)
-  h.resume(2, null)
-  h.resume(3, 'target')
+  h.resume(1, undefined, undefined)
+  h.resume(2, null, undefined)
+  h.resume(3, 'target', 2)
   h.resumeAll('abc')
-  assert.deepEqual(called, [[1, undefined], [2, undefined], [3, 'target'], ['abc']])
+  assert.deepEqual(called, [[1], [2], [3, 'target', 2], ['abc']])
 })

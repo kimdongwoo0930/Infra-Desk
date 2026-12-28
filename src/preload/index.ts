@@ -121,6 +121,7 @@ const transfers: TransferBridge = {
   start: call(INVOKE.transfersStart),
   checkName: call(INVOKE.transfersCheckName),
   list: call(INVOKE.transfersList),
+  takeRestored: call(INVOKE.transfersTakeRestored),
   remove: call(INVOKE.transfersRemove),
   cancel: call(INVOKE.transfersCancel),
   cancelAll: call(INVOKE.transfersCancelAll),

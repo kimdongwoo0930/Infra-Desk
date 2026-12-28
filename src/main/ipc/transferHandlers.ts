@@ -27,7 +27,7 @@ const isAnswer = (value: unknown): value is NameAnswer => {
 }
 const isAnswers = (value: unknown): value is NameAnswer[] => Array.isArray(value) && value.length <= transferMaxEntries && value.every(isAnswer)
 
-type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll'>
+type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll' | 'takeRestored'>
 
 /** 올릴 것을 고르는 창. 그만두면 null */
 export type PickFiles = (what: 'file' | 'folder') => Promise<string[] | null>
@@ -53,7 +53,13 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
     remove: (id: unknown) => void (isNumber(id) && transfers.remove(id)),
     cancel: (id: unknown) => void (isNumber(id) && transfers.cancel(id)),
     cancelAll: (serverId: unknown) => void (isId(serverId) && transfers.cancelAll(serverId)),
-    resume: (id: unknown, answer: unknown) => void (isNumber(id) && (answer === undefined || answer === null || answer === 'source' || answer === 'target') && transfers.resume(id, answer ?? undefined)),
+    resume: (id: unknown, answer: unknown, count: unknown) => {
+      if (!isNumber(id)) return
+      if (answer === undefined || answer === null) return transfers.resume(id)
+      // 답에는 보고 답한 물음의 수가 있어야 한다
+      if ((answer === 'source' || answer === 'target') && isNumber(count)) transfers.resume(id, answer, count)
+    },
+    takeRestored: () => transfers.takeRestored(),
     resumeAll: (serverId: unknown) => void (known(serverId) && transfers.resumeAll(serverId)),
     clearDone: (serverId: unknown) => void (isId(serverId) && transfers.clearDone(serverId)),
     reveal: (id: unknown) => (isNumber(id) ? transfers.reveal(id) : invalid()),
@@ -65,5 +71,5 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
 /** ipcMain에 올리는 모양 */
 export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles, picked?: (serverId: string) => void) {
   const h = createTransferHandlers(transfers, data, pickFolder, pickFiles, picked)
-  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersResume]: h.resume, [INVOKE.transfersResumeAll]: h.resumeAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
+  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersTakeRestored]: h.takeRestored, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersResume]: h.resume, [INVOKE.transfersResumeAll]: h.resumeAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
 }
