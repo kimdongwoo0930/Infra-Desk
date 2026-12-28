@@ -8,7 +8,7 @@ import type { NameAnswer } from '../../src/shared/models/transfer'
 import { ok } from '../helpers/files'
 import { testCipher } from '../../src/main/store/testCipher'
 
-const { dir, home, serverId, start } = JSON.parse(process.argv[2]!) as { dir: string; home: string; serverId: string; start?: { paths: string[]; folder?: string; answers: NameAnswer[] } }
+const { dir, home, serverId, start, saveMs = 50 } = JSON.parse(process.argv[2]!) as { dir: string; home: string; serverId: string; start?: { paths: string[]; folder?: string; answers: NameAnswer[] | 'merge-overwrite' }; saveMs?: number }
 const data = createData({ dir, home, cipher: testCipher, report: () => {} })
 const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => home, agentSocket: () => undefined }
 const signLine = createSignLine()
@@ -16,7 +16,7 @@ const say = (value: unknown): void => void process.stdout.write(`${JSON.stringif
 const transfers = createTransfers({
   data,
   dataDir: dir,
-  saveMs: 50,
+  saveMs,
   resumeMin: 1024 * 1024,
   log: { record: () => {} },
   home: () => home,
@@ -30,7 +30,8 @@ const transfers = createTransfers({
 await transfers.loaded
 if (start) {
   const look = ok(await (start.folder === undefined ? transfers.look(serverId, start.paths) : transfers.lookUpload(serverId, start.folder, start.paths)))
-  ok(await transfers.start(serverId, look.ticket, start.answers))
+  const answers = start.answers === 'merge-overwrite' ? look.same.map(({ key, existing }) => ({ key, do: existing === 'dir' ? ('merge' as const) : ('overwrite' as const) })) : start.answers
+  ok(await transfers.start(serverId, look.ticket, answers))
 } else {
   say({ restored: transfers.list() })
   for (const line of transfers.list()) transfers.resume(line.id)

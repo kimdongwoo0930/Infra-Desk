@@ -38,7 +38,7 @@ export interface UploadOptions {
 
 export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, recorded = () => Promise.resolve() }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
-  const temps = createTemps(data)
+  const temps = createTemps(data, recorded)
   const { tidy, leftOn } = temps
 
   const replacer = createReplacer({
@@ -65,8 +65,9 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     kept(): KeptTemps {
       return { ...temps.kept(), unsure: replacer.unsure().filter(([serverId]) => data.servers.get(serverId)) }
     },
-    restoreKept(saved: KeptTemps): void {
-      temps.restore(saved)
+    /** referenced: 되살리는 줄이 적어 둔 임시 파일 */
+    restoreKept(saved: KeptTemps, referenced: Set<string>): void {
+      temps.restore(saved, referenced)
       replacer.restore(saved.unsure)
     },
     tidy,

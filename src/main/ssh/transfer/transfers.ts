@@ -80,7 +80,7 @@ export function createTransfers(options: TransfersOptions) {
 
   async function load(): Promise<void> {
     const found = await store!.load()
-    up.restoreKept(keptTemps(found.extras))
+    up.restoreKept(keptTemps(found.extras), new Set(found.lines.flatMap(({ line }) => line.ledger.partials.map(([, partial]) => partial.temp))))
     const kept = new Set<string>()
     for (const one of found.lines) for (const temp of await revive(one)) kept.add(temp)
     // 강제로 꺼져 남은 것. 적어 둔 것만 지운다

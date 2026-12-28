@@ -51,6 +51,8 @@ export const uploadTemp = (root: string, partial: Kept): boolean =>
 export interface KeptTemps {
   left: [string, [string, Bound][]][]
   spent: [string, [string, Bound][]][]
+  /** 적을 때 줄이 쓰던 덮어쓰기 폴더 */
+  using: [string, [string, Bound][]][]
   unsure: [string, Unsure[]][]
 }
 
@@ -68,5 +70,5 @@ export function keptTemps(raw: Raw): KeptTemps {
   }
   const unsure = (one: unknown): Unsure | undefined =>
     isRecord(one) && isCleanPath(one['folder']) && isTempPath(one['folder']) && isCleanPath(one['target']) ? { folder: one['folder'], target: one['target'] } : undefined
-  return { left: each(raw['left'], temp), spent: each(raw['spent'], temp), unsure: each(raw['unsure'], unsure) }
+  return { left: each(raw['left'], temp), spent: each(raw['spent'], temp), using: each(raw['using'], temp), unsure: each(raw['unsure'], unsure) }
 }

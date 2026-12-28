@@ -220,6 +220,8 @@ export function createStore({ dir, snapshot, writePlan, saveMs = resumeSaveMs }:
     async load(): Promise<{ lines: Restored[]; extras: Raw }> {
       const none = { lines: [], extras: {} }
       const path = join(dir, STATE)
+      // 적다가 강제로 꺼지면 남는 것
+      for (const name of await readdir(dir).catch(() => [])) if (/\.tmp-[0-9a-f]{12}$/.test(name)) await unlink(join(dir, name)).catch(() => {})
       if (!(await stat(path).catch(() => undefined))) return none
       exists = true
       let state: unknown
