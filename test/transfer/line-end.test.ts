@@ -25,7 +25,7 @@ const fake = (name: string, file: Work['file'], ended: Work['ended']): Work => (
 /** 덮어쓰기에 들어간 줄(cover)과, 그 뒤에 끊겨서 모든 줄을 멈추게 하는 줄 */
 async function pausedWhileCovering(t: TestContext, left?: string) {
   const s = await boxed(t)
-  const queue = createQueue({ data: s.data, connect: s.connect, holdAwake: () => () => {}, reveal: () => {}, changed: () => {}, notifyMs: 0 })
+  const queue = createQueue({ data: s.data, log: { record: () => {} }, connect: s.connect, holdAwake: () => () => {}, reveal: () => {}, changed: () => {}, notifyMs: 0 })
   t.after(() => queue.closeAll())
   const cover = { done: () => {}, fail: (_: unknown) => {} }
   let ended = 0
@@ -84,6 +84,7 @@ test('이어 할 것이 없거나 사용자가 누른 것은 저절로 하는 �
   const used: string[] = []
   const queue = createQueue({
     data: s.data,
+    log: { record: () => {} },
     connect: (server, signal) => (used.push('user'), s.connect(server, signal)),
     quietConnect: (server, signal) => (used.push('quiet'), s.connect(server, signal)),
     holdAwake: () => () => {},

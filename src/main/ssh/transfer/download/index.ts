@@ -145,7 +145,7 @@ async function openKept(partial: Kept): Promise<FileHandle | undefined> {
   return undefined
 }
 
-export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart }: DownloadOptions) {
+export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
   const temps = new Map<string, { root: string; keeps: () => boolean }>()
@@ -168,7 +168,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
       slots: { per: 'channel', count: parallel, chunk },
       plan,
       folderPaths: () => item.folders.map((folder) => folder.path ?? null),
-      async ready(_session, remaining) {
+      async ready(_hands, remaining) {
         const pc = computerName(platform().os)
         if ((await openFolder(root).catch(() => undefined)) !== root) return '받는 폴더가 없어요. 외장 디스크면 연결한 뒤 다시 이어 받아 주세요'
         const space = await free(root).catch(() => undefined)
@@ -179,7 +179,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
         temps.delete(partial.temp)
         if (partial.temp) void removeKeptPart(root, partial.temp)
       },
-      async folders(_session, signal, named) {
+      async folders(_hands, signal, named) {
         const redo = tried
         tried = true
         for (const folder of item.folders) {
@@ -195,7 +195,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
         }
       },
       async file(index, context) {
-        const { server, session, signal, progress, grow, pending, named, slots, interrupted, accepted } = context
+        const { session, signal, progress, grow, pending, named, slots, interrupted, accepted } = context
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         const expected = accepted?.target ?? job.replaces
@@ -230,7 +230,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
         try {
           // 이름을 주고 적기 전에 꺼졌다
           if (partial && !(partial.temp && (await lstat(partial.temp).catch(() => undefined)))) {
-            const final = await arrived(partial, () => remoteHash({ connection: context.connection, server, log, signal }, job.source.path, partial!.size))
+            const final = await arrived(partial, () => remoteHash({ hands: context.hands, signal }, job.source.path, partial!.size))
             if (final) {
               progress(partial.size)
               return finished(final)
@@ -336,7 +336,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
 
   /** 지난번의 임시 파일에 이어 받는다. 처음부터면 undefined, 물어야 하면 던진다 */
   async function again(context: FileContext, root: string, path: string, remote: Opened, partial: Kept): Promise<Begun | undefined> {
-    const { signal, connection, server, checking } = context
+    const { signal, hands, checking } = context
     let file: FileHandle | undefined
     const local = (buffer: Buffer, length: number, position: number): Promise<number> => file!.read(buffer, 0, length, position).then((got) => got.bytesRead)
     let used = false
@@ -355,7 +355,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
           return got.bytesRead === length && said === length && mine.equals(theirs)
         },
         async prefix() {
-          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, path, partial.mark), headHash(local, partial.mark, signal)])
+          const [theirs, mine] = await Promise.all([remoteHash({ hands, signal }, path, partial.mark), headHash(local, partial.mark, signal)])
           return theirs !== undefined && theirs === mine
         }
       })

@@ -2,16 +2,16 @@
 import type { DownloadLook, NameAnswer, Skipped, Transfer } from '../../../shared/models/transfer'
 import type { Result } from '../../../shared/models/result'
 import type { Server } from '../../../shared/models/server'
-import type { VerifiedConnection } from '../connection/client'
 import type { Session } from '../files/session'
+import type { Hands } from './hands'
 import type { Share } from './slots'
 import type { Accepted, Partial } from './resume/ledger'
 
 export interface FileContext {
   server: Server
+  /** 줄의 손. session은 그 SFTP */
+  hands: Hands
   session: Session
-  /** session의 연결. 같은 연결로 명령을 보낸다 */
-  connection: VerifiedConnection
   /** 취소했거나 멈췄다. 이어 할 것이면 reason이 PAUSE */
   signal: AbortSignal
   /** 지난번에 옮기다 만 것 */
@@ -62,7 +62,7 @@ export interface Work {
   /** 조각 자리를 나누는 단위(채널, 서버의 연결)와 수, 조각의 크기 */
   slots: { per: 'channel' | 'server'; count: number; chunk: number }
   /** 받는 쪽의 폴더를 만든다. 줄에서 한 번, 파일보다 먼저 */
-  folders(session: Session, signal: AbortSignal, named: (name: string) => void): Promise<void>
+  folders(hands: Hands, signal: AbortSignal, named: (name: string) => void): Promise<void>
   file(index: number, context: FileContext): Promise<void | Later>
   /** 그 파일의 줄 아래 상대 경로 */
   where(index: number): string
@@ -74,7 +74,7 @@ export interface Work {
   /** 받은 것이 생긴 자리. 보이기에 쓴다 */
   path?: string
   /** 이어 하기 전에. 할 수 없으면 까닭(남은 양이 들어갈 자리, 받는 폴더) */
-  ready?(session: Session, remaining: number): Promise<string | undefined>
+  ready?(hands: Hands, remaining: number): Promise<string | undefined>
   /** 취소했거나 버리는 줄에 남은 임시 파일. 지우지 않고 남기는 것이 있으면 알릴 말을 돌려준다 */
   discard?(server: Server, partial: Partial): string | void
   /** 지금까지 만든 서버·이 PC의 폴더. plan과 함께 work를 다시 만든다 */

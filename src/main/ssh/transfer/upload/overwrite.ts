@@ -5,18 +5,20 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Server } from '../../../../shared/models/server'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { REPLACE_EXIT, replaceScript, runningScript, UNTOUCHED_EXITS } from '../../../commands/files/common/replace'
-import { runScript } from '../../../commands/run'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
 import { boundTo, sameBound, type Bound } from '../../files/bound'
 import type { Session } from '../../files/session'
 import { S_IFREG } from '../download/scan'
+import { userHands, type Hands } from '../hands'
 import { Warned, type Queue } from '../queue'
 import { AskError, Interrupted, paused } from '../resume/signals'
 import { stampOf, UploadError } from './file'
 
 export interface Replacing {
   server: Server
+  /** 올린 줄의 손 */
+  hands: Hands
   bound: Bound
   temp: string
   target: string
@@ -57,8 +59,6 @@ export interface ReplacerOptions {
 }
 
 export const BUSY = '앞의 덮어쓰기가 서버에서 끝나기를 기다려요'
-
-type Connection = Parameters<Parameters<Queue['useOpen']>[1]>[1]
 
 /** 결과를 못 받은 덮어쓰기. 서버에서 아직 돌 수 있다 */
 export interface Unsure {
@@ -103,11 +103,11 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   }
 
   /** folders에서 덮던 글이 끝났는지 한 번 묻고, 끝난 것은 잊는다 */
-  async function ask(server: Server, connection: Connection, folders: Iterable<string>): Promise<Set<string>> {
+  async function ask(server: Server, hands: Hands, folders: Iterable<string>): Promise<Set<string>> {
     const running = new Set<string>()
     for (const folder of new Set(folders)) {
       const done = `infradesk-done-${randomBytes(12).toString('hex')}`
-      const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, runningScript(folder, { done }), { signal: closing.signal })
+      const ran = await hands.run(runningScript(folder, { done }), { signal: closing.signal })
       if (ran.ok && ran.stdout.includes(done)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
       else running.add(folder)
     }
@@ -115,10 +115,10 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   }
 
   /** folder의 글이 끝날 때까지 기다린다. 끝내 아니면 false */
-  async function settled(server: Server, connection: Connection, folder: string, signal: AbortSignal): Promise<boolean> {
+  async function settled(server: Server, hands: Hands, folder: string, signal: AbortSignal): Promise<boolean> {
     const until = performance.now() + wait.maxMs
     for (;;) {
-      if (!(await ask(server, connection, [folder])).size) return true
+      if (!(await ask(server, hands, [folder])).size) return true
       if (closing.signal.aborted || signal.aborted || performance.now() >= until) return false
       await delay(wait.pollMs, undefined, { signal: AbortSignal.any([closing.signal, signal]) }).catch(() => {})
     }
@@ -128,13 +128,13 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
    * going의 파일을 덮던 앞의 글이 아직 돌면 끝날 때까지 기다린다. 두 글이 같이 쓰면 내용이 섞인다.
    * 돌려주는 것은 끝내 끝나지 않은 파일
    */
-  async function stillWriting(server: Server, connection: Connection, going: Waiting[]): Promise<Set<string>> {
+  async function stillWriting(server: Server, hands: Hands, going: Waiting[]): Promise<Set<string>> {
     const wanted = new Set(going.map(({ item }) => item.target))
     const until = performance.now() + wait.maxMs
     for (;;) {
       // 끊긴 뒤 서버 정보를 고쳤어도 살핀다. 다른 서버면 그 난수 폴더가 없어서 바로 풀린다
       const earlier = (unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target))
-      await ask(server, connection, earlier.map((one) => one.folder))
+      await ask(server, hands, earlier.map((one) => one.folder))
       const left = new Set((unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target)).map((one) => one.target))
       const stopped = closing.signal.aborted || going.every(({ item }) => item.signal.aborted)
       if (!left.size || stopped || performance.now() >= until) return left
@@ -160,8 +160,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             refuse(one, new UploadError(changed ? 'server-changed' : one.item.signal.aborted ? 'cancelled' : 'folder'), paused(one.item.signal))
           } else going.push(one)
         }
+        const hands = userHands(server, session, connection, log)
         if (going.length && unsure.get(server.id)?.length) {
-          const busy = await stillWriting(server, connection, going)
+          const busy = await stillWriting(server, hands, going)
           going.splice(0, going.length, ...going.filter((one) => {
             if (!busy.has(one.item.target)) return true
             open.delete(one)
@@ -207,7 +208,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           if (!going.length) return
           const script = replaceScript(going.map(({ item }) => ({ temp: item.temp, target: item.target })), marks)
           const bytes = going.reduce((sum, { item }) => sum + item.size, 0)
-          const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) })
+          const ran = await hands.run(script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) })
           const out = ran.ok ? ran.stdout.split('\n') : []
           // 명령을 받지 않았거나 글이 시작하지 않고 끝났다(sftp만 되는 계정)
           const notRun = ran.ok ? ran.exit !== null && !out.includes(marks.start) : ran.code === 'refused'

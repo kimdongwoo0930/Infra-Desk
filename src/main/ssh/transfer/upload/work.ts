@@ -4,7 +4,6 @@ import type { Server } from '../../../../shared/models/server'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { joinPath } from '../../../../shared/rules/path'
 import { localAttrs, type SourceFile } from '../../../localFiles/source'
-import type { Recorder } from '../../../log/record'
 import { platform } from '../../../system/platform'
 import type { Bound } from '../../files/bound'
 import { attrsOf } from '../../files/list'
@@ -27,7 +26,6 @@ import type { Temps } from './temps'
 import type { UploadPlan } from './plan'
 
 export interface WorkDeps {
-  log: Recorder
   useOpen: Queue['useOpen']
   limits: ScanLimits
   chunk: number
@@ -39,7 +37,7 @@ export interface WorkDeps {
   recheck: Recheck
 }
 
-export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck }: WorkDeps) {
+export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck }: WorkDeps) {
   const { resumable, again, halfWritten, localHash } = recheck
   const { remember, tidy, privateFolder } = temps
 
@@ -82,7 +80,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
     function cover(context: FileContext, partial: Kept, target: string, expected: Stamp | undefined, began: boolean): Later {
       const { server, signal, finishing, interrupted } = context
       const sending = (): void => context.keep({ ...partial, replacing: true })
-      const later = replacer.add({ server, bound, temp: partial.temp, target, expected, size: partial.size, signal, finishing, own, sending, resumed: interrupted, ...(began && { began: true as const }) })
+      const later = replacer.add({ server, bound, hands: context.hands, temp: partial.temp, target, expected, size: partial.size, signal, finishing, own, sending, resumed: interrupted, ...(began && { began: true as const }) })
       return { later }
     }
 
@@ -99,7 +97,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
       ended: clear,
       where: (index) => whereOf(item, index),
       slots: { per: 'server', count: uploadParallel, chunk },
-      async ready(session, remaining) {
+      async ready({ session }, remaining) {
         // 멈춘 사이 올릴 폴더가 링크로 바뀌면 그 너머에 올린다
         const real = await session.realpath(root).catch((error: unknown) => {
           if (session.dead) throw error
@@ -118,7 +116,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
         if (isTempPath(parent)) temps.spend(server.id, parent, bound)
         void useOpen(server, (session) => tidy(server, session)).catch(() => {})
       },
-      async folders(session, signal, named) {
+      async folders({ session }, signal, named) {
         const making = limited(limits.parallel)
         let failed = false
         const redo = tried
@@ -166,7 +164,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
           const there = await stampAt(session, joinPath(folder, name))
           if (there?.type !== S_IFREG || !looksSent(there, ours) || (job.mode === 'overwrite' && expected && !changedSince(expected, there))) return undefined
           const path = joinPath(folder, name)
-          const [theirs, mine] = await Promise.all([remoteHash({ connection: context.connection, server, log, signal }, path, ours.size), localHash(job.source, ours.size, signal).catch(() => undefined)])
+          const [theirs, mine] = await Promise.all([remoteHash({ hands: context.hands, signal }, path, ours.size), localHash(job.source, ours.size, signal).catch(() => undefined)])
           if (signal.aborted) return undefined
           if (theirs !== undefined) return theirs === mine ? name : undefined
           // 해시를 못 재는 계정(SFTP만)은 올릴 때 적어 둔 주인과 같을 때만
@@ -179,7 +177,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
           if (partial?.replacing) {
             const inside = parentOf(partial.temp)
             hold(server, inside)
-            if (!(await replacer.settled(server, context.connection, inside, signal))) {
+            if (!(await replacer.settled(server, context.hands, inside, signal))) {
               if (signal.aborted) return
               throw new Interrupted(true, BUSY)
             }
@@ -207,7 +205,7 @@ export function createUploadWork({ log, useOpen, limits, chunk, uploadParallel, 
               const now = await localAttrs(job.source.path, job.source.follow === true)
               const there = await stampAt(session, target)
               if (there?.type === S_IFREG && there.size === partial.size && sameStamp(partial, now)) {
-                const [theirs, ours] = await Promise.all([remoteHash({ connection: context.connection, server, log, signal }, target, partial.size), localHash(job.source, partial.size, signal)])
+                const [theirs, ours] = await Promise.all([remoteHash({ hands: context.hands, signal }, target, partial.size), localHash(job.source, partial.size, signal)])
                 if (theirs !== undefined && theirs === ours) {
                   progress(partial.size)
                   set(undefined)

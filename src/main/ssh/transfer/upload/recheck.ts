@@ -1,7 +1,6 @@
 // 이어 올리기 전의 확인: 지난번의 임시 파일과 덮다 만 대상
 import { headHash } from '../../../localFiles/hash'
 import { openSource, type SourceFile } from '../../../localFiles/source'
-import type { Recorder } from '../../../log/record'
 import { boundTo } from '../../files/bound'
 import { attrsOf, whole } from '../../files/list'
 import { removeTemp } from '../../files/save'
@@ -17,7 +16,7 @@ import { parentOf, stampAt, statusOf, typeOf } from './remote'
 import type { LocalNode } from './scan'
 import type { Temps } from './temps'
 
-export function createRecheck({ log, resumeMin, resumeTail, temps }: { log: Recorder; resumeMin: number; resumeTail: number; temps: Temps }) {
+export function createRecheck({ resumeMin, resumeTail, temps }: { resumeMin: number; resumeTail: number; temps: Temps }) {
   /** 이어 붙일 만큼 옮겼거나 다 옮겼다 */
   const resumable = (partial: Kept): boolean => partial.temp !== '' && partial.mark > 0 && (partial.mark >= resumeMin || partial.mark === partial.size)
 
@@ -45,12 +44,12 @@ export function createRecheck({ log, resumeMin, resumeTail, temps }: { log: Reco
   }
 
   /** 덮다 만 그대로인지: 대상의 내용이 임시 파일의 앞부분(대상의 크기만큼)과 같다. 견줄 수 없으면 아니다 */
-  async function halfWritten({ connection, server, signal, checking }: FileContext, partial: Kept, target: string, size: number): Promise<boolean> {
+  async function halfWritten({ hands, signal, checking }: FileContext, partial: Kept, target: string, size: number): Promise<boolean> {
     if (size === 0) return true
     if (size > partial.size) return false
     checking(true)
     try {
-      const [theirs, ours] = await Promise.all([target, partial.temp].map((path) => remoteHash({ connection, server, log, signal }, path, size)))
+      const [theirs, ours] = await Promise.all([target, partial.temp].map((path) => remoteHash({ hands, signal }, path, size)))
       return theirs !== undefined && theirs === ours
     } finally {
       checking(false)
@@ -62,7 +61,7 @@ export function createRecheck({ log, resumeMin, resumeTail, temps }: { log: Reco
    * 물어야 하면 던진다
    */
   async function again(context: FileContext, source: LocalNode, partial: Kept, guarded: boolean): Promise<{ handle: Buffer; local: SourceFile } | undefined> {
-    const { server, session, connection, signal, checking } = context
+    const { server, session, hands, signal, checking } = context
     let handle: Buffer | undefined
     let local: SourceFile | undefined
     let used = false
@@ -101,7 +100,7 @@ export function createRecheck({ log, resumeMin, resumeTail, temps }: { log: Reco
           return (await readFully(session, opened, theirs, length, partial.mark - length)) === length && mine.equals(theirs)
         },
         async prefix() {
-          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, partial.temp, partial.mark), headHash((buffer, size, position) => now.read(buffer, size, position), partial.mark, signal)])
+          const [theirs, mine] = await Promise.all([remoteHash({ hands, signal }, partial.temp, partial.mark), headHash((buffer, size, position) => now.read(buffer, size, position), partial.mark, signal)])
           return theirs !== undefined && theirs === mine
         }
       })

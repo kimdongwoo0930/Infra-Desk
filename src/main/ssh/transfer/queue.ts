@@ -15,6 +15,8 @@ import { createFileLinks, type FileLinksOptions } from '../files/links'
 import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { createSlots, type Share, type Slots } from './slots'
+import type { Recorder } from '../../log/record'
+import { userHands, type Hands } from './hands'
 import { Ledger, type AskKind } from './resume/ledger'
 import { createRetry } from './resume/retry'
 import { restoredLine, savedLine, type SavedLine } from './resume/saved'
@@ -26,6 +28,7 @@ export type { SavedLine }
 
 export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   data: DataService
+  log: Recorder
   /** 잠들지 않게 붙든다. 돌려주는 것을 부르면 푼다 */
   holdAwake: () => () => void
   /** Finder·탐색기에서 보이기 */
@@ -102,7 +105,7 @@ interface Look {
 
 const kindOf = (error: unknown): string | undefined => (typeof error === 'object' && error !== null ? (error as { kind?: string }).kind : undefined)
 
-export function createQueue({ data, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
+export function createQueue({ data, log, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
   /** 다음에 맺는 연결이 저절로 하는 것인 서버 */
   const quiet = new Set<string>()
   const links = createFileLinks({
@@ -416,9 +419,10 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
-  async function move(line: Line, index: number, session: Session, connection: VerifiedConnection, share: Share): Promise<void> {
+  async function move(line: Line, index: number, hands: Hands, share: Share): Promise<void> {
     const { ledger, server } = line
     const { signal } = line.cancel
+    const { session } = hands
     let held = false
     const finishing = (on: boolean): void => {
       if (on === held) return
@@ -438,8 +442,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     try {
       const rest = await line.work.file(index, {
         server,
+        hands,
         session,
-        connection,
         signal,
         slots: share,
         finishing,
@@ -505,15 +509,16 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       try {
         const now = data.servers.get(line.server.id)
         if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
+        const hands = userHands(now, session, connection, log)
         try {
-          await (line.folders ??= prepare(line, session, signal))
+          await (line.folders ??= prepare(line, hands, signal))
         } catch (error) {
           if (signal.aborted) return
           if (session.dead) return pauseServer(line.server.id)
           if (error instanceof NotReady) return pause(line, false, error.message)
           return stop(line, line.work.reason(error))
         }
-        if (index !== undefined && !signal.aborted) await move(line, index, session, connection, share)
+        if (index !== undefined && !signal.aborted) await move(line, index, hands, share)
       } finally {
         // 옮기지 않고 그만둔 것은 다음에 다시 한다
         if (index !== undefined && signal.reason === PAUSE) line.ledger.back(index)
@@ -524,13 +529,13 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   }
 
   /** 줄마다 한 번(다시 돌릴 때마다): 볼 것을 보고 폴더를 만든다 */
-  async function prepare(line: Line, session: Session, signal: AbortSignal): Promise<void> {
+  async function prepare(line: Line, hands: Hands, signal: AbortSignal): Promise<void> {
     if (line.unready) {
-      const why = await line.work.ready?.(session, Math.max(0, line.shown.bytes - line.shown.bytesDone))
+      const why = await line.work.ready?.(hands, Math.max(0, line.shown.bytes - line.shown.bytesDone))
       if (why) throw new NotReady(why)
       line.unready = false
     }
-    await line.work.folders(session, signal, (name) => (line.shown.name = name))
+    await line.work.folders(hands, signal, (name) => (line.shown.name = name))
   }
 
   /** 서버의 줄을 정한 수까지 돌린다 */

@@ -54,8 +54,8 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     timeoutMs: (bytes) => replaceBaseMs + Math.ceil((bytes / replaceMinBytesPerSecond) * 1000)
   })
 
-  const recheck = createRecheck({ log, resumeMin, resumeTail, temps })
-  const work = createUploadWork({ log, useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck })
+  const recheck = createRecheck({ resumeMin, resumeTail, temps })
+  const work = createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck })
   const prepare = createPrepare({ use, limits, listEntries, serverFree, temps, work })
 
   return {
