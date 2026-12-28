@@ -23,16 +23,33 @@ export interface Snapshot {
   gone?: true
 }
 
-export type SaveFailure = 'permission' | 'not-file' | 'no-temp' | 'exposed' | 'upload' | 'no-cksum' | 'no-command' | 'disconnected' | 'unknown'
+export type SaveFailure =
+  | 'permission'
+  | 'not-file'
+  | 'no-temp'
+  | 'exposed'
+  | 'upload'
+  | 'no-cksum'
+  | 'no-command'
+  /** 쓰지 못했지만 원래 파일은 그대로다(사본을 못 만듦, 되돌림) */
+  | 'untouched'
+  | 'no-create'
+  /** 되돌리지도 못해 원래 파일이 일부만 남았다 */
+  | 'broken'
+  | 'disconnected'
+  | 'unknown'
 
 export class SaveError extends Error {
   readonly kind: SaveFailure
-  /** 'unknown'일 때 새 내용이 있는 곳 */
+  /** 'unknown', 'broken'일 때 새 내용이 있는 곳 */
   readonly temp?: string
-  constructor(kind: SaveFailure, temp?: string) {
+  /** 원래 내용을 옮겨 둔 곳. 'unknown'이면 있을 수도 있다 */
+  readonly backup?: string
+  constructor(kind: SaveFailure, temp?: string, backup?: string) {
     super(kind)
     this.kind = kind
     this.temp = temp
+    this.backup = backup
   }
 }
 
@@ -184,6 +201,17 @@ async function compare({ session, path, bytes, limits, signal }: SaveJob): Promi
   }
 }
 
+const UNTOUCHED: readonly number[] = [
+  SAVE_EXIT.noTemp,
+  SAVE_EXIT.target,
+  SAVE_EXIT.changed,
+  SAVE_EXIT.noCksum,
+  SAVE_EXIT.noBackup,
+  SAVE_EXIT.restored,
+  SAVE_EXIT.noCreate,
+  SAVE_EXIT.notWritten
+]
+
 export async function saveFile(job: SaveJob): Promise<Saved> {
   const { session, target, path, bytes, seen, signal, temps } = job
   const gone = (): Saved => ({ kind: 'gone', snapshot: { size: 0, modifiedAt: 0, mode: seen.mode, gone: true } })
@@ -210,8 +238,12 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     // 3. 여기서부터는 결과를 알기 전까지 임시 파일이 하나뿐인 온전한 사본일 수 있다
     if (!seen.gone && seen.cksum === undefined) return await compare(job)
     const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
-    const script = seen.gone ? createScript(made.path, path, seen.mode, marks) : overwriteScript(made.path, path, seen.cksum!, marks)
     const written = await cksumInPieces(bytes)
+    // 임시 파일과 같은 폴더의 같은 모양 이름
+    const backup = made.path.replace(/[0-9a-f]{24}$/, randomBytes(12).toString('hex'))
+    const script = seen.gone
+      ? createScript(made.path, path, seen.mode, written, marks)
+      : overwriteScript({ temp: made.path, target: path, backup, expected: seen.cksum!, next: written }, marks)
     temps.keep(made.path)
     temp = undefined
     const ran = await runScript(target, script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs })
@@ -223,14 +255,17 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     }
     const exit = ran.ok ? ran.exit : null
     if (ran.ok && exit === 0 && ran.stdout.includes(`${marks.done} ${written}\n`)) {
+      // 쓴 것은 스크립트의 cksum으로 확인됐고 임시 파일도 지워졌다. 뒤의 것을 못 보면 고친 때를 모르는 것뿐이다
       const after = await look(session, path).catch(() => undefined)
-      if (after?.size !== bytes.length) throw new SaveError('unknown', made.path)
-      temp = made.path
-      return { kind: 'saved', uid: after.uid, snapshot: { size: after.size, modifiedAt: after.modifiedAt, mode: after.mode, cksum: written } }
+      const seenNow = after?.size === bytes.length ? after : undefined
+      return { kind: 'saved', uid: seenNow?.uid, snapshot: { size: bytes.length, modifiedAt: seenNow?.modifiedAt ?? 0, mode: seenNow?.mode ?? seen.mode, cksum: written } }
     }
-    // 원래 파일에 손대지 않고 그만둔 것
-    if (exit === SAVE_EXIT.noTemp || exit === SAVE_EXIT.target || exit === SAVE_EXIT.changed || exit === SAVE_EXIT.noCksum) {
+    if (exit === SAVE_EXIT.broken) throw new SaveError('broken', made.path, backup)
+    // 원래 파일이 그대로인 것
+    if (exit !== null && UNTOUCHED.includes(exit)) {
       temp = made.path
+      if (exit === SAVE_EXIT.noBackup || exit === SAVE_EXIT.restored || exit === SAVE_EXIT.notWritten) throw new SaveError('untouched')
+      if (exit === SAVE_EXIT.noCreate) throw new SaveError('no-create')
       if (exit === SAVE_EXIT.noTemp) throw new SaveError('upload')
       if (exit === SAVE_EXIT.noCksum) throw new SaveError('no-cksum')
       // 링크나 폴더로 바뀌었으면 그렇게, 없어졌으면 물어본다
@@ -240,7 +275,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
       }
       return await compare(job)
     }
-    throw new SaveError('unknown', made.path)
+    throw new SaveError('unknown', made.path, seen.gone ? undefined : backup)
   } catch (error) {
     if (error instanceof SaveError) throw error
     if (statusOf(error) === SFTP_STATUS.permissionDenied) throw new SaveError('permission')

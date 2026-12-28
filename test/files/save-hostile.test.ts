@@ -15,7 +15,8 @@ interface Faults {
   /** 이 번째 요청(SFTP나 exec)에서 답하지 않고 연결을 끊는다 */
   cutAt?: number
   /** 옮겨 담기: 반만 쓰고 실패, 답 없음, 거절 */
-  copy?: 'full' | 'silent' | 'refused'
+  /** full: 다 못 쓰고 되돌리지도 못한다. rollback: 다 못 써서 되돌린다 */
+  copy?: 'full' | 'rollback' | 'silent' | 'refused'
   /** 임시 파일의 크기를 속인다 */
   tempSize?: number
   /** /tmp에 만들지 못한다 */
@@ -108,7 +109,10 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
     const start = /printf '%s\\n' '([^']+)'/.exec(script)![1]!
     const done = /printf '%s %s\\n' '([^']+)'/.exec(script)![1]!
     channel.write(`.bashrc가 찍은 글\n${start}\n`)
+    const backup = /set -C; cat < '[^']+' > '([^']+)'/.exec(script)![1]!
     const end = (status: number): void => {
+      // 제대로 끝나면(저장, 되돌림) 스크립트가 임시 파일을 지운다
+      if (status === 0 || status === 17) disk.delete(temp)
       if (status === 0) channel.write(`${done} ${cksum(disk.get(target)!)}\n`)
       channel.exit(status)
       channel.end()
@@ -121,9 +125,14 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
     if (faults.exit !== undefined) return end(faults.exit)
     if (cksum(disk.get(target)!) !== expected) return end(12)
     if (faults.copy === 'silent') return void half()
-    if (faults.copy === 'full') half()
-    else disk.set(target, Buffer.from(content))
-    end(faults.copy === 'full' ? 13 : 0)
+    if (faults.copy === 'rollback') return end(17)
+    if (faults.copy === 'full') {
+      disk.set(backup, Buffer.from(disk.get(target)!))
+      half()
+      return end(13)
+    }
+    disk.set(target, Buffer.from(content))
+    end(0)
   }
 
   const ssh = await server(t, {
@@ -156,7 +165,7 @@ test('저장한다. 임시 파일은 지운다', async (t) => {
   assert.equal(ok(await s.save(await s.open())).kind, 'saved')
   assert.equal(s.content(PATH), NEW)
   assert.deepEqual(s.temps(), [])
-  assert.match(s.scripts[0]!, /exec 3< '\/tmp\/infradesk-[0-9a-f]{24}'[^]*cat <&3 > '\/srv\/app.conf' \|\| exit 13\n/)
+  assert.match(s.scripts[0]!, /exec 3< '\/tmp\/infradesk-[0-9a-f]{24}'[^]*cat <&3 > '\/srv\/app.conf' && /)
 })
 
 test('저장하는 동안 어느 자리에서 끊겨도 원래 파일이 온전하거나 임시 파일이 온전하다', async (t) => {
@@ -194,19 +203,41 @@ test('명령을 받지 않는 서버에서는 손댄 것이 없어서 임시 파
   assert.ok(!result.ok && result.message === '이 서버에서는 저장할 수 없어요')
 })
 
-test('디스크가 꽉 차거나 답이 없으면, 임시 파일을 남기고 어디 있는지 알린다', async (t) => {
-  for (const copy of ['full', 'silent'] as const) {
-    const s = await fake(t, { copy })
-    const result = await s.save(await s.open())
-    assert.equal(code(result), 'unknown', copy)
-    const [temp] = s.temps()
-    assert.equal(s.content(temp!), NEW, copy)
-    assert.ok(!result.ok && result.message === `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${temp}에 있어요`)
-    // 다음에 연결해도 지우지 않는다
-    s.files.connected(s.saved.id)
-    ok(await s.files.home(s.saved.id))
-    assert.deepEqual(s.temps(), [temp], copy)
-  }
+test('답이 없으면, 임시 파일을 남기고 어디 있는지 알린다', async (t) => {
+  const s = await fake(t, { copy: 'silent' })
+  const result = await s.save(await s.open())
+  assert.equal(code(result), 'unknown')
+  const [temp] = s.temps()
+  assert.equal(s.content(temp!), NEW)
+  assert.ok(!result.ok && result.message === `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${temp}에 있어요`)
+  // 다음에 연결해도 지우지 않는다
+  s.files.connected(s.saved.id)
+  ok(await s.files.home(s.saved.id))
+  assert.deepEqual(s.temps(), [temp])
+})
+
+test('써지지 않아 되돌렸으면 원래 파일은 그대로고, 다음 저장은 다시 묻지 않는다', async (t) => {
+  const faults: Faults = { copy: 'rollback' }
+  const s = await fake(t, faults)
+  const file = await s.open()
+  const result = await s.save(file)
+  assert.deepEqual([code(result), s.content(PATH), s.temps()], ['untouched', OLD, []])
+  assert.ok(!result.ok && result.message === '저장하지 못했어요. 서버의 파일은 그대로예요. 디스크가 꽉 찼을 수 있어요')
+  delete faults.copy
+  assert.equal(ok(await s.save(file)).kind, 'saved')
+})
+
+test('되돌리지도 못하면 원래 내용과 새 내용을 둘 다 남기고 자리를 알린다', async (t) => {
+  const s = await fake(t, { copy: 'full' })
+  const result = await s.save(await s.open())
+  assert.equal(code(result), 'broken')
+  const temps = s.temps()
+  const [old, made] = [temps.find((path) => s.content(path) === OLD)!, temps.find((path) => s.content(path) === NEW)!]
+  assert.ok(!result.ok && result.message === `저장하다 실패해서 서버의 파일이 일부만 남았어요. 원래 내용은 서버의 ${old}에, 새 내용은 ${made}에 있어요`, String(!result.ok && result.message))
+  // 다음에 연결해도, 덮어써 저장해도 지우지 않는다
+  s.files.connected(s.saved.id)
+  ok(await s.files.home(s.saved.id))
+  assert.equal(s.temps().length, 2)
 })
 
 test('올린 크기가 다르면 원래 파일에 손대지 않는다', async (t) => {
@@ -230,8 +261,8 @@ test('같은 파일을 저장하는 중에는 또 저장하지 않는다', async
   assert.deepEqual([code(first), code(second)], ['ok', 'busy'])
 })
 
-test('명령이 손대지 않고 끝난 번호는 임시 파일을 지우고, 쓰다가 실패한 번호는 남긴다', async (t) => {
-  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [13, 'unknown', 1], [2, 'unknown', 1]] as const) {
+test('원래 파일이 그대로인 번호는 임시 파일을 지우고, 되돌리지 못했거나 모르는 번호는 남긴다', async (t) => {
+  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [18, 'no-create', 0], [13, 'broken', 1], [2, 'unknown', 1]] as const) {
     t.diagnostic(`exit ${exit}`)
     const s = await fake(t, { exit })
     const result = await s.save(await s.open())
@@ -308,4 +339,12 @@ test('멈춘 폴더를 펼쳐 파일 연결이 끊기는 것과 저장이 겹쳐
     if (result.ok) assert.equal(original, NEW)
     else if (result.code !== 'unknown') assert.equal(original, OLD, `${delay}ms: ${result.code}`)
   }
+})
+
+test('다시 볼 때 옛것도 새것도 아니면 아직 쓰는 중이라 몇 번 더 본다', async (t) => {
+  const s = await fake(t, { copy: 'silent' }, { settleEveryMs: 300 })
+  assert.equal(code(await s.save(await s.open())), 'unknown')
+  // 반만 써진 것이 조금 뒤에 다 써진다
+  setTimeout(() => s.disk.set(PATH, Buffer.from(NEW)), 450)
+  assert.equal((await s.files.settle(s.saved.id, PATH))?.kind, 'saved')
 })

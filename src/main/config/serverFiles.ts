@@ -38,5 +38,8 @@ export const fileSnapshotsMax = 1000
 export const fileWriteParallel = 8
 /** cksum을 한 번에 셈하는 크기(byte). 그 사이마다 쉰다. 늘리면 조금 빨리 끝나지만 그동안 앱이 멈칫한다 */
 export const cksumPieceBytes = 1024 * 1024
+/** 끝을 모르는 저장을 다시 연결된 뒤에 볼 때, 옛것도 새것도 아니면(아직 쓰는 중) 다시 보는 간격(ms)과 횟수 */
+export const settleEveryMs = 3000
+export const settleRetries = 3
 /** 서버 안에서 임시 파일을 원래 파일에 옮겨 담는 시간(ms). 늘리면 느린 디스크를 더 기다린다 */
 export const fileCopyMaxMs = 60_000

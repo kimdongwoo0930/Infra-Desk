@@ -1,6 +1,6 @@
 // 명령을 돌리지 않는 계정(ForceCommand)과, 저절로 하는 확인. 진짜 sshd로
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -60,4 +60,18 @@ test('저절로 하는 확인은 파일 연결이 열려 있을 때만 한다. �
   while (files.count() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(await files.check(saved.id, path), null)
   assert.equal(files.count(), 0)
+})
+
+test('쓸 수 없는 폴더에 없어진 파일을 새로 만들려 하면 그렇게 말하고 임시 파일을 남기지 않는다', { skip: skipSshd || process.getuid?.() === 0 }, async (t) => {
+  const { files, saved, root, path, logged } = await practice(t)
+  const file = ok(await files.read(saved.id, path))
+  rmSync(path)
+  const gone = ok(await files.save(saved.id, path, file.ticket, 'port=81\n'))
+  assert.ok(gone.kind === 'gone')
+  chmodSync(root, 0o500)
+  const result = await files.save(saved.id, path, gone.ticket, 'port=81\n')
+  chmodSync(root, 0o700)
+  assert.deepEqual([code(result), !result.ok && result.message], ['no-create', '이 폴더에 쓸 권한이 없어요'])
+  const temps = logged.flatMap((entry) => /exec 3< '(\/tmp\/infradesk-[0-9a-f]{24})'|\[ -r '(\/tmp\/infradesk-[0-9a-f]{24})' \]/.exec(entry.command)?.slice(1).filter(Boolean) ?? [])
+  assert.ok(temps.length > 0 && temps.every((temp) => !existsSync(temp!)), temps.join())
 })

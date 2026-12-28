@@ -8,7 +8,7 @@ import { fail } from '../../../shared/rules/serverRules'
 import { isCleanPath } from '../../../shared/rules/path'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
-import { fileSnapshotsMax, sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
+import { fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
@@ -44,14 +44,16 @@ const FILE_MESSAGES: Record<FileFailure, string> = {
   failed: '파일을 읽지 못했어요'
 }
 
-const SAVE_MESSAGES: Record<Exclude<SaveFailure, 'unknown'>, string> = {
+const SAVE_MESSAGES: Record<Exclude<SaveFailure, 'unknown' | 'broken'>, string> = {
   permission: '권한이 없어서 저장할 수 없어요',
-  'not-file': '파일이 아니라서 저장할 수 없어요',
+  'not-file': '다른 것으로 바뀌어서 저장하지 않았어요. 파일을 다시 열어 주세요',
   'no-temp': '임시 파일을 만들 수 없어서 저장하지 못했어요',
   exposed: '임시 파일을 남이 읽지 못하게 할 수 없어서 저장하지 않았어요',
   upload: '저장하지 못했어요. 서버의 파일은 그대로예요',
   'no-cksum': '이 서버에서는 저장할 수 없어요',
   'no-command': '이 서버에서는 저장할 수 없어요',
+  untouched: '저장하지 못했어요. 서버의 파일은 그대로예요. 디스크가 꽉 찼을 수 있어요',
+  'no-create': '이 폴더에 쓸 권한이 없어요',
   disconnected: '연결이 끊겨서 저장하지 못했어요. 서버의 파일은 그대로예요'
 }
 
@@ -81,6 +83,8 @@ export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   /** 시험에서 작은 값을 쓴다 */
   copyMs?: number
   /** 시험에서 작은 값을 쓴다 */
+  settleEveryMs?: number
+  /** 시험에서 작은 값을 쓴다 */
   readLimits?: Partial<ReadLimits>
 }
 
@@ -102,10 +106,12 @@ interface Held {
 interface Unsure {
   temp: string
   cksum: string
+  /** 원래 내용의 사본이 남았을 수 있는 곳 */
+  backup?: string
   bound: Bound
 }
 
-export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
   /** 아래 셋은 서버 id와 경로마다 하나 */
@@ -191,7 +197,8 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
   /** 제대로 저장했으면 앞서 남겨 둔 사본은 필요 없다 */
   async function forgetUnsure(serverId: string, key: string, bound: Bound, session: Session): Promise<void> {
     for (const entry of unsure.get(key) ?? []) {
-      if (sameBound(entry.bound, bound) && !(await removeTemp(session, entry.temp))) temporaries(serverId).add(entry.temp)
+      if (!sameBound(entry.bound, bound)) continue
+      for (const path of [entry.temp, entry.backup]) if (path && !(await removeTemp(session, path))) temporaries(serverId).add(path)
     }
     unsure.delete(key)
   }
@@ -261,9 +268,11 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
       return { ok: true, value: { kind: 'conflict', ticket: offer.ticket, changedAt: saved.snapshot.modifiedAt, current: saved.current } }
     } catch (error) {
       if (error instanceof SaveError) {
+        // 둘 다 남긴다. 저절로 지우지 않는다
+        if (error.kind === 'broken') return fail('broken', `저장하다 실패해서 서버의 파일이 일부만 남았어요. 원래 내용은 서버의 ${error.backup}에, 새 내용은 ${error.temp}에 있어요`)
         if (error.kind !== 'unknown') return fail(error.kind, SAVE_MESSAGES[error.kind])
         const sum = await cksumInPieces(bytes)
-        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, cksum: sum, bound: known.bound }])
+        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, ...(error.backup && { backup: error.backup }), cksum: sum, bound: known.bound }])
         return fail('unknown', `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${error.temp}에 있어요`)
       }
       // 명령을 보낸 뒤의 일은 saveFile이 unknown으로 알린다. 여기는 그 전이다
@@ -286,8 +295,16 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     if (!server || !known || !last || !stillBound(last.bound, server) || !sameBound(last.bound, known.bound) || saving.has(key)) return null
     const max = data.settings.get().files.editMaxMB * 1024 * 1024
     const result = await ask(serverId, async (session) => {
-      const { attrs, bytes } = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
-      if (!bytes || (await cksumInPieces(bytes)) !== last.cksum || held.get(key) !== known) return null
+      let read = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
+      let sum = read.bytes && (await cksumInPieces(read.bytes))
+      // 옛것도 새것도 아니면 서버에서 아직 쓰는 중일 수 있다. 몇 번 더 본다
+      for (let i = 0; i < settleRetries && sum !== last.cksum && sum !== known.snapshot.cksum; i++) {
+        await new Promise((resolve) => setTimeout(resolve, settleMs))
+        read = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
+        sum = read.bytes && (await cksumInPieces(read.bytes))
+      }
+      const { attrs, bytes } = read
+      if (!bytes || sum !== last.cksum || held.get(key) !== known) return null
       await forgetUnsure(serverId, key, last.bound, session)
       const snapshot: Snapshot = { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: last.cksum }
       return outcome({ snapshot, uid: attrs.uid }, hold(key, { ...known, offer: undefined, snapshot }))
@@ -306,7 +323,8 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
       const now = await look(session, path)
       if (!now) return 'gone'
       // 서버의 값끼리만 견준다
-      return now.size === known.snapshot.size && now.modifiedAt === known.snapshot.modifiedAt ? 'same' : 'changed'
+      // 고친 때 0은 저장한 뒤에 보지 못한 것이다
+      return now.size === known.snapshot.size && (known.snapshot.modifiedAt === 0 || now.modifiedAt === known.snapshot.modifiedAt) ? 'same' : 'changed'
     })
     // 보는 동안 저장했거나 다시 읽었으면 낡은 답이다
     return result.ok && held.get(key) === known ? result.value : null
