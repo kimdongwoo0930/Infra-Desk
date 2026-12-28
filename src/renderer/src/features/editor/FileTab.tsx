@@ -25,7 +25,8 @@ const CodeView = lazy(async () => {
 export function FileTab({ server, path }: { server: Server; path: string }) {
   const key = docKey(server.id, path)
   const doc = useDocs((s) => s.docs[key])
-  const connected = useData((s) => statusOf(s.statuses, server.id) === 'connected')
+  const status = useData((s) => statusOf(s.statuses, server.id))
+  const connected = status === 'connected'
   const missing = doc === undefined
 
   // 볼 때 읽는다. 연결되기 전이면 연결된 뒤에. 실패는 스스로 되풀이하지 않는다
@@ -58,7 +59,7 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
             }
           />
         </div>
-      ) : doc?.loading || connected ? (
+      ) : doc?.loading || connected || status === 'checking' ? (
         <Ghost />
       ) : (
         <div className="flex flex-1 items-center justify-center">

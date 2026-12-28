@@ -27,8 +27,9 @@ export function createScreenHandlers(data: DataService) {
       const tabs = (entry?.tabs ?? []).filter((tab) => tab === 'edit' || fileTabPath(tab) !== undefined || Object.hasOwn(terminals, tab))
       // 모양을 적기 전에 꺼진 것
       tabs.push(...Object.keys(terminals).filter((tab) => !tabs.includes(tab)))
-      if (!tabs.length) continue
-      result.servers[id] = { tabs, active: entry && tabs.includes(entry.active) ? entry.active : 'overview' }
+      const tree = entry?.tree
+      if (!tabs.length && !tree) continue
+      result.servers[id] = { tabs, active: entry && tabs.includes(entry.active) ? entry.active : 'overview', ...(tree && { tree }) }
       result.terminals[id] = terminals
     }
     return result
@@ -36,7 +37,7 @@ export function createScreenHandlers(data: DataService) {
 
   function save(value: unknown): void {
     const layout: ScreenLayout | null = parseLayout(value)
-    if (layout) void data.screen.save(layout)
+    if (layout) data.screen.save(layout)
   }
 
   return { restore, save }

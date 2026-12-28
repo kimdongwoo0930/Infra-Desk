@@ -1,8 +1,10 @@
-// screen.json: 고른 서버와 탭. 화면이 보낸 것과 파일에서 읽은 것을 같은 규칙으로 거른다
+// screen.json: 고른 서버와 탭, 파일 트리의 모양. 화면이 보낸 것과 파일에서 읽은 것을 같은 규칙으로 거른다
 import { join } from 'node:path'
-import type { ScreenLayout, ServerLayout } from '../../shared/models/screen'
-import { fileTabsMax, idMaxChars } from '../../shared/config/limits'
+import type { ScreenLayout, ServerLayout, TreeLayout } from '../../shared/models/screen'
+import { fileTabsMax, idMaxChars, treeExpandedMax } from '../../shared/config/limits'
 import { fileTabPath } from '../../shared/rules/fileTab'
+import { isCleanPath } from '../../shared/rules/path'
+import { screenWriteDelayMs } from '../config/app'
 import { terminalsMax } from '../config/terminal'
 import { isRecord, JsonDoc, type Raw, type Report, type WriteText } from './jsonDoc'
 import { Queue } from './queue'
@@ -17,6 +19,12 @@ const isKey = (value: unknown): value is string => typeof value === 'string' && 
 
 const empty = (): ScreenLayout => ({ view: null, servers: {} })
 
+function parseTree(raw: unknown): TreeLayout | undefined {
+  if (!isRecord(raw) || !isCleanPath(raw['root'])) return
+  const expanded = Array.isArray(raw['expanded']) ? [...new Set(raw['expanded'].filter(isCleanPath))].slice(0, treeExpandedMax) : []
+  return { root: raw['root'], expanded, selected: isCleanPath(raw['selected']) ? raw['selected'] : null }
+}
+
 export function parseLayout(raw: unknown): ScreenLayout | null {
   if (!isRecord(raw) || !isRecord(raw['servers'])) return null
   const servers: Record<string, ServerLayout> = {}
@@ -27,13 +35,14 @@ export function parseLayout(raw: unknown): ScreenLayout | null {
       .filter((tab) => fileTabPath(tab) === undefined || ++files <= fileTabsMax)
       .slice(0, TABS_MAX)
     const active = entry['active']
-    servers[id] = { tabs, active: typeof active === 'string' && tabs.includes(active) ? active : 'overview' }
+    const tree = parseTree(entry['tree'])
+    servers[id] = { tabs, active: typeof active === 'string' && tabs.includes(active) ? active : 'overview', ...(tree && { tree }) }
   }
   const view = raw['view']
   return { view: isKey(view) ? view : null, servers }
 }
 
-export function createScreenData(dir: string, report: Report, write?: WriteText) {
+export function createScreenData(dir: string, report: Report, write?: WriteText, delayMs = screenWriteDelayMs) {
   const doc = new JsonDoc<ScreenLayout>({
     path: join(dir, 'screen.json'),
     version: 1,
@@ -46,20 +55,40 @@ export function createScreenData(dir: string, report: Report, write?: WriteText)
   const queue = new Queue()
   let now = doc.data
 
-  const save = (next: ScreenLayout): Promise<void> => {
-    if (JSON.stringify(next) === JSON.stringify(now)) return queue.idle()
+  /** 적을 차례를 기다리는 중 */
+  let timer: NodeJS.Timeout | undefined
+
+  /** 기다리던 것을 지금 적는다 */
+  function flush(): void {
+    if (!timer) return
+    clearTimeout(timer)
+    timer = undefined
+    void queue.run(() => doc.save(now).catch(() => {}))
+  }
+
+  /** 폴더를 펼칠 때마다 쓰지 않게 잠깐 모아서 적는다. 앱을 끌 때는 idle()이 바로 적는다 */
+  function save(next: ScreenLayout): void {
+    if (JSON.stringify(next) === JSON.stringify(now)) return
     now = next
-    return queue.run(() => doc.save(next).catch(() => {}))
+    timer ??= setTimeout(flush, delayMs)
+  }
+
+  const idle = (): Promise<void> => {
+    flush()
+    return queue.idle()
   }
 
   return {
     get: (): ScreenLayout => structuredClone(now),
     save,
-    clear: (): Promise<void> => save(empty()),
-    get busy(): boolean {
-      return queue.busy
+    clear: (): Promise<void> => {
+      save(empty())
+      return idle()
     },
-    idle: (): Promise<void> => queue.idle()
+    get busy(): boolean {
+      return timer !== undefined || queue.busy
+    },
+    idle
   }
 }
 

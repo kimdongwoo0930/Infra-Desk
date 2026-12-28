@@ -4,6 +4,16 @@ export interface ServerLayout {
   /** 개요를 뺀 탭의 id, 차례대로 */
   tabs: string[]
   active: string
+  /** 파일 트리. 경로만 적고 목록은 적지 않는다 */
+  tree?: TreeLayout
+}
+
+export interface TreeLayout {
+  /** 보던 위치 */
+  root: string
+  /** 펼친 폴더 */
+  expanded: string[]
+  selected: string | null
 }
 
 export interface ScreenLayout {

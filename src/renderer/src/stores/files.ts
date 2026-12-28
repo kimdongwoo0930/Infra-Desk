@@ -1,14 +1,20 @@
-// 파일 트리의 서버별 상태. 위치, 펼친 폴더, 고른 파일을 기억한다.
+// 파일 트리의 서버별 상태. 위치, 펼친 폴더, 고른 파일을 기억한다. 앱을 껐다 켜면 그 서버를 볼 때 다시 읽는다.
 // 실패한 것은 사용자가 [다시 시도]·[새로고침]이나 폴더를 누를 때만 다시 읽는다
 import { create } from 'zustand'
 import type { FileEntry, FileList, Server } from '../../../shared/models'
+import type { TreeLayout } from '../../../shared/models/screen'
+import { treeExpandedMax } from '../../../shared/config/limits'
+import { joinPath, normalizePath } from '../../../shared/rules/path'
 import { api } from '../api'
+import { treeRestoreParallel } from '../config/layout'
 import { useData } from './data'
 
 export interface Folder {
   entries?: FileEntry[]
   truncated?: boolean
   error?: string
+  /** 실패의 종류 */
+  code?: string
   loading: boolean
 }
 
@@ -18,6 +24,10 @@ export interface Tree {
   expanded: Record<string, boolean>
   selected: string | null
   folders: Record<string, Folder>
+  /** 보이게 굴려야 하는 줄 */
+  reveal?: string | null
+  /** 지난번 모양을 되살려 읽는 중 */
+  restoring?: boolean
 }
 
 interface Files {
@@ -26,9 +36,11 @@ interface Files {
   failed: Record<string, string>
   /** 서버마다 돌고 있는 새로고침과 가고 있는 경로 */
   busy: Record<string, { refresh?: boolean; go?: string }>
+  /** 지난번에 보던 모양. 그 서버를 처음 볼 때 쓴다 */
+  saved: Record<string, TreeLayout>
 }
 
-export const useFiles = create<Files>()(() => ({ trees: {}, failed: {}, busy: {} }))
+export const useFiles = create<Files>()(() => ({ trees: {}, failed: {}, busy: {}, saved: {} }))
 
 /** 마지막으로 물은 것의 번호. 늦게 온 옛 답을 버린다 */
 const latest = new Map<string, number>()
@@ -82,14 +94,16 @@ export async function readFolder(serverId: string, path: string): Promise<void> 
   if (!mine()) return
   // 그사이 사라져서 빠진 폴더의 답은 버린다
   if (!useFiles.getState().trees[serverId]?.folders[path]) return
-  if (!result.ok) return setFolder(serverId, path, (old) => ({ ...old, error: result.message, loading: false }))
+  if (!result.ok) return setFolder(serverId, path, (old) => ({ ...old, error: result.message, code: result.code, loading: false }))
   change(serverId, (t) => listed(t, { ...result.value, path }))
 }
+
+const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
 
 /** 루트와 펼쳐서 보이는 폴더들 */
 function shownFolders(tree: Tree): string[] {
   const visible = (path: string): boolean => {
-    for (let at = path; at !== tree.root; at = at.slice(0, at.lastIndexOf('/')) || '/') {
+    for (let at = path; at !== tree.root; at = parentOf(at)) {
       if (!tree.expanded[at] || at === '/') return false
     }
     return true
@@ -98,6 +112,63 @@ function shownFolders(tree: Tree): string[] {
 }
 
 const opening = new Set<string>()
+/** 적어 둔 위치가 없어졌으면 로그인 폴더로 */
+const isGone = (folder?: Folder): boolean => folder?.code === 'not-found' || folder?.code === 'not-dir'
+
+/**
+ * 보던 위치부터 위에서 아래로, 몇 개씩 읽는다. 그사이 없어진 폴더는 말없이 뺀다
+ * (부모의 목록에 없는 것은 listed()가, 그 뒤에 없어진 것은 여기서)
+ */
+async function reopen(serverId: string): Promise<void> {
+  // 그사이 로그인 정보가 바뀌어 새로 만든 트리는 건드리지 않는다
+  const tree = (): Tree | undefined => {
+    const now = useFiles.getState().trees[serverId]
+    return now?.restoring ? now : undefined
+  }
+  const read = async (path: string): Promise<Folder | undefined> => {
+    setFolder(serverId, path, (old) => ({ ...old, loading: true }))
+    await readFolder(serverId, path)
+    return tree()?.folders[path]
+  }
+
+  let start = tree()!
+  let root = await read(start.root)
+  if (!tree()) return
+  if (isGone(root) && start.root !== start.home) {
+    const below = start.root === '/' ? '/' : `${start.root}/`
+    change(serverId, (t) => ({
+      root: t.home,
+      expanded: Object.fromEntries(Object.entries(t.expanded).filter(([path]) => !path.startsWith(below))),
+      folders: {}
+    }))
+    start = tree()!
+    root = await read(start.root)
+  }
+
+  const queue: string[] = []
+  const follow = (folder?: Folder): void => {
+    for (const entry of folder?.entries ?? []) if (openable(entry) && tree()?.expanded[entry.path]) queue.push(entry.path)
+  }
+  follow(root)
+  const running = new Set<Promise<void>>()
+  while (tree() && (queue.length || running.size)) {
+    while (queue.length && running.size < treeRestoreParallel) {
+      const path = queue.shift()!
+      const one: Promise<void> = read(path).then((folder) => {
+        running.delete(one)
+        if (!isGone(folder)) return follow(folder)
+        change(serverId, (t) => {
+          const { [path]: _open, ...expanded } = t.expanded
+          const { [path]: _read, ...folders } = t.folders
+          return { expanded, folders }
+        })
+      })
+      running.add(one)
+    }
+    await Promise.race(running)
+  }
+  if (tree()) change(serverId, () => ({ restoring: false }))
+}
 
 /** 처음이면 로그인 폴더에서 시작하고, 아직 못 읽은 폴더만 읽는다. 실패한 것은 두고 간다 */
 export async function openTree(serverId: string): Promise<void> {
@@ -109,12 +180,18 @@ export async function openTree(serverId: string): Promise<void> {
     const home = await api.files.home(serverId).finally(() => opening.delete(serverId))
     if (!mine()) return
     if (!home.ok) return useFiles.setState((s) => ({ failed: { ...s.failed, [serverId]: home.message } }))
-    useFiles.setState((s) => ({
-      trees: { ...s.trees, [serverId]: { home: home.value, root: home.value, expanded: {}, selected: null, folders: {} } }
-    }))
+    const last = useFiles.getState().saved[serverId]
+    const fresh: Tree = last
+      ? { home: home.value, root: last.root, expanded: Object.fromEntries(last.expanded.map((path) => [path, true])), selected: last.selected, reveal: last.selected, restoring: true, folders: {} }
+      : { home: home.value, root: home.value, expanded: {}, selected: null, folders: {} }
+    useFiles.setState((s) => {
+      const { [serverId]: _used, ...saved } = s.saved
+      return { trees: { ...s.trees, [serverId]: fresh }, saved }
+    })
+    if (last) return reopen(serverId)
   }
   const tree = useFiles.getState().trees[serverId]
-  if (!tree) return
+  if (!tree || tree.restoring) return
   await Promise.all(
     shownFolders(tree)
       .filter((p) => {
@@ -172,11 +249,40 @@ const going = new Map<string, Promise<string | null>>()
 /** 직접 입력한 경로로 간다. 안 되면 오류 글을 돌려준다 */
 export async function goToPath(serverId: string, input: string): Promise<string | null> {
   const tree = useFiles.getState().trees[serverId]
-  if (!tree) return null
-  const path = input.trim().replace(/^~(?=\/|$)/, () => tree.home)
-  if (!path.startsWith('/')) return '/로 시작하는 경로를 넣어주세요'
-  return go(serverId, path)
+  const typed = input.trim()
+  if (!tree || !typed) return null
+  // ~는 로그인 폴더, /로 시작하지 않으면 지금 보는 위치에서부터
+  const full = typed === '~' || typed.startsWith('~/') ? tree.home + typed.slice(1) : typed
+  return go(serverId, normalizePath(full.startsWith('/') ? full : joinPath(tree.root, full)))
 }
+
+/** 위 폴더로 가고 방금 떠난 폴더를 고른다. 펼쳐 둔 것은 그대로 */
+export async function goUp(serverId: string): Promise<string | null> {
+  const from = useFiles.getState().trees[serverId]?.root
+  if (!from || from === '/') return null
+  const message = await go(serverId, parentOf(from))
+  if (!message && useFiles.getState().trees[serverId]?.root === parentOf(from)) change(serverId, () => ({ selected: from, reveal: from }))
+  return message
+}
+
+export const clearReveal = (serverId: string): void => change(serverId, () => ({ reveal: null }))
+
+/** 펼친 폴더를 상한까지. 보이는 것이 먼저 */
+function remembered(tree: Tree): string[] {
+  const open = Object.keys(tree.expanded).filter((path) => tree.expanded[path])
+  if (open.length <= treeExpandedMax) return open
+  const shown = new Set(shownFolders(tree))
+  return [...open.filter((path) => shown.has(path)), ...open.filter((path) => !shown.has(path))].slice(0, treeExpandedMax)
+}
+
+/** 껐다 켤 때 돌려놓을 모양. 아직 보지 않은 서버의 것은 적혀 있던 그대로 */
+export function treeLayouts({ trees, saved }: Files): Record<string, TreeLayout> {
+  const now = Object.entries(trees).map(([id, t]) => [id, { root: t.root, expanded: remembered(t), selected: t.selected }] as const)
+  return { ...saved, ...Object.fromEntries(now) }
+}
+
+/** 지난번에 적어 둔 것을 받는다. 읽는 것은 그 서버를 볼 때 */
+export const restoreTrees = (saved: Record<string, TreeLayout>): void => useFiles.setState({ saved })
 
 function go(serverId: string, path: string): Promise<string | null> {
   const before = going.get(serverId)
@@ -209,5 +315,5 @@ useData.subscribe((data, before) => {
   const same = new Set(data.servers.filter((s) => (was.get(s.id) ?? loginOf(s)) === loginOf(s)).map((s) => s.id))
   const keep = <T>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).filter(([id]) => same.has(id)))
   for (const id of was.keys()) if (!same.has(id)) latest.delete(id)
-  useFiles.setState((s) => ({ trees: keep(s.trees), failed: keep(s.failed) }))
+  useFiles.setState((s) => ({ trees: keep(s.trees), failed: keep(s.failed), saved: keep(s.saved) }))
 })

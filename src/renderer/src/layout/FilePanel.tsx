@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, File, FileSymlink, FileX, Folder, FolderOpen, FolderSymlink, Lock, RefreshCw } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, File, FileSymlink, FileX, Folder, FolderOpen, FolderSymlink, Lock, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
@@ -19,7 +19,8 @@ import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
 import { notify } from '../stores/notices'
 import { openFile, tabsOf, useUi } from '../stores/ui'
-import { goToPath, openTree, refreshTree, retryTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
+import { compareNames } from '../lib/fileOrder'
+import { clearReveal, goToPath, goUp, openTree, refreshTree, retryTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
 
 const blocked = {
   unreachable: { icon: <FolderOpen />, text: '서버가 응답하지 않아서 파일을 볼 수 없어요' },
@@ -131,40 +132,48 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
 
   return (
     <div className="flex-none border-b border-line p-3">
-      <input
-        ref={input}
-        type="text"
-        aria-label="경로"
-        title={revealed(root)}
-        // 브라우저가 포커스를 잃은 칸을 앞으로 되돌린 뒤에 다시 굴린다
-        onBlur={(event) => {
-          const box = event.currentTarget
-          requestAnimationFrame(() => showTail(box))
-        }}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? id : undefined}
-        spellCheck={false}
-        disabled={disabled}
-        value={value}
-        onChange={(event) => {
-          setValue(event.target.value)
-          setError(null)
-        }}
-        onKeyDown={(event) => {
-          if (isComposing(event.nativeEvent)) return
-          if (event.key === 'Escape') {
-            setValue(root)
+      <div className="flex items-center gap-1.5">
+        <IconButton
+          label="위 폴더로"
+          icon={<ArrowUp />}
+          disabled={disabled || root === '/'}
+          onClick={() => void goUp(serverId).then(setError)}
+        />
+        <input
+          ref={input}
+          type="text"
+          aria-label="경로"
+          title={revealed(root)}
+          // 브라우저가 포커스를 잃은 칸을 앞으로 되돌린 뒤에 다시 굴린다
+          onBlur={(event) => {
+            const box = event.currentTarget
+            requestAnimationFrame(() => showTail(box))
+          }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? id : undefined}
+          spellCheck={false}
+          disabled={disabled}
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value)
             setError(null)
-          }
-          if (event.key === 'Enter') {
-            void goToPath(serverId, value).then((message) => {
-              setError(message)
-              if (!message) setValue(useFiles.getState().trees[serverId]?.root ?? value)
-            })
-          }
-        }}
-        className={cx(inputClass, 'w-full text-code')}
-      />
+          }}
+          onKeyDown={(event) => {
+            if (isComposing(event.nativeEvent)) return
+            if (event.key === 'Escape') {
+              setValue(root)
+              setError(null)
+            }
+            if (event.key === 'Enter') {
+              void goToPath(serverId, value).then((message) => {
+                setError(message)
+                if (!message) setValue(useFiles.getState().trees[serverId]?.root ?? value)
+              })
+            }
+          }}
+          className={cx(inputClass, 'min-w-0 flex-1 text-code')}
+        />
+      </div>
       {error && (
         <p id={id} role="alert" className="mt-1.5 text-small text-danger">
           {error}
@@ -203,13 +212,12 @@ function closed(entry: FileEntry): string | undefined {
   return entry.kind === 'other' || entry.linkTo === 'other' ? '열 수 없는 종류의 파일이에요' : undefined
 }
 
-const names = new Intl.Collator()
 const sortedLists = new WeakMap<FileEntry[], FileEntry[]>()
 /** 폴더 먼저, 이름순. 같은 목록은 한 번만 정렬한다 */
 function sorted(entries: FileEntry[]): FileEntry[] {
   let done = sortedLists.get(entries)
   if (!done) {
-    done = [...entries].sort((a, b) => Number(!isFolder(a)) - Number(!isFolder(b)) || names.compare(a.name, b.name))
+    done = [...entries].sort((a, b) => Number(!isFolder(a)) - Number(!isFolder(b)) || compareNames(a.name, b.name))
     sortedLists.set(entries, done)
   }
   return done
@@ -288,6 +296,19 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     element.scrollTop = scrolls.get(place) ?? 0
     setView({ top: element.scrollTop, height: element.clientHeight })
   }, [place])
+
+  // 위로 왔거나 되살렸을 때 고른 줄이 보이게. 위의 줄이 다 온 뒤에 자리를 잰다
+  useLayoutEffect(() => {
+    const element = box.current!
+    if (!tree.reveal || rows.some((row) => row.type === 'loading')) return
+    const index = rows.findIndex((row) => row.type === 'entry' && row.entry.path === tree.reveal)
+    const top = index * treeRowPx
+    if (index >= 0 && (top < element.scrollTop || top + treeRowPx > element.scrollTop + element.clientHeight)) {
+      element.scrollTop = Math.max(0, top - element.clientHeight / 2)
+      setView({ top: element.scrollTop, height: element.clientHeight })
+    }
+    clearReveal(serverId)
+  }, [rows, tree.reveal])
 
   useLayoutEffect(() => {
     if (wanted.current === null) return

@@ -21,3 +21,6 @@ export const cspNonceBytes = 16
 export const parentCheckMs = 200
 /** 보안. 키나 마우스를 누른 뒤 이 시간(ms) 안의 붙여넣기 요청만 받는다. 화면이 바빠 늦게 올 수 있어 넉넉히 */
 export const pasteAfterInputMs = 2000
+
+/** 화면의 모양(고른 서버, 탭, 펼친 폴더)이 바뀐 뒤 파일에 적기까지(ms). 늘리면 덜 쓰지만 앱이 갑자기 죽으면 그만큼의 것이 안 돌아온다 */
+export const screenWriteDelayMs = 1000

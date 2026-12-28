@@ -27,3 +27,5 @@ export const serverPathMaxBytes = 4096
 
 /** 서버 하나에 열어 두는 파일 탭 수. 늘리면 화면이 붙들고 있는 파일 내용이 그만큼 늘 수 있다 */
 export const fileTabsMax = 20
+/** 껐다 켤 때 돌려놓으려고 서버 하나에 적어 두는 펼친 폴더 수. 늘리면 더 많이 돌아오지만 켠 뒤에 그만큼 서버에 묻는다 */
+export const treeExpandedMax = 200

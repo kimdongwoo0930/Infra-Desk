@@ -9,6 +9,7 @@ import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from './data'
+import { restoreTrees, treeLayouts, useFiles } from './files'
 
 export type AddMethod = 'manual' | 'ssh' | 'tailscale'
 
@@ -298,11 +299,14 @@ useUi.subscribe(({ view, fresh }, before) => {
 })
 
 function applyScreen({ view, servers, terminals, after }: RestoredScreen): void {
+  // 트리는 읽기 전의 것이라 벌써 무언가 했어도 받는다
+  if (features.files) restoreTrees(Object.fromEntries(Object.entries(servers).flatMap(([id, layout]) => (layout.tree ? [[id, layout.tree]] : []))))
   const now = useUi.getState()
   // 되살리는 사이에 벌써 무언가 했으면 그대로 둔다
   if (now.view.kind !== 'home' || Object.keys(now.tabs).length > 0) return
   const tabs: Record<string, ServerTabs> = {}
   for (const [serverId, layout] of Object.entries(servers)) {
+    if (!layout.tabs.length) continue
     const restored = layout.tabs.flatMap((id): ServerTab[] => {
       if (id === 'edit') return [{ id, kind: 'edit' }]
       const path = fileTabPath(id)
@@ -331,20 +335,30 @@ export function restoreScreen(): Promise<void> {
 function layoutOf({ view, beforeAdd, beforeSettings, tabs }: UiState): ScreenLayout {
   let shown = view.kind === 'settings' ? beforeSettings : view
   if (shown.kind === 'add-server') shown = beforeAdd
+  const trees = treeLayouts(useFiles.getState())
+  const ids = new Set([...Object.keys(tabs), ...Object.keys(trees)])
   return {
     view: shown.kind === 'server' ? shown.serverId : null,
     servers: Object.fromEntries(
-      Object.entries(tabs).map(([id, t]) => [id, { tabs: t.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file').map((tab) => tab.id), active: t.activeId }])
+      [...ids].map((id) => {
+        const mine = tabs[id]
+        const written = mine?.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file').map((tab) => tab.id)
+        const tree = trees[id]
+        return [id, { tabs: written ?? [], active: mine?.activeId ?? 'overview', ...(tree && { tree }) }]
+      })
     )
   }
 }
 
 let sent = ''
-useUi.subscribe((state) => {
+function keepScreen(): void {
+  const state = useUi.getState()
   if (!state.restored) return
   const layout = layoutOf(state)
   const text = JSON.stringify(layout)
   if (text === sent) return
   sent = text
   void api.screen.save(layout).catch(() => {})
-})
+}
+useUi.subscribe(keepScreen)
+useFiles.subscribe(keepScreen)

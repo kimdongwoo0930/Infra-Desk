@@ -33,6 +33,7 @@ test('0.0.2의 screen.json을 그대로 읽고, 파일 탭은 경로만 적는�
   writeFileSync(join(dir, 'screen.json'), JSON.stringify({ version: 1, view: 's', servers: { s: { tabs: ['terminal-2', 'edit'], active: 'terminal-2' } } }))
   const store = createScreenData(dir, () => assert.fail('읽지 못했어요'))
   assert.deepEqual(store.get().servers['s'], { tabs: ['terminal-2', 'edit'], active: 'terminal-2' })
-  await store.save({ view: 's', servers: { s: { tabs: ['file:/srv/.env'], active: 'file:/srv/.env' } } })
+  store.save({ view: 's', servers: { s: { tabs: ['file:/srv/.env'], active: 'file:/srv/.env' } } })
+  await store.idle()
   assert.deepEqual(createScreenData(dir, () => {}).get().servers['s'], { tabs: ['file:/srv/.env'], active: 'file:/srv/.env' })
 })

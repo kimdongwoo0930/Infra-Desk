@@ -20,3 +20,5 @@ export const treeOverscanRows = 12
 export const spinDelayMs = 200
 /** 도는 표시를 한 번 보이면 이만큼(ms)은 둔다. 늘리면 답이 온 뒤에도 더 돈다 */
 export const spinMinMs = 500
+/** 껐다 켠 뒤 펼쳐 둔 폴더를 다시 읽을 때 한꺼번에 청하는 수. 늘리면 빨리 돌아오지만 서버에 한꺼번에 많이 묻는다 */
+export const treeRestoreParallel = 4

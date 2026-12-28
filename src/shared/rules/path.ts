@@ -23,3 +23,6 @@ const UNSENDABLE = /[\uFFFD\p{Cs}]/u
 /** 서버의 절대 경로로 받아도 되는 글인지. 화면이 보낸 것과 파일에서 읽은 것에 쓴다 */
 export const isServerPath = (value: unknown): value is string =>
   typeof value === 'string' && value.startsWith('/') && !value.includes('\0') && !UNSENDABLE.test(value) && value.length <= serverPathMaxBytes && bytes.encode(value).length <= serverPathMaxBytes
+
+/** 정리까지 된 경로. 앱이 적어 둔 것을 읽을 때 */
+export const isCleanPath = (value: unknown): value is string => isServerPath(value) && normalizePath(value) === value

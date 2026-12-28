@@ -11,7 +11,8 @@ import { createPool } from '../../src/main/ssh/pool/pool'
 import { createLeftovers } from '../../src/main/ssh/terminal/leftovers'
 import { createData, type DataService } from '../../src/main/store/dataService'
 import { createTerminalData } from '../../src/main/store/terminalData'
-import { createScreenData } from '../../src/main/store/screenData'
+import { createScreenData, parseLayout } from '../../src/main/store/screenData'
+import { treeExpandedMax } from '../../src/shared/config/limits'
 import { testCipher } from '../../src/main/store/testCipher'
 import { OWNER, screen } from '../helpers/terminal'
 import { tempDir } from '../helpers/temp'
@@ -49,13 +50,16 @@ test('0.0.1·앞 develop의 terminal.json(탭 없음)을 그대로 읽는다', (
 
 test('저장하다 꺼져도 앞의 온전한 모습을 읽는다', async () => {
   const dir = tempDir()
-  await createScreenData(dir, quiet).save({ view: 'a', servers: { a: { tabs: ['edit'], active: 'edit' } } })
+  const first = createScreenData(dir, quiet)
+  first.save({ view: 'a', servers: { a: { tabs: ['edit'], active: 'edit' } } })
+  await first.idle()
   // 임시 파일에 반만 쓰고 실패한 것처럼
   const broken = createScreenData(dir, quiet, async (handle) => {
     await handle.writeFile('{"version":1,"view"')
     throw Object.assign(new Error('꺼짐'), { code: 'ENOSPC' })
   })
-  await broken.save({ view: null, servers: {} })
+  broken.save({ view: null, servers: {} })
+  await broken.idle()
   // 쓰다 만 임시 파일이 남은 채로 꺼진 것
   writeFileSync(join(dir, 'screen.json.tmp-000000000000'), '{"ver')
   assert.deepEqual(createScreenData(dir, quiet).get(), { view: 'a', servers: { a: { tabs: ['edit'], active: 'edit' } } })
@@ -97,12 +101,47 @@ test('설정을 끄고 켜면 홈에서 시작하고 탭이 없다. 남은 세�
   const { data, id } = await saved(dir)
   await data.terminal.markMade(id)
   await data.terminal.saveTab(id, { no: 1, session: newSessionName() })
-  await data.screen.save({ view: id, servers: { [id]: { tabs: ['terminal-1'], active: 'terminal-1' } } })
+  data.screen.save({ view: id, servers: { [id]: { tabs: ['terminal-1'], active: 'terminal-1' } } })
+  await data.screen.idle()
   await data.settings.update({ general: { restoreSession: false } })
   assert.deepEqual(createScreenHandlers(data).restore(), { after: 'restart', view: null, servers: {}, terminals: {} })
   assert.ok(data.terminal.made(id))
   // 지우는 쓰기가 끝난 뒤에 임시 폴더를 지운다
   await data.idle()
+})
+
+test('파일 트리의 모양은 경로만 거르고 상한까지 적는다. 0.0.2의 것은 그대로 읽는다', async () => {
+  const dir = tempDir()
+  writeFileSync(join(dir, 'screen.json'), JSON.stringify({ version: 1, view: 'a', servers: { a: { tabs: ['edit'], active: 'edit' } } }))
+  assert.deepEqual(createScreenData(dir, () => assert.fail('알릴 것이 없다')).get(), { view: 'a', servers: { a: { tabs: ['edit'], active: 'edit' } } })
+
+  const many = Array.from({ length: 300 }, (_, i) => `/h/d${i}`)
+  const trees = {
+    ok: { root: '/h', expanded: ['/h/a', '/h/a', 'rel', '/h/../x', '/h/\uFFFD', '/h/n\0', 5, '/h/b', ...many], selected: '../x', entries: ['/secret'] },
+    bad: { root: 'h', expanded: [], selected: null },
+    odd: 'tree'
+  }
+  const store = createScreenData(dir, quiet)
+  store.save(parseLayout({ view: null, servers: Object.fromEntries(Object.entries(trees).map(([id, tree]) => [id, { tabs: [], active: 'x', tree }])) })!)
+  assert.ok(store.busy, '모아서 적는다')
+  await store.idle()
+  const read = createScreenData(dir, quiet).get().servers
+  assert.deepEqual([read['bad'], read['odd']], [{ tabs: [], active: 'overview' }, { tabs: [], active: 'overview' }])
+  assert.equal(read['ok']!.tree!.expanded.length, treeExpandedMax)
+  assert.deepEqual([read['ok']!.tree!.expanded.slice(0, 3), read['ok']!.tree!.selected, Object.keys(read['ok']!.tree!)], [['/h/a', '/h/b', '/h/d0'], null, ['root', 'expanded', 'selected']])
+})
+
+test('화면의 모양은 모아서 한 번 적고, 기다리는 동안은 쓰던 것이 있다고 한다', async () => {
+  const dir = tempDir()
+  let writes = 0
+  const store = createScreenData(dir, quiet, async (handle, text) => {
+    writes++
+    await handle.writeFile(text)
+  }, 30)
+  for (let i = 0; i < 20; i++) store.save({ view: `v${i}`, servers: {} })
+  assert.deepEqual([writes, store.busy], [0, true])
+  await sleep(120)
+  assert.deepEqual([writes, store.busy, createScreenData(dir, quiet).get().view], [1, false, 'v19'])
 })
 
 const skip = { skip: noTmux || (/^tmux [12]\./.test(tmuxVersion) && '3.0보다 낮은 tmux'), timeout: 90_000 }
