@@ -2,7 +2,7 @@
 // 비밀번호가 맞으면 vault의 쓰기를 연다. 그래서 "그냥은 거절, 관리자로는 됨"이 된다. 맥에서만
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -161,6 +161,10 @@ test('링크를 거친 폴더: 진짜 경로로 하고 돌려주는 것은 보�
   assert.equal(ok(await s.work.create(s.id, link, 'new', 'file', true)), join(link, 'new'))
   assert.equal(ok(await s.work.rename(s.id, join(link, 'conf'), 'other', true)).to, join(link, 'other'))
   assert.equal(ok(await s.work.paste(s.id, join(s.box, 'mine'), link, 'new', true)), join(link, 'mine'))
+  assert.equal(ok(await s.work.paste(s.id, join(s.box, 'mine'), link, 'overwrite', true)), join(link, 'mine'))
+  // 진짜 경로를 이을 때 //가 생기면 /proc이 있는 서버에서 덮어쓰기가 늘 실패한다
+  assert.ok(s.logged.every((entry) => !entry.command.includes(`${s.vault}//`)))
+  assert.ok(s.logged.some((entry) => entry.command.includes(`to='${realpathSync(s.vault)}/mine'`)))
   const look = ok(await s.work.removeLook(s.id, [join(link, 'other')], true))
   assert.deepEqual(look.items.map((item) => item.path), [join(link, 'other')])
   assert.deepEqual(ok(await s.work.remove(s.id, look.ticket)).failed, [])

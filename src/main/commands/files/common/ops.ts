@@ -4,6 +4,7 @@ import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
 import { LINUX_NO_MOUNT } from '../linux/mounts'
 import { MAC_NO_MOUNT } from '../mac/mounts'
+import { onlyMine } from './private'
 import { PLACED, protectedLines } from './protected'
 import { stoppable } from './stoppable'
 
@@ -76,7 +77,9 @@ const noMount = ['if [ -r /proc/self/mountinfo ]; then', LINUX_NO_MOUNT, 'else',
 
 /** 로그인한 계정이 root가 아닌 것이 확실하지 않으면 지우지 않는 곳의 목록까지 본다 */
 const safety = (root: boolean): string => (root ? 'safe=1' : 'case $(id -u 2>/dev/null) in ([1-9]*) safe=;; (*) safe=1;; esac')
-const homeLine = (root: boolean): string => `h=$(cd -P -- ${root ? '"$u"' : '"$HOME"'} 2>/dev/null && pwd -P)`
+// 셸의 pwd는 적어 준 이름을 그대로 말한다(맥의 대소문자, /System/Volumes/Data). 바깥의 것(env pwd -P)은 디스크의 이름을 말해서
+// 연결된 디스크의 목록과 글자로 견줄 수 있다
+const homeLine = (root: boolean): string => `h=$(cd -P -- ${root ? '"$u"' : '"$HOME"'} 2>/dev/null && env pwd -P)`
 
 /** 기록에는 경로를 앞의 몇 개만 남긴다 */
 function listed(label: string, risk: Script['risk'], paths: string[], lines: (set: string) => string[]): Script {
@@ -119,7 +122,7 @@ export const placeScript = (paths: string[], first: number, marks: OpMarks, root
     `printf 'ino %s %s\\n' "$i" "${inodeOf('"$f"')}"`,
     'v=$(placed "$f"); [ -z "$v" ] || printf \'%s %s\\n\' "$v" "$i"',
     'if [ -d "$f" ] && [ ! -L "$f" ]; then',
-    'r=$(cd -P -- "$f" 2>/dev/null && pwd -P)',
+    'r=$(cd -P -- "$f" 2>/dev/null && env pwd -P)',
     'if [ -n "$r" ]; then',
     ...noMount,
     `[ $? = 0 ] || printf 'mounted %s\\n' "$i"`,
@@ -146,8 +149,9 @@ export const removeScript = (parent: string, name: string, marks: OpMarks, root?
     `cd -P -- "$p" 2>/dev/null || exit ${OP_EXIT.noFolder}`,
     `[ -d "./$n" ] && [ ! -L "./$n" ] || exit ${OP_EXIT.changed}`,
     // 이름 끝의 줄바꿈이 $( )에서 잘리지 않게 x를 붙였다 뗀다
-    'r=$(pwd -P; printf x); r=${r%??}',
-    'r=${r%/}/$n',
+    // 들어갈 수 없으면 어디인지 볼 수 없어 지우지 않는다
+    `r=$(cd -P -- "./$n" 2>/dev/null && env pwd -P && printf x) || exit ${OP_EXIT.noFolder}`,
+    'r=${r%??}',
     homeLine(root !== undefined),
     `case "$h/" in ("$r/"*) exit ${OP_EXIT.protected};; esac`,
     `case $r in /*/*) ;; *) exit ${OP_EXIT.protected};; esac`,
@@ -227,11 +231,12 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     `[ -e "$s" ] || [ -L "$s" ] || exit ${OP_EXIT.noSource}`,
     // 붙일 폴더가 원본이거나 그 안이면 끝없이 베낀다. 이름이 달라도 같은 폴더인지로 본다
     'if [ -d "$s" ] && [ ! -L "$s" ]; then',
-    'c=$(cd -P -- "${t%/*}/" 2>/dev/null && pwd -P)',
+    'c=$(cd -P -- "${t%/*}/" 2>/dev/null && env pwd -P)',
     'while [ -n "$c" ]; do [ "$c" -ef "$s" ] && exit ' + OP_EXIT.inside + '; [ "$c" = / ] && break; c=${c%/*}; [ -n "$c" ] || c=/; done',
     'fi',
     `mkdir -m 700 -- "$t" || exit ${OP_EXIT.taken}`,
-    `cd -P -- "$t" && [ -O . ] || exit ${OP_EXIT.taken}`,
+    `cd -P -- "$t" || exit ${OP_EXIT.taken}`,
+    ...onlyMine(OP_EXIT.taken),
     // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다. root로는 이미 3에 있다
     ...(root ? [] : ['exec 3<&0']),
     'cp -RPp -- "$s" "./$i" </dev/null 3<&- &',
@@ -271,7 +276,8 @@ export const sumsScript = (source: string, temp: string, target: string, marks: 
     ...assign({ s: source, t: temp, d: target }),
     `if [ "$s" -ef "$d" ]; then exit ${OP_EXIT.sameFile}; fi`,
     // 새 내용은 나만 들어가는 폴더 안의 보통 파일이어야 한다. 링크면 다른 파일의 내용이 덮어쓴 곳에 들어간다
-    'cd -P -- "${t%/*}" && [ -O . ] || exit ' + OP_EXIT.notFile,
+    'cd -P -- "${t%/*}" || exit ' + OP_EXIT.notFile,
+    ...onlyMine(OP_EXIT.notFile),
     'f=./${t##*/}; [ -f "$f" ] && [ ! -L "$f" ] || exit ' + OP_EXIT.notFile,
     `printf 'new %s\\n' "$(cksum < "$f")"`,
     `printf 'old %s\\n' "$(cksum < "$d")"`,

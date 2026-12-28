@@ -10,7 +10,7 @@ export const PROTECTED_TOP_PREFIX = '/lib'
 export const PROTECTED_EXCEPT = '/usr/local/'
 
 /** 그 자신과 아래 모두. 지우면 다시 로그인하지 못한다. 맥의 /etc는 /private/etc */
-export const PROTECTED_LOGIN = ['passwd', 'shadow', 'group', 'gshadow', 'sudoers', 'sudoers.d', 'ssh', 'pam.d', 'fstab', 'crypttab', 'inittab'].flatMap((name) => [`/etc/${name}`, `/private/etc/${name}`])
+export const PROTECTED_LOGIN = ['passwd', 'shadow', 'group', 'gshadow', 'sudoers', 'sudoers.d', 'ssh', 'pam.d', 'fstab', 'crypttab', 'inittab', 'authselect'].flatMap((name) => [`/etc/${name}`, `/private/etc/${name}`])
 
 /** 그 자신만. 안의 것(직접 만든 서비스 파일 같은 것)은 지울 수 있다 */
 export const PROTECTED_SELF = ['systemd', 'systemd/system', 'netplan', 'network', 'networkmanager', 'sysconfig', 'security', 'selinux', 'init.d', 'runlevels'].map((name) => `/etc/${name}`)

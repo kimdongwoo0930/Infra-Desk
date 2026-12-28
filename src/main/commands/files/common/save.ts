@@ -3,6 +3,7 @@
 // 견주기와 옮겨 담기가 서버의 한 셸에서 이어진다. 따로 하면 그 사이에 원래 파일이 다른 것으로 바뀔 수 있다
 import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
+import { onlyMine } from './private'
 
 export const SAVE_EXIT = {
   /** 임시 파일을 읽지 못한다 */
@@ -125,7 +126,7 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ from: temp, to: target, kept: backup }),
     // 남이 쓸 수 있는 곳에 둔 것은 나만 들어가는 폴더 안의 것을 상대 이름으로 쓴다. 폴더를 바꿔치기해도 들어간 곳은 그대로다
-    ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} && [ -O . ] || exit ${SAVE_EXIT.noTemp}`]),
+    ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} || exit ${SAVE_EXIT.noTemp}`, ...onlyMine(SAVE_EXIT.noTemp)]),
     `[ -r "$from" ] && [ -f "$from" ] && [ ! -L "$from" ] || exit ${SAVE_EXIT.noTemp}`,
     `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
     `[ -f "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,

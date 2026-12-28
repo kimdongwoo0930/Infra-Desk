@@ -46,6 +46,8 @@ export interface FileWorkOptions {
   copyMs?: number
   /** 복사를 멈추라고 한 뒤 서버를 기다리는 시간. 두 번 이만큼 지나면 스스로 끝낸다 */
   stopMs?: number
+  /** uid를 묻고 기다리는 시간 */
+  uidMs?: number
 }
 
 type WorkFailure = 'need-admin' | 'unsafe-folder' | 'invalid-name' | 'exists' | 'permission' | 'not-found' | 'busy' | 'protected' | 'changed' | 'stale' | 'no-command' | 'disconnected' | 'cancelled' | 'folder-over' | 'same-file' | 'unknown' | 'broken' | 'failed'
@@ -171,7 +173,7 @@ const outermost = (paths: string[]): string[] => {
   return all.filter((path) => !all.some((other) => other !== path && inside(path, other)))
 }
 
-export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs, stopMs = sftpOpenTimeoutMs }: FileWorkOptions) {
+export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs, stopMs = sftpOpenTimeoutMs, uidMs = sftpOpenTimeoutMs }: FileWorkOptions) {
   /** 서버마다 지우려고 물어 둔 것 하나 */
   const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string }; looked: Looked[]; commands: boolean }>()
   /** 지우는 중인 것의 수 */
@@ -234,8 +236,13 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     const known = uids.get(context.connection)
     if (known !== undefined) return known
     const marks = newMarks()
-    const ran = await said(userHands(context), uidScript(marks), marks, sftpOpenTimeoutMs).catch(() => undefined)
-    const found = ran?.done ? /^uid (\d+)$/m.exec(ran.out)?.[1] : undefined
+    const ran = await userHands(context)
+      .run(uidScript(marks), { signal: new AbortController().signal, timeoutMs: uidMs })
+      .catch(() => undefined)
+    // 명령을 막은 계정과 다르다. 느린 것을 막힌 것으로 여기면 살펴보는 것 없이 지나간다
+    if (ran && !ran.ok && ran.code === 'timeout') throw new WorkError('failed', '서버가 제때 답하지 않아서 하지 않았어요. 다시 해 주세요')
+    const done = ran?.ok && ran.exit === 0 && ran.stdout.includes(`${marks.start}\n`) && ran.stdout.includes(`${marks.done}\n`)
+    const found = done ? /^uid (\d+)$/m.exec(ran.stdout)?.[1] : undefined
     if (found === undefined) return undefined
     uids.set(context.connection, Number(found))
     return Number(found)
@@ -272,7 +279,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     if (ran.exit === RESOLVE_GONE) throw gone()
     if (!ran.done) throw new WorkError('failed', '하지 못했어요')
     const parent = ran.out.slice(ran.out.indexOf(`${marks.start}\n`) + marks.start.length + 1, ran.out.lastIndexOf(`\n${marks.done}\n`))
-    return joinPath(parent, baseName(path))
+    // 글은 폴더 끝에 /를 붙여 찍는다. 그대로 이으면 //가 되어 서버가 말하는 경로와 글자로 달라진다
+    return joinPath(parent.slice(0, -1) || '/', baseName(path))
   }
 
   /**
@@ -752,8 +760,9 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     if (from.kind === 'dir' && typeof into === 'string' && inside(into, realSource)) throw intoItself()
     let name = baseName(source)
     if (mode === 'overwrite') {
-      const dest = joinPath(folder, name)
-      if (busy(serverId, dest) || busy(serverId, shown)) throw busyNow()
+      // 덮어쓰기의 글은 연 파일의 경로를 글자로 견준다. 링크를 푼 경로로 쓴다
+      const dest = await realOf(session, joinPath(folder, name))
+      if ([joinPath(folder, name), dest, shown].some((path) => busy(serverId, path))) throw busyNow()
       const to = await need(session, dest)
       if (from.kind !== 'file' || to.kind !== 'file') throw new WorkError('folder-over', '폴더는 덮어쓰지 않아요')
       if (typeof into === 'string' && joinPath(into, name) === realSource) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')

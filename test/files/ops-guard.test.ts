@@ -9,6 +9,7 @@ import { rootInput } from '../../src/main/commands/files/common/admin'
 import { stoppable } from '../../src/main/commands/files/common/stoppable'
 import { accessScript, batches, discardScript, OP_EXIT, placeScript, removeScript, sumsScript } from '../../src/main/commands/files/common/ops'
 import { isProtected, protectedLines } from '../../src/main/commands/files/common/protected'
+import { onlyMine } from '../../src/main/commands/files/common/private'
 import { overwriteScript, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
 import { stdinScriptLine } from '../../src/main/commands/run'
 
@@ -34,7 +35,7 @@ test('임시 파일 삭제는 우리가 만든 이름만 받는다', { skip: pro
   assert.equal(run(discardScript(`/nonexistent/.infradesk-${hex}`, marks).script), 0)
 })
 
-const REFUSED = ['/usr', '/usr/bin/env', '/usr/local', '/lib64', '/libexec/x', '/boot/grub', '/proc/1', '/private/var/db/x', '/private', '/private/var', '/private/etc', '/etc/passwd', '/etc/ssh/sshd_config', '/private/etc/sudoers.d/a', '/ETC/Shadow', '/System/Library', '/home/alice', '/Users/bob', '/root', '/private/var/root', '/etc/crypttab', '/etc/inittab', '/etc/systemd', '/etc/systemd/system', '/etc/netplan', '/etc/NetworkManager', '/etc/init.d', '/etc/runlevels', '/etc/security', '/root/.ssh', '/root/.ssh/authorized_keys', '/home/alice/.ssh', '/Users/bob/.ssh/authorized_keys']
+const REFUSED = ['/usr', '/usr/bin/env', '/usr/local', '/lib64', '/libexec/x', '/boot/grub', '/proc/1', '/private/var/db/x', '/private', '/private/var', '/private/etc', '/etc/passwd', '/etc/ssh/sshd_config', '/private/etc/sudoers.d/a', '/ETC/Shadow', '/System/Library', '/home/alice', '/Users/bob', '/root', '/private/var/root', '/etc/crypttab', '/etc/inittab', '/etc/systemd', '/etc/systemd/system', '/etc/netplan', '/etc/NetworkManager', '/etc/init.d', '/etc/authselect/system-auth', '/etc/runlevels', '/etc/security', '/root/.ssh', '/root/.ssh/authorized_keys', '/home/alice/.ssh', '/Users/bob/.ssh/authorized_keys']
 const ALLOWED = ['/usr/local/bin/x', '/etc/nginx', '/etc/nginx/nginx.conf', '/etc/passwd.bak', '/var/log/app', '/srv/data', '/opt/app', '/home/alice/x', '/Users/bob/Documents', '/root/x', '/private/var/root/x', '/tmp/a', '/usrdata/x', '/etc/systemd/system/app.service', '/etc/netplan/a.yaml', '/root/.ssh/config', '/home/alice/.ssh/id_ed25519', '/home/alice/x/.ssh', '/srv/.ssh']
 
 test('root로 지우지 않는 곳: 앱의 검사와 서버의 글이 같다', { skip: process.platform === 'win32' }, () => {
@@ -177,4 +178,44 @@ test('많이 골라도 글 하나는 인자 상한을 넘지 않고, 기록에�
   const made = accessScript(paths.slice(0, 20), marks)
   assert.match(made.logged!, /# 외 17개/)
   assert.ok(!made.logged!.includes(paths[3]!))
+})
+
+// /proc이 없는 곳에서도 돌게 가짜 /proc을 본다
+test('멈출 자식은 status의 PPid로 본다. 이름에 줄바꿈을 넣어 자식인 척해도 넘어가지 않는다', { skip: process.platform === 'win32' }, () => {
+  const proc = mkdtempSync(join(tmpdir(), 'idr-proc-'))
+  const made = (pid: string, status: string): void => (mkdirSync(join(proc, pid)), writeFileSync(join(proc, pid, 'status'), status))
+  mkdirSync(join(proc, 'self'))
+  writeFileSync(join(proc, 'self', 'stat'), '')
+  made('12', 'Name:\tsh\nState:\tS\nPPid:\t5\n')
+  // 커널은 status의 이름에 든 줄바꿈을 \n 두 글자로 적는다
+  made('13', 'Name:\tx) S 5 \\nPPid:\\t5\nPPid:\t1\n')
+  const lines = stoppable([], true)
+  const kids = lines.slice(lines.indexOf('kids() {'), lines.indexOf('stop_tree() {')).join('\n').replaceAll('/proc', proc)
+  try {
+    assert.equal(String(spawnSync('/bin/sh', ['-c', `${kids}\nkids 5`]).stdout), '12\n')
+  } finally {
+    rmSync(proc, { recursive: true })
+  }
+})
+
+test('임시 폴더는 내 것이고 나만 들어가는 것이어야 한다', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idr-mine-'))
+  const script = [...onlyMine(7), 'exit 0'].join('\n')
+  const status = (mode: number): number | null => (chmodSync(dir, mode), spawnSync('/bin/sh', ['-c', script], { cwd: dir }).status)
+  try {
+    assert.deepEqual([status(0o700), status(0o755), status(0o770), status(0o701)], [0, 7, 7, 7])
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test('들어갈 수 없는 폴더는 어디인지 볼 수 없어 지우지 않는다', { skip: boxed || process.getuid?.() === 0 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idr-shut-'))
+  mkdirSync(join(dir, 'shut'), { mode: 0o000 })
+  try {
+    assert.equal(locked(removeScript(dir, 'shut', marks).script, { HOME: '/nonexistent' }).status, OP_EXIT.noFolder)
+  } finally {
+    chmodSync(join(dir, 'shut'), 0o700)
+    rmSync(dir, { recursive: true })
+  }
 })

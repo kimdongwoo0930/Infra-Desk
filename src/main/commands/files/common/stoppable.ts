@@ -5,10 +5,13 @@
 const STOP_TREE = [
   'kids() {',
   'if [ -r /proc/self/stat ]; then',
-  'for s in /proc/[0-9]*/stat; do',
-  'IFS= read -r l 2>/dev/null < "$s" || continue',
-  `q=\${l##*') '}; q=\${q#? }; q=\${q%% *}`,
-  '[ "$q" = "$1" ] && { p=${s%/stat}; echo "${p#/proc/}"; }',
+  // stat의 첫 줄은 이름에 줄바꿈을 넣어 누구의 자식인 척할 수 있다. status는 이름의 줄바꿈을 글자로 적는다
+  'for s in /proc/[0-9]*/status; do',
+  'while read -r k v; do',
+  '[ "$k" = PPid: ] || continue',
+  '[ "$v" = "$1" ] && { p=${s%/status}; echo "${p#/proc/}"; }',
+  'break',
+  'done 2>/dev/null < "$s"',
   'done',
   // /proc이 없는 곳(맥)
   'elif command -v pgrep >/dev/null 2>&1; then',

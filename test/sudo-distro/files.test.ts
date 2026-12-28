@@ -86,6 +86,13 @@ for (const user of ['idplain', 'root']) {
     s.intact()
   })
 
+  test(`${user}: 링크를 거친 폴더의 파일에 덮어쓴다`, { skip: off }, async (t) => {
+    const s = await ready(t, user)
+    root(`cd ${quote(s.work)} && ln -s to by-link && printf 'old\\n' > to/.env && chown ${user} to/.env && chmod 640 to/.env`)
+    ok(await s.files.work.paste(s.id, `${s.work}/src/.env`, `${s.work}/by-link`, 'overwrite'))
+    assert.deepEqual([root(`cat ${quote(s.work)}/to/.env`), mode(`${s.work}/to/.env`)], ['secret\n', '640'])
+  })
+
   test(`${user}: / 바로 아래와 로그인 폴더, 그 위는 지우지 않는다`, { skip: off }, async (t) => {
     const s = await ready(t, user)
     for (const path of ['/', '/etc', '/usr', s.home, s.home.slice(0, s.home.lastIndexOf('/')) || '/']) {
@@ -137,4 +144,16 @@ test('맥: 로그인 폴더를 다른 이름으로 골라도 지우지 않는다
   }
   // .ssh 안의 다른 파일은 지울 수 있다
   ok(await s.files.work.removeLook(s.id, [`${data}/.ssh/config`]))
+})
+
+// 살펴보기만 한다. 지우는 글까지 가지 않아야 통과
+test('맥: 연결된 디스크의 위를 다른 이름으로 골라도 지우지 않는다', { skip: skip || linux }, async (t) => {
+  const dir = '/private/var/idr-disk'
+  root(`mkdir -p ${dir}/Parent/disk && chmod -R 755 ${dir} && hdiutil create -quiet -size 2m -fs HFS+ -volname idr ${dir}/disk.dmg && hdiutil attach -quiet -nobrowse -mountpoint ${dir}/Parent/disk ${dir}/disk.dmg`)
+  t.after(() => root(`hdiutil detach -quiet -force ${dir}/Parent/disk && rm -rf ${dir}`))
+  const s = await account(t, 'idplain')
+  for (const path of [`${dir}/Parent`, `${dir}/parent`, `/System/Volumes/Data${dir}/Parent`]) {
+    const result = await s.files.work.removeLook(s.id, [path])
+    assert.deepEqual([code(result), !result.ok && /다른 디스크가 연결/.test(result.message)], ['protected', true], path)
+  }
 })

@@ -50,6 +50,20 @@ for (const user of ['idadmin', 'idnopass'] as const) {
   })
 }
 
+for (const user of ['idadmin', 'idnopass'] as const) {
+  test(`${user}: 관리자 권한으로 덮어쓰면 소유자와 권한이 남고 내용만 바뀐다. 링크를 거친 폴더도`, { skip: off }, async (t) => {
+    const s = await ready(t, user)
+    root(`mkdir ${WORK}/to; printf 'new\\n' > ${WORK}/src; chmod 644 ${WORK}/src
+printf 'old\\n' > ${WORK}/to/src; chown idplain ${WORK}/to/src; chmod 600 ${WORK}/to/src; ln -s to ${WORK}/link`)
+    assert.equal(code(await s.files.work.paste(s.id, `${WORK}/src`, `${WORK}/to`, 'overwrite')), 'need-admin')
+    for (const folder of ['to', 'link']) {
+      root(`printf 'old\\n' > ${WORK}/to/src`)
+      assert.equal(ok(await s.files.work.paste(s.id, `${WORK}/src`, `${WORK}/${folder}`, 'overwrite', true)), `${WORK}/${folder}/src`)
+      assert.equal(root(`cat ${WORK}/to/src; stat -c '%U %a' ${WORK}/to/src; ls -A ${WORK}/to`), 'new\nidplain 600\nsrc\n', folder)
+    }
+  })
+}
+
 test('지우는 동안 남이 안의 폴더를 링크로 바꿔도 밖의 파일은 그대로다', { skip: off }, async (t) => {
   const s = await ready(t, 'idadmin')
   /** 지우는 동안 진짜로 바꿔치기한 횟수 */

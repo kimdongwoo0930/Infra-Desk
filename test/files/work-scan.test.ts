@@ -71,3 +71,12 @@ test('root 로그인은 훑기가 시간을 넘겨도, uid를 몰라도 지우�
     assert.deepEqual(s.started(), [])
   }
 })
+
+test('계정을 묻다가 시간을 넘기면 명령을 막은 계정으로 여기지 않고 그만둔다', { skip }, async (t) => {
+  const s = await practice(t, { bin: true }, { uidMs: 500 })
+  mkdirSync(join(s.box, 'bin'))
+  writeFileSync(join(s.box, 'bin', 'id'), '#!/bin/sh\nexec sleep 3\n', { mode: 0o755 })
+  s.write('a')
+  const result = await s.work.removeLook(s.id, [s.at('a')])
+  assert.deepEqual([code(result), !result.ok && /제때 답하지 않아서/.test(result.message), existsSync(s.at('a'))], ['failed', true, true])
+})

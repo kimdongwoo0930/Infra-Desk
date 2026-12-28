@@ -179,3 +179,15 @@ test('글자가 다른 이름으로 가리켜도 폴더를 자기 안에 붙여�
   assert.equal(code(await s.work.paste(s.id, s.at('d'), alias, 'new')), 'same-file')
   assert.deepEqual(readdirSync(s.at('d', 'inner')), [])
 })
+
+// 덮어쓰기의 글은 /proc이 있는 곳에서 연 파일의 경로를 글자로 견준다
+test('링크를 거친 폴더의 덮어쓰기는 푼 경로로 쓴다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('real'))
+  symlinkSync(s.at('real'), s.at('link'))
+  s.write('conf', 'new\n')
+  s.write('real/conf', 'old\n')
+  assert.equal(ok(await s.work.paste(s.id, s.at('conf'), s.at('link'), 'overwrite')), s.at('link', 'conf'))
+  assert.equal(readFileSync(s.at('real', 'conf'), 'utf8'), 'new\n')
+  assert.ok(s.logged.some((entry) => entry.command.includes(`to='${realpathSync(s.at('real', 'conf'))}'`)))
+})
