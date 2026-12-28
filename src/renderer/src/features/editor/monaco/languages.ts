@@ -34,12 +34,15 @@ monaco.languages.setMonarchTokensProvider('nginx', {
   tokenizer: {
     root: [
       [/#.*$/, 'comment'],
-      // 줄이나 블록의 첫 낱말이 지시어
-      [/(^|[{;])(\s*)([a-z_]+)/, ['delimiter', 'white', 'type']],
+      // 줄이나 블록의 첫 낱말이 지시어. ^로 시작하는 규칙은 줄의 처음에서만 본다
+      [/^(\s*)([a-z_]+)/, ['white', 'type']],
+      [/([{;])(\s*)([a-z_]+)/, ['delimiter', 'white', 'type']],
       [/\$\w+/, 'variable'],
       [/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/, 'string'],
       [/\b\d+[kmgsd]?\b/, 'number'],
-      [/\b(on|off)\b/, 'keyword']
+      [/\b(on|off)\b(?![\w.\/-])/, 'keyword'],
+      // 나머지 낱말은 통째로. www-data가 가운데서 갈리지 않게
+      [/[A-Za-z_][\w.-]*/, '']
     ]
   }
 })

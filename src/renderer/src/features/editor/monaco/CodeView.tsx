@@ -1,10 +1,10 @@
 // 읽기 전용 Monaco. setup.ts를 먼저 불러온 뒤에 가져와야 한다(FileTab)
-import 'monaco-editor/nls/lang/ko.js'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import 'monaco-editor/features/codeEditor/register.js'
 import 'monaco-editor/features/codicon/register.js'
 import 'monaco-editor/features/find/register.js'
 import 'monaco-editor/features/longLinesHelper/register.js'
+import 'monaco-editor/features/readOnlyMessage/register.js'
 import 'monaco-editor/features/unicodeHighlighter/register.js'
 import 'monaco-editor/features/wordOperations/register.js'
 import './languages'
@@ -59,14 +59,20 @@ export default function CodeView({ docKey, label, language, head, tail, gap, onP
     /** 앞부분의 줄 수. 그 뒤의 줄 번호는 모른다 */
     const headLines = tail ? breaks(first) : Infinity
     const model = monaco.editor.createModel(first + (tail ?? ''), language)
+    // 괄호의 색은 설정 파일과 로그에서 뜻이 없다(짝 없는 괄호가 빨갛게 된다). 편집기가 아니라 model의 설정이다
+    model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } })
     const editor = monaco.editor.create(host.current!, {
       model,
       theme: 'infradesk',
       ariaLabel: label,
       readOnly: true,
+      // 큰 파일에서 글자를 치면 커서 옆에 잠깐 뜬다
+      ...(tail !== undefined && { readOnlyMessage: { value: '큰 파일이라 읽기만 할 수 있어요' } }),
       // editContext를 켜면 한글 조합 중에 다른 곳을 눌렀을 때 글자가 덮일 수 있었다
       editContext: false,
       automaticLayout: true,
+      // 커서 옆에 뜨는 것(읽기 전용 알림, 추천 목록)이 편집기 상자에 잘리지 않게
+      fixedOverflowWidgets: true,
       fontFamily: "'JetBrains Mono', monospace",
       fontSize: 13,
       lineHeight: 20,

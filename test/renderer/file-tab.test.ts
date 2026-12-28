@@ -117,3 +117,39 @@ test('언어, 크기, 소유와 권한, 같은 이름의 탭', () => {
   assert.deepEqual([ownerText({ uid: 0, mode: 0o100600 }), ownerText({ uid: 1000, mode: 0o100644 }), ownerText({ mode: 0 })], ['root 소유 · 600', '644', undefined])
   assert.deepEqual([...tabNames(['/a/x/c.yml', '/b/x/c.yml', '/c.yml', '/a/d']).values()], ['c.yml · a/x', 'c.yml · b/x', 'c.yml · /', 'd'])
 })
+
+test('nginx 폴더의 규칙은 확장자를 모르거나 .conf일 때만. 뒤의 .bak·.old·.orig는 떼고 본다', () => {
+  assert.deepEqual(
+    ['/nginx/index.html', '/nginx/README.md', '/nginx/.env', '/nginx/app.js', '/nginx/mime', '/etc/nginx/sites-available/example.com', '/nginx/x.conf.bak', '/a/compose.yml.bak', '/a/a.json.old.orig', '/a/.bak'].map((p) => languageOf(p)),
+    ['html', 'markdown', 'ini', 'javascript', 'nginx', 'nginx', 'nginx', 'yaml', 'json', 'plaintext']
+  )
+})
+
+test('끊겨서 실패한 것은 다시 연결되면 한 번 읽는다. 다른 실패는 그대로 둔다', async () => {
+  const to = (status: string): void => useData.setState({ statuses: { r: { kind: status } } } as never)
+  const cut = { ok: false, code: 'disconnected', message: '연결이 끊겨서 읽지 못했어요' } as const
+  reads.length = 0
+  to('connected')
+  const broken = loadDoc('r', '/cut')
+  const denied = loadDoc('r', '/denied')
+  reads.shift()!.answer(cut)
+  reads.shift()!.answer({ ok: false, code: 'permission', message: '권한이 없어서 열 수 없어요' })
+  await Promise.all([broken, denied])
+  to('unreachable')
+  assert.equal(reads.length, 0)
+  to('connected')
+  assert.deepEqual(reads.map((r) => r.path), ['/cut'])
+  // 다시 읽은 것이 또 실패해도, 연결이 끊겼다 돌아오기 전에는 되풀이하지 않는다
+  reads.shift()!.answer(cut)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads.length, 0)
+  // 실패가 늦게 와서 이미 다시 연결돼 있던 때
+  const late = loadDoc('r', '/late')
+  to('unreachable')
+  to('connected')
+  reads.shift()!.answer(cut)
+  await late
+  // 또 끊겼다 왔으니 앞의 것도 다시 읽었다
+  assert.deepEqual(reads.map((r) => r.path), ['/cut', '/late'])
+  for (const read of reads.splice(0)) read.answer(file('돌아옴'))
+})

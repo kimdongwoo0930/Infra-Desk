@@ -3,8 +3,8 @@ import * as monaco from 'monaco-editor/editor/editor.api.js'
 
 /** 시안 FileEditor / LightFile */
 const SYNTAX = {
-  dark: { bg: '#121213', key: '#8AB4F8', string: '#A8D8A0', number: '#F2C46D', keyword: '#C4A7F5', line: '#5C5C64' },
-  light: { bg: '#FFFFFF', key: '#1E40AF', string: '#047857', number: '#A94D08', keyword: '#6D28D9', line: '#9A9A96' }
+  dark: { bg: '#121213', current: '#1A1A1C', key: '#8AB4F8', string: '#A8D8A0', number: '#F2C46D', keyword: '#C4A7F5', line: '#5C5C64' },
+  light: { bg: '#FFFFFF', current: '#F4F4F2', key: '#1E40AF', string: '#047857', number: '#A94D08', keyword: '#6D28D9', line: '#9A9A96' }
 }
 
 /** 지금 화면의 테마를 편집기에 입힌다 */
@@ -27,6 +27,8 @@ export function applyTheme(): void {
       rule('attribute.value', look.string),
       rule('number', look.number),
       rule('keyword', look.keyword),
+      // Monaco의 바탕 테마가 json에 따로 정해 둔 색을 덮는다
+      rule('keyword.json', look.keyword),
       rule('variable', look.number),
       rule('comment', token('ink-muted'))
     ],
@@ -36,8 +38,12 @@ export function applyTheme(): void {
       'editorLineNumber.foreground': look.line,
       'editorLineNumber.activeForeground': token('ink'),
       'editorCursor.foreground': token('ink'),
-      'editor.lineHighlightBackground': '#00000000',
+      // 색 입히기를 꺼도 짝 없는 괄호는 빨갛게 남는다
+      'editorBracketHighlight.unexpectedBracket.foreground': token('ink'),
+      'editor.lineHighlightBackground': look.current,
       'editor.lineHighlightBorder': '#00000000',
+      // 찾은 자리의 줄에 깔리는 색. 라이트에서 노랗다
+      'editor.rangeHighlightBackground': '#00000000',
       'editorWidget.background': token('surface'),
       'editorWidget.border': token('line'),
       'input.background': token('surface-input'),

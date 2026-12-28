@@ -72,7 +72,7 @@ test('진짜 sshd: 파일 읽기', { skip: skipSshd }, async (t) => {
   assert.match(long.head, /^한+$/)
   assert.match(long.tail, /^한+$/)
 
-  assert.deepEqual([await failure('binary'), await failure('latin1')], ['not-text', 'not-text'])
+  assert.deepEqual([await failure('binary'), await failure('latin1')], ['not-text', 'not-utf8'])
   assert.deepEqual([await failure('dir'), await failure('pipe'), await failure('zero')], ['not-file', 'not-file', 'not-file'])
   assert.deepEqual([await failure('nowhere'), await failure('broken')], ['not-found', 'not-found'])
   if (process.getuid!() !== 0) assert.equal(await failure('locked'), 'permission')

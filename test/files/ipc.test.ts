@@ -21,7 +21,7 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   const asked: string[] = []
   const answer = async (value: string): Promise<Result<never>> => (asked.push(value), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), drop: (_id, path) => void asked.push(`drop ${path}`) },
+    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, drop: (_id, path) => void asked.push(`drop ${path}`) },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => {

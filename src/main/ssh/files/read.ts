@@ -2,9 +2,9 @@
 // 읽은 내용은 로그에도 이 PC의 파일에도 남기지 않는다
 import { createHash } from 'node:crypto'
 import type { LineEnding, OpenedFile } from '../../../shared/models/files'
-import { fileChunkBytes, fileEndsBytes, fileReadMaxMs, fileReadParallel } from '../../config/serverFiles'
+import { fileChunkBytes, fileEndsBytes, fileReadMaxMs, fileReadParallel, fileReadParallelStart, fileReadQueueHighMs, fileReadQueueLowMs } from '../../config/serverFiles'
 import { attrsOf, FileError, whole } from './list'
-import { SFTP_STATUS, SftpError, type Session } from './session'
+import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
 export interface ReadLimits {
   /** 이 크기까지는 통째로 읽는다 */
@@ -13,9 +13,22 @@ export interface ReadLimits {
   ends: number
   chunk: number
   parallel: number
+  /** 처음에 동시에 청하는 수 */
+  start: number
+  queueLowMs: number
+  queueHighMs: number
   ms: number
 }
-export const readLimits = (maxBytes: number): ReadLimits => ({ max: maxBytes, ends: fileEndsBytes, chunk: fileChunkBytes, parallel: fileReadParallel, ms: fileReadMaxMs })
+export const readLimits = (maxBytes: number): ReadLimits => ({
+  max: maxBytes,
+  ends: fileEndsBytes,
+  chunk: fileChunkBytes,
+  parallel: fileReadParallel,
+  start: fileReadParallelStart,
+  queueLowMs: fileReadQueueLowMs,
+  queueHighMs: fileReadQueueHighMs,
+  ms: fileReadMaxMs
+})
 
 /** 다음에 저장할 때 그사이 바뀌었는지 보는 것. 화면에는 보내지 않는다 */
 export interface Snapshot {
@@ -35,6 +48,7 @@ const S_IFREG = 0o100000
 
 function failureOf(error: unknown): FileError {
   if (error instanceof FileError) return error
+  if (error instanceof SftpOverdue) return new FileError('too-slow')
   const status = error instanceof SftpError ? error.status : undefined
   return new FileError(status === SFTP_STATUS.permissionDenied ? 'permission' : status === SFTP_STATUS.noSuchFile ? 'not-found' : 'failed')
 }
@@ -61,6 +75,25 @@ interface Reading {
   until: number
   /** 지금까지 보낸 요청 수. 1byte씩 주는 서버도 끝이 나게 */
   asked: number
+  /** 지금 동시에 청하는 수 */
+  pace: number
+  /** 답 하나가 가장 빨리 온 시간(ms) */
+  fastest: number
+  got: number
+  /** 읽어야 할 것으로 아는 byte 수 */
+  total: number
+  progress?: Progress
+}
+
+export type Progress = (got: number, total: number) => void
+
+/** 답이 온 시간을 보고 동시에 청하는 수를 고친다 */
+function pace(reading: Reading, took: number): void {
+  const { parallel, queueLowMs, queueHighMs } = reading.limits
+  reading.fastest = Math.min(reading.fastest, took)
+  const queued = took - reading.fastest
+  if (queued < queueLowMs) reading.pace = Math.min(parallel, reading.pace + 1)
+  else if (queued > queueHighMs) reading.pace = Math.max(1, reading.pace - 1)
 }
 
 /** position부터 length만큼. 조각 여럿을 한꺼번에 청하고 제자리에 놓는다. 파일이 먼저 끝나면 거기까지 */
@@ -73,8 +106,11 @@ async function range(reading: Reading, position: number, length: number): Promis
   /** 여기서 파일이 끝났다 */
   let end = length
   let failed = false
+  let working = 0
+  const running: Promise<void>[] = []
   const worker = async (): Promise<void> => {
-    while (next < end) {
+    // 동시에 청하는 수가 줄었으면 남는 일꾼은 다음 조각을 잡지 않고 끝난다
+    while (next < end && working <= reading.pace) {
       let at = next
       const stop = Math.min(at + limits.chunk, length)
       next = stop
@@ -82,7 +118,9 @@ async function range(reading: Reading, position: number, length: number): Promis
       while (at < Math.min(stop, end)) {
         if (signal.aborted) throw new FileError('cancelled')
         if (failed) return
-        if (++reading.asked > maxAsks || performance.now() > reading.until) throw new FileError('failed')
+        if (++reading.asked > maxAsks) throw new FileError('failed')
+        const sent = performance.now()
+        if (sent > reading.until) throw new FileError('too-slow')
         let got: number
         try {
           got = await session.read(handle, buffer, at, stop - at, position + at, reading.until)
@@ -93,18 +131,32 @@ async function range(reading: Reading, position: number, length: number): Promis
         if (!Number.isInteger(got) || got < 0 || got > stop - at) throw new FileError('failed')
         if (got === 0) end = Math.min(end, at)
         at += got
+        pace(reading, performance.now() - sent)
+        reading.got += got
+        reading.progress?.(reading.got, Math.max(reading.total, reading.got))
+        spawn()
       }
     }
   }
-  const workers = Array.from({ length: Math.min(limits.parallel, Math.ceil(length / limits.chunk)) }, () =>
-    worker().catch((error: unknown) => {
-      failed = true
-      throw error
-    })
-  )
-  // 핸들을 닫기 전에 보낸 요청이 모두 끝나야 한다
-  const done = await Promise.allSettled(workers)
-  const rejected = done.find((result) => result.status === 'rejected')
+  function spawn(): void {
+    while (!failed && working < reading.pace && next < end) {
+      working++
+      running.push(
+        worker()
+          .catch((error: unknown) => {
+            failed = true
+            throw error
+          })
+          .finally(() => void working--)
+      )
+    }
+  }
+  spawn()
+  // 핸들을 닫기 전에 보낸 요청이 모두 끝나야 한다. 도는 동안 일꾼이 늘 수 있다
+  let rejected: { reason: unknown } | undefined
+  for (let i = 0; i < running.length; i++) {
+    await running[i]!.catch((reason: unknown) => void (rejected ??= { reason }))
+  }
   if (rejected) throw rejected.reason
   return buffer.subarray(0, end)
 }
@@ -171,7 +223,7 @@ function decode(bytes: Buffer): string {
   try {
     return utf8.decode(bytes)
   } catch {
-    throw new FileError('not-text')
+    throw new FileError('not-utf8')
   }
 }
 
@@ -197,7 +249,7 @@ async function readAll(reading: Reading, size: number): Promise<{ bytes: Buffer;
   return { bytes, cut: bytes.length > reading.limits.max }
 }
 
-export async function readFile(session: Session, path: string, limits: ReadLimits, signal: AbortSignal): Promise<ReadFile> {
+export async function readFile(session: Session, path: string, limits: ReadLimits, signal: AbortSignal, progress?: Progress): Promise<ReadFile> {
   let handle: unknown
   try {
     // 열기 전에 본다. FIFO는 여는 것부터 멈춘다
@@ -208,11 +260,12 @@ export async function readFile(session: Session, path: string, limits: ReadLimit
     throw failureOf(error)
   }
   if (!Buffer.isBuffer(handle)) throw new FileError('failed')
-  const reading: Reading = { session, handle, limits, signal, until: performance.now() + limits.ms, asked: 0 }
+  const reading: Reading = { session, handle, limits, signal, until: performance.now() + limits.ms, asked: 0, pace: Math.min(limits.start, limits.parallel), fastest: Infinity, got: 0, total: 0, progress }
   try {
     // 그사이 다른 것으로 바뀌었을 수 있다
     let attrs = regular(await session.fstat(handle))
     let head: Buffer | undefined
+    reading.total = attrs.size <= limits.max ? attrs.size : limits.ends * 2
     if (attrs.size <= limits.max) {
       const { bytes, cut } = await readAll(reading, attrs.size)
       if (!cut) return wholeFile(attrs, bytes)

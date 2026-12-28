@@ -2,8 +2,10 @@
 import { FileX, Info } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { OpenedFile, Server } from '../../../../shared/models'
+import { fileProgressAfterMs, fileProgressEveryMs } from '../../../../shared/config/limits'
 import { NOISY_SHELL } from '../../../../shared/rules/fileMessage'
 import { revealed } from '../../../../shared/rules/text'
+import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -53,13 +55,18 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
             icon={<FileX />}
             title={doc.error}
             action={
-              <Button size="sm" onClick={() => void loadDoc(server.id, path)}>
-                다시 시도
-              </Button>
+              // 글자가 아닌 파일은 다시 읽어도 같다
+              doc.code === 'not-text' || doc.code === 'not-utf8' ? undefined : (
+                <Button size="sm" onClick={() => void loadDoc(server.id, path)}>
+                  다시 시도
+                </Button>
+              )
             }
           />
         </div>
-      ) : doc?.loading || connected || status === 'checking' ? (
+      ) : doc?.loading ? (
+        <Loading serverId={server.id} path={path} />
+      ) : connected || status === 'checking' ? (
         <Ghost />
       ) : (
         <div className="flex flex-1 items-center justify-center">
@@ -89,9 +96,9 @@ function Opened({ docKey: key, path, file }: { docKey: string; path: string; fil
           </span>
           <div className="min-w-0">
             <p className="font-semibold">
-              {skipped > 0 ? `${sizeText(file.size)}라서 앞뒤 일부만 읽기 전용으로 보여줘요` : '끝을 알 수 없이 커서 앞부분만 읽기 전용으로 보여줘요'}
+              {editMax}MB가 넘는 파일이라 {skipped > 0 ? '앞뒤 일부만' : '앞부분만'} 보여줘요
             </p>
-            <p className="text-small text-ink-muted">편집은 {editMax}MB까지 돼요 (설정에서 바꿀 수 있어요)</p>
+            <p className="text-small text-ink-muted">찾기도 불러온 {skipped > 0 ? '앞뒤' : '부분'}에서만 돼요</p>
           </div>
         </div>
       )}
@@ -117,6 +124,37 @@ function Opened({ docKey: key, path, file }: { docKey: string; path: string; fil
         {owner && <span>{owner}</span>}
       </div>
     </>
+  )
+}
+
+/** 읽는 중. 오래 걸리면 받은 양을 보인다 */
+function Loading({ serverId, path }: { serverId: string; path: string }) {
+  const [progress, setProgress] = useState<{ got: number; total: number } | null>(null)
+  useEffect(() => {
+    let gone = false
+    let timer: ReturnType<typeof setTimeout>
+    const ask = async (): Promise<void> => {
+      const now = await api.files.progress(serverId, path).catch(() => null)
+      if (gone) return
+      setProgress(now)
+      timer = setTimeout(() => void ask(), fileProgressEveryMs)
+    }
+    timer = setTimeout(() => void ask(), fileProgressAfterMs)
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+  }, [serverId, path])
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {progress && progress.total > 0 && (
+        <p role="status" className="px-4 pt-4 text-small text-ink-muted tabular-nums">
+          {sizeText(progress.total)} 중 {sizeText(progress.got)}
+        </p>
+      )}
+      <Ghost />
+    </div>
   )
 }
 

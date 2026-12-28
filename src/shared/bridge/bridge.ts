@@ -81,6 +81,7 @@ export const INVOKE = {
   filesHome: 'files:home',
   filesList: 'files:list',
   filesRead: 'files:read',
+  filesProgress: 'files:progress',
   filesDrop: 'files:drop',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
@@ -194,6 +195,7 @@ export interface FilesBridge {
   home(serverId: string): Promise<Result<string>>
   list(serverId: string, path: string): Promise<Result<FileList>>
   read(serverId: string, path: string): Promise<Result<OpenedFile>>
+  progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
   drop(serverId: string, path: string): Promise<void>
 }
 

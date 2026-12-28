@@ -35,13 +35,16 @@ const BY_EXTENSION: Record<string, Language> = {
 
 /** 파일 이름으로, 모르면 첫 줄(#!)로 */
 export function languageOf(path: string, firstLine = ''): Language {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+  // app.yml.bak은 app.yml로 본다
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase().replace(/(?<=.)(\.(bak|old|orig))+$/, '')
   if (name === 'dockerfile' || name.startsWith('dockerfile.') || name === 'containerfile') return 'dockerfile'
-  if (name === 'nginx.conf' || (/\/(nginx|sites-available|sites-enabled)\//.test(path) && !/\.(ya?ml|json|sh)$/.test(name))) return 'nginx'
   if (name === '.env' || name.startsWith('.env.')) return 'ini'
   if (/^\.(bashrc|bash_profile|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv)$/.test(name)) return 'shell'
   const dot = name.lastIndexOf('.')
-  const known = dot >= 0 ? BY_EXTENSION[name.slice(dot + 1)] : undefined
+  const extension = dot >= 0 ? name.slice(dot + 1) : ''
+  // nginx 폴더의 규칙은 확장자를 모르거나(example.com) .conf인 것에만. index.html은 HTML이다
+  if (name === 'nginx.conf' || (/\/(nginx|sites-available|sites-enabled)\//.test(path) && (extension === 'conf' || !BY_EXTENSION[extension]))) return 'nginx'
+  const known = BY_EXTENSION[extension]
   if (known) return known
   if (/^#!.*\b(ba|da|z)?sh\b/.test(firstLine)) return 'shell'
   if (/^#!.*\bpython/.test(firstLine)) return 'python'

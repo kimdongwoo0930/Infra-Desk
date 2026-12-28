@@ -29,3 +29,8 @@ export const serverPathMaxBytes = 4096
 export const fileTabsMax = 20
 /** 껐다 켤 때 돌려놓으려고 서버 하나에 적어 두는 펼친 폴더 수. 늘리면 더 많이 돌아오지만 켠 뒤에 그만큼 서버에 묻는다 */
 export const treeExpandedMax = 200
+
+/** 파일 여는 것이 이보다(ms) 오래 걸리면 받은 양을 보인다. 줄이면 빠른 서버에서도 글이 번쩍인다 */
+export const fileProgressAfterMs = 1000
+/** 받은 양을 다시 묻는 간격(ms). 줄이면 글이 더 자주 바뀐다 */
+export const fileProgressEveryMs = 500

@@ -352,7 +352,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   /** 더블클릭이나 Enter. 끊긴 링크도 열어 보면 까닭이 나온다 */
   const openEntry = (entry: FileEntry): void => {
     if (closed(entry) || isFolder(entry)) return
-    if (!openFile(serverId, entry.path)) notify({ tone: 'warning', title: `파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요` })
+    if (!openFile(serverId, entry.path)) notify({ tag: 'file-tabs-full', tone: 'warning', title: `파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요` })
   }
 
   const first = Math.max(0, Math.floor(view.top / treeRowPx) - treeOverscanRows)
@@ -392,6 +392,8 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     const name = revealed(entry.name)
     const why = closed(entry)
     const order = entries.findIndex((e) => e.index === index)
+    const hint = !isFolder(entry) && !why ? '더블클릭하면 열려요' : undefined
+
     return (
       <div
         key={entry.path}
@@ -432,7 +434,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           action()
         }}
         style={{ ...at, paddingLeft: indent(level) }}
-        title={why ? `${name} · ${why}` : note ? `${name} · ${note}` : name}
+        title={[name, why ?? note, hint].filter(Boolean).join(' · ')}
         className={cx(
           'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
           (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted',
@@ -445,6 +447,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         </span>
         <span className="min-w-0 truncate">{name}</span>
         {note && <span className="sr-only">, {note}</span>}
+        {hint && <span className="sr-only">, {hint}</span>}
         {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">열림</span>}
       </div>
     )

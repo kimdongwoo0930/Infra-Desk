@@ -19,6 +19,10 @@ const MESSAGES: Record<FileFailure, string> = {
   'not-dir': '폴더가 아니에요',
   'not-file': '열 수 없는 종류의 파일이에요',
   'not-text': '글자 파일이 아니라서 열 수 없어요',
+  'not-utf8': 'UTF-8 글자가 아니라서 열 수 없어요',
+  'too-slow': '너무 오래 걸려서 그만뒀어요',
+  /** 폴더에는 끊김을 따로 말하지 않는다(ask가 failed로 바꾼다) */
+  disconnected: '폴더를 읽지 못했어요',
   cancelled: '읽기를 그만뒀어요',
   'no-sftp': '이 서버는 SFTP를 지원하지 않아요',
   noisy: NOISY_SHELL.message,
@@ -30,6 +34,7 @@ const FILE_MESSAGES: Record<FileFailure, string> = {
   ...MESSAGES,
   permission: '권한이 없어서 열 수 없어요',
   'not-found': '없는 파일이에요',
+  disconnected: '연결이 끊겨서 읽지 못했어요',
   failed: '파일을 읽지 못했어요'
 }
 
@@ -48,6 +53,8 @@ interface Opened {
   cancel: AbortController
   ticket: number
   snapshot?: Snapshot
+  /** 읽는 동안만 */
+  progress?: { got: number; total: number }
 }
 
 export function createServerFiles({ data, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, readLimits: smaller }: ServerFilesOptions) {
@@ -69,7 +76,8 @@ export function createServerFiles({ data, connect, idleMs, openMs = sftpOpenTime
     try {
       return { ok: true, value: await links.use(server, work) }
     } catch (error) {
-      const kind = error instanceof FileError ? error.kind : 'failed'
+      let kind = error instanceof FileError ? error.kind : 'failed'
+      if (kind === 'disconnected' && messages === MESSAGES) kind = 'failed'
       return fail(kind, messages[kind])
     }
   }
@@ -85,8 +93,9 @@ export function createServerFiles({ data, connect, idleMs, openMs = sftpOpenTime
       serverId,
       async (session) => {
         if (mine.cancel.signal.aborted) throw new FileError('cancelled')
-        const { file, snapshot } = await readFile(session, path, { ...readLimits(max), ...smaller }, mine.cancel.signal)
+        const { file, snapshot } = await readFile(session, path, { ...readLimits(max), ...smaller }, mine.cancel.signal, (got, total) => (mine.progress = { got, total }))
         mine.snapshot = snapshot
+        mine.progress = undefined
         return { ticket: mine.ticket, ...file }
       },
       FILE_MESSAGES
@@ -98,6 +107,8 @@ export function createServerFiles({ data, connect, idleMs, openMs = sftpOpenTime
 
   return {
     read,
+    /** 읽는 중인 파일에서 지금까지 받은 양 */
+    progress: (serverId: string, path: string): { got: number; total: number } | null => opened.get(openedKey(serverId, path))?.progress ?? null,
     drop: (serverId: string, path: string): void => forget(openedKey(serverId, path)),
     /** 다음 저장이 쓴다 */
     snapshot: (serverId: string, path: string): Snapshot | undefined => opened.get(openedKey(serverId, path))?.snapshot,

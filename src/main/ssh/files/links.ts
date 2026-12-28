@@ -26,6 +26,8 @@ interface Link {
   /** 지금 이 연결을 쓰는 요청 수 */
   active: number
   idle?: NodeJS.Timeout
+  /** 우리가 닫은 것이 아니라 끊겼다 */
+  lost?: true
 }
 
 /** 서버가 SFTP를 주지 않는다고 ssh2가 만드는 글 */
@@ -40,6 +42,11 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
     link.cancel.abort()
     link.session?.drop()
     link.connection?.close()
+  }
+
+  function lose(link: Link): void {
+    if (links.get(link.server.id) === link) link.lost = true
+    close(link)
   }
 
   async function channelOn(link: Link, connection: VerifiedConnection): Promise<SftpChannel> {
@@ -71,10 +78,10 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
         throw new FileError('failed')
       }
       connection = link.connection = made.connection
-      connection.onClose(() => close(link))
+      connection.onClose(() => lose(link))
     }
     const channel = await channelOn(link, connection)
-    const session = createSession(channel, { timeoutMs: requestMs, broken: () => close(link) })
+    const session = createSession(channel, { timeoutMs: requestMs, broken: (how) => (how === 'closed' ? lose(link) : close(link)) })
     if (signal.aborted) {
       session.drop()
       throw new FileError('failed')
@@ -102,6 +109,9 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
           throw error
         }
         return await work(session)
+      } catch (error) {
+        if (link.lost && error instanceof FileError && error.kind === 'failed') throw new FileError('disconnected')
+        throw error
       } finally {
         const mine = link
         if (--mine.active === 0 && links.get(server.id) === mine) mine.idle = setTimeout(() => close(mine), idleMs())

@@ -91,6 +91,7 @@ const files: FilesBridge = {
   home: call(INVOKE.filesHome),
   list: call(INVOKE.filesList),
   read: call(INVOKE.filesRead),
+  progress: call(INVOKE.filesProgress),
   drop: call(INVOKE.filesDrop)
 }
 

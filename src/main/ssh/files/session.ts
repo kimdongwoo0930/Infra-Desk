@@ -20,7 +20,7 @@ export class SftpOverdue extends SftpError {}
 
 export type Session = ReturnType<typeof createSession>
 
-export function createSession(channel: SftpChannel, { timeoutMs, broken }: { timeoutMs: number; /** 채널이 망가졌거나 답이 끊겼다. drop()으로 닫은 것은 아니다 */ broken?: () => void }) {
+export function createSession(channel: SftpChannel, { timeoutMs, broken }: { timeoutMs: number; /** 채널이 망가졌거나 답이 끊겼다. drop()으로 닫은 것은 아니다 */ broken?: (how: 'closed' | 'silent' | 'garbled') => void }) {
   let dead = false
   /** 이 채널에서 마지막으로 답이 온 때 */
   let answeredAt = 0
@@ -36,15 +36,16 @@ export function createSession(channel: SftpChannel, { timeoutMs, broken }: { tim
       // 이미 닫힌 채널
     }
   }
-  function broke(): void {
+  function broke(how: 'closed' | 'silent' | 'garbled'): void {
     if (dead) return
+    // drop이 끝낸 요청의 실패는 broken 다음에 돈다. 그래서 받는 쪽이 끊긴 까닭을 먼저 적을 수 있다
     drop()
-    broken?.()
+    broken?.(how)
   }
   // 'error'를 듣는 곳이 없으면 main이 죽는다
-  channel.on('error', broke)
-  channel.on('end', broke)
-  channel.on('close', broke)
+  channel.on('error', () => broke('garbled'))
+  channel.on('end', () => broke('closed'))
+  channel.on('close', () => broke('closed'))
 
   /**
    * 답을 기다리는 timeoutMs는 보낸 때가 아니라 채널에서 마지막으로 답이 온 때부터 잰다.
@@ -66,7 +67,7 @@ export function createSession(channel: SftpChannel, { timeoutMs, broken }: { tim
         const now = performance.now()
         if (now >= until) return fail(new SftpOverdue())
         const left = Math.max(sentAt, answeredAt) + timeoutMs - now
-        if (left <= 0) return broke()
+        if (left <= 0) return broke('silent')
         timer = setTimeout(wait, Math.ceil(Math.min(left, until - now)))
       }
       pending.add(giveUp)

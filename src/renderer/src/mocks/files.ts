@@ -93,6 +93,9 @@ export const files: InfraDeskApi['files'] = {
     return Array.isArray(content) ? fail(...content) : ok(content)
   },
 
+  async progress() {
+    return null
+  },
   async drop() {},
 
   async home(serverId) {

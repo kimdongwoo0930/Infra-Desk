@@ -19,9 +19,17 @@ export const folderReadMaxMs = 30_000
 export const fileEndsBytes = 256 * 1024
 /** 파일을 읽을 때 한 번에 청하는 크기(byte). 패킷 하나(32KiB)에 머리말까지 담기게 조금 작게 둔다. 늘리면 그만큼 못 담는 서버에서 요청이 두 배가 된다 */
 export const fileChunkBytes = 31 * 1024
-/** 동시에 청하는 조각 수. 늘리면 먼 서버에서 빨리 열리지만 느린 회선에서는 요청이 시간을 넘길 수 있다 */
+/** 동시에 청하는 조각 수의 위. 늘리면 먼 서버에서 빨리 열리지만 서버에 한꺼번에 많이 묻는다 */
 export const fileReadParallel = 16
-/** 파일 하나를 읽는 데 쓰는 시간(ms). 늘리면 느린 서버의 큰 파일을 더 기다린다 */
-export const fileReadMaxMs = 120_000
+/** 처음에 동시에 청하는 조각 수. 답이 빠르면 늘린다 */
+export const fileReadParallelStart = 2
+/**
+ * 답이 가장 빨랐을 때보다 덜 늦어지면(ms) 동시에 청하는 수를 하나 늘리고, 많이 늦어지면 하나 줄인다.
+ * 읽는 동안 같은 연결의 트리가 이만큼 밀린다. 늘리면 느린 회선에서 더 빨리 읽지만 트리가 답답해진다
+ */
+export const fileReadQueueLowMs = 250
+export const fileReadQueueHighMs = 750
+/** 파일 하나를 읽는 데 쓰는 시간의 끝(ms). 답이 계속 와도 여기서 그만둔다. 늘리면 아주 느린 회선에서도 더 기다린다 */
+export const fileReadMaxMs = 600_000
 /** 읽은 때의 모습을 기억하는 파일 수 */
 export const fileSnapshotsMax = 200

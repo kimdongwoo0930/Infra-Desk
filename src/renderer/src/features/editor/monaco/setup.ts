@@ -1,6 +1,8 @@
 // Monaco를 배포한 화면의 CSP 그대로 쓴다. 편집기 모듈보다 먼저 돌아야 한다.
 // Monaco는 줄을 style="…"가 든 HTML로 그리는데 CSP가 그 속성을 막는다. CSP를 푸는 대신
 // 속성 이름을 바꿔 넣고, 넣은 뒤에 스크립트로(element.style, 막히지 않는다) 입힌다
+// 화면 글(한국어)도 여기서. Monaco의 모듈은 불려올 때 글을 가져가서, 뒤에 놓이면 영어가 남는다
+import 'monaco-editor/nls/lang/ko.js'
 import { getNonce } from 'get-nonce'
 import Worker from 'monaco-editor/editor/editor.worker.js?worker'
 

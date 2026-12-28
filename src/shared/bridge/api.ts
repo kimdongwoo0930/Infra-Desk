@@ -102,6 +102,8 @@ export interface InfraDeskApi {
     list(serverId: string, path: string): Promise<Result<FileList>>
     /** path의 파일을 읽는다. 같은 파일을 읽던 것은 그만둔다 */
     read(serverId: string, path: string): Promise<Result<OpenedFile>>
+    /** 읽는 중인 파일에서 지금까지 받은 양. 읽는 중이 아니면 null */
+    progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
     /** 탭을 닫았다. 읽던 것을 그만두고 기억한 것을 버린다 */
     drop(serverId: string, path: string): Promise<void>
   }

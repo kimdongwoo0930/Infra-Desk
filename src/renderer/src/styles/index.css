@@ -115,3 +115,12 @@
 .context-view:has(.workbench-hover) * {
   pointer-events: none !important;
 }
+
+/* 찾기 칸의 틀린 정규식. 글을 브라우저의 엔진이 영어로 만들어서 우리 글로 가린다 */
+.monaco-inputbox-message {
+  font-size: 0 !important;
+}
+.monaco-inputbox-message::after {
+  content: '정규식이 올바르지 않아요';
+  font-size: 12px;
+}
