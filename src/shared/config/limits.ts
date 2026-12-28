@@ -44,6 +44,9 @@ export const fileOpenSettleMs = 2000
 /** 적어 두는 "여는 중" 표시의 수 */
 export const openingMax = 100
 
+/** 추천 목록: 뜨기 시작하는 글자 수, 파일에서 모으는 낱말의 수, 커서 둘레에서 훑는 글자 수 */
+export const completionLimits = { min: 2, max: 2000, scanChars: 200_000 }
+
 /** 파일 탭으로 돌아올 때 서버의 파일이 바뀌었는지 다시 보는 최소 간격 */
 export const fileCheckEveryMs = 3000
 

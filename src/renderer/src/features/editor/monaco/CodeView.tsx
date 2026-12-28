@@ -5,9 +5,11 @@ import 'monaco-editor/features/codicon/register.js'
 import 'monaco-editor/features/find/register.js'
 import 'monaco-editor/features/longLinesHelper/register.js'
 import 'monaco-editor/features/readOnlyMessage/register.js'
+import 'monaco-editor/editor/contrib/suggest/browser/suggestController.js'
 import 'monaco-editor/features/unicodeHighlighter/register.js'
 import 'monaco-editor/features/wordOperations/register.js'
 import './languages'
+import './suggest'
 
 import { useEffect, useRef } from 'react'
 import { editorColorLineMaxChars, fileOpenSettleMs } from '../../../../../shared/config/limits'
@@ -85,6 +87,15 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
       ...(tail !== undefined && { readOnlyMessage: { value: '큰 파일이라 읽기만 할 수 있어요' } }),
       // editContext를 켜면 한글 조합 중에 다른 곳을 눌렀을 때 글자가 덮일 수 있었다
       editContext: false,
+      // 추천 목록은 우리 것(suggest.ts)만. 넣는 것은 Tab뿐이고 Enter와 다른 글자는 그대로 친다
+      wordBasedSuggestions: 'off',
+      acceptSuggestionOnEnter: 'off',
+      acceptSuggestionOnCommitCharacter: false,
+      suggestOnTriggerCharacters: false,
+      quickSuggestions: { other: true, strings: true, comments: false },
+      snippetSuggestions: 'none',
+      parameterHints: { enabled: false },
+      suggest: { showStatusBar: false, preview: false },
       // 긴 줄은 글자색을 입히지 않는다. 어떤 문법(Markdown)은 긴 줄에서 화면이 멈춘다
       maxTokenizationLineLength: editorColorLineMaxChars,
       automaticLayout: true,
@@ -143,6 +154,8 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
     }
     tell()
     const moved = editor.onDidChangeCursorPosition(tell)
+    // 한글을 조합하는 동안에는 앞서 뜬 목록도 닫는다. 조합 중인 글자를 덮거나 Tab이 엉뚱한 것을 넣는다
+    editor.onDidCompositionStart(() => editor.trigger('ime', 'hideSuggestWidget', null))
     editor.focus()
 
     return () => {

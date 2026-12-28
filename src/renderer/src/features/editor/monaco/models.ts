@@ -21,6 +21,12 @@ interface Entry {
 
 const entries = new Map<string, Entry>()
 
+/** 이 model이 어느 파일인지 */
+export function pathOf(model: monaco.editor.ITextModel): string {
+  for (const [key, entry] of entries) if (entry.model === model) return key.slice(key.indexOf('\0') + 1)
+  return ''
+}
+
 /** Monaco는 섞인 줄바꿈을 만들 때 하나로 바꾼다. 그랬으면 LF로 맞춘다 */
 function settle(model: monaco.editor.ITextModel, text: string): boolean {
   if (model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true) === text) return false
