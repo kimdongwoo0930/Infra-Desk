@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { resumeLinesMax, resumePlanMaxBytes, resumeSaveMs, resumeSaveWaitMs } from '../../../config/transfer'
+import { resumeLinesMax, resumePlanMaxBytes, resumeSaveMs, resumeSaveWaitMs, transferFailuresKept } from '../../../config/transfer'
 import { ensureDir, writeAtomic } from '../../../store/jsonDoc'
 import type { Work } from '../work'
 import type { SavedLine } from './saved'
@@ -59,6 +59,10 @@ function partialOf(value: unknown): Kept | undefined {
   return { temp, mark, ...at, ...(uid !== undefined && { uid }), ...(mode !== undefined && { mode }), ...(restricted === true && { restricted }), ...(replacing === true && { replacing }) }
 }
 
+/** 화면에 그대로 나갈 글. 길거나 비었거나 제어 문자가 있거나 'undefined'면 버린다 */
+const shownText = (value: unknown, max: number): string | undefined =>
+  isText(value, max) && value.trim() !== '' && value !== 'undefined' && !/[\u0000-\u001f\u007f-\u009f]/.test(value) ? value : undefined
+
 const askOf = (value: unknown): Ask | undefined => {
   if (!isRecord(value) || (value['kind'] !== 'source' && value['kind'] !== 'target')) return undefined
   const seen = stamp(value['seen'])
@@ -94,6 +98,8 @@ function ledgerOf(value: unknown, total: number): LedgerState | undefined {
 function lineOf(value: unknown): { line: SavedLine; key: string; paths: (string | null)[] } | undefined {
   if (!isRecord(value)) return undefined
   const { id, serverId, address, bound, fingerprint, name, isFolder, direction, folder, skipped, files, filesDone, bytes, bytesDone, key } = value
+  const reason = shownText(value['reason'], 300)
+  const failures = Array.isArray(value['failures']) ? value['failures'].slice(0, transferFailuresKept).flatMap((one) => shownText(one, 1024) ?? []) : []
   if (!isCount(id) || id === 0 || !isText(serverId, 256)) return undefined
   if (typeof address !== 'string' || address.length > 1024 || (bound !== undefined && !isText(bound, 256)) || (fingerprint !== undefined && !isText(fingerprint, 256))) return undefined
   if (!isName(name) || typeof isFolder !== 'boolean' || (direction !== 'download' && direction !== 'upload') || (folder !== undefined && !isText(folder))) return undefined
@@ -122,7 +128,9 @@ function lineOf(value: unknown): { line: SavedLine; key: string; paths: (string 
       bytes,
       bytesDone: Math.min(bytesDone, bytes),
       grown,
-      ledger
+      ledger,
+      ...(reason !== undefined && { reason }),
+      ...(failures.length && { failures })
     }
   }
 }

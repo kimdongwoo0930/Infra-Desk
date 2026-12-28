@@ -22,9 +22,16 @@ export interface SavedLine {
   bytesDone: number
   grown: [number, number][]
   ledger: LedgerState
+  /** 못 옮긴 파일의 첫 까닭과 앞의 몇 자리 */
+  reason?: string
+  failures?: string[]
 }
 
+/** 적어 둔 까닭이 없거나 읽지 못했을 때 */
+export const UNKNOWN_REASON = '까닭을 알 수 없어요'
+
 interface Kept {
+  firstReason?: string
   shown: Transfer
   server: { id: string }
   bound: Bound
@@ -34,7 +41,7 @@ interface Kept {
   grown: Map<number, number>
 }
 
-export function savedLine({ shown, server, bound, fingerprint, ledger, counted, grown }: Kept): SavedLine {
+export function savedLine({ shown, server, bound, fingerprint, ledger, counted, grown, firstReason }: Kept): SavedLine {
   const state = ledger.save()
   // 도는 것은 다시 할 것이 되므로, 막대는 이어 붙일 데까지만
   let bytesDone = shown.bytesDone
@@ -55,7 +62,9 @@ export function savedLine({ shown, server, bound, fingerprint, ledger, counted, 
     bytes: shown.bytes,
     bytesDone,
     grown: [...grown],
-    ledger: state
+    ledger: state,
+    ...(state.failed.length && firstReason !== undefined && { reason: firstReason }),
+    ...(state.failed.length && shown.failures && { failures: shown.failures })
   }
 }
 
@@ -72,6 +81,8 @@ export function restoredLine(saved: SavedLine, work: Work) {
     bytes: saved.bytes,
     bytesDone: saved.bytesDone,
     state: 'paused',
+    ...(ledger.failed.size && { before: { failed: ledger.failed.size, reason: saved.reason ?? UNKNOWN_REASON } }),
+    ...(ledger.failed.size && saved.failures?.length && { failures: saved.failures }),
     ...(saved.skipped && { skipped: saved.skipped }),
     ...(saved.folder !== undefined && { folder: saved.folder })
   }
@@ -82,6 +93,7 @@ export function restoredLine(saved: SavedLine, work: Work) {
     ledger,
     counted: new Map([...ledger.partials].map(([index, partial]) => [index, partial.mark])),
     grown: new Map(saved.grown),
-    failed: ledger.failed.size
+    failed: ledger.failed.size,
+    ...(saved.reason !== undefined && { firstReason: saved.reason })
   }
 }

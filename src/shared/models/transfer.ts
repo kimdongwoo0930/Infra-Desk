@@ -38,6 +38,8 @@ export interface Transfer {
   checking?: true
   /** 폴더에서 실패한 파일의 자리(줄 아래의 상대 경로). 앞의 몇 개만 */
   failures?: string[]
+  /** 껐다 켠 '멈춤' 줄에서, 앞서 못 옮긴 파일의 수와 첫 까닭 */
+  before?: { failed: number; reason: string }
   /** 덮어쓰는 중. 취소해도 이 파일은 끝까지 한다 */
   finishing?: true
   /** 업로드만. 올린 서버의 폴더(고른 것이 그 바로 아래에 생긴다) */

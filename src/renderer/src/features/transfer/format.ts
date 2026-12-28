@@ -85,7 +85,7 @@ export function detailText(t: Transfer, speed: number | undefined, here = comput
   if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state === 'paused') {
     if (t.auto) return `${t.message ?? '연결이 끊겨서 멈췄어요'} · ${fromText(t)}`
-    return t.message ?? `멈춤 · ${fromText(t)}`
+    return t.message ?? ['멈춤', t.before && `${count(t.before.failed)}개 실패`, fromText(t)].filter(Boolean).join(' · ')
   }
   if (t.state === 'asking') return t.ask && t.ask.count > 1 ? `바뀐 파일 ${count(t.ask.count)}개${t.ask.began ? ' · 덮어쓰다 멈춘 파일이 있어요' : ''}` : askText(t, here)
   if (t.state !== 'running') return '기다리는 중'
@@ -100,7 +100,8 @@ export function detailTitle(t: Transfer, detail: string, here = computerName('ma
   const places = t.ask?.places ?? []
   const more = t.ask && places.length && t.ask.count > places.length ? [`외 ${count(t.ask.count - places.length)}개`] : []
   const why = t.ask && t.ask.count > 1 ? [askText(t, here)] : []
-  return [detail, ...why, ...places, ...more, ...(t.failures ?? [])].join('\n')
+  const failed = t.before ? [t.before.reason] : []
+  return [detail, ...why, ...places, ...more, ...failed, ...(t.failures ?? [])].join('\n')
 }
 
 /** 막대와 그 아래 글의 색. plain은 앱을 껐다 켠 멈춤 */

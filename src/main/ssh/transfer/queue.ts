@@ -20,7 +20,7 @@ import { shortOfChannels } from './channels'
 import { userHands, type Hands } from './hands'
 import { Ledger, type AskKind } from './resume/ledger'
 import { createRetry } from './resume/retry'
-import { restoredLine, savedLine, type SavedLine } from './resume/saved'
+import { restoredLine, savedLine, UNKNOWN_REASON, type SavedLine } from './resume/saved'
 import { Warned, type Prepare, type Looked, type Work } from './work'
 import { AskError, Interrupted, PAUSE } from './resume/signals'
 
@@ -288,6 +288,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.auto
     delete line.shown.message
     delete line.shown.left
+    delete line.shown.before
     // 옮기던 것은 다시 할 것이다
     update()
     for (const wake of wakers.get(line.server.id) ?? []) wake()
@@ -351,7 +352,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       if (line.failed === 0) shown.state = 'done'
       else {
         shown.state = 'stopped'
-        shown.message = shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
+        const reason = line.firstReason ?? UNKNOWN_REASON
+        shown.message = shown.isFolder ? line.work.failedMany(line.failed, reason) : reason
         if (ledger.failed.size) shown.left = ledger.failed.size
       }
     })
@@ -714,6 +716,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.auto
     delete line.shown.ask
     delete line.shown.left
+    delete line.shown.before
     delete line.shown.checking
     delete line.again
     delete line.shown.message
