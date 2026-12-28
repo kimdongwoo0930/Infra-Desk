@@ -5,11 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } 
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import ssh2 from 'ssh2'
 import { installKeys, parseProbe } from '../../src/main/commands/terminal/tmux'
 import { tempDir } from '../helpers/temp'
-import { OWNER, screen } from '../helpers/terminal'
+import { feed, OWNER, screen, shellServer } from '../helpers/terminal'
 import { noTmux, tmuxPath, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
 import { fakeCommand } from '../helpers/fake-command'
+import { PASSWORD } from '../helpers/ssh-auth'
 
 const planFor = (lines: string[]) => {
   const found = parseProbe(['@@infradesk:begin', ...lines, '@@infradesk:end', ''].join('\n'))
@@ -123,7 +125,9 @@ test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, �
   s.terminals.write(OWNER, first.id, 'hunter2\r')
   await until(() => s.installs.length === 2, '설치한 것을 앎')
   assert.deepEqual(s.installs.sort((a, b) => a.id.localeCompare(b.id)), [first.id, other.id].sort().map((id) => ({ id, result: 'ready' })))
-  assert.ok(!s.text(first.id).includes('half-typedsudo') && s.text(first.id).includes('FAKE apt-get install -y tmux'))
+  // '생겼다'를 안 때 화면의 글은 아직 오는 중일 수 있다
+  await s.shows(first.id, 'FAKE apt-get install -y tmux')
+  assert.ok(!s.text(first.id).includes('half-typedsudo'))
 
   const logged = s.recorded.filter((entry) => entry.label === 'tmux 설치 명령 입력')
   assert.deepEqual(logged.map((entry) => [entry.requester, entry.risk, entry.command]), [['user', 'change', command]])
@@ -225,3 +229,34 @@ for (const [shell, viMode] of [
     assert.deepEqual(readdirSync(dir).filter((name) => name === 'HALF' || name.startsWith('RAN-')), [])
   })
 }
+
+test('시험 서버: 명령이 먼저 끝나도 열린 채널 수는 정말 열린 수와 같다', { skip: process.platform === 'win32' }, async (t) => {
+  const server = await shellServer(t, {
+    exec: (command, channel) => {
+      const child = spawn('/bin/sh', ['-c', command])
+      feed(channel, child)
+      child.stdout.pipe(channel, { end: false })
+      channel.on('error', () => {})
+      child.on('close', (code) => {
+        channel.exit(code ?? 1)
+        channel.end()
+      })
+    }
+  })
+  const client = new ssh2.Client()
+  t.after(() => void client.end())
+  await new Promise<void>((resolve, reject) => client.once('ready', resolve).once('error', reject).connect({ host: '127.0.0.1', port: server.port, username: 'u', password: PASSWORD }))
+  for (let n = 0; n < 12; n++) {
+    await new Promise<void>((resolve, reject) =>
+      client.exec('exec <&-; true', (error, channel) => {
+        if (error) return reject(error)
+        channel.on('data', () => {}).on('close', () => resolve())
+        channel.stderr.resume()
+        // 명령이 끝난 뒤에야 온 입력과 EOF
+        channel.once('exit', () => channel.end('late'))
+      })
+    )
+  }
+  const real = (client as unknown as { _chanMgr: { _count: number } })._chanMgr
+  await until(() => real._count === 0 && server.counted() === 0, `채널이 남음: 정말 ${real._count}, 센 것 ${server.counted()}`)
+})

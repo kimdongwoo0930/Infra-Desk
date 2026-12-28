@@ -39,6 +39,19 @@ const echo = ({ channel }: ShellSeen): void => {
   })
 }
 
+/**
+ * 채널에서 오는 것을 자식의 표준 입력에 잇는다. 자식이 먼저 끝나면 이은 것이 풀려 채널을 아무도 읽지 않는다.
+ * 읽지 않는 채널은 'close'가 나지 않아 열린 수가 줄지 않으므로(ssh2는 'end' 뒤에 낸다), 끝까지 읽어 버린다
+ */
+export function feed(channel: ssh2.ServerChannel, child: ReturnType<typeof spawn>): void {
+  channel.pipe(child.stdin!)
+  child.stdin!.on('error', () => {})
+  child.once('exit', () => {
+    channel.unpipe(child.stdin!)
+    channel.resume()
+  })
+}
+
 export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0, exec }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
   const shells: ShellSeen[] = []
   const open = new Map<ssh2.Connection, number>()
@@ -75,7 +88,7 @@ export async function shellServer(t: TestContext, { perConnection = 10, run = ec
       })
     }
   }, hostKey)
-  return { ...ssh, shells }
+  return { ...ssh, shells, /** 시험 서버가 열렸다고 세는 채널 수 */ counted: (): number => [...open.values()].reduce((sum, count) => sum + count, 0) }
 }
 
 /** 임시 HOME의 진짜 bash를 PTY에 띄운다. 맥과 리눅스만 */
@@ -84,9 +97,8 @@ export function realShell(lang = 'en_US.UTF-8', iutf8 = true, path?: string) {
   const bridge = fileURLToPath(new URL('./pty-bridge.py', import.meta.url))
   return ({ channel, pty, sizes }: ShellSeen): void => {
     const child = spawn('python3', ['-I', bridge, String(pty.cols), String(pty.rows), home, lang, iutf8 ? '1' : '0', ...(path ? ['/bin/bash', path] : [])], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
-    channel.pipe(child.stdin!)
+    feed(channel, child)
     child.stdout!.pipe(channel, { end: false })
-    child.stdin!.on('error', () => {})
     const control = child.stdio[3] as NodeJS.WritableStream
     control.on('error', () => {})
     const watch = setInterval(() => {

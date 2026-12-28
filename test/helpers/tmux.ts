@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test'
 import { createRequire } from 'node:module'
 import type { Terminal } from '@xterm/xterm'
 import type ssh2 from 'ssh2'
-import { realShell, shellServer } from './terminal'
+import { feed, realShell, shellServer } from './terminal'
 import { until } from './pool'
 import { removeDir } from './temp'
 
@@ -29,8 +29,7 @@ export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '
     commands.push(command)
     const child = spawn('/bin/sh', ['-c', rewrite(command)], { env, cwd: home })
     running.add(child)
-    child.stdin.on('error', () => {})
-    channel.pipe(child.stdin)
+    feed(channel, child)
     child.stdout.pipe(channel, { end: false })
     child.stderr.pipe(channel.stderr, { end: false })
     channel.on('error', () => {})
