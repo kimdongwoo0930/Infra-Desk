@@ -52,7 +52,7 @@ async function transfersAt(t: TestContext, port: number, knownHosts: string | un
     return settled()
   }
   /** 받는 폴더의 모든 것(상대 경로). 남은 임시 파일을 본다 */
-  const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).sort()
+  const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort()
   return { ...base, id, transfers, into, awake, shown, told, settled, get, files }
 }
 

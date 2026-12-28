@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { platform } from '../../src/main/system/platform'
+import { localName } from '../../src/shared/rules/localName'
 import { code, ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { hostile } from './setup'
@@ -14,7 +16,8 @@ test('경로가 되는 이름은 거른다. 대소문자만 다른 이름은 번
   const s = await hostile(t, { files: { '/srv/d/': {}, '/srv/d/ok': { data }, '/srv/d/A.txt': { data: Buffer.from('upper') }, '/srv/d/a.txt': { data: Buffer.from('lower') }, '/srv/d/bad:name': { data } }, extra: ['..', '.', '../escape', 'x/y', '/etc/passwd'] })
   const [line] = await s.get(['/srv/d'])
   assert.equal(line!.state, 'done')
-  assert.deepEqual(s.files(), ['d', 'd/A.txt', 'd/a (1).txt', 'd/bad_name', 'd/ok'])
+  // ':'는 리눅스에서는 그대로 쓸 수 있고 맥과 Windows에서는 _로 바꾼다
+  assert.deepEqual(s.files(), ['d', 'd/A.txt', 'd/a (1).txt', `d/${localName('bad:name', platform().os)}`, 'd/ok'])
   assert.equal(readFileSync(join(s.into, 'd', 'a (1).txt'), 'utf8'), 'lower')
   assert.equal(existsSync(join(dirname(s.into), 'escape')), false)
 })

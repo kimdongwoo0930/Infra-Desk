@@ -121,6 +121,9 @@ export function connectPort(
       socket.on('error', onError)
       socket.once('connect', () => {
         if (done) return void socket.destroy()
+        // Nagle을 끈다. 켜 두면 SFTP처럼 작은 요청을 주고받을 때 앞 것의 확인을 기다려서, 리눅스에서는 요청마다 40ms쯤 늦는다.
+        // ssh2는 켜 주지 않는다. 넣어 준 dial의 소켓에도 걸리게 여기서 한다
+        socket.setNoDelay(true)
         trying.delete(socket)
         socket.off('error', onError)
         const connection = holding(socket, target.address, Math.round(performance.now() - began))

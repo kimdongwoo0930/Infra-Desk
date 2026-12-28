@@ -49,6 +49,20 @@ test('넘긴 소켓으로 ssh2가 그대로 인사하고 암호화를 맺는다'
   client.end()
 })
 
+test('넣어 준 dial의 소켓에도 Nagle을 끈다', async (t) => {
+  const { port } = await practice(t)
+  const asked: unknown[] = []
+  const dial = (address: string, to: number): Socket => {
+    const socket = new Socket()
+    socket.setNoDelay = (on?: boolean) => (asked.push(on), socket)
+    return socket.connect(to, address)
+  }
+  const result = await connectPort([v4('127.0.0.1')], port, { signal: after(1000), dial })
+  assert.ok(result.ok)
+  result.connection.close()
+  assert.deepEqual(asked, [true])
+})
+
 test('주소가 여럿이면 하나가 막혀도 다른 것으로 붙는다', async (t) => {
   const server = await practice(t)
   // ::1에는 듣는 것이 없어 거절된다
