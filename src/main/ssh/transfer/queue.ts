@@ -2,6 +2,7 @@
 // 전송 전용 연결을 쓴다. Electron을 가져오지 않는다
 import { lstat } from 'node:fs/promises'
 import { rmSync } from 'node:fs'
+import { basename } from 'node:path'
 import type { DownloadLook, NameAnswer, Transfer } from '../../../shared/models/transfer'
 import type { Result } from '../../../shared/models/result'
 import type { Server } from '../../../shared/models/server'
@@ -175,7 +176,7 @@ export function createTransfers({ data, home, holdAwake, reveal, changed, connec
       folder.path = await makeFolder(line.root, folder.parent?.path ?? line.root, folder.name, folder.mode)
       if (!folder.parent) {
         line.path = folder.path
-        line.shown.name = folder.path.slice(folder.path.lastIndexOf('/') + 1)
+        line.shown.name = basename(folder.path)
       }
     }
   }
@@ -209,7 +210,7 @@ export function createTransfers({ data, home, holdAwake, reveal, changed, connec
       const final = await place(line.root, temp, folder, job.name, job.mode)
       if (!job.folder) {
         line.path = final
-        line.shown.name = final.slice(folder.length + 1)
+        line.shown.name = basename(final)
       }
       line.shown.filesDone++
     } catch (error) {

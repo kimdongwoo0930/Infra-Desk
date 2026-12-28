@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { replaceFile } from '../store/jsonDoc'
 import { numbered } from '../../shared/rules/localName'
 import { codeOf, inside, LocalError, localError } from './downloadFolder'
 
@@ -29,14 +30,15 @@ const kindAt = (path: string) =>
   })
 
 /** 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로 */
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite'): Promise<string> {
+/** move는 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', move: typeof rename = rename): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)
     if (there) {
       if (!there.isFile()) throw new LocalError('not-file')
-      await rename(temp, target).catch((error: unknown) => {
+      await replaceFile(temp, target, move).catch((error: unknown) => {
         throw localError(error)
       })
       return target
@@ -54,7 +56,7 @@ export async function place(root: string, temp: string, folder: string, name: st
       continue
     }
     try {
-      await rename(temp, target)
+      await replaceFile(temp, target, move)
       return target
     } catch (error) {
       await unlink(target).catch(() => {})

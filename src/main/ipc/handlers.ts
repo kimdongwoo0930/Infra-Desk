@@ -1,4 +1,5 @@
 // 채널마다 하는 일. 받은 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
+import { DEFAULT_SETTINGS } from '../../shared/config/settings'
 import { INVOKE, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import type { SshConfigList, TailscaleList } from '../../shared/models/importFrom'
@@ -46,16 +47,17 @@ export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `scr
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
-/** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-/** 화면이 보낸 설정에서 받는 폴더를 뺀다 */
+/** 화면이 보낸 설정에서 받는 폴더를 뺀다. 되돌리기(기본값 그대로)만 지난다 */
 function withoutDownloadDir(patch: unknown): unknown {
   if (typeof patch !== 'object' || patch === null) return patch
   const { files } = patch as { files?: unknown }
   if (typeof files !== 'object' || files === null) return patch
-  const { downloadDir: _ignored, ...rest } = files as Record<string, unknown>
+  const { downloadDir, ...rest } = files as Record<string, unknown>
+  if (downloadDir === DEFAULT_SETTINGS.files.downloadDir) return patch
   return { ...patch, files: rest }
 }
 
+/** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
 export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged, beforeServerRemoved }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {

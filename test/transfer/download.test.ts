@@ -45,6 +45,9 @@ test('큰 파일, 빈 파일, 작은 파일 여럿, 깊은 폴더를 받는다. 
   assert.deepEqual(s.files().filter((name) => name.includes('.part')), [])
   assert.deepEqual([s.awake.held, s.awake.times > 0], [0, true])
 
+  // 이 PC의 경로는 화면에 가지 않는다
+  assert.ok(!JSON.stringify([look, s.told, lines]).includes(s.into))
+
   ok(await s.transfers.reveal(lines[0]!.id))
   assert.deepEqual(s.shown, [s.local('big.sh')])
   s.transfers.clearDone(s.id)
