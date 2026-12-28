@@ -282,8 +282,10 @@ test('덮어쓰기 번호는 한 번만 듣고, 앞의 번호로 저장하면 �
 })
 
 test('멈춘 폴더를 펼쳐 파일 연결이 끊기는 것과 저장이 겹쳐도 같은 규칙이다', async (t) => {
-  for (const delay of [0, 5, 20, 60]) {
-    const s = await fake(t, { frozen: '/frozen' }, { requestMs: 40 })
+  // 이 시간은 처음 여는 요청에도 걸린다. 느린 컴퓨터에서도 여는 것은 되게 넉넉히 두고, 끊기는 때의 앞뒤에서 저장을 시작한다
+  const requestMs = 600
+  for (const delay of [0, requestMs - 40, requestMs - 5, requestMs + 20]) {
+    const s = await fake(t, { frozen: '/frozen' }, { requestMs })
     const file = await s.open()
     const listing = s.files.list(s.saved.id, '/frozen')
     await new Promise((resolve) => setTimeout(resolve, delay))

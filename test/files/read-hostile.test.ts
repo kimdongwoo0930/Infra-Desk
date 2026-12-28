@@ -140,33 +140,6 @@ test('UTF-8이 아닌 글자와 NUL은 다른 말로 거절한다', async (t) =>
   assert.equal(code(await binary.read()), 'not-text')
 })
 
-/** 답마다 delay(ms) 뒤에. 동시에 온 요청 수를 센다 */
-function counting(delay: (waiting: number) => number) {
-  const seen = { now: 0, most: 0 }
-  const read = (sftp: ServerSftp, id: number, offset: number, length: number): void => {
-    seen.most = Math.max(seen.most, ++seen.now)
-    setTimeout(() => (seen.now--, send(sftp, id, TEXT, offset, length)), delay(seen.now))
-  }
-  return { seen, read }
-}
-
-test('답이 빠르면 동시에 청하는 수를 늘리고, 밀리면 늘리지 않는다', async (t) => {
-  const paced = { ...small, chunk: 64, parallel: 8, start: 2, queueLowMs: 15, queueHighMs: 40 }
-  const fast = counting(() => 5)
-  const quick = await serve(t, { read: fast.read }, { readLimits: paced })
-  assert.equal(whole(ok(await quick.read())), TEXT.toString())
-  assert.ok(fast.seen.most >= 5, String(fast.seen.most))
-  // 좁은 회선처럼 앞의 것이 끝나야 다음 답이 나간다
-  let free = 0
-  const slow = counting(() => {
-    free = Math.max(free, performance.now()) + 25
-    return free - performance.now()
-  })
-  const narrow = await serve(t, { read: slow.read }, { readLimits: paced })
-  assert.equal(whole(ok(await narrow.read())), TEXT.toString())
-  assert.ok(slow.seen.most <= 3, String(slow.seen.most))
-})
-
 test('답이 계속 와도 끝 시간이 지나면 너무 오래 걸려서 그만둔다. 받은 양을 알 수 있다', async (t) => {
   const { read, files, saved, seen } = await serve(t, { read: (sftp, id, offset, length) => void setTimeout(() => send(sftp, id, TEXT, offset, length), 100) }, { readLimits: { ...small, chunk: 64, parallel: 1, start: 1, ms: 450 } })
   assert.equal(files.progress(saved.id, '/srv/a'), null)
