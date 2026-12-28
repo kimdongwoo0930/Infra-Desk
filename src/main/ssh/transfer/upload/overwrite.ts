@@ -32,7 +32,7 @@ export interface OwnFolder {
 }
 
 export interface ReplacerOptions {
-  use: Queue['use']
+  use: Queue['useOpen']
   data: DataService
   log: Recorder
   /** 지워야 하는 임시 파일을 적는다 */
@@ -129,7 +129,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
         await tidy(server, session)
       })
     } catch {
-      // 연결하지 못했다. 시작하지 않은 것이다
+      // 열린 연결이 없다. 시작하지 않은 것이다
       for (const one of open) refuse(one, new UploadError('disconnected'))
     }
   }

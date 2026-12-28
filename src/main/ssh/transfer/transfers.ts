@@ -8,7 +8,7 @@ import { createQueue, type QueueOptions } from './queue'
 import { createUploads, type UploadOptions } from './upload'
 import { transferRemoveTidyMs } from '../../config/transfer'
 
-export interface TransfersOptions extends Omit<QueueOptions, 'tidy'>, Omit<DownloadOptions, 'data' | 'use'>, Omit<UploadOptions, 'data' | 'use'> {
+export interface TransfersOptions extends Omit<QueueOptions, 'tidy'>, Omit<DownloadOptions, 'data' | 'use'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen'> {
   /** 시험에서 작은 값을 쓴다 */
   removeTidyMs?: number
 }
@@ -17,8 +17,8 @@ export function createTransfers(options: TransfersOptions) {
   let uploads: ReturnType<typeof createUploads> | undefined
   const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session) })
   const downloads = createDownloads({ ...options, use: queue.use })
-  const up = (uploads = createUploads({ ...options, use: queue.use }))
-  const { revealPath, reveal, use, closeAll, look, stopServerLines, ...rest } = queue
+  const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen }))
+  const { revealPath, reveal, use, useOpen, closeAll, look, stopServerLines, ...rest } = queue
 
   return {
     ...rest,
@@ -33,7 +33,7 @@ export function createTransfers(options: TransfersOptions) {
       const tidied = async (): Promise<void> => {
         await stopServerLines(serverId)
         const server = options.data.servers.get(serverId)
-        if (server && up.leftOn(serverId)) await use(server, (session) => up.tidy(server, session))
+        if (server && up.leftOn(serverId)) await useOpen(server, (session) => up.tidy(server, session))
       }
       let timer: NodeJS.Timeout | undefined
       await Promise.race([tidied().catch(() => {}), new Promise<void>((resolve) => (timer = setTimeout(resolve, options.removeTidyMs ?? transferRemoveTidyMs)))])

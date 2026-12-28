@@ -40,7 +40,9 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     from.on('error', () => {})
     from.on('close', () => void last.then(() => to.destroy()))
   }
+  let accepted = 0
   const front = createServer((near) => {
+    accepted++
     const far = connect({ port, host: '127.0.0.1' })
     open.add(near)
     near.on('close', () => open.delete(near))
@@ -55,5 +57,5 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     cut()
     front.close()
   })
-  return { port: (front.address() as AddressInfo).port, cut }
+  return { port: (front.address() as AddressInfo).port, cut, accepted: (): number => accepted }
 }

@@ -1,6 +1,7 @@
 // 덮어쓰기의 임시 폴더, 다시 붙지 않기, 앞의 덮어쓰기와 겹치기. 진짜 sshd 상자에서만
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
@@ -36,5 +37,33 @@ for (const trap of ['내 다른 폴더', '그 폴더 자신'] as const) {
     assert.equal(mode(mine), 0o775)
     assert.equal(line!.state, 'stopped')
     assert.match(line!.message!, /임시 폴더가 바뀌어서/)
+  })
+}
+
+for (const how of ['지움', '주소를 바꿈', '끊김', '덮어쓰는 중에 끊김'] as const) {
+  test(`덮어쓰는 업로드 중에 서버가 ${how}: 치우려고 다시 로그인하지 않는다`, { skip: skipBoxed }, async (t) => {
+    const s = await boxed(t, {}, { bin: true, slow: { rate: 1_000_000 } })
+    const writing = how === '덮어쓰는 중에 끊김'
+    // 덮어쓰는 글이 도는 동안을 늘린다
+    mkdirSync(join(s.server.box, 'bin'), { recursive: true })
+    writeFileSync(join(s.server.box, 'bin', 'cat'), '#!/bin/sh\n/bin/sleep 1\nexec /bin/cat "$@"\n', { mode: 0o755 })
+    const files = writing ? ['f0'] : ['f0', 'f1', 'f2']
+    for (const name of files) {
+      writeFileSync(join(s.into, name), 'n'.repeat(writing ? 100 : 1_000_000))
+      writeFileSync(s.at(name), 'old')
+    }
+    const look = ok(await s.transfers.lookUpload(s.id, s.at(), files.map((name) => join(s.into, name))))
+    ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+    if (writing) await until(() => s.transfers.list()[0]!.finishing === true, '덮어쓰는 중')
+    else await until(() => readdirSync(s.at()).some((name) => name.startsWith('.infradesk-')), '올리는 중')
+    await new Promise((done) => setTimeout(done, 300))
+    const before = s.proxy!.accepted()
+    if (how === '지움') assert.ok((await s.data.servers.remove(s.id)).ok)
+    else if (how === '주소를 바꿈') assert.ok((await s.data.servers.update(s.id, s.draft(s.proxy!.port, { host: 'localhost', user: userInfo().username }, s.data.servers.get(s.id)!.auth))).ok)
+    else s.proxy!.cut()
+    if (how === '지움' || how === '주소를 바꿈') s.transfers.serversChanged()
+    await new Promise((done) => setTimeout(done, 2500))
+    assert.equal(s.proxy!.accepted(), before)
+    assert.equal(s.transfers.running(), 0)
   })
 }

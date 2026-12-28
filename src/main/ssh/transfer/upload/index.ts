@@ -29,6 +29,8 @@ import { BadName, scanLocal, type LocalNode } from './scan'
 export interface UploadOptions {
   data: DataService
   use: Queue['use']
+  /** 덮어쓰기와 치우기. 새로 로그인하지 않는다 */
+  useOpen: Queue['useOpen']
   log: Recorder
   /** 아래는 시험에서 작은 값을 쓴다 */
   chunk?: number
@@ -164,7 +166,7 @@ async function place(session: Session, temp: string, folder: string, name: strin
   throw new UploadError('exists')
 }
 
-export function createUploads({ data, use, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, serverFree = freeOn }: UploadOptions) {
+export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, serverFree = freeOn }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
@@ -185,7 +187,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
   }
 
   const replacer = createReplacer({
-    use,
+    use: useOpen,
     data,
     log,
     drop: (item) => remember(item.server.id, item.temp, item.bound),
@@ -228,7 +230,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
       if (!path) return
       const server = owner!
       note(spent, server.id, path, bound)
-      if (connected) await use(server, (session) => tidy(server, session)).catch(() => {})
+      if (connected) await useOpen(server, (session) => tidy(server, session)).catch(() => {})
     }
     const replaced = async (error?: unknown): Promise<void> => {
       if (--waiting === 0) await clear(!(error instanceof UploadError && error.kind === 'disconnected'))

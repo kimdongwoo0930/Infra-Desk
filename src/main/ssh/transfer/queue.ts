@@ -569,6 +569,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     running: (): number => [...lines.values()].filter((line) => open(line) || line.finishing > 0).length,
     uploading: (): boolean => [...lines.values()].some((line) => line.shown.direction === 'upload' && (open(line) || line.finishing > 0)),
     use: links.use,
+    useOpen: links.useOpen,
     closeAll(): void {
       closed = true
       clearTimeout(timer)

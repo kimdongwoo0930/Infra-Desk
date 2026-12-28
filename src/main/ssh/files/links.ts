@@ -95,7 +95,52 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
     return (link.session = session)
   }
 
+  /** connection은 work가 도는 동안의 그 연결이다. 저장의 명령이 파일과 같은 연결로 가게 넘긴다 */
+  async function use<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
+    let link = links.get(server.id)
+    if (link && !fits(link, server)) {
+      close(link)
+      link = undefined
+    }
+    if (!link) links.set(server.id, (link = { server, cancel: new AbortController(), active: 0, extras: new Set() }))
+    link.active++
+    clearTimeout(link.idle)
+    try {
+      let session: Session
+      try {
+        session = await (link.opening ??= open(link))
+      } catch (error) {
+        // 채널을 열지 못한 연결은 남기지 않는다
+        close(link)
+        throw error
+      }
+      return await work(session, link.connection!)
+    } catch (error) {
+      if (link.lost && error instanceof FileError && error.kind === 'failed') throw new FileError('disconnected')
+      throw error
+    } finally {
+      const mine = link
+      if (--mine.active === 0 && links.get(server.id) === mine) mine.idle = setTimeout(() => close(mine), idleMs())
+    }
+  }
+
+  /** 새로 맺지 않고 쓸 수 있는 연결이 있다 */
+  function isOpen(server: Server): boolean {
+    const link = links.get(server.id)
+    return Boolean(link?.session && !link.session.dead && fits(link, server))
+  }
+
   return {
+    use,
+    isOpen,
+    /**
+     * 덮어쓰기와 치우기처럼 뒤따르는 일. 열려 있는 그 연결이 없으면 던지고 새로 로그인하지 않는다
+     * (지웠거나 주소를 바꾼 서버에 다시 가면 안 되고, 끊긴 것은 저절로 다시 붙지 않는다)
+     */
+    async useOpen<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
+      if (!isOpen(server)) throw new FileError('disconnected')
+      return use(server, work)
+    },
     /**
      * use()가 도는 동안 같은 연결에 SFTP 채널을 하나 더 연다(전송은 파일마다 채널이 따로다).
      * 서버가 더 주지 않으면 던지고, 연결은 그대로 둔다
@@ -112,39 +157,6 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
       for (const old of link.extras) if (old.dead) link.extras.delete(old)
       link.extras.add(session)
       return session
-    },
-    /** 새로 맺지 않고 쓸 수 있는 연결이 있다 */
-    isOpen(server: Server): boolean {
-      const link = links.get(server.id)
-      return Boolean(link?.session && !link.session.dead && fits(link, server))
-    },
-    /** connection은 work가 도는 동안의 그 연결이다. 저장의 명령이 파일과 같은 연결로 가게 넘긴다 */
-    async use<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
-      let link = links.get(server.id)
-      if (link && !fits(link, server)) {
-        close(link)
-        link = undefined
-      }
-      if (!link) links.set(server.id, (link = { server, cancel: new AbortController(), active: 0, extras: new Set() }))
-      link.active++
-      clearTimeout(link.idle)
-      try {
-        let session: Session
-        try {
-          session = await (link.opening ??= open(link))
-        } catch (error) {
-          // 채널을 열지 못한 연결은 남기지 않는다
-          close(link)
-          throw error
-        }
-        return await work(session, link.connection!)
-      } catch (error) {
-        if (link.lost && error instanceof FileError && error.kind === 'failed') throw new FileError('disconnected')
-        throw error
-      } finally {
-        const mine = link
-        if (--mine.active === 0 && links.get(server.id) === mine) mine.idle = setTimeout(() => close(mine), idleMs())
-      }
     },
     /** 지워졌거나 로그인에 쓰는 것이나 믿는 지문이 바뀐 서버의 연결은 닫는다 */
     serversChanged(current: (serverId: string) => Server | undefined): void {
