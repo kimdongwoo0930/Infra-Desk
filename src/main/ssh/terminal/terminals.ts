@@ -17,10 +17,10 @@ import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs,
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
-import { userAsking, type SignLine } from '../connection/signLine'
-import { autoConnect } from '../pool/autoConnect'
+import type { SignLine } from '../connection/signLine'
+import { userConnect, type Connected } from '../pool/userConnect'
 import { createInput, createOutput, type OutputLimits } from './flow'
-import { createLinks, type Connected, type Link } from './links'
+import { createLinks, type Link } from './links'
 import type { VerifiedConnection } from '../connection/client'
 import { createTmuxSession, type PasteState } from './tmux'
 
@@ -91,30 +91,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
   const probes = new WeakMap<VerifiedConnection, TmuxProbe>()
   const holds = (owner: number): boolean => [...terminals.values()].some((t) => t.owner === owner)
 
-  /** 연결 확인과 같은 단계(지문 확인 → 로그인). 사용자가 누른 것이라 agent 서명 횟수에 세지 않는다 */
   async function connect(server: Server, signal: AbortSignal): Promise<Connected> {
-    let mac = false
-    let connection: Extract<Connected, { ok: true }>['connection'] | undefined
-    const attempt = autoConnect({
-      server,
-      data,
-      stepOptions,
-      asking: userAsking(signLine),
-      hostKeyPassed: (hostKey) => hostKeyPassed(server.id, hostKey, server),
-      handOver: (passed, info) => {
-        if (signal.aborted) return false
-        connection = passed
-        mac = info !== undefined && isMacOs(info.os)
-        return true
-      }
-    })
-    signal.addEventListener('abort', attempt.cancel, { once: true })
-    const status = await attempt.done.catch(() => undefined)
-    signal.removeEventListener('abort', attempt.cancel)
-    if (connection && mac) macs.add(connection)
-    // 그만둔 것은 알게 된 것이 없다
-    if (!signal.aborted && (connection || status)) looked?.(server.id, connection ? undefined : status)
-    return connection ? { ok: true, connection } : { ok: false, status }
+    const made = await userConnect({ data, stepOptions, signLine, hostKeyPassed, looked }, server, signal)
+    if (made.ok && made.info && isMacOs(made.info.os)) macs.add(made.connection)
+    return made
   }
 
   const links = createLinks({

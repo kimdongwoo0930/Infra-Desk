@@ -5,8 +5,7 @@ import type { Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
 import { sameLogin } from '../check/draft'
 import type { VerifiedConnection } from '../connection/client'
-
-export type Connected = { ok: true; connection: VerifiedConnection } | { ok: false; status?: ServerStatus }
+import type { Connected } from '../pool/userConnect'
 
 export interface Link {
   connection: VerifiedConnection
