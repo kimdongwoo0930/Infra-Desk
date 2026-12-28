@@ -4,9 +4,10 @@ import type { PasteLook, PasteMode, RemoveCount, RemoveItem, Renamed } from '../
 import { copyMaxChars, fileSelectionMax, fileTabsMax } from '../../../../shared/config/limits'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
+import { rereadAgainMs, removeLookNoticeMs } from '../../config/layout'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
-import { moveTree, readFolder, showPaths, toggleFolder, useFiles } from '../../stores/files'
+import { moveTree, pickedOf, readFolder, showPaths, toggleFolder, useFiles } from '../../stores/files'
 import { notify, shortName } from '../../stores/notices'
 import { moveFileTabs, openFile, removeTab, selectServer, tabsOf, useUi } from '../../stores/ui'
 import { checkFileName } from '../../../../shared/rules/fileName'
@@ -57,16 +58,20 @@ interface Work {
   /** 서버마다 도는 붙여넣기의 지금 이름 */
   pasting: Record<string, string>
   removing: Record<string, string>
+  /** 삭제할 것을 살펴보는 것이 길어진 서버 */
+  looking: Record<string, true>
+  /** 붙여넣은 것. 트리가 포커스를 옮긴 뒤 비운다 */
+  landing: { serverId: string; path: string } | null
   sameName: SameName | null
   /** 삭제가 끝날 때마다 오른다. 트리가 떠난 포커스를 다음 줄로 가져온다 */
   removed: number
 }
 
-export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, sameName: null, removed: 0 }))
+export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, looking: {}, landing: null, sameName: null, removed: 0 }))
 
 const treeOf = (serverId: string) => useFiles.getState().trees[serverId]
 const warn = (title: string, body?: string): void => notify({ tag: 'file-work', tone: 'warning', title, ...(body && { body }) })
-const without = (all: Record<string, string>, id: string): Record<string, string> => {
+const without = <T>(all: Record<string, T>, id: string): Record<string, T> => {
   const { [id]: _gone, ...rest } = all
   return rest
 }
@@ -141,16 +146,23 @@ export async function submitEdit(typed: string, left = false): Promise<string | 
     } else if (mine()) useWork.setState({ edit: { ...edit, sending: false, error: message } })
     else warn(message)
   }
+  // 비밀번호 창에서 그만뒀다. 치던 이름은 남긴다
+  const gaveUp = (): void => {
+    if (!mine()) return
+    if (left) cancelEdit()
+    else useWork.setState({ edit: { ...edit, sending: false, error: undefined } })
+  }
 
   if (edit.kind === 'rename') {
     const checked = checkFileName(typed)
     if (checked.ok && typed !== baseName(path!)) {
       // 옮겨 갈 이름에 저장 안 한 글이 있으면 서버에 보내기 전에 막는다. 그 글이 사라지지 않게
       const held = tabsAt(serverId, path!, joinPath(folder, checked.name)).find((tab) => isDirty(serverId, tab.path))
-      if (held) return void failed(`저장 안 한 ${shortName(revealed(baseName(held.path)))} 탭이 열려 있어요`)
+      // 폴더의 이름을 바꿀 때는 그 안의 어느 것인지 보이게
+      if (held) return void failed(`저장 안 한 ${shortName(revealed(held.path.slice(joinPath(folder, '').length)))} 탭이 열려 있어요`)
     }
     const result = await elevating(serverId, 'rename', folder, (asAdmin) => api.files.rename(serverId, path!, typed, asAdmin))
-    if (!result) return void cancelEdit()
+    if (!result) return void gaveUp()
     if (!result.ok) {
       failed(result.message)
       if (result.code === 'busy') clearWhenSaved(serverId, path!)
@@ -166,7 +178,7 @@ export async function submitEdit(typed: string, left = false): Promise<string | 
 
   const kind = edit.kind
   const result = await elevating(serverId, 'create', folder, (asAdmin) => api.files.create(serverId, folder, typed, kind, asAdmin))
-  if (!result) return void cancelEdit()
+  if (!result) return void gaveUp()
   if (!result.ok) return void failed(result.message)
   if (mine()) cancelEdit()
   await reread(serverId, folder)
@@ -221,11 +233,43 @@ export function copyItems(serverId: string, paths: string[]): void {
 
 // ── 삭제 ──
 
+/** 서버마다 살펴보는 삭제는 하나. 그동안 또 누른 것은 흘린다 */
+const looks = new Map<string, object>()
+
+const hideLooking = (serverId: string): void => useWork.setState((s) => ({ looking: without(s.looking, serverId) }))
+
+export function cancelLook(serverId: string): void {
+  looks.delete(serverId)
+  hideLooking(serverId)
+  void api.files.removeDrop(serverId).catch(() => {})
+}
+
 export async function askRemove(serverId: string, paths: string[]): Promise<void> {
-  if (!paths.length) return
+  if (!paths.length || looks.has(serverId)) return
   if (paths.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 삭제할 수 있어요`)
   if (useWork.getState().removing[serverId] !== undefined) return warn('삭제하는 중이에요')
-  const look = await elevating(serverId, 'delete', parentOf(paths[0]!), (asAdmin) => api.files.removeLook(serverId, paths, asAdmin))
+  const mine = {}
+  looks.set(serverId, mine)
+  const stopped = { ok: false as const, code: 'cancelled' as const, message: '' }
+  const call = async (asAdmin: boolean) => {
+    if (looks.get(serverId) !== mine) return stopped
+    const timer = setTimeout(() => looks.get(serverId) === mine && useWork.setState((s) => ({ looking: { ...s.looking, [serverId]: true as const } })), removeLookNoticeMs)
+    try {
+      const result = await api.files.removeLook(serverId, paths, asAdmin)
+      // 그만둔 뒤에는 비밀번호를 묻지 않는다
+      return looks.get(serverId) === mine ? result : stopped
+    } finally {
+      clearTimeout(timer)
+      hideLooking(serverId)
+    }
+  }
+  let look: Awaited<ReturnType<typeof call>> | null
+  try {
+    look = await elevating(serverId, 'delete', parentOf(paths[0]!), call)
+    if (looks.get(serverId) !== mine) return
+  } finally {
+    if (looks.get(serverId) === mine) looks.delete(serverId)
+  }
   if (!look) return
   // 기다리는 동안 다른 서버를 보러 갔으면 그 화면 위에 띄우지 않는다
   const { view } = useUi.getState()
@@ -262,25 +306,28 @@ export async function confirmRemove(): Promise<void> {
   useWork.setState((s) => ({ deleting: null, removing: { ...s.removing, [serverId]: name } }))
   const result = await api.files.remove(serverId, ticket)
   useWork.setState((s) => ({ removing: without(s.removing, serverId) }))
-  if (!result.ok) {
-    warn(result.message)
-    // 끊겨도 서버는 끝까지 지웠을 수 있다. 다시 연결되면 읽는다
-    if (result.code === 'disconnected' || result.code === 'unknown') rereadOnReconnect(serverId, items.map(({ path }) => parentOf(path)))
-  } else {
+  if (!result.ok) warn(result.message)
+  else {
     afterRemove(serverId, result.value.removed)
     const [first] = result.value.failed
     if (first) warn(result.value.removed.length ? '일부를 삭제하지 못했어요' : '삭제하지 못했어요', `${shortName(revealed(baseName(first.path)))}: ${first.message}`)
   }
-  for (const folder of new Set(items.map(({ path }) => parentOf(path)))) await reread(serverId, folder)
+  const parents = [...new Set(items.map(({ path }) => parentOf(path)))]
   // 폴더의 일부만 지워졌을 수 있다. 펼쳐 둔 안쪽도 다시 읽는다
-  if (!result.ok || result.value.failed.length) {
-    for (const folder of Object.keys(treeOf(serverId)?.folders ?? {})) if (items.some(({ path }) => inside(folder, path))) void reread(serverId, folder)
-  }
+  const within = !result.ok || result.value.failed.length ? Object.keys(treeOf(serverId)?.folders ?? {}).filter((folder) => items.some(({ path }) => inside(folder, path))) : []
+  for (const folder of parents) await reread(serverId, folder)
+  for (const folder of within) void reread(serverId, folder)
+  // 끊겨도 서버는 끝까지 지웠을 수 있다. 지금 못 읽었거나 아직 지우는 중일 수 있어 한 번 더 읽는다
+  if (!result.ok && (result.code === 'disconnected' || result.code === 'unknown')) rereadAgain(serverId, [...parents, ...within])
   useWork.setState((s) => ({ removed: s.removed + 1 }))
 }
 
-function rereadOnReconnect(serverId: string, folders: string[]): void {
+/** 잠깐 뒤에 한 번, 그사이나 그 뒤에 끊겼다 이어지면 그때 또. 금방 이어지면 서버의 상태는 바뀌지 않는다 */
+function rereadAgain(serverId: string, folders: string[]): void {
   const connected = (): boolean => statusOf(useData.getState().statuses, serverId) === 'connected'
+  const read = (): void => {
+    for (const folder of folders) void reread(serverId, folder)
+  }
   let lost = !connected()
   const stop = useData.subscribe((data) => {
     // 목록에서 지운 서버는 다시 연결되지 않는다
@@ -288,8 +335,9 @@ function rereadOnReconnect(serverId: string, folders: string[]): void {
     if (!connected()) return void (lost = true)
     if (!lost) return
     stop()
-    for (const folder of new Set(folders)) void reread(serverId, folder)
+    read()
   })
+  setTimeout(() => connected() && read(), rereadAgainMs)
 }
 
 /** 지운 것의 탭: 고친 것이 없으면 닫고, 있으면 남겨서 저장하면 다시 만들 수 있게 */
@@ -346,6 +394,12 @@ export async function paste(serverId: string, folder: string): Promise<void> {
   stopped.delete(serverId)
   say(revealed(baseName(clip.paths[0]!)))
   const made: string[] = []
+  useWork.setState({ landing: null })
+  const chosen = (): string => {
+    const tree = treeOf(serverId)
+    return JSON.stringify(tree ? pickedOf(tree) : [])
+  }
+  const before = chosen()
   try {
     // 한 번 관리자 권한으로 하기로 했으면 남은 것도
     let asAdmin = false
@@ -400,6 +454,10 @@ export async function paste(serverId: string, folder: string): Promise<void> {
     useWork.setState((s) => ({ pasting: without(s.pasting, serverId) }))
     stopped.delete(serverId)
     await reread(serverId, folder)
-    if (made.length) showPaths(serverId, made)
+    // 그사이 다른 것을 골랐으면 그대로 둔다
+    if (made.length && chosen() === before) {
+      showPaths(serverId, made)
+      useWork.setState({ landing: { serverId, path: made[0]! } })
+    }
   }
 }

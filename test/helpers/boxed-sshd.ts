@@ -16,9 +16,9 @@ const mac = process.platform === 'darwin'
 
 export const skipBoxed = skipSshd || (mac ? !existsSync(SANDBOX) : process.env['CI'] !== 'true')
 
-/** 앱의 저장이 /tmp에 두는 임시 파일. 상자 밖에서 쓰기를 여는 것은 이것과 /dev/null뿐이다 */
+/** 앱의 저장이 /tmp에 두는 임시 파일. 상자 밖에서 쓰기를 여는 것은 이것과 /dev/null뿐이다. sandbox의 규칙은 {24} 같은 횟수를 못 알아듣는다 */
 const profile = (box: string): string =>
-  `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "${box}") (literal "/dev/null") (regex #"^/private/tmp/infradesk-[0-9a-f]{24}$"))`
+  `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "${box}") (literal "/dev/null") (regex #"^/private/tmp/infradesk-[0-9a-f]+$"))`
 
 /** bin: 상자 안의 가짜 명령을 앞에 두는 PATH. restricted: SFTP만 주는 계정처럼 */
 export async function boxedSshd(t: TestContext, { bin = false, restricted = false } = {}) {

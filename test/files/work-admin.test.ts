@@ -186,3 +186,16 @@ test('링크를 거친 폴더: 진짜 경로로 하고 돌려주는 것은 보�
   assert.equal(code(await running), 'cancelled')
   assert.deepEqual(readdirSync(s.vault).sort(), ['mine', 'new'])
 })
+
+test('여럿을 살펴볼 때 진짜 경로는 폴더마다 한 번만 묻는다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('a'))
+  mkdirSync(s.at('b'))
+  const paths = ['a', 'b'].flatMap((folder) => Array.from({ length: 30 }, (_, i) => (writeFileSync(s.at(folder, `f${i}`), 'xy'), s.at(folder, `f${i}`))))
+  ok(await s.unlock())
+  const asked = (): number => s.logged.filter((entry) => entry.label.includes('할 폴더 확인')).length
+  const look = ok(await s.work.removeLook(s.id, paths, true))
+  assert.deepEqual([look.items.length, asked()], [60, 2])
+  const counted = ok(await s.work.removeCount(s.id, look.ticket))
+  assert.deepEqual([counted.files, counted.bytes], [60, 120])
+})

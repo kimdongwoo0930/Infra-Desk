@@ -76,6 +76,12 @@ export function DeleteDialog() {
           </li>
         ))}
       </ul>
+      {items.length > 1 && count && (
+        <p className="text-small text-ink-secondary">
+          {!count.unknown && '모두 '}
+          {countText(count)}
+        </p>
+      )}
       {unsaved > 0 && <p className="text-small text-warning">저장 안 한 고친 내용이 있는 파일이 {unsaved}개 들어 있어요</p>}
       <div className="mt-1 flex items-center justify-end gap-2">
         <Button ref={cancel} onClick={cancelRemove}>

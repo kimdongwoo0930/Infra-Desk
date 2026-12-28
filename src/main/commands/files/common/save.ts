@@ -160,7 +160,7 @@ export function guardScript(target: string, marks: SaveMarks, root: AsRoot, labe
  * 보고(링크의 권한 글자는 뜻이 없어서 주인만 본다), 찾은 진짜 경로도 folderGuard로 본다. 마지막 이름은 따라가지 않는다.
  * 일은 여기서 찾은 경로로 한다. 본 뒤에 링크가 다른 곳을 가리켜도 다른 폴더에 하지 않는다
  */
-export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string): Script {
+export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string, siblings: string[] = []): Script {
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ to: path }),
@@ -188,6 +188,20 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
     'real=$next',
     'done',
     'to=$real/$name; guard',
+    // 같은 폴더의 다른 이름들. 위의 폴더는 위에서 봤고, 남이 쓸 수 있는 sticky 폴더면 그 이름마다 주인을 본다
+    ...(siblings.length
+      ? [
+          'set -- $(ls -ldn "${real:-/}"); m=$1; g=$4; w=',
+          'case $m in ????????w*) w=1;; esac',
+          'case $m in ?????w*) [ "$g" = 0 ] || [ "$g" = 80 ] || w=1;; esac',
+          'if [ -n "$w" ]; then',
+          `for n in ${siblings.map(shQuoted).join(' ')}; do`,
+          'c=$real/$n',
+          `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
+          'done',
+          'fi'
+        ]
+      : []),
     `printf '%s/\\n%s\\n' "$real" ${shQuoted(marks.done)}`
   ])
   return { ...script, label }

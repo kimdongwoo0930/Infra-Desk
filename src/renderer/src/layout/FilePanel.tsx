@@ -316,9 +316,9 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   const box = useRef<HTMLDivElement>(null)
   /** 아직 안 그린 줄로 옮길 때, 그린 뒤에 포커스를 준다 */
   const wanted = useRef<number | null>(null)
-  // Tab으로 들어올 자리는 하나: 마지막으로 있던 항목, 없으면 고른 항목이나 첫 항목
-  const current =
-    entries.find((e) => e.row.entry.path === focused) ?? entries.find((e) => e.row.entry.path === tree.selected) ?? entries[0]
+  // Tab으로 들어올 자리는 하나. 색칠된 것이 먼저다: 마지막으로 있던 줄이 색칠 안에 없으면 고른 항목, 그다음 있던 줄이나 첫 항목
+  const at = (path: string | null): (typeof entries)[number] | undefined => entries.find((e) => e.row.entry.path === path)
+  const current = (focused !== null && picked.has(focused) ? at(focused) : undefined) ?? at(tree.selected) ?? at(focused) ?? entries[0]
 
   useLayoutEffect(() => {
     const element = box.current!
@@ -367,6 +367,12 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     setView({ top: element.scrollTop, height: element.clientHeight })
   }
 
+  /** 포커스만 옮긴 뒤에 색칠된 것이 하나도 없으면 그 줄을 색칠한다 */
+  const focusShown = (target: (typeof entries)[number] | undefined): void => {
+    focus(target)
+    if (target && !picked.size) selectPath(serverId, target.row.entry.path)
+  }
+
   // 그리기 전의 화면에서 본다. 포커스가 있던 줄이 새 목록에 없으면 지운 뒤에는 알 수 없다
   const held = box.current?.contains(document.activeElement) ?? false
   /** 포커스가 있던 항목의 차례 */
@@ -375,7 +381,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     if (focused === null) return
     const order = entries.findIndex((e) => e.row.entry.path === focused)
     if (order >= 0) spot.current = order
-    else if (held) focus(entries[Math.min(spot.current, entries.length - 1)])
+    else if (held) focusShown(entries[Math.min(spot.current, entries.length - 1)])
   }, [entries, focused])
 
   // 적는 줄이 보이게
@@ -396,6 +402,17 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     setLand(null)
     focus(target)
   }, [entries, land])
+  // 붙여넣은 것에 포커스도. 그사이 편집기나 다른 칸으로 갔으면 뺏지 않는다
+  const landing = useWork((s) => (s.landing?.serverId === serverId ? s.landing.path : undefined))
+  useLayoutEffect(() => {
+    if (landing === undefined) return
+    const target = entries.find((e) => e.row.entry.path === landing)
+    if (!target) return
+    useWork.setState({ landing: null })
+    const active = document.activeElement
+    if (active === document.body || (box.current?.contains(active) && active?.matches('[data-path]'))) focus(target)
+    else setFocused(landing)
+  }, [entries, landing])
   // 메뉴로 지우면 포커스가 트리를 떠난다. 끝난 뒤에 지운 자리의 줄로
   const removedCount = useWork((s) => s.removed)
   const deletedAt = useRef<number | null>(null)
@@ -403,11 +420,11 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     if (deletedAt.current === null) return
     const at = Math.min(deletedAt.current, entries.length - 1)
     deletedAt.current = null
-    if (document.activeElement === document.body) focus(entries[at])
+    if (document.activeElement === document.body) focusShown(entries[at])
   }, [removedCount])
 
   /** 이름 칸이 끝났다. 만든 것이나 있던 줄로 */
-  const settled = (path?: string): void => setLand(path ?? focused ?? tree.selected)
+  const settled = (path?: string): void => setLand(path ?? tree.selected ?? focused)
 
   /** 그 줄에서 하는 일의 대상: 고른 것 가운데 하나면 고른 것 모두, 아니면 그 줄 */
   const targetsOf = (path: string): string[] => (picked.has(path) ? [...picked] : [path])
@@ -432,19 +449,25 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   const shortcut = (event: React.KeyboardEvent, entry: FileEntry): boolean => {
     const mac = window.api.os === 'mac'
     const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-    const targets = targetsOf(entry.path)
+    // 단축키는 색칠된 것에 한다. 색칠된 것이 안 보이면 지금 줄을 색칠하고 그것에
+    const targets = picked.size ? [...picked] : [entry.path]
     const off = unreadable(targets)
+    const act = (work: () => void): true => {
+      if (!picked.size) selectPath(serverId, entry.path)
+      work()
+      return true
+    }
     // 한글을 치던 중이어도 되게 글자가 아니라 자리(code)로 본다
     if (command && event.code === 'KeyC') {
-      if (!off) (event.altKey ? copyPaths : (paths: string[]) => copyItems(serverId, paths))(targets)
-    } else if (command && event.code === 'KeyV' && !event.altKey && !event.shiftKey) {
-      if (!pasteOff) pasteInto(entry.path)
-    } else if (event.key === 'F2') {
-      if (!off && targets.length === 1) startRename(serverId, entry.path)
-    } else if (event.key === 'Delete' || (mac && event.key === 'Backspace')) {
-      if (!off && !event.repeat) void askRemove(serverId, targets)
-    } else return false
-    return true
+      return act(() => !off && (event.altKey ? copyPaths(targets) : copyItems(serverId, targets)))
+    }
+    if (command && event.code === 'KeyV' && !event.altKey && !event.shiftKey) {
+      const into = picked.size && !picked.has(entry.path) ? tree.selected : entry.path
+      return act(() => !pasteOff && pasteInto(into))
+    }
+    if (event.key === 'F2') return act(() => !off && targets.length === 1 && startRename(serverId, targets[0]!))
+    if (event.key === 'Delete' || (mac && event.key === 'Backspace')) return act(() => !off && !event.repeat && void askRemove(serverId, targets))
+    return false
   }
 
   const menu = (): MenuEntry[] => {
@@ -584,20 +607,26 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           }
           // 나머지 조합은 앱의 단축키에 남긴다
           if (event.metaKey || event.ctrlKey || event.altKey) return
+          // 키로 옮겨 가면 색칠도 따라간다
+          const step = (target: (typeof entries)[number] | undefined): void => {
+            if (!target) return
+            focus(target)
+            selectPath(serverId, target.row.entry.path)
+          }
           const keys: Record<string, () => void> = {
-            ArrowDown: () => focus(entries[order + 1]),
-            ArrowUp: () => focus(entries[order - 1]),
-            Home: () => focus(entries[0]),
-            End: () => focus(entries.at(-1)),
-            PageUp: () => focus(entries[Math.max(0, order - page())]),
-            PageDown: () => focus(entries[Math.min(entries.length - 1, order + page())]),
+            ArrowDown: () => step(entries[order + 1]),
+            ArrowUp: () => step(entries[order - 1]),
+            Home: () => step(entries[0]),
+            End: () => step(entries.at(-1)),
+            PageUp: () => step(entries[Math.max(0, order - page())]),
+            PageDown: () => step(entries[Math.min(entries.length - 1, order + page())]),
             ArrowRight: () => {
               if (expandable && !open) toggleFolder(serverId, entry.path)
-              else if (expandable) focus(entries[order + 1])
+              else if (expandable) step(entries[order + 1])
             },
             ArrowLeft: () => {
               if (expandable && open) toggleFolder(serverId, entry.path)
-              else focus(entries.find((e) => e.row.entry.path === parent))
+              else step(entries.find((e) => e.row.entry.path === parent))
             },
             Enter: () => (isFolder(entry) || why ? activate(entry) : (selectPath(serverId, entry.path), openEntry(entry))),
             ' ': () => activate(entry)

@@ -63,3 +63,6 @@ export const removeCountMs = 20_000
 export const removeMaxMs = 10 * 60_000
 /** 복사 하나의 시간(ms). 넘으면 멈춘다 */
 export const copyTreeMaxMs = 30 * 60_000
+
+/** 삭제하기 전에 살펴볼 때 SFTP에 나란히 묻는 수 */
+export const removeLookParallel = 16

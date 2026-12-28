@@ -14,7 +14,7 @@ import { accessScript, batches, copyScript, countScript, discardScript, OP_EXIT,
 import { isProtected } from '../../commands/files/common/protected'
 import { overwriteScript, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
-import { copyTreeMaxMs, removeCountMs, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
+import { copyTreeMaxMs, removeCountMs, removeLookParallel, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { AdminWork } from './admin'
@@ -78,6 +78,10 @@ const halt = (signal: AbortSignal): void => {
   if (signal.aborted) throw stoppedCopy()
 }
 const intoItself = (): WorkError => new WorkError('same-file', '폴더를 자기 안에는 붙여넣을 수 없어요')
+/** 삭제하려고 살펴보는 것을 그만뒀으면 다음 것을 묻지 않는다 */
+const haltLook = (signal: AbortSignal): void => {
+  if (signal.aborted) throw new WorkError('cancelled', '그만뒀어요')
+}
 const busyNow = (): WorkError => new WorkError('busy', '저장하는 중이에요')
 const noCommand = (): WorkError => new WorkError('no-command', '이 서버에서는 할 수 없어요')
 /** 앱에서 지우거나 이름을 바꾸지 않는 곳 */
@@ -168,6 +172,61 @@ interface Looked {
 const changedNow = (): WorkError => new WorkError('changed', '그사이 바뀌었어요. 다시 골라 주세요')
 const inodesIn = (out: string): Map<number, string> => new Map([...out.matchAll(/^ino (\d+) (\d+)$/gm)].map((found) => [Number(found[1]), found[2]!]))
 
+/** 차례를 지킨 답. 한 번에 max개까지만 묻는다. 하나라도 실패하면 더 묻지 않는다 */
+async function mapLimit<T, R>(items: T[], max: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const made = new Array<R>(items.length)
+  let next = 0
+  let failed = false
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const at = next++
+      try {
+        made[at] = await work(items[at]!)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(max, items.length) }, worker))
+  return made
+}
+
+/** 살펴보는 동안 한 번만 묻고 다시 쓰는 것 */
+interface Asked {
+  /** 폴더의 진짜 경로. session마다 따로 */
+  real(session: Session, folder: string): Promise<string | undefined>
+  home(session: Session): Promise<{ home: string; real: string }>
+}
+
+function askedOnce(): Asked {
+  const folders = new WeakMap<Session, Map<string, Promise<string | undefined>>>()
+  let home: Promise<{ home: string; real: string }> | undefined
+  return {
+    real(session, folder) {
+      const known = folders.get(session) ?? new Map<string, Promise<string | undefined>>()
+      folders.set(session, known)
+      let asked = known.get(folder)
+      if (!asked) {
+        asked = session.realpath(folder).then(
+          (real) => (typeof real === 'string' ? real : undefined),
+          () => undefined
+        )
+        known.set(folder, asked)
+      }
+      return asked
+    },
+    home: (session) => (home ??= homeOf(session))
+  }
+}
+
+/** 로그인한 사용자의 로그인 폴더. 관리자 통로가 아니라 평소의 세션에 묻는다 */
+async function homeOf(session: Session): Promise<{ home: string; real: string }> {
+  const home = await loginFolder(session)
+  const real = await session.realpath(home)
+  return { home, real: typeof real === 'string' ? real : home }
+}
+
 /** 겹치는 것을 버리고, 다른 것의 안에 있는 것은 바깥 것만 */
 const outermost = (paths: string[]): string[] => {
   const all = [...new Set(paths)]
@@ -175,6 +234,8 @@ const outermost = (paths: string[]): string[] => {
 }
 
 export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs, stopMs = sftpOpenTimeoutMs, uidMs = sftpOpenTimeoutMs }: FileWorkOptions) {
+  /** 서버마다 살펴보고 있는 삭제 하나 */
+  const looking = new Map<string, AbortController>()
   /** 서버마다 지우려고 물어 둔 것 하나 */
   const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string }; looked: Looked[]; commands: boolean }>()
   /** 지우는 중인 것의 수 */
@@ -273,9 +334,10 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
    * root로 손대기 전에: path가 든 폴더의 진짜 자리를 찾아 그 안의 path를 돌려준다. 가는 길의 링크와 폴더를 남이 바꿀 수 있으면
    * 거절한다. root의 일은 모두 이것이 돌려준 경로로 한다
    */
-  async function rootPath(hands: Hands, uid: number, path: string): Promise<string> {
+  async function rootPath(hands: Hands, uid: number, path: string, siblings: string[] = [], signal?: AbortSignal): Promise<string> {
     const marks = newMarks()
-    const ran = await said(hands, resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인'), marks, removeMs)
+    const ran = await said(hands, resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인', siblings), marks, removeMs, signal)
+    if (signal) haltLook(signal)
     if (ran.exit === SAVE_EXIT.unsafeFolder) throw new WorkError('unsafe-folder', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
     if (ran.exit === RESOLVE_GONE) throw gone()
     if (!ran.done) throw new WorkError('failed', '하지 못했어요')
@@ -288,12 +350,13 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
    * 지우거나 이름을 바꾸기 전의 글을 나눠 돌린다. 하나라도 끝까지 돌지 못하면 거절한다. 돌려주는 것은 번호마다의 inode와,
    * 로그인 폴더나 지우지 않는 곳과 같은 폴더이거나 연결된 디스크가 있는 것의 까닭
    */
-  async function place(hands: Hands, paths: string[], root: { home: string } | undefined, verb: Verb = '지우지'): Promise<{ inodes: Map<number, string>; refused: Map<number, WorkError> }> {
+  async function place(hands: Hands, paths: string[], root: { home: string } | undefined, verb: Verb = '지우지', signal?: AbortSignal): Promise<{ inodes: Map<number, string>; refused: Map<number, WorkError> }> {
     const inodes = new Map<number, string>()
     const refused = new Map<number, WorkError>()
     for (const part of batches(paths)) {
       const marks = newMarks()
-      const ran = await said(hands, placeScript(part.paths, part.first, marks, root), marks, removeMs)
+      const ran = await said(hands, placeScript(part.paths, part.first, marks, root), marks, removeMs, signal)
+      if (signal) haltLook(signal)
       if (!ran.done) throw new WorkError('failed', '살펴보지 못해서 하지 않았어요')
       for (const [, why, index] of ran.out.matchAll(/^(deny|home|mounted) (\d+)$/gm)) {
         // 연결된 디스크는 지울 때만 본다
@@ -395,61 +458,81 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
 
   // ── 삭제 ──
 
-  /** 로그인한 사용자의 로그인 폴더. 관리자 통로가 아니라 평소의 세션에 묻는다 */
-  async function homeOf(session: Session): Promise<{ home: string; real: string }> {
-    const home = await loginFolder(session)
-    const real = await session.realpath(home)
-    return { home, real: typeof real === 'string' ? real : home }
-  }
-
   /**
    * 앱에서 지우거나 이름을 바꾸지 않는 곳. SFTP만으로 보는 싼 검사라 폴더를 훑기 전에 한다. 마지막 링크는 따라가지 않는다(링크는 링크만 지운다). asRoot면 더 많다.
    * login은 평소의 세션
    */
-  async function guard(session: Session, login: Session, path: string, kind: ItemKind, asRoot: boolean, verb: Verb = '지우지'): Promise<void> {
+  async function guard(session: Session, login: Session, path: string, kind: ItemKind, asRoot: boolean, verb: Verb = '지우지', asked = askedOnce()): Promise<void> {
     // 안을 볼 수 없는 폴더의 것은 받은 경로로 본다
-    const real = await realOf(session, path).catch(() => path)
+    const folder = await asked.real(session, parentOf(path))
+    const real = folder === undefined ? path : joinPath(folder, baseName(path))
     for (const at of [path, real]) if (plain(at) === '/' || parentOf(plain(at)) === '/') throw protect(WHY.top, verb)
     const denyNow = (): WorkError => new WorkError('protected', `${DENY_WHY} 앱에서는 ${verb} 않아요`)
     if (asRoot && isProtected(real)) throw denyNow()
     const keys = PROTECTED_KEYS.filter((key) => plain(real).endsWith(`/${key}`))
     if (kind !== 'dir' && !keys.length) return
-    const home = await homeOf(login)
+    const home = await asked.home(login)
     for (const at of [home.home, home.real]) {
       if (keys.some((key) => plain(real) === joinPath(plain(at), key))) throw denyNow()
       if (kind === 'dir' && inside(plain(at), plain(real))) throw protect(WHY.home, verb)
     }
   }
 
-  const removeLook = (serverId: string, paths: string[], asAdmin = false): Promise<Result<RemoveLook>> =>
-    run(serverId, async (session, connection, server) => {
+  const removeLook = (serverId: string, paths: string[], asAdmin = false): Promise<Result<RemoveLook>> => {
+    // 새로 살펴보면 앞의 것은 그만둔다. 부른 바로 뒤의 취소도 듣게 여기서 올린다
+    looking.get(serverId)?.abort()
+    const stop = new AbortController()
+    looking.set(serverId, stop)
+    return run(serverId, async (session, connection, server) => {
+      haltLook(stop.signal)
       const all = outermost(paths)
       const context = { session, connection, server }
       const login = asAdmin ? undefined : await loginUid(context)
       // 모르면 root로 여긴다
       const byRoot = asAdmin || !login
+      const home = askedOnce()
       const refuse = async (): Promise<void> => {
-        for (const path of all) await guard(session, session, path, 'dir', true)
+        for (const path of all) await guard(session, session, path, 'dir', true, '지우지', home)
       }
       let looked: Looked[] = []
       let commands = false
       let rootHome: { home: string } | undefined
       const look = async (hands: Hands, uid?: number): Promise<RemoveItem[]> => {
-        const items: RemoveItem[] = []
-        looked = []
-        for (const path of all) {
-          const seen = await lstat(hands.session, path)
-          if (!seen) continue
-          // 지우지 않는 곳을 먼저 본다. 남이 바꿀 수 있는 폴더의 것은 root의 글을 돌리기 전에 거절한다
-          await guard(hands.session, session, path, seen.kind, byRoot)
-          items.push({ path, kind: seen.kind })
-          looked.push({ seen, at: uid === undefined ? path : await rootPath(hands, uid, path) })
+        haltLook(stop.signal)
+        const asked: Asked = { real: askedOnce().real, home: home.home }
+        const found = (
+          await mapLimit(all, removeLookParallel, async (path) => {
+            haltLook(stop.signal)
+            const seen = await lstat(hands.session, path)
+            return seen && { path, seen }
+          })
+        ).filter((one) => one !== undefined)
+        await mapLimit([...new Set(found.map(({ path }) => parentOf(path)))], removeLookParallel, (folder) => asked.real(hands.session, folder))
+        // 지우지 않는 곳을 먼저 본다. 남이 바꿀 수 있는 폴더의 것은 root의 글을 돌리기 전에 거절한다
+        for (const { path, seen } of found) {
+          haltLook(stop.signal)
+          await guard(hands.session, session, path, seen.kind, byRoot, '지우지', asked)
         }
+        const at = new Map<string, string>(found.map(({ path }) => [path, path]))
+        if (uid !== undefined) {
+          // 진짜 경로와 남이 바꿀 수 없는지는 폴더마다 한 번만 묻는다
+          const folders = new Map<string, string[]>()
+          for (const { path } of found) folders.set(parentOf(path), [...(folders.get(parentOf(path)) ?? []), path])
+          for (const inFolder of folders.values()) {
+            for (const part of batches(inFolder)) {
+              haltLook(stop.signal)
+              const real = parentOf(await rootPath(hands, uid, part.paths[0]!, part.paths.slice(1).map(baseName), stop.signal))
+              for (const path of part.paths) at.set(path, joinPath(real, baseName(path)))
+            }
+          }
+        }
+        const items: RemoveItem[] = found.map(({ path, seen }) => ({ path, kind: seen.kind }))
+        looked = found.map(({ path, seen }) => ({ seen, at: at.get(path)! }))
         // 명령을 돌릴 수 있는지 모르면 글을 돌리지 않는다
         commands = asAdmin || login !== undefined
         if (!items.length || !commands) return items
         const paths = looked.map((one) => one.at)
-        const { inodes, refused } = await place(hands, paths, rootHome)
+        const { inodes, refused } = await place(hands, paths, rootHome, '지우지', stop.signal)
         for (const error of refused.values()) throw error
         looked.forEach((one, index) => (one.inode = inodes.get(index)))
         // 폴더를 훑는 것은 지워도 되는 곳만
@@ -457,7 +540,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         const deadline = Date.now() + countMs
         for (const part of batches(paths)) {
           const marks = newMarks()
-          const ran = await hands.run(accessScript(part.paths, marks, uid !== undefined), { signal: new AbortController().signal, timeoutMs: Math.max(1, deadline - Date.now()) })
+          const ran = await hands.run(accessScript(part.paths, marks, uid !== undefined), { signal: stop.signal, timeoutMs: Math.max(1, deadline - Date.now()) })
+          haltLook(stop.signal)
           // 시간을 넘긴 큰 폴더는 지울 수 있어야 한다(세기가 "다 세지 못했어요"가 된다). 글이 아예 돌지 못한 것은 거절한다
           if (ran.ok ? ran.exit === null : ran.code === 'timeout') break
           if (!ran.ok || !ran.stdout.includes(`${marks.done}\n`)) throw new WorkError('failed', '살펴보지 못해서 하지 않았어요')
@@ -474,7 +558,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         }
         return items
       }
-      if (byRoot) rootHome = { home: (await homeOf(session)).real }
+      if (byRoot) rootHome = { home: (await home.home(session)).real }
       const items = await elevated(
         asAdmin,
         context,
@@ -483,16 +567,23 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         refuse
       )
       if (!items.length) throw gone()
-      removeDrop(serverId)
+      haltLook(stop.signal)
+      forget(serverId)
       const ticket = ++tickets
       asked.set(serverId, { ticket, server, items, looked, commands, cancel: new AbortController(), admin: asAdmin, ...(rootHome && { root: rootHome }) })
       return { ticket, items, ...(asAdmin && { admin: true as const }) }
     })
+  }
 
-  /** 창을 닫았다. 세는 것도 그만둔다 */
-  function removeDrop(serverId: string): void {
+  function forget(serverId: string): void {
     asked.get(serverId)?.cancel.abort()
     asked.delete(serverId)
+  }
+
+  /** 창을 닫았거나 [취소]를 눌렀다. 살펴보던 것과 세던 것을 그만둔다 */
+  function removeDrop(serverId: string): void {
+    looking.get(serverId)?.abort()
+    forget(serverId)
   }
 
   const removeCount = (serverId: string, ticket: number): Promise<Result<RemoveCount>> =>
@@ -502,11 +593,14 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       const scans = mine.admin || (await loginUid({ session, connection, server })) !== undefined
       const count = async (hands: Hands): Promise<RemoveCount> => {
         const each: NonNullable<RemoveCount['each']> = []
+        const sizes = await mapLimit([...mine.items.entries()], removeLookParallel, async ([index, { kind }]) =>
+          kind === 'dir' || mine.cancel.signal.aborted ? 0 : ((await lstat(hands.session, mine.looked[index]!.at))?.size ?? 0)
+        )
         for (const [index, { kind }] of mine.items.entries()) {
           const path = mine.looked[index]!.at
           if (mine.cancel.signal.aborted) throw new WorkError('cancelled', '그만뒀어요')
           if (kind !== 'dir') {
-            each.push({ files: 1, bytes: (await lstat(hands.session, path))?.size ?? 0 })
+            each.push({ files: 1, bytes: sizes[index]! })
             continue
           }
           const marks = newMarks()
@@ -566,7 +660,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       const mine = asked.get(serverId)
       // 번호는 한 번만 듣는다
       if (mine?.ticket !== ticket) throw new WorkError('stale', '다시 골라 주세요')
-      removeDrop(serverId)
+      forget(serverId)
       if (!sameBound(boundTo(mine.server), boundTo(server))) throw new WorkError('stale', '서버 정보가 바뀌었어요')
       if (mine.items.some(({ path }) => busy(serverId, path))) throw busyNow()
       const all = async (hands: Hands, uid?: number): Promise<Removed> => {

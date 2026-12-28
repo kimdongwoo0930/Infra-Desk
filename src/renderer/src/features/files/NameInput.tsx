@@ -23,6 +23,16 @@ export function NameInput({ initial = '', label, folder = false, onDone }: { ini
     return () => clearTimeout(timer)
   }, [folder])
 
+  // 비밀번호 창에서 그만두고 돌아왔으면 이어서 적게
+  const waited = useRef(false)
+  useEffect(() => {
+    const back = waited.current && !sending
+    waited.current = sending
+    if (!back) return
+    const timer = setTimeout(() => input.current?.focus())
+    return () => clearTimeout(timer)
+  }, [sending])
+
   return (
     <div className="relative min-w-0 flex-1">
       <input

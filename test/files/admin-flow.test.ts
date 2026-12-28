@@ -116,9 +116,11 @@ test('쉬는 통로는 닫고, 기억한 비밀번호로 묻지 않고 다시 �
   const s = await practice(t, { adminChannelIdleMs: 50 })
   ok(await s.unlock())
   ok(await s.files.list(s.id, s.vault))
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  // 바쁜 컴퓨터에서는 위의 두 일 사이에도 통로가 닫힐 수 있다. 쉰 뒤에 한 번 더 보내는지만 본다
+  const sent = s.sudo.received().length
+  await sleep(300)
   assert.equal(ok(await s.files.list(s.id, s.vault)).admin, true)
-  assert.equal(s.sudo.received().length, 2)
+  assert.equal(s.sudo.received().length, sent + 1)
   s.files.forgetAdmin()
   assert.equal(code(await s.files.list(s.id, s.vault)), 'need-admin')
 })
@@ -126,11 +128,12 @@ test('쉬는 통로는 닫고, 기억한 비밀번호로 묻지 않고 다시 �
 test('비밀번호가 바뀌었으면 지우고 다시 묻는다. 두 번 보내지 않는다', { skip }, async (t) => {
   const s = await practice(t, { adminChannelIdleMs: 50 })
   ok(await s.unlock())
+  const sent = s.sudo.received().length
   writeFileSync(join(s.sudo.path, '..', 'password'), 'changed\n')
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  await sleep(300)
   assert.equal(code(await s.files.list(s.id, s.vault)), 'need-admin')
   assert.equal(s.files.remembersAdmin(s.id), false)
-  assert.equal(s.sudo.received().length, 2)
+  assert.equal(s.sudo.received().length, sent + 1)
 })
 
 test('묻지 않는 sudo면 바로 열고 저장한다', { skip }, async (t) => {

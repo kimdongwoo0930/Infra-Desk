@@ -80,3 +80,18 @@ test('계정을 묻다가 시간을 넘기면 명령을 막은 계정으로 여�
   const result = await s.work.removeLook(s.id, [s.at('a')])
   assert.deepEqual([code(result), !result.ok && /제때 답하지 않아서/.test(result.message), existsSync(s.at('a'))], ['failed', true, true])
 })
+
+test('삭제하려고 살펴보는 중에 취소하면 그만두고, 훑는 글도 서버에서 멈춘다', { skip }, async (t) => {
+  const s = await stuck(t, { countMs: 20_000 })
+  // 부른 바로 뒤
+  const early = s.work.removeLook(s.id, [s.at('deep')])
+  s.work.removeDrop(s.id)
+  assert.equal(code(await early), 'cancelled')
+  const looking = s.work.removeLook(s.id, [s.at('deep')])
+  await s.begun()
+  const began = Date.now()
+  s.work.removeDrop(s.id)
+  assert.equal(code(await looking), 'cancelled')
+  assert.ok(Date.now() - began < 2000)
+  await s.gone()
+})

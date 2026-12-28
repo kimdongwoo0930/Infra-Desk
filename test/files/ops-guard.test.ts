@@ -220,3 +220,22 @@ test('들어갈 수 없는 폴더는 어디인지 볼 수 없어 지우지 않�
     rmSync(dir, { recursive: true })
   }
 })
+
+test('같은 폴더의 것을 한 번에 물어도, 남이 쓸 수 있는 sticky 폴더에서는 이름마다 주인을 본다', { skip: process.platform === 'win32' }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'idr-sticky-')))
+  const bin = join(dir, 'bin')
+  const shared = join(dir, 'shared')
+  mkdirSync(bin)
+  mkdirSync(shared)
+  chmodSync(shared, 0o1777)
+  for (const name of ['mine', 'also', 'theirs']) writeFileSync(join(shared, name), 'x')
+  // theirs만 남의 것으로 보이게
+  writeFileSync(join(bin, 'ls'), `#!/bin/sh\nfor last; do :; done\nif [ "$last" = '${join(shared, 'theirs')}' ]; then echo '-rw-r--r-- 1 4242 0 1 Jan 1 00:00 x'; else exec /bin/ls "$@"; fi\n`, { mode: 0o755 })
+  const status = (siblings: string[]): number | null =>
+    spawnSync('/bin/sh', ['-c', resolveScript(join(shared, 'mine'), marks, { uid: process.getuid!() }, 'x', siblings).script], { env: { PATH: `${bin}:/usr/bin:/bin` } }).status
+  try {
+    assert.deepEqual([status([]), status(['also', 'gone']), status(['also', 'theirs'])], [0, 0, SAVE_EXIT.unsafeFolder])
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})

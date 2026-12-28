@@ -60,3 +60,14 @@ test('있는 이름으로는 바꾸지 않는다. 대소문자와 NFC/NFD만 바
   assert.ok(readdirSync(s.dir).includes('한글'), JSON.stringify(readdirSync(s.dir)))
   assert.equal(code(await s.work.rename(s.id, s.at('none'), 'x')), 'not-found')
 })
+
+test('상자 안에서도 저장은 /tmp의 임시 파일로 간다(로그인 폴더로 물러나지 않는다)', { skip }, async (t) => {
+  const s = await practice(t)
+  const path = s.write('a.conf', 'port=80\n')
+  const file = ok(await s.files.read(s.id, path))
+  assert.equal(ok(await s.files.save(s.id, path, file.ticket, 'port=81\n')).kind, 'saved')
+  assert.equal(readFileSync(path, 'utf8'), 'port=81\n')
+  const temps = s.logged.flatMap((entry) => entry.command.match(/\/tmp\/infradesk-[0-9a-f]{24}/g) ?? [])
+  assert.ok(temps.length > 0, JSON.stringify(s.logged.map((entry) => entry.command)))
+  assert.deepEqual(temps.filter((temp) => existsSync(temp)), [])
+})

@@ -22,3 +22,8 @@ export const spinDelayMs = 200
 export const spinMinMs = 500
 /** 껐다 켠 뒤 펼쳐 둔 폴더를 다시 읽을 때 한꺼번에 청하는 수. 늘리면 빨리 돌아오지만 서버에 한꺼번에 많이 묻는다 */
 export const treeRestoreParallel = 4
+
+/** 삭제하기 전에 살펴보는 것이 이보다 길면 "살펴보는 중"을 보인다 */
+export const removeLookNoticeMs = 300
+/** 지우다 끝을 모르게 됐으면 이만큼 뒤에 트리를 한 번 더 읽는다 */
+export const rereadAgainMs = 2000
