@@ -124,6 +124,8 @@ export function createServices(onSettings: () => void) {
     data,
     log: commandLog,
     home: homeDir,
+    // 못 끝낸 전송을 적어 두었다가 다음에 켰을 때 "멈춤"으로 보인다
+    dataDir: app.getPath('userData'),
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal),
     // 끊긴 전송을 스스로 다시 하는 것은 조회 연결이 살아 있을 때만
     quietConnect: (server, signal) => pool.quietConnect(server, signal),

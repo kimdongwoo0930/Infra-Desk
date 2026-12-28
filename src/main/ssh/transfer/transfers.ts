@@ -1,27 +1,102 @@
 // 전송의 차림: 목록(queue.ts)에 방향마다의 훑기를 붙인다. Electron을 가져오지 않는다
 import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Result } from '../../../shared/models/result'
 import type { DownloadLook } from '../../../shared/models/transfer'
 import { fail } from '../../../shared/rules/serverRules'
-import { createDownloads, type DownloadOptions } from './download'
-import { createQueue, type QueueOptions } from './queue'
-import { createUploads, type UploadOptions } from './upload'
+import { createDownloads, removeKeptPart, type DownloadOptions, type DownloadPlan } from './download'
+import { below, downloadRoot, downloadTemp, remoteNode } from './download/plan'
+import { createQueue, type QueueOptions, type Work } from './queue'
+import { readPlan, writePlan } from './resume/planFile'
+import { createStore, type Restored } from './resume/store'
+import { createUploads, type UploadOptions, type UploadPlan } from './upload'
+import { keptTemps, localNode, under, uploadHead, uploadTemp } from './upload/plan'
 import { transferRemoveTidyMs } from '../../config/transfer'
 
-export interface TransfersOptions extends Omit<QueueOptions, 'tidy'>, Omit<DownloadOptions, 'data' | 'use'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen'> {
+export interface TransfersOptions extends Omit<QueueOptions, 'tidy' | 'dirty'>, Omit<DownloadOptions, 'data' | 'use' | 'keepParts'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen'> {
   /** 시험에서 작은 값을 쓴다 */
   removeTidyMs?: number
+  /** 못 끝낸 것을 적어 두는 데이터 폴더. 없으면 적지 않고, 끄면 이어 할 수 없다 */
+  dataDir?: string
+  saveMs?: number
+}
+
+const writeWork = (work: Work, write: (chunk: string) => Promise<unknown>): Promise<void> => {
+  const plan = work.plan as DownloadPlan | UploadPlan
+  if (plan.direction === 'download') return writePlan({ root: plan.root }, plan.item, remoteNode, write)
+  return writePlan({ root: plan.root, folder: plan.folder, ...plan.bound }, plan.item, localNode, write)
 }
 
 export function createTransfers(options: TransfersOptions) {
   let uploads: ReturnType<typeof createUploads> | undefined
-  const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session) })
-  const downloads = createDownloads({ ...options, use: queue.use })
+  const store =
+    options.dataDir === undefined
+      ? undefined
+      : createStore({
+          dir: join(options.dataDir, 'transfers'),
+          writePlan: writeWork,
+          saveMs: options.saveMs,
+          snapshot: () => ({ lines: queue.saved(), extras: { ...uploads!.kept(), parts: downloads.parts() } })
+        })
+  const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session), dirty: (soon) => store?.changed(soon) })
+  const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
   const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen }))
-  const { revealPath, reveal, use, useOpen, closeAll, look, stopServerLines, ...rest } = queue
+  const { revealPath, reveal, use, useOpen, closeAll, look, stopServerLines, start, restore, saved, ...rest } = queue
+
+  /** 적어 둔 줄 하나를 되살린다. 이상한 것은 버린다. 남겨야 하는 이 PC의 임시 파일을 돌려준다 */
+  async function revive({ line, paths, plan, adopt }: Restored): Promise<string[]> {
+    const partials = line.ledger.partials.map(([, partial]) => partial)
+    const there = options.data.servers.get(line.serverId) !== undefined
+    let work: Work
+    if (line.direction === 'download') {
+      const read = await readPlan(plan, remoteNode)
+      const root = read && downloadRoot(read.head)
+      if (!read || !root || read.item.files.length !== line.files) return []
+      if (!partials.every((partial) => downloadTemp(root, partial)) || !paths.every((path) => path === null || below(root, path))) return []
+      // 지운 서버의 것은 이 PC의 임시 파일만 치운다
+      if (!there) {
+        for (const partial of partials) await removeKeptPart(root, partial.temp)
+        return []
+      }
+      work = downloads.restore({ direction: 'download', root, item: read.item }, paths)
+    } else {
+      const read = await readPlan(plan, localNode)
+      const head = read && uploadHead(read.head)
+      if (!there || !read || !head || read.item.files.length !== line.files) return []
+      if (!partials.every((partial) => uploadTemp(head.root, partial)) || !paths.every((path) => path === null || under(head.root, path))) return []
+      work = up.restore({ direction: 'upload', ...head, item: read.item }, paths)
+    }
+    adopt(work)
+    restore(line, work)
+    return partials.map((partial) => partial.temp)
+  }
+
+  async function load(): Promise<void> {
+    const found = await store!.load()
+    up.restoreKept(keptTemps(found.extras))
+    const kept = new Set<string>()
+    for (const one of found.lines) for (const temp of await revive(one)) kept.add(temp)
+    // 강제로 꺼져 남은 것. 적어 둔 것만 지운다
+    const parts = Array.isArray(found.extras['parts']) ? found.extras['parts'] : []
+    for (const part of parts) {
+      if (!Array.isArray(part) || typeof part[0] !== 'string' || typeof part[1] !== 'string') continue
+      if (!kept.has(part[1]) && downloadRoot({ root: part[0] }) && below(part[0], part[1])) await removeKeptPart(part[0], part[1])
+    }
+    store!.open()
+  }
+  const loaded = store ? load().catch((error: unknown) => console.warn('전송 목록을 되살리지 못했어요', (error as NodeJS.ErrnoException).code ?? '')) : Promise.resolve()
 
   return {
     ...rest,
+    /** 되살린 줄의 번호와 겹치지 않게 다 읽은 뒤에 */
+    start: async (...args: Parameters<typeof start>) => (await loaded, start(...args)),
+    /** 적어 둔 것을 다 되살렸다 */
+    loaded,
+    /** 적는 중 */
+    get saving(): boolean {
+      return store?.busy ?? false
+    },
+    idle: (): Promise<void> => store?.idle() ?? Promise.resolve(),
     look: (serverId: string, paths: string[]): Promise<Result<DownloadLook>> => look(serverId, downloads.prepare(paths)),
     /** paths는 main이 확인한 이 PC의 경로, folder는 서버의 폴더 */
     lookUpload: (serverId: string, folder: string, paths: string[]): Promise<Result<DownloadLook>> => look(serverId, up.prepare(folder, paths)),
@@ -31,6 +106,7 @@ export function createTransfers(options: TransfersOptions) {
      */
     async removing(serverId: string): Promise<void> {
       const tidied = async (): Promise<void> => {
+        await loaded
         await stopServerLines(serverId)
         const server = options.data.servers.get(serverId)
         if (server && up.leftOn(serverId)) await useOpen(server, (session) => up.tidy(server, session))
@@ -45,8 +121,10 @@ export function createTransfers(options: TransfersOptions) {
       reveal(path)
       return { ok: true, value: undefined }
     },
-    /** 앱이 꺼진다. 받던 임시 파일은 바로 지운다 */
+    /** 앱이 꺼진다. 이어 할 것은 적어 두고, 받던 것 가운데 못 이을 임시 파일은 바로 지운다 */
     closeAll(): void {
+      // 그만두기 전의 모습을 적는다
+      store?.close()
       up.closeAll()
       closeAll()
       downloads.closeAll()

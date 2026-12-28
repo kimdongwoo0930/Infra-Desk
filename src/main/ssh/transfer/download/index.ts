@@ -24,6 +24,7 @@ import type { Partial as Kept } from '../resume/ledger'
 import { remoteHash } from '../resume/remoteHash'
 import { AskError, paused } from '../resume/signals'
 import { looksSent, sameStamp, verify } from '../resume/verify'
+import { PART_NAME } from './plan'
 import { DownloadError, downloadFile, type Begun, type DownloadFailure, type Opened } from './file'
 import { scan, TooMany, type RemoteNode, type ScanLimits } from './scan'
 
@@ -105,8 +106,6 @@ export interface DownloadPlan {
   item: Item<RemoteNode>
 }
 
-const PART_NAME = /^\.infradesk-[0-9a-f]{24}\.part$/
-
 /** 우리가 만든 임시 파일만 지운다: 이름 모양, 보통 파일, 부모의 진짜 경로가 받는 폴더 안 */
 export async function removeKeptPart(root: string, path: string): Promise<void> {
   if (!PART_NAME.test(basename(path))) return
@@ -136,7 +135,7 @@ async function openKept(partial: Kept): Promise<FileHandle | undefined> {
 export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
-  const temps = new Map<string, () => boolean>()
+  const temps = new Map<string, { root: string; keeps: () => boolean }>()
 
   function work(root: string, item: Item<RemoteNode>, restored?: (string | null)[]): Work {
     restored?.forEach((path, n) => {
@@ -248,11 +247,11 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
               opened = found
               const now = { size: found.size, modifiedAt: found.modifiedAt }
               if (partial) {
-                const begun = await again(context, job.source.path, found, partial)
+                const begun = await again(context, root, job.source.path, found, partial)
                 if (begun) return begun
               } else if (accepted?.source && !sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: now })
               const fresh = await createPart(root, folder)
-              temps.set(fresh.path, () => partial !== undefined && resumable(partial))
+              temps.set(fresh.path, { root, keeps: () => partial !== undefined && resumable(partial) })
               temp = fresh.path
               if (found.size > 0) set({ temp: fresh.path, mark: 0, ...now, uid: (await fresh.file.stat()).uid, ...(found.restricted && { restricted: true }) })
               else set(undefined)
@@ -311,7 +310,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
   const resumable = (partial: Kept): boolean => partial.temp !== '' && partial.mark > 0 && (partial.mark >= resumeMin || partial.mark === partial.size)
 
   /** 지난번의 임시 파일에 이어 받는다. 처음부터면 undefined, 물어야 하면 던진다 */
-  async function again(context: FileContext, path: string, remote: Opened, partial: Kept): Promise<Begun | undefined> {
+  async function again(context: FileContext, root: string, path: string, remote: Opened, partial: Kept): Promise<Begun | undefined> {
     const { signal, connection, server, checking } = context
     let file: FileHandle | undefined
     const local = (buffer: Buffer, length: number, position: number): Promise<number> => file!.read(buffer, 0, length, position).then((got) => got.bytesRead)
@@ -338,7 +337,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
       if (signal.aborted) throw new DownloadError('cancelled')
       if (verdict.do === 'resume') {
         await file!.truncate(partial.mark)
-        temps.set(partial.temp, () => resumable(partial))
+        temps.set(partial.temp, { root, keeps: () => resumable(partial) })
         used = true
         return { path: partial.temp, file: file!, from: partial.mark, size: partial.size, modifiedAt: partial.modifiedAt }
       }
@@ -417,8 +416,10 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
   return {
     prepare,
     restore: (plan: DownloadPlan, paths: (string | null)[]): Work => work(plan.root, plan.item, paths),
+    /** 지금 있는 임시 파일. 강제로 꺼지면 적어 둔 것만 지운다 */
+    parts: (): [string, string][] => [...temps].map(([path, { root }]) => [root, path]),
     closeAll(): void {
-      for (const [temp, keeps] of temps) {
+      for (const [temp, { keeps }] of temps) {
         if (keepParts && keeps()) continue
         try {
           rmSync(temp, { force: true })

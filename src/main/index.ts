@@ -302,7 +302,7 @@ app.on('will-quit', (event) => {
   services.pool.closeAll()
   services.checks.cancelAll()
   // 그만둔 명령의 기록까지 위에서 줄에 섰다
-  if (!services.data.busy && !services.commandLog.busy) return
+  if (!services.data.busy && !services.commandLog.busy && !services.transfers.saving) return
   event.preventDefault()
-  void Promise.all([services.data.idle(), services.commandLog.idle()]).finally(() => app.quit())
+  void Promise.all([services.data.idle(), services.commandLog.idle(), services.transfers.idle()]).finally(() => app.quit())
 })

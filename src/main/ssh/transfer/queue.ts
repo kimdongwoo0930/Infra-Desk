@@ -254,6 +254,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       release()
       release = undefined
     }
+    dirty(false)
     notify()
   }
 
@@ -450,6 +451,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
 
   function end(line: Line): void {
     line.active--
+    // 앱이 꺼진다. 임시 파일은 다음에 이어 하게 두고 줄의 끝을 정하지 않는다
+    if (closed) return
     finish(line)
     if (line.active === 0 && !unfinished(line)) discard(line)
     wrapUp(line)

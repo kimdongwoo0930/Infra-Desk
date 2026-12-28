@@ -29,6 +29,7 @@ import { AskError, Interrupted, paused } from '../resume/signals'
 import { looksSent, sameStamp, verify } from '../resume/verify'
 import { stampOf, uploadError, UploadError, uploadFile, type UploadFailure } from './file'
 import { BUSY, createReplacer, type OwnFolder } from './overwrite'
+import type { KeptTemps } from './plan'
 import { BadName, scanLocal, type LocalNode } from './scan'
 
 /** 디스크에 적어 두고 줄의 일을 다시 만드는 것 */
@@ -731,6 +732,16 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
   return {
     prepare,
     restore: (plan: UploadPlan, paths: (string | null)[]): Work => work(plan.bound, plan.root, plan.folder, plan.item, paths),
+    /** 적어 둘 것. 지운 서버의 것은 뺀다 */
+    kept(): KeptTemps {
+      const entries = (map: Map<string, Map<string, Bound>>): KeptTemps['left'] => [...map].filter(([serverId, paths]) => paths.size && data.servers.get(serverId)).map(([serverId, paths]) => [serverId, [...paths]])
+      return { left: entries(left), spent: entries(spent), unsure: replacer.unsure().filter(([serverId]) => data.servers.get(serverId)) }
+    },
+    restoreKept(saved: KeptTemps): void {
+      for (const [serverId, paths] of saved.left) for (const [path, bound] of paths) remember(serverId, path, bound)
+      for (const [serverId, paths] of saved.spent) for (const [path, bound] of paths) note(spent, serverId, path, bound)
+      replacer.restore(saved.unsure)
+    },
     tidy,
     leftOn,
     replacer,

@@ -28,7 +28,8 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   const logged: string[] = []
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => base.home, agentSocket: () => undefined }
   const signLine = createSignLine()
-  const transfers = createTransfers({
+  /** 같은 데이터로 하나 더. 앱을 다시 켠 것 */
+  const reopen = (more: Options = {}) => createTransfers({
     data: base.data,
     log: { record: (entry) => void logged.push(entry.command) },
     home: () => base.home,
@@ -41,8 +42,10 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
     reveal: (path) => void shown.push(path),
     changed: (all) => void told.push(all),
     notifyMs: 20,
-    ...options
+    ...options,
+    ...more
   })
+  const transfers = reopen()
   t.after(() => transfers.closeAll())
   const id = saved.id
   const settled = async (): Promise<Transfer[]> => {
@@ -56,7 +59,7 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   }
   /** 받는 폴더의 모든 것(상대 경로). 남은 임시 파일을 본다 */
   const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort()
-  return { ...base, id, transfers, into, awake, shown, told, logged, settled, get, files }
+  return { ...base, id, transfers, reopen, into, awake, shown, told, logged, settled, get, files }
 }
 
 /** 진짜 sshd. 서버는 상자 밖에 쓰지 못한다 */

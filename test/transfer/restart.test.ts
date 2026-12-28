@@ -1,0 +1,134 @@
+// 껐다 켠 뒤에 이어 하기. 강제로 꺼지는 것은 따로 띄운 node 프로세스를 SIGKILL한다
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { test, type TestContext } from 'node:test'
+import type { Transfer } from '../../src/shared/models/transfer'
+import { ok } from '../helpers/files'
+import { until } from '../helpers/pool'
+import { tempDir } from '../helpers/temp'
+import { boxed } from './setup'
+
+const skip = process.platform === 'win32'
+const MB = 1024 * 1024
+const SIZE = 24 * MB
+const slow = { rate: 20 * MB, downRate: 20 * MB }
+const sha = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+async function ready(t: TestContext) {
+  const s = await boxed(t, { resumeMin: MB }, { slow })
+  const options = { dataDir: s.dir, saveMs: 50, resumeMin: MB }
+  /** 저장하는 앱 */
+  const app = s.reopen(options)
+  t.after(() => app.closeAll())
+  const state = (): string => readFileSync(join(s.dir, 'transfers', 'state.json'), 'utf8')
+  return { s, app, options, state }
+}
+
+/** 자식 프로세스. 한 줄마다 JSON을 받는다 */
+function child(t: TestContext, spec: object) {
+  const process_ = spawn(process.execPath, ['--import', './test/helpers/register.mjs', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'test/transfer/resume-child.ts', JSON.stringify(spec)], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const said: unknown[] = []
+  let errors = ''
+  createInterface({ input: process_.stdout }).on('line', (line) => said.push(JSON.parse(line)))
+  process_.stderr.on('data', (data) => (errors += data))
+  const exited = new Promise<void>((resolve) => process_.on('close', () => resolve()))
+  t.after(() => void process_.kill('SIGKILL'))
+  const last = <T>(pick: (value: any) => T | undefined): T | undefined => said.map(pick).findLast((value) => value !== undefined)
+  return { kill: async () => (process_.kill('SIGKILL'), await exited), exited, last, errors: () => errors }
+}
+
+/** 반쯤 옮겼을 때 죽이고, 새 프로세스가 이어 한다 */
+async function killAndResume(t: TestContext, s: Awaited<ReturnType<typeof ready>>['s'], start: object) {
+  await s.data.idle()
+  const spec = { dir: s.dir, home: s.home, serverId: s.id }
+  const first = child(t, { ...spec, start })
+  const bytes = (): number => first.last((value) => (Array.isArray(value) ? (value as Transfer[])[0]?.bytesDone : undefined)) ?? 0
+  await until(() => bytes() >= SIZE / 2, `반쯤 ${first.errors()}`, 20_000)
+  // 적을 틈
+  await new Promise((done) => setTimeout(done, 200))
+  await first.kill()
+  const before = { ...s.proxy!.moved }
+  const second = child(t, spec)
+  await second.exited
+  const restored = second.last((value) => (value as { restored?: Transfer[] }).restored)
+  const end = second.last((value) => (value as { end?: Transfer[] }).end)
+  assert.ok(restored && end, second.errors())
+  return { restored, end, moved: { up: s.proxy!.moved.up - before.up, down: s.proxy!.moved.down - before.down } }
+}
+
+test('끄고 다시 켜면 "멈춤"으로 남고, 누르기 전에는 잇지 않고, 누르면 받은 데부터 받는다', { skip }, async (t) => {
+  const { s, app, options, state } = await ready(t)
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const look = ok(await app.look(s.id, [s.at('big')]))
+  ok(await app.start(s.id, look.ticket, []))
+  await until(() => app.list()[0]!.bytesDone >= SIZE / 2, '반쯤')
+  app.closeAll()
+  await app.idle()
+  assert.equal(statSync(join(s.dir, 'transfers', 'state.json')).mode & 0o777, 0o600)
+  assert.ok(!state().includes('PRIVATE KEY'))
+  const parts = (): string[] => s.files().filter((name) => name.endsWith('.part'))
+  assert.equal(parts().length, 1)
+
+  const again = s.reopen(options)
+  t.after(() => again.closeAll())
+  await again.loaded
+  const [line] = again.list()
+  assert.deepEqual([line!.state, line!.auto, line!.name], ['paused', undefined, 'big'])
+  assert.ok(line!.bytesDone > SIZE / 3, `${line!.bytesDone}`)
+  // 연결됐다고 해도 누른 것이 아니면 잇지 않는다
+  again.connected(s.id)
+  await new Promise((done) => setTimeout(done, 200))
+  assert.equal(again.list()[0]!.state, 'paused')
+  const before = s.proxy!.moved.down
+  again.resume(line!.id)
+  await until(() => again.list()[0]!.state === 'done', '다 받음', 20_000)
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+  assert.deepEqual(s.files(), ['big'])
+  assert.ok(s.proxy!.moved.down - before < SIZE / 2 + 4 * MB, `다시 받은 양 ${s.proxy!.moved.down - before}`)
+  again.closeAll()
+  await again.idle()
+  // 끝난 것은 남기지 않는다
+  assert.deepEqual([JSON.parse(state()).lines, readdirSync(join(s.dir, 'transfers'))], [[], ['state.json']])
+})
+
+test('강제로 꺼져도 새 프로세스가 받은 데부터 이어 받는다', { skip, timeout: 60_000 }, async (t) => {
+  const { s } = await ready(t)
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const { restored, end, moved } = await killAndResume(t, s, { paths: [s.at('big')], answers: [] })
+  assert.deepEqual(restored.map((line) => [line.state, line.auto]), [['paused', undefined]])
+  assert.deepEqual(end.map((line) => [line.state, line.message]), [['done', undefined]])
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+  assert.deepEqual(s.files(), ['big'])
+  assert.ok(moved.down < SIZE / 2 + 4 * MB, `다시 받은 양 ${moved.down}`)
+})
+
+test('강제로 꺼져도 올리던 덮어쓰기를 이어서 덮는다', { skip, timeout: 60_000 }, async (t) => {
+  const { s } = await ready(t)
+  const local = join(tempDir(), 'big')
+  writeFileSync(local, randomBytes(SIZE))
+  const dest = join(s.server.box, 'dest')
+  mkdirSync(dest)
+  writeFileSync(join(dest, 'big'), 'old')
+  const { end, moved } = await killAndResume(t, s, { paths: [local], folder: dest, answers: [{ key: 0, do: 'overwrite' }] })
+  assert.deepEqual(end.map((line) => [line.state, line.message]), [['done', undefined]])
+  assert.equal(sha(join(dest, 'big')), sha(local))
+  assert.deepEqual(readdirSync(dest), ['big'])
+  assert.ok(moved.up < SIZE / 2 + 4 * MB, `다시 올린 양 ${moved.up}`)
+})
+
+test('이미 같은 파일이 있는데 이름 바꿔서 받다가 강제로 꺼지면, 이어 할 때 정말로 받는다', { skip, timeout: 60_000 }, async (t) => {
+  const { s } = await ready(t)
+  const data = randomBytes(SIZE)
+  writeFileSync(s.at('big'), data)
+  writeFileSync(s.local('big'), data)
+  for (const path of [s.at('big'), s.local('big')]) utimesSync(path, 1_700_000_000, 1_700_000_000)
+  const { end } = await killAndResume(t, s, { paths: [s.at('big')], answers: [{ key: 0, do: 'rename', name: 'copy' }] })
+  assert.deepEqual(end.map((line) => [line.state, line.message]), [['done', undefined]])
+  assert.equal(sha(s.local('copy')), sha(s.at('big')))
+  assert.deepEqual(s.files(), ['big', 'copy'])
+  assert.ok(!existsSync(s.local('copy (2)')))
+})
