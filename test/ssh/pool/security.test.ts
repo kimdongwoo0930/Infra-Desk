@@ -123,6 +123,9 @@ test('서버가 답은 읽지 않고 답할 것만 보내면, 쌓이기 전에 �
   theirs.removeAllListeners('data')
   theirs.on('error', () => {})
   const ours = mine(ssh.port)[0]!
+  // 커널이 더 받지 않는 것처럼: 보낸 것이 끝나지 않는다. 루프백의 상대 커널은 계속 받아 줘서(Recv-Q 11MB) 앱에 쌓이지 않는다
+  const stuck = ours as unknown as { _write: unknown; _writev: unknown }
+  stuck._write = stuck._writev = () => {}
   let most = 0
   const began = performance.now()
   // 커널이 먼저 얼마를 받아 주는지는 OS마다 다르다(Windows는 많이 받는다). 시간이 아니라 끊길 때까지 보낸다
