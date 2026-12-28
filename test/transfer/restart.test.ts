@@ -159,3 +159,32 @@ test('이어 할 때 받는 폴더가 없으면 말하고 멈춘 채로, 돌아�
   assert.deepEqual(again.summary(), { busy: false, unfinished: false })
   assert.equal(sha(s.local('big')), sha(s.at('big')))
 })
+
+test('작은 파일을 덮던 줄을 둔 채 껐다 켜도 서버에 빈 임시 폴더가 남지 않는다', { skip }, async (t) => {
+  const s = await boxed(t, { resumeMin: MB }, { slow: { rate: 400_000 } })
+  const options = { dataDir: s.dir, saveMs: 50, resumeMin: MB }
+  const app = s.reopen(options)
+  t.after(() => app.closeAll())
+  const local = join(tempDir(), 'conf')
+  writeFileSync(local, randomBytes(800_000))
+  writeFileSync(s.at('conf'), 'old')
+  const look = ok(await app.lookUpload(s.id, s.at(), [local]))
+  ok(await app.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+  await until(() => app.list()[0]!.bytesDone > 100_000, '올리는 중', 20_000)
+  // 끊겨서 멈춘 뒤에 끈다(이어 붙이기에는 적어 임시 파일 없이 적힌다)
+  s.proxy!.cut()
+  await until(() => app.list()[0]!.state === 'paused', '멈춤')
+  app.closeAll()
+  await app.idle()
+  const folders = (): string[] => readdirSync(s.at()).filter((name) => name.startsWith('.infradesk-'))
+  assert.equal(folders().length, 1)
+
+  const again = s.reopen(options)
+  t.after(() => again.closeAll())
+  await again.loaded
+  again.resume(again.list()[0]!.id)
+  await until(() => again.list()[0]!.state === 'done', '다 올림', 20_000)
+  await until(() => folders().length === 0, '남은 폴더를 치움')
+  assert.equal(sha(s.at('conf')), sha(local))
+  assert.deepEqual(readdirSync(s.at()), ['conf'])
+})

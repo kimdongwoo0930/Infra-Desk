@@ -200,6 +200,12 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
   }
   const remember = (serverId: string, path: string, bound: Bound): void => note(left, serverId, path, bound)
 
+  /**
+   * 안 끝난 줄이 쓰는 덮어쓰기 폴더. 지금은 지우지 않는다(tidy는 spent만 본다).
+   * 같이 적어 두어, 그대로 꺼지면 다음에 켰을 때 spent가 된다
+   */
+  const using = new Map<string, Map<string, Bound>>()
+
   async function tidy(server: Server, session: Session): Promise<void> {
     const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean>): Promise<void> => {
       for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
@@ -227,12 +233,14 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
    */
   async function privateFolder(session: Session, server: Server, bound: Bound, root: string): Promise<string> {
     const path = tempName(root)
+    note(using, server.id, path, bound)
     try {
       await session.mkdirWith(path, 0o700)
       const attrs = await session.lstat(path)
       if (typeOf(attrs) !== S_IFDIR || (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) !== 0) throw new UploadError('exposed')
       return path
     } catch (error) {
+      using.get(server.id)?.delete(path)
       if (!(await removeFolder(session, path))) note(spent, server.id, path, bound)
       throw uploadError(session, error)
     }
@@ -350,6 +358,12 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     const mine = new Set<string>()
     const own: OwnFolder = {}
     let owner: Server | undefined
+    /** 이 줄이 쓰는 폴더 */
+    const hold = (server: Server, path: string): void => {
+      owner = server
+      mine.add(path)
+      note(using, server.id, path, bound)
+    }
     /** 줄의 일이 끝났다. 이 줄의 폴더를 치운다. 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
     async function clear(connected: boolean): Promise<void> {
       const made = holding
@@ -359,7 +373,10 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
       const server = owner
       if (!server || !mine.size) return
       // 비어 있지 않으면(남긴 새 파일) 지워지지 않는다
-      for (const one of mine) note(spent, server.id, one, bound)
+      for (const one of mine) {
+        using.get(server.id)?.delete(one)
+        note(spent, server.id, one, bound)
+      }
       if (connected) await useOpen(server, (session) => tidy(server, session)).catch(() => {})
     }
 
@@ -449,9 +466,8 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         }
         try {
           if (partial?.replacing) {
-            owner = server
             const inside = parentOf(partial.temp)
-            mine.add(inside)
+            hold(server, inside)
             if (!(await replacer.settled(server, context.connection, inside, signal))) {
               if (signal.aborted) return
               throw new Interrupted(true, BUSY)
@@ -505,7 +521,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             temp = partial.temp || undefined
             // 덮어쓰기의 임시 파일인지는 놓인 곳이 말한다
             const guarded = isTempPath(parentOf(partial.temp))
-            if (guarded) mine.add(parentOf(partial.temp))
+            if (guarded) hold(server, parentOf(partial.temp))
             kept = await again(context, job.source, partial, guarded)
             if (kept) {
               // 앞부분이 같으니 지금 파일 전체를 올린다
@@ -725,7 +741,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     /** 적어 둘 것. 지운 서버의 것은 뺀다 */
     kept(): KeptTemps {
       const entries = (map: Map<string, Map<string, Bound>>): KeptTemps['left'] => [...map].filter(([serverId, paths]) => paths.size && data.servers.get(serverId)).map(([serverId, paths]) => [serverId, [...paths]])
-      return { left: entries(left), spent: entries(spent), unsure: replacer.unsure().filter(([serverId]) => data.servers.get(serverId)) }
+      return { left: entries(left), spent: [...entries(spent), ...entries(using)], unsure: replacer.unsure().filter(([serverId]) => data.servers.get(serverId)) }
     },
     restoreKept(saved: KeptTemps): void {
       for (const [serverId, paths] of saved.left) for (const [path, bound] of paths) remember(serverId, path, bound)
