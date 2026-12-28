@@ -46,7 +46,7 @@ for (const how of ['지움', '주소를 바꿈', '끊김', '덮어쓰는 중에 
     const writing = how === '덮어쓰는 중에 끊김'
     // 덮어쓰는 글이 도는 동안을 늘린다
     mkdirSync(join(s.server.box, 'bin'), { recursive: true })
-    writeFileSync(join(s.server.box, 'bin', 'cat'), '#!/bin/sh\n/bin/sleep 1\nexec /bin/cat "$@"\n', { mode: 0o755 })
+    writeFileSync(join(s.server.box, 'bin', 'cat'), '#!/bin/sh\n[ $# -eq 0 ] || exec /bin/cat "$@"\n/bin/sleep 1\nexec /bin/cat "$@"\n', { mode: 0o755 })
     const files = writing ? ['f0'] : ['f0', 'f1', 'f2']
     for (const name of files) {
       writeFileSync(join(s.into, name), 'n'.repeat(writing ? 100 : 1_000_000))
@@ -74,7 +74,7 @@ for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000
     const s = await boxed(t, { replaceWait: { pollMs: 200, maxMs } }, { bin: true, slow: {} })
     const slow = join(s.server.box, 'slow')
     mkdirSync(join(s.server.box, 'bin'), { recursive: true })
-    writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${wait}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+    writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\n[ $# -eq 0 ] || exec /bin/cat "$@"\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${wait}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
     const local = join(s.into, 'conf')
     const target = s.at('conf')
     const send = async (text: string): Promise<void> => {
@@ -112,7 +112,7 @@ for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000
 function slowCat(box: string, seconds: number): { on(): void; off(): void } {
   const slow = join(box, 'slow')
   mkdirSync(join(box, 'bin'), { recursive: true })
-  writeFileSync(join(box, 'bin', 'cat'), `#!/bin/sh\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${seconds}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+  writeFileSync(join(box, 'bin', 'cat'), `#!/bin/sh\n[ $# -eq 0 ] || exec /bin/cat "$@"\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${seconds}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
   return { on: () => writeFileSync(slow, ''), off: () => rmSync(slow) }
 }
 
