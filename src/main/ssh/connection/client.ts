@@ -51,8 +51,17 @@ export interface SftpChannel {
   /** 'r+'는 쓸 수 있는지 보는 것(내용은 안 바뀐다), 'wx'는 임시 파일(이미 있으면 실패) */
   open(path: string, flags: 'r' | 'r+', done: SftpCallback): void
   open(path: string, flags: 'wx', attrs: { mode: number }, done: SftpCallback): void
+  /** 새 파일. 권한은 서버의 umask대로 */
+  open(path: string, flags: 'wx', done: SftpCallback): void
   write(handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, done: SftpCallback<void>): void
   unlink(path: string, done: SftpCallback<void>): void
+  lstat(path: string, done: SftpCallback): void
+  mkdir(path: string, done: SftpCallback<void>): void
+  rmdir(path: string, done: SftpCallback<void>): void
+  /** 이미 있으면 실패 */
+  rename(from: string, to: string, done: SftpCallback<void>): void
+  /** posix-rename@openssh.com. 있으면 조용히 덮어쓴다. 서버가 모르면 던진다 */
+  ext_openssh_rename(from: string, to: string, done: SftpCallback<void>): void
   fsetstat(handle: Buffer, attrs: { mode: number }, done: SftpCallback<void>): void
   fstat(handle: Buffer, done: SftpCallback): void
   read(handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, done: SftpCallback<number>): void

@@ -113,6 +113,13 @@ export function createSession(channel: SftpChannel, { timeoutMs, broken }: { tim
     write: (handle: Buffer, buffer: Buffer, at: number, length: number, position: number, until?: number) =>
       request<void>((done) => channel.write(handle, buffer, at, length, position, done), until),
     fchmod: (handle: Buffer, mode: number) => request<void>((done) => channel.fsetstat(handle, { mode }, done)),
-    unlink: (path: string) => request<void>((done) => channel.unlink(path, done))
+    unlink: (path: string) => request<void>((done) => channel.unlink(path, done)),
+    lstat: (path: string) => request<unknown>((done) => channel.lstat(path, done)),
+    mkdir: (path: string) => request<void>((done) => channel.mkdir(path, done)),
+    rmdir: (path: string) => request<void>((done) => channel.rmdir(path, done)),
+    /** 빈 새 파일. 이미 있으면 실패 */
+    createNew: (path: string) => request<unknown>((done) => channel.open(path, 'wx', done)),
+    rename: (from: string, to: string) => request<void>((done) => channel.rename(from, to, done)),
+    posixRename: (from: string, to: string) => request<void>((done) => channel.ext_openssh_rename(from, to, done))
   }
 }

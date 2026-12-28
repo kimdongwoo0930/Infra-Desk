@@ -67,3 +67,58 @@ export interface SudoAsks {
   /** 이 파일의 저장을 조금 전에 확인했다 */
   confirmed: boolean
 }
+
+export type ItemKind = 'file' | 'dir' | 'link' | 'other'
+
+/** 만들거나 이름을 바꾼 것. 링크를 거친 폴더였으면 real은 진짜 자리다 */
+export interface Renamed {
+  from: string
+  to: string
+  realFrom: string
+  realTo: string
+}
+
+export interface RemoveItem {
+  path: string
+  kind: ItemKind
+}
+
+/** 지우기 전에 본 것. ticket으로만, 한 번만 지운다 */
+export interface RemoveLook {
+  ticket: number
+  items: RemoveItem[]
+}
+
+/** 고른 폴더들 안의 합. 다 세지 못했으면 over(더 있다) 또는 unknown */
+export interface RemoveCount {
+  files: number
+  bytes: number
+  over?: true
+  unknown?: true
+}
+
+export interface Removed {
+  removed: string[]
+  /** 지우지 못한 것과 까닭 */
+  failed: { path: string; message: string }[]
+}
+
+export interface PasteInfo {
+  kind: ItemKind
+  size: number
+  modifiedAt: number
+}
+
+/** 붙여넣기 전에 본 것 하나 */
+export interface PasteLook {
+  source: string
+  name: string
+  from: PasteInfo
+  /** 붙일 폴더에 같은 이름이 있으면 그것 */
+  to?: PasteInfo
+  /** 같은 폴더거나 같은 파일이라 묻지 않고 새 이름으로 붙인다 */
+  same: boolean
+}
+
+/** new: 같은 이름이 있으면 실패, rename: 새 이름으로, overwrite: 파일 위에 파일 */
+export type PasteMode = 'new' | 'rename' | 'overwrite'

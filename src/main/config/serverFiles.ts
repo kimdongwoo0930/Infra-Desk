@@ -56,3 +56,10 @@ export const sudoNoiseMaxBytes = 64 * 1024
 export const adminForgetOnLock = true
 
 export { sudoPasswordMaxChars } from '../../shared/config/limits'
+
+/** 지우기 전에 폴더 하나를 세는 시간(ms). 넘으면 수를 모른 채 묻는다 */
+export const removeCountMs = 20_000
+/** 폴더 하나를 지우는 시간(ms). 넘으면 끝났는지 모른다고 알린다 */
+export const removeMaxMs = 10 * 60_000
+/** 복사 하나의 시간(ms). 넘으면 멈춘다 */
+export const copyTreeMaxMs = 30 * 60_000

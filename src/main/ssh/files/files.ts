@@ -14,6 +14,7 @@ import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
 import { createAdmin, type AdminWork } from './admin'
+import { createFileWork } from './work'
 import { boundTo, sameBound, stillBound, type Bound } from './bound'
 import { createFileLinks, type FileLinksOptions } from './links'
 import { SudoError } from './sudo'
@@ -440,7 +441,33 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
     return result.ok && held.get(key) === known ? result.value : null
   }
 
+  /** path나 그 안의 것. key는 '서버\0경로' */
+  const under = (key: string, serverId: string, path: string): boolean => key === openedKey(serverId, path) || key.startsWith(`${openedKey(serverId, path)}/`)
+
+  const work = createFileWork({
+    use: links.use,
+    server: (serverId) => data.servers.get(serverId),
+    log,
+    limits,
+    busy: (serverId, path) => [...saving.keys(), ...reading.keys()].some((key) => under(key, serverId, path) || under(`${serverId}\0${held.get(key)?.real}`, serverId, path)),
+    // 읽어 둔 것과 끝을 모르는 저장을 새 경로로. 링크를 거쳐 연 것의 진짜 자리도
+    moved(serverId, { from, to, realFrom, realTo }) {
+      const rebase = (path: string, old: string, next: string): string => (path === old || path.startsWith(`${old}/`) ? next + path.slice(old.length) : path)
+      for (const map of [held, unsure] as Map<string, unknown>[]) {
+        for (const [key, value] of [...map]) {
+          if (!key.startsWith(`${serverId}\0`)) continue
+          const next = openedKey(serverId, rebase(key.slice(serverId.length + 1), from, to))
+          if (next === key) continue
+          map.delete(key)
+          map.set(next, value)
+        }
+      }
+      for (const [key, value] of held) if (key.startsWith(`${serverId}\0`)) value.real = rebase(value.real, realFrom, realTo)
+    }
+  })
+
   return {
+    work,
     read,
     save,
     settle,

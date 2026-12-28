@@ -20,18 +20,21 @@ export const skipBoxed = skipSshd || (mac ? !existsSync(SANDBOX) : process.env['
 const profile = (box: string): string =>
   `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "${box}") (literal "/dev/null") (regex #"^/private/tmp/infradesk-[0-9a-f]{24}$"))`
 
-export async function boxedSshd(t: TestContext) {
+/** bin: 상자 안의 가짜 명령을 앞에 두는 PATH. restricted: SFTP만 주는 계정처럼 */
+export async function boxedSshd(t: TestContext, { bin = false, restricted = false } = {}) {
   const box = realpathSync(tempDir())
   const rules = realpathSync(tempDir())
   const wrap = join(rules, 'wrap.sh')
   writeFileSync(join(rules, 'box.sb'), profile(box))
   writeFileSync(wrap, `cd "$HOME" || exit 9\n[ -n "$SSH_ORIGINAL_COMMAND" ] && exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\nexec /bin/sh\n`)
+  if (restricted) writeFileSync(wrap, 'cd "$HOME" || exit 9\nexec /usr/libexec/sftp-server\n')
   const server = await practiceSshd(t, {
     home: box,
+    ...(bin && { path: () => `${join(box, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }),
     subsystem: () => (mac ? '/usr/libexec/sftp-server' : 'internal-sftp'),
     lines: mac ? [`ForceCommand ${SANDBOX} -f ${join(rules, 'box.sb')} /bin/sh ${wrap}`, 'PermitUserRC no', 'AllowTcpForwarding no', 'PermitTunnel no'] : []
   })
-  if (mac) await assertBoxed(server.port, readFileSync(server.key.path), box)
+  if (mac && !restricted) await assertBoxed(server.port, readFileSync(server.key.path), box)
   return { ...server, box }
 }
 

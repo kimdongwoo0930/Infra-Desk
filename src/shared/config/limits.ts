@@ -16,6 +16,12 @@ export const pathMaxChars = 1024
 export const textMaxChars = 4096
 /** 앱이 클립보드에 쓰는 글의 길이. 넘으면 복사하지 않는다 */
 export const copyMaxChars = 4096
+/** 새로 만들거나 바꾸는 파일 이름의 길이(byte, 대부분의 파일 시스템의 상한) */
+export const fileNameInputMaxBytes = 255
+/** 한 번에 지우거나 복사할 수 있는 항목 수. 늘리면 한 번에 더 고르지만 서버에 그만큼 오래 묻는다 */
+export const fileSelectionMax = 500
+/** 지우기 전에 폴더 안을 세는 파일 수의 끝. 넘으면 'N개 넘음' */
+export const removeCountMax = 10_000
 /** 포트 번호의 가장 작은 값. SSH 포트로 받는 범위의 아래 끝 */
 export const portMin = 1
 /** 포트 번호의 가장 큰 값. TCP가 정한 값이라 늘릴 수 없다 */
