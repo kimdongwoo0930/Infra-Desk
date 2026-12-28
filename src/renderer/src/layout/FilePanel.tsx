@@ -423,6 +423,15 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     if (document.activeElement === document.body) focusShown(entries[at])
   }, [removedCount])
 
+  // 살펴보기를 [취소]해 단추가 없어지면서 잃은 포커스만 있던 줄로. 편집기나 다른 칸에 있으면 그대로 둔다
+  const lookStopped = useWork((s) => s.lookStopped)
+  const stoppedSeen = useRef(lookStopped)
+  useEffect(() => {
+    if (stoppedSeen.current === lookStopped) return
+    stoppedSeen.current = lookStopped
+    if (document.activeElement === document.body) focus(current)
+  }, [lookStopped])
+
   /** 이름 칸이 끝났다. 만든 것이나 있던 줄로 */
   const settled = (path?: string): void => setLand(path ?? tree.selected ?? focused)
 

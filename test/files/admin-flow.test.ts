@@ -278,3 +278,32 @@ test('저장을 확인한 파일은 확인한 때부터 정한 시간만 기억�
   s.files.forgetAdmin()
   assert.equal((await asks()).confirmed, false)
 })
+
+test('관리자 권한의 글을 돌리다 끊기면, 시작하기 전이든 다 돌고 나서든 살펴보기·만들기·이름 바꾸기가 끊겼다고 한다', { skip }, async (t) => {
+  const s = await practice(t)
+  ok(await s.unlock())
+  const reached = join(s.sudo.dir, 'reached')
+  const asks = {
+    살펴보기: () => s.files.work.removeLook(s.id, [s.path], true),
+    // 만들기와 이름 바꾸기는 글(진짜 경로 확인)이 끝나기 전에는 서버를 바꾸지 않는다
+    만들기: () => s.files.work.create(s.id, s.vault, 'new.txt', 'file', true),
+    '이름 바꾸기': () => s.files.work.rename(s.id, s.path, 'other', true)
+  }
+  // 뒤의 것은 글이 다 돌고 끝을 알리기 전에 붙잡는다
+  const when = { '시작 전': 'touch "$dir/reached"; sleep 1\\n', '끝을 알리기 전': '"$@"; touch "$dir/reached"; sleep 1; exit\\n' }
+  for (const [moment, hook] of Object.entries(when))
+    for (const [name, ask] of Object.entries(asks)) {
+      // 통로는 붙잡기 전에 열어 둔다
+      ok(await s.files.list(s.id, s.vault))
+      rmSync(reached, { force: true })
+      s.sudo.hook(hook)
+      const asking = ask()
+      await until(() => existsSync(reached), `${name} ${moment}: 글이 가지 않았어요`)
+      s.cut()
+      const result = await asking
+      s.sudo.hook('')
+      assert.deepEqual([code(result), !result.ok && result.message], ['disconnected', '연결이 끊겼어요'], `${name} ${moment}`)
+      await sleep(1100)
+    }
+  assert.deepEqual([readdirSync(s.vault), readFileSync(s.path, 'utf8')], [['conf'], 'port=80\n'])
+})

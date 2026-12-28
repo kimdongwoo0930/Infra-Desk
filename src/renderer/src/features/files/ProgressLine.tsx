@@ -20,8 +20,9 @@ export function ProgressLine({ serverId }: { serverId: string }) {
                 {line.verb}
                 {line.name !== undefined && ` · ${line.name}`}
               </span>
+              {/* 마우스로 눌러도 있던 자리(트리, 편집기)의 포커스를 가져오지 않는다 */}
               {line.cancel && (
-                <Button size="sm" variant="ghost" onClick={() => line.cancel?.(serverId)}>
+                <Button size="sm" variant="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => line.cancel?.(serverId)}>
                   취소
                 </Button>
               )}

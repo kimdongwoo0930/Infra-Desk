@@ -25,5 +25,5 @@ export const treeRestoreParallel = 4
 
 /** 삭제하기 전에 살펴보는 것이 이보다 길면 "살펴보는 중"을 보인다 */
 export const removeLookNoticeMs = 300
-/** 지우다 끝을 모르게 됐으면 이만큼 뒤에 트리를 한 번 더 읽는다 */
-export const rereadAgainMs = 2000
+/** 지우다 끝을 모르게 됐으면 지운 것이 트리에서 사라질 때까지 이 간격으로 차례로 다시 읽는다 */
+export const rereadAgainMs = [2000, 5000, 15_000, 30_000]

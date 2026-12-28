@@ -248,6 +248,21 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
 
   const targetOf = (server: Server, connection: VerifiedConnection): Target => ({ connection, server: { id: server.id, name: server.name }, log })
 
+  const lost = (): Result<never> => fail('disconnected', '연결이 끊겼어요')
+
+  /**
+   * 끊겼는지 통로에 하나 물어본다. 끊긴 직후에는 명령의 채널이 먼저 실패하고 통로는 아직 살아 보일 수 있다.
+   * 명령만 막은 서버는 답한다
+   */
+  async function cutOff(session: Session | undefined): Promise<boolean> {
+    if (!session) return false
+    if (session.dead) return true
+    return session.realpath('.').then(
+      () => false,
+      (error: unknown) => session.dead || statusOf(error) === undefined
+    )
+  }
+
   async function run<T>(serverId: string, work: (session: Session, connection: VerifiedConnection, server: Server) => Promise<T>): Promise<Result<T>> {
     const server = serverOf(serverId)
     if (!server) return fail('failed', '서버를 찾을 수 없어요')
@@ -255,12 +270,14 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     try {
       return { ok: true, value: await use(server, (opened, connection) => work((session = opened), connection, server)) }
     } catch (error) {
-      if (error instanceof WorkError) return fail(error.kind, error.message)
+      // 명령이 돌지 않았거나 끝을 못 본 것은 끊겨서일 수 있다
+      if (error instanceof WorkError) return (error.kind === 'no-command' || error.kind === 'failed') && (await cutOff(session)) ? lost() : fail(error.kind, error.message)
       if (denied(error)) return fail('permission', '권한이 없어요')
       const said = error instanceof FileError ? ADMIN_MESSAGES[error.kind] : undefined
       if (said) return fail((error as FileError).kind, said)
-      if (session?.dead || (error instanceof FileError && error.kind === 'disconnected')) return fail('disconnected', '연결이 끊겼어요')
+      if (error instanceof FileError && error.kind === 'disconnected') return lost()
       if (statusOf(error) === SFTP_STATUS.noSuchFile || (error instanceof FileError && error.kind === 'not-found')) return fail('not-found', '없어졌어요')
+      if (await cutOff(session)) return lost()
       return fail('failed', '하지 못했어요')
     }
   }

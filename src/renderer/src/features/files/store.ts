@@ -65,9 +65,11 @@ interface Work {
   sameName: SameName | null
   /** 삭제가 끝날 때마다 오른다. 트리가 떠난 포커스를 다음 줄로 가져온다 */
   removed: number
+  /** 살펴보기를 [취소]할 때마다 오른다. 트리가 잃은 포커스를 있던 줄로 가져온다 */
+  lookStopped: number
 }
 
-export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, looking: {}, landing: null, sameName: null, removed: 0 }))
+export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, looking: {}, landing: null, sameName: null, removed: 0, lookStopped: 0 }))
 
 const treeOf = (serverId: string) => useFiles.getState().trees[serverId]
 const warn = (title: string, body?: string): void => notify({ tag: 'file-work', tone: 'warning', title, ...(body && { body }) })
@@ -241,6 +243,7 @@ const hideLooking = (serverId: string): void => useWork.setState((s) => ({ looki
 export function cancelLook(serverId: string): void {
   looks.delete(serverId)
   hideLooking(serverId)
+  useWork.setState((s) => ({ lookStopped: s.lookStopped + 1 }))
   void api.files.removeDrop(serverId).catch(() => {})
 }
 
@@ -318,16 +321,18 @@ export async function confirmRemove(): Promise<void> {
   for (const folder of parents) await reread(serverId, folder)
   for (const folder of within) void reread(serverId, folder)
   // 끊겨도 서버는 끝까지 지웠을 수 있다. 지금 못 읽었거나 아직 지우는 중일 수 있어 한 번 더 읽는다
-  if (!result.ok && (result.code === 'disconnected' || result.code === 'unknown')) rereadAgain(serverId, [...parents, ...within])
+  if (!result.ok && (result.code === 'disconnected' || result.code === 'unknown')) rereadAgain(serverId, items.map(({ path }) => path), within)
   useWork.setState((s) => ({ removed: s.removed + 1 }))
 }
 
-/** 잠깐 뒤에 한 번, 그사이나 그 뒤에 끊겼다 이어지면 그때 또. 금방 이어지면 서버의 상태는 바뀌지 않는다 */
-function rereadAgain(serverId: string, folders: string[]): void {
+/**
+ * 지운 것이 아직 트리에 있으면 간격을 늘려 가며 부모 폴더를 다시 읽는다. 다른 서버를 보거나 끊긴 동안에는 읽지 않는다.
+ * 그사이나 그 뒤에 끊겼다 이어지면 그때 또. 금방 이어지면 서버의 상태는 바뀌지 않는다
+ */
+function rereadAgain(serverId: string, removed: string[], within: string[]): void {
   const connected = (): boolean => statusOf(useData.getState().statuses, serverId) === 'connected'
-  const read = (): void => {
-    for (const folder of folders) void reread(serverId, folder)
-  }
+  const parents = [...new Set(removed.map(parentOf))]
+  const read = (folders: string[]): Promise<unknown> => Promise.all(folders.map((folder) => reread(serverId, folder)))
   let lost = !connected()
   const stop = useData.subscribe((data) => {
     // 목록에서 지운 서버는 다시 연결되지 않는다
@@ -335,9 +340,19 @@ function rereadAgain(serverId: string, folders: string[]): void {
     if (!connected()) return void (lost = true)
     if (!lost) return
     stop()
-    read()
+    void read([...parents, ...within])
   })
-  setTimeout(() => connected() && read(), rereadAgainMs)
+  const left = (): boolean => removed.some((path) => treeOf(serverId)?.folders[parentOf(path)]?.entries?.some((entry) => entry.path === path))
+  const later = ([wait, ...rest]: number[]): void => {
+    if (wait === undefined) return
+    setTimeout(async () => {
+      if (!left()) return
+      const { view } = useUi.getState()
+      if (connected() && view.kind === 'server' && view.serverId === serverId) await read(parents)
+      if (left()) later(rest)
+    }, wait)
+  }
+  later(rereadAgainMs)
 }
 
 /** 지운 것의 탭: 고친 것이 없으면 닫고, 있으면 남겨서 저장하면 다시 만들 수 있게 */
