@@ -1,6 +1,7 @@
 // 업로드: 이 PC에서 훑고, 서버의 폴더와 견주고, 임시 파일로 올려 이름을 주거나 덮어쓴다
 import { randomBytes } from 'node:crypto'
 import type { Server } from '../../../../shared/models/server'
+import { computerName } from '../../../../shared/config/os'
 import { fail } from '../../../../shared/rules/serverRules'
 import { checkFileName } from '../../../../shared/rules/fileName'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
@@ -19,7 +20,7 @@ import { isTempPath, removeTemp } from '../../files/save'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
 import { limited } from '../limit'
-import { checkRename, planNames, resolveAnswers, type Existing, type FolderJob, type Item, type Place } from '../names'
+import { checkRename, planNames, resolveAnswers, whereOf, type Existing, type FolderJob, type Item, type Place } from '../names'
 import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
 import { stampOf, uploadError, UploadError, uploadFile, type UploadFailure } from './file'
 import { createReplacer } from './overwrite'
@@ -41,12 +42,12 @@ export interface UploadOptions {
 
 const NUMBERS_MAX = 1000
 
-const REASONS: Record<UploadFailure | `local-${SourceFailure}`, string> = {
+const reasons = (pc: string): Record<UploadFailure | `local-${SourceFailure}`, string> => ({
   permission: '권한이 없어서 올리지 못했어요',
   'folder-gone': '서버의 폴더가 없어졌어요',
   disconnected: '연결이 끊겨서 멈췄어요',
   cancelled: '취소했어요',
-  shrunk: '올리는 동안 이 PC의 파일이 짧아졌어요',
+  shrunk: `올리는 동안 이 ${pc}의 파일이 짧아졌어요`,
   exposed: '서버가 임시 파일을 남도 읽게 만들어서 올리지 않았어요',
   exists: '그사이 같은 이름이 생겨서 올리지 않았어요',
   'not-file': '링크나 폴더라서 덮어쓰지 않았어요',
@@ -57,14 +58,15 @@ const REASONS: Record<UploadFailure | `local-${SourceFailure}`, string> = {
   'no-shell': '이 서버에서는 덮어쓸 수 없어요',
   'server-changed': '서버 정보가 바뀌었어요',
   failed: '올리지 못했어요',
-  'local-gone': '이 PC에서 없어졌어요',
-  'local-denied': '이 PC의 파일을 읽을 권한이 없어요',
+  'local-gone': `이 ${pc}에서 없어졌어요`,
+  'local-denied': `이 ${pc}의 파일을 읽을 권한이 없어요`,
   'local-not-file': '올릴 수 없는 종류의 파일이에요',
   'local-unsafe': '고른 폴더 밖을 가리키는 링크가 있어서 올리지 않았어요',
-  'local-failed': '이 PC의 파일을 읽지 못했어요'
-}
+  'local-failed': `이 ${pc}의 파일을 읽지 못했어요`
+})
 
 const reasonOf = (error: unknown): string => {
+  const REASONS = reasons(computerName(platform().os))
   if (error instanceof UploadError) return REASONS[error.kind]
   if (error instanceof SourceError) return REASONS[`local-${error.kind}`]
   return REASONS.failed
@@ -237,7 +239,8 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
-      ended: (connected) => void clear(connected),
+      ended: clear,
+      where: (index) => whereOf(item, index),
       slots: { per: 'server', count: uploadParallel, chunk },
       async folders(session, signal, named) {
         const making = limited(limits.parallel)
@@ -267,6 +270,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
         const target = joinPath(folder, job.name)
         let temp: string | undefined
         let kept = false
+        let sent = 0
         try {
           let mode = job.mode
           if (mode === 'overwrite') {
@@ -291,7 +295,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
             chunk,
             slots,
             workers: uploadParallel,
-            progress
+            progress: (bytes) => progress((sent = bytes))
           })
           if (mode === 'overwrite') {
             kept = true
@@ -309,8 +313,11 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
           if (!job.folder) named(final)
         } catch (error) {
           const failure = uploadError(session, error)
-          // SFTP는 꽉 찬 것을 따로 알려주지 않는다
-          if (failure instanceof UploadError && failure.kind === 'failed' && (await freeOn(session, folder)) === 0) throw new UploadError('disk-full')
+          // SFTP는 꽉 찬 것을 따로 알려주지 않는다. 남은 자리가 덜 보낸 것보다 적으면 그 때문이다(임시 파일을 지우기 전에 잰다)
+          if (failure instanceof UploadError && failure.kind === 'failed') {
+            const free = await serverFree(session, folder)
+            if (free === 0 || (free !== undefined && free < job.source.size - sent)) throw new UploadError('disk-full')
+          }
           throw failure
         } finally {
           if (temp && !kept && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
@@ -437,8 +444,8 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
         if (error instanceof SourceError) return fail(error.kind === 'gone' ? 'not-found' : 'failed', reasonOf(error))
         if (error instanceof UploadError) {
           if (error.kind === 'permission') return fail('permission', '이 폴더에 쓸 권한이 없어요')
-          if (error.kind === 'folder-gone') return fail('not-found', REASONS['folder-gone'])
-          if (error.kind === 'disk-full') return fail('no-space', REASONS['disk-full'])
+          if (error.kind === 'folder-gone') return fail('not-found', reasons(computerName(platform().os))['folder-gone'])
+          if (error.kind === 'disk-full') return fail('no-space', reasons(computerName(platform().os))['disk-full'])
           if (error.kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
         }
         const kind = error instanceof FileError ? error.kind : 'failed'
@@ -448,5 +455,8 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
       }
     }
 
-  return { prepare, tidy, closeAll: replacer.closeAll }
+  /** 그 서버에 지울 것을 적어 둔 게 있다 */
+  const leftOn = (serverId: string): boolean => Boolean(left.get(serverId)?.size || spent.get(serverId)?.size)
+
+  return { prepare, tidy, leftOn, closeAll: replacer.closeAll }
 }

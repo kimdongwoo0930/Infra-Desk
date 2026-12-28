@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { isComposing } from '../../components/ui/ime'
 import { dialogOpen } from '../../lib/focus'
-import { osText } from '../../lib/osText'
+import { osText, thisComputer } from '../../lib/osText'
 import { refreshUsage, useData, whenData } from '../../stores/data'
 import { closeSettings, useUi } from '../../stores/ui'
 import { Block } from './blocks'
@@ -193,7 +193,7 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
         open={asking === 'clear-monitoring'}
         tone="danger"
         title="모니터링 기록을 지울까요?"
-        description="이 PC에 쌓인 모니터링 기록을 모두 지워요. 되돌릴 수 없어요."
+        description={`${thisComputer}에 쌓인 모니터링 기록을 모두 지워요. 되돌릴 수 없어요.`}
         items={['서버 목록과 설정은 그대로예요', '지운 뒤에도 기록은 다시 쌓여요']}
         bullets
         cancelLabel="취소"

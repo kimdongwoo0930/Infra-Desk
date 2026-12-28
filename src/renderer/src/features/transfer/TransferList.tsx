@@ -8,7 +8,7 @@ import { cx } from '../../components/ui/cx'
 import { transferListMaxPx } from '../../config/transfer'
 import { useFiles } from '../../stores/files'
 import { inside } from '../files/entries'
-import { active, detailText, ordered, summaryText, wordsOf } from './format'
+import { active, detailText, detailTitle, ordered, summaryText, wordsOf } from './format'
 import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
 import { showInTree } from './uploaded'
 
@@ -108,7 +108,7 @@ function Line({ row }: { row: Row }) {
         </div>
       )}
       <div className="flex items-center gap-2 text-small">
-        <span className={cx('min-w-0 flex-1 tabular-nums', stopped ? 'line-clamp-2 text-danger' : 'truncate text-ink-muted')} title={detail}>
+        <span className={cx('min-w-0 flex-1 tabular-nums', stopped ? 'line-clamp-2 text-danger' : 'truncate text-ink-muted')} title={detailTitle(row, detail)}>
           {detail}
         </span>
         {row.state === 'done' && (

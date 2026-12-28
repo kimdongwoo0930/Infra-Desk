@@ -44,7 +44,7 @@ export function osTextFor(os: Os, testData = false) {
       ? '비밀번호와 키 암호는 macOS 키체인에만 저장해요.'
       : '비밀번호와 키 암호는 이 PC에 암호화해서만 저장해요.',
     savePassphrase: mac ? '키체인에 저장' : '이 PC에 암호화해서 저장',
-    passwordHint: '암호화해서 이 PC에만 저장해요',
+    passwordHint: `암호화해서 이 ${computerName(os)}에만 저장해요`,
     /** 키 목록의 "키 암호" 칸 */
     savedPassphrase: mac ? '키체인' : '암호화해서 저장',
     keyListNote: mac

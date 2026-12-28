@@ -14,6 +14,7 @@ import { dialogOpen, mayTakeFocus } from '../../lib/focus'
 import { ChangeReasons } from './ChangeReasons'
 import { changeGroups, failureText, STATE_NAMES, STEP_NAMES, STEP_ORDER, trustedDay, trustedLabel } from './text'
 import { DIFFERENT_NOTE, trustText } from './trustText'
+import { thisComputer } from '../../lib/osText'
 
 export interface CheckStepsProps {
   draft: ConnectionCheck['draft']
@@ -299,7 +300,7 @@ export function SecretForm({
       </div>
       <Checkbox
         label={`${name} 저장`}
-        hint={secret === 'password' ? '로그인에 성공하면 이 PC에 암호화해 저장해요' : '끄면 앱이 켜져 있는 동안만 기억해요'}
+        hint={secret === 'password' ? `로그인에 성공하면 ${thisComputer}에 암호화해 저장해요` : '끄면 앱이 켜져 있는 동안만 기억해요'}
         checked={remember}
         onCheckedChange={setRemember}
       />

@@ -48,3 +48,8 @@ export function restOf(same: SameName[], index: number, answers: ReadonlyMap<num
   }
   return count
 }
+
+/** 지금 것 뒤에 실제로 물을 수. 설정이나 [남은 것에도 적용]으로 정해지는 것은 세지 않는다. 답에 따라 줄 수 있다 */
+export function toAsk(same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName, forAll?: Do): number {
+  return same.slice(index + 1).filter((one) => reached(one, same, answers) && !bySetting(one, setting) && !(forAll && applied(one, forAll))).length
+}

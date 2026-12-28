@@ -7,7 +7,7 @@ import { fail } from '../../../shared/rules/serverRules'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
 import { sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
-import { transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
+import { transferFailuresKept, transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
 import type { DataService } from '../../store/dataService'
 import { boundTo, sameBound, type Bound } from '../files/bound'
 import { createFileLinks, type FileLinksOptions } from '../files/links'
@@ -57,11 +57,13 @@ export interface Work {
   /** 받는 쪽의 폴더를 만든다. 줄에서 한 번, 파일보다 먼저 */
   folders(session: Session, signal: AbortSignal, named: (name: string) => void): Promise<void>
   file(index: number, context: FileContext): Promise<void | Later>
+  /** 그 파일의 줄 아래 상대 경로 */
+  where(index: number): string
   reason(error: unknown): string
   /** 폴더에서 몇 개만 실패했을 때 */
   failedMany(count: number, reason: string): string
   /** 줄의 일이 모두 끝났다(다 됐든 멈췄든 취소했든). connected: 끊겨서 멈춘 것이 아니다 */
-  ended?(connected: boolean): void
+  ended?(connected: boolean): void | Promise<void>
   /** 받은 것이 생긴 자리. 보이기에 쓴다 */
   path?: string
 }
@@ -120,8 +122,10 @@ interface Line {
   folders?: Promise<void>
   /** 다 끝난 줄은 다시 고르지 않는다 */
   closed: boolean
-  /** ended를 불렀다 */
-  ended?: true
+  /** ended를 불렀다. 그 마무리가 끝나면 풀린다 */
+  ended?: Promise<void>
+  /** ended를 부를 때까지 기다리는 것 */
+  waiting?: () => void
 }
 
 interface Look {
@@ -187,8 +191,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   /** 더 할 일도 도는 것도 없는 줄은 한 번 마무리한다 */
   function wrapUp(line: Line): void {
     if (line.ended || line.active > 0 || open(line)) return
-    line.ended = true
-    line.work.ended?.(line.shown.message !== DISCONNECTED)
+    line.ended = Promise.resolve(line.work.ended?.(line.shown.message !== DISCONNECTED)).catch(() => {})
+    line.waiting?.()
   }
 
   function stop(line: Line, message: string): void {
@@ -232,16 +236,21 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   }
 
   /** 파일 하나의 실패. dead: 옮기던 채널이 망가졌다 */
-  function failed(line: Line, dead: boolean, error: unknown): void {
+  function failed(line: Line, index: number, dead: boolean, error: unknown): void {
+    const note = (): void => {
+      if (line.shown.isFolder && (line.shown.failures?.length ?? 0) < transferFailuresKept) line.shown.failures = [...(line.shown.failures ?? []), line.work.where(index)]
+    }
     if (error instanceof Warned) {
       line.warned ??= error.message
       line.warnings++
+      note()
     } else if (line.cancel.signal.aborted) return
     // finish()보다 먼저 멈춰야 '끝'이 되지 않는다
     else if (dead || kindOf(error) === 'disconnected') stopServer(line.server.id, DISCONNECTED)
     else {
       line.failed++
       line.firstReason ??= line.work.reason(error)
+      note()
     }
   }
 
@@ -297,7 +306,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
             (error: unknown) => {
               undo()
               // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
-              failed(line, false, error)
+              failed(line, index, false, error)
             }
           )
           .finally(() => {
@@ -307,7 +316,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       } else if (!line.cancel.signal.aborted) line.shown.filesDone++
     } catch (error) {
       undo()
-      failed(line, session.dead, error)
+      failed(line, index, session.dead, error)
     }
   }
 
@@ -528,6 +537,19 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       return lines.get(id)?.work.path
     },
     reveal,
+    /** 서버를 목록에서 지우기 앞서: 그 서버의 줄을 멈추고, 도는 것이 임시 파일을 치울 때까지 기다린다 */
+    async stopServerLines(serverId: string): Promise<void> {
+      looking.get(serverId)?.abort()
+      looks.delete(serverId)
+      const gone = [...lines.values()].filter((line) => line.server.id === serverId)
+      await Promise.all(
+        gone.map(async (line) => {
+          if (open(line)) cancel(line.shown.id)
+          if (!line.ended) await new Promise<void>((resolve) => (line.waiting = resolve))
+          await line.ended
+        })
+      )
+    },
     serversChanged(): void {
       links.serversChanged((id) => data.servers.get(id))
       for (const [id, line] of lines) {

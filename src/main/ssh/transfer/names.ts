@@ -200,6 +200,14 @@ export interface FileJob<N> {
   replaces?: Stamp
 }
 
+/** 줄(고른 것 하나) 아래에서의 파일의 자리. 고른 것이 파일이면 그 이름 */
+export function whereOf<N>(item: Item<N>, index: number): string {
+  const file = item.files[index]!
+  const parts = [file.name]
+  for (let folder = file.folder; folder?.parent; folder = folder.parent) parts.unshift(folder.name)
+  return parts.join('/')
+}
+
 export interface Item<N> {
   name: string
   isFolder: boolean

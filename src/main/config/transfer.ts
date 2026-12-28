@@ -18,6 +18,10 @@ export const transferUnknownTotalBytes = 256 * 1024 * 1024
 export const transferReserveBytes = 500 * 1000 * 1000
 /** 크기를 모르는 파일을 받을 때 남은 공간을 다시 보는 간격(byte) */
 export const transferSpaceCheckBytes = 16 * 1024 * 1024
+/** 줄마다 기억하는 실패한 파일의 수 */
+export const transferFailuresKept = 10
+/** 서버를 목록에서 지울 때 그 서버에 남긴 임시 파일을 지우려고 기다리는 가장 긴 시간(ms) */
+export const transferRemoveTidyMs = 3000
 /** 이름을 훑고 견줄 때 main이 쉬지 않고 도는 가장 긴 시간(ms). 늘리면 조금 빨리 끝나지만 그동안 화면의 요청에 늦게 답한다 */
 export const transferPlanSliceMs = 30
 /** 진행을 화면에 알리는 가장 짧은 간격(ms). 줄이면 막대가 자주 움직이지만 화면이 그만큼 바빠진다 */

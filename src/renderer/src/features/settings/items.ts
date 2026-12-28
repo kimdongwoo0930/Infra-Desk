@@ -2,7 +2,7 @@
 import type { AppInfo, DataUsage, Server, Settings, SshKey } from '../../../../shared/models'
 import type { Features } from '../../../../shared/config/features'
 import { SETTING_RANGES, UPDATE_CHECK_HOURS } from '../../../../shared/config/settings'
-import { keyText, osText } from '../../lib/osText'
+import { keyText, osText, thisComputer } from '../../lib/osText'
 
 export const NOT_YET = '아직 할 수 없어요'
 
@@ -148,7 +148,7 @@ export const ITEMS: Item[] = [
 
   item('monitoring', '읽는 간격', 'normalInterval', '일반', '앱이 켜져 있는 동안 모든 서버를 이 간격으로 읽고 기록해요', count('monitoring.normalMin', '분')),
   item('monitoring', '읽는 간격', 'watchingInterval', '개요·모니터링 탭', '화면에만 보여주고, 기록은 평소 간격으로 남겨요', count('monitoring.watchingSec', '초')),
-  item('monitoring', '기록', 'keepDays', '보관 기간', '이 PC에 저장해요. 지나면 오래된 것부터 지워요', count('monitoring.keepDays', '일')),
+  item('monitoring', '기록', 'keepDays', '보관 기간', `${thisComputer}에 저장해요. 지나면 오래된 것부터 지워요`, count('monitoring.keepDays', '일')),
   item('monitoring', '기록', 'clearMonitoring', '기록 지우기', (c) => (c.usage ? `지금까지 쌓인 모니터링 기록 ${Math.ceil(c.usage.monitoringBytes / 1024 ** 2)} MB` : '지금까지 쌓인 모니터링 기록'), {
     kind: 'button',
     label: '지우기',

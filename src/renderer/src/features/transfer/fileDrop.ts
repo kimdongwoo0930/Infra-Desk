@@ -114,7 +114,8 @@ export function useTreeDrop(serverId: string, tree: Tree, box: RefObject<HTMLEle
       onDrop(event: DragEvent) {
         if (!carriesFiles(event.dataTransfer)) return
         event.preventDefault()
-        const to = enabled ? folderAt(tree, event.target) : null
+        // 놓는 순간의 자리가 아니라 표시하던 폴더. 저절로 굴러가는 중에는 둘이 다를 수 있다
+        const to = enabled ? folder : null
         leave()
         if (to !== null) onDrop(to, [...event.dataTransfer.files])
       }

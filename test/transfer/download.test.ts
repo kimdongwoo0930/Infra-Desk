@@ -1,4 +1,6 @@
 // 진짜 sshd에서 받기: 내용, 같은 이름의 답, 링크와 특수 파일. 받는 폴더는 임시 폴더
+import { platform } from '../../src/main/system/platform'
+import { computerName } from '../../src/shared/config/os'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +13,8 @@ import { tempDir } from '../helpers/temp'
 import { until } from '../helpers/pool'
 import { STATUS } from '../helpers/files'
 import { boxed, hostile } from './setup'
+
+const PC = computerName(platform().os)
 
 const skip = skipBoxed
 
@@ -181,7 +185,7 @@ test('받는 폴더가 없거나 쓸 수 없으면, 공간이 모자라면 시�
   writeFileSync(s.at('a'), randomBytes(3_000_000))
   const look = ok(await s.transfers.look(s.id, [s.at('a')]))
   const refused = await s.transfers.start(s.id, look.ticket, [])
-  assert.deepEqual([code(refused), !refused.ok && refused.message], ['no-space', '이 PC의 공간이 3MB 모자라요'])
+  assert.deepEqual([code(refused), !refused.ok && refused.message], ['no-space', `이 ${PC}의 공간이 3MB 모자라요`])
   room = 1e12
   ok(await s.transfers.start(s.id, look.ticket, []))
   await s.settled()

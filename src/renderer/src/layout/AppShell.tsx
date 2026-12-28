@@ -28,6 +28,8 @@ import { dialogOpen, recoverFocus } from '../lib/focus'
 import { statusOf } from '../lib/status'
 import { changeSettings, useData, whenServerGone } from '../stores/data'
 import { closeNotices, notify, setNotifier, shortName } from '../stores/notices'
+import { active } from '../features/transfer/format'
+import { useTransfers } from '../features/transfer/store'
 import { closeAddServer, closeTab, goHome, openSettings, openTab, removeTab, tabsOf, useUi } from '../stores/ui'
 import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
@@ -397,6 +399,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
   const key = auth?.kind === 'key' ? keys.find((k) => k.id === auth.keyId) : undefined
   const close = (): void => useUi.setState({ removing: null })
   const unsaved = serverId ? unsavedCount(serverId) : 0
+  const moving = useTransfers((s) => s.rows.filter((row) => row.serverId === serverId && (active(row) || row.finishing)).length)
 
   const remove = async (): Promise<void> => {
     if (!server) return
@@ -422,6 +425,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       title={`${server?.name ?? ''} 서버를 목록에서 삭제할까요?`}
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
+        ...(moving > 0 ? [`진행 중인 전송 ${moving}개도 멈춰요`] : []),
         ...(unsaved > 0 ? [`저장 안 한 파일 ${unsaved}개의 고친 내용이 사라져요`] : []),
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t, fileNames(open)).title).join(', ')})를 닫아요`] : []),
         ...(ends ? ['터미널에서 돌던 명령도 끝나요'] : []),

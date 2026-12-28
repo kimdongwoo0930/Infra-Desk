@@ -70,3 +70,7 @@ test('남은 것의 수는 고른 답을 정말로 적용할 수 있는 것만',
   assert.equal(restOf(mixed, 0, new Map(), 'overwrite'), 2)
   assert.equal(restOf(mixed, 0, new Map(), 'skip'), 3)
 })
+
+test('멈춘 줄에도 건너뛴 것을 적는다', () => {
+  assert.equal(detailText(line({ state: 'stopped', message: '파일 1개를 받지 못했어요', skipped: { links: 0, special: 0, badName: 0, denied: 1 } }), undefined), '파일 1개를 받지 못했어요 · 권한 없는 폴더 1개는 건너뛰었어요')
+})

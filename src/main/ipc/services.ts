@@ -207,7 +207,10 @@ export function createServices(onSettings: () => void) {
     takeProblems: () => problems.splice(0),
     openDataFolder: () => shell.openPath(app.getPath('userData')),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
-    beforeServerRemoved: (id) => terminals.endSaved(id),
+    beforeServerRemoved: async (id) => {
+      const [mayRemain] = await Promise.all([terminals.endSaved(id), transfers.removing(id)])
+      return mayRemain
+    },
     settingsChanged: () => {
       onSettings()
       sendToWindows(EVENTS.settingsChanged, data.settings.get())

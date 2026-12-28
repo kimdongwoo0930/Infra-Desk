@@ -14,7 +14,7 @@ import { platform } from '../../../system/platform'
 import type { DataService } from '../../../store/dataService'
 import { FileError } from '../../files/list'
 import type { Session } from '../../files/session'
-import { checkRename, planNames, resolveAnswers, type Item, type Place } from '../names'
+import { checkRename, planNames, resolveAnswers, whereOf, type Item, type Place } from '../names'
 import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
 import { DownloadError, downloadFile, type DownloadFailure } from './file'
 import { scan, TooMany, type RemoteNode, type ScanLimits } from './scan'
@@ -40,28 +40,29 @@ const FOLDER_MESSAGES: Record<'folder-missing' | 'folder-denied', string> = {
   'folder-denied': '다운로드 폴더에 쓸 수 없어요. 폴더의 권한을 확인해 주세요'
 }
 
-const REASONS: Record<DownloadFailure | LocalFailure, string> = {
+const reasons = (pc: string): Record<DownloadFailure | LocalFailure, string> => ({
   permission: '권한이 없어서 받지 못했어요',
   'not-found': '서버에서 없어졌어요',
   'not-regular': '받을 수 없는 종류의 파일이에요',
   shrunk: '받는 동안 서버의 파일이 짧아졌어요',
   'too-big': '크기를 알 수 없는 파일이 너무 커요',
   'too-much': '크기를 알 수 없는 파일이 합쳐서 너무 커요',
-  grown: '서버의 파일이 커져서 받지 않았어요. 이 PC의 공간이 모자라요',
-  'low-space': '이 PC의 공간이 모자라서 멈췄어요',
+  grown: `서버의 파일이 커져서 받지 않았어요. 이 ${pc}의 공간이 모자라요`,
+  'low-space': `이 ${pc}의 공간이 모자라서 멈췄어요`,
   cancelled: '취소했어요',
   disconnected: '연결이 끊겨서 멈췄어요',
   failed: '받지 못했어요',
   'folder-missing': '받는 폴더가 없어졌어요',
-  'folder-denied': '이 PC의 폴더에 쓸 수 없어요',
+  'folder-denied': `이 ${pc}의 폴더에 쓸 수 없어요`,
   unsafe: '받는 폴더 밖을 가리키는 링크가 있어서 받지 않았어요',
   exists: '그사이 같은 이름이 생겨서 받지 않았어요',
   'not-file': '링크나 폴더라서 덮어쓰지 않았어요',
   changed: '그사이 파일이 바뀌어서 덮어쓰지 않았어요',
-  'disk-full': '이 PC의 디스크가 꽉 찼어요'
-}
+  'disk-full': `이 ${pc}의 디스크가 꽉 찼어요`
+})
 
 const reasonOf = (error: unknown): string => {
+  const REASONS = reasons(computerName(platform().os))
   if (error instanceof DownloadError) return REASONS[error.kind]
   return REASONS[error instanceof LocalError ? error.kind : localError(error).kind]
 }
@@ -157,6 +158,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
           }
         }
       },
+      where: (index) => whereOf(item, index),
       reason: reasonOf,
       failedMany: (count, reason) => `파일 ${count}개를 받지 못했어요. ${reason}`
     }
@@ -206,17 +208,17 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
               } catch {
                 return fail('folder-missing', FOLDER_MESSAGES['folder-missing'])
               }
-              if (need + pending > space) return fail('no-space', `이 PC의 공간이 ${gigabytes(need + pending - space)} 모자라요`)
+              if (need + pending > space) return fail('no-space', `이 ${computerName(platform().os)}의 공간이 ${gigabytes(need + pending - space)} 모자라요`)
               return { ok: true, value: undefined }
             }
           }
         }
       } catch (error) {
         if (error instanceof TooMany) return fail('too-many', '파일이 너무 많거나 폴더를 읽는 데 너무 오래 걸려요. 나눠서 받아 주세요')
-        if (error instanceof LocalError) return fail(error.kind, REASONS[error.kind])
+        if (error instanceof LocalError) return fail(error.kind, reasonOf(error))
         const kind = error instanceof FileError ? error.kind : 'failed'
-        if (kind === 'permission') return fail('permission', REASONS.permission)
-        if (kind === 'not-found') return fail('not-found', REASONS['not-found'])
+        if (kind === 'permission') return fail('permission', reasons(computerName(platform().os)).permission)
+        if (kind === 'not-found') return fail('not-found', reasons(computerName(platform().os))['not-found'])
         if (kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
         return fail('failed', '서버의 파일을 읽지 못했어요')
       }

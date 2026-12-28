@@ -1,7 +1,8 @@
 // 연결 확인이 실패한 이유를 사용자가 읽을 글과 안내로 바꾼다. 글은 여기에만 둔다
 import { shown } from '../../../shared/rules/text'
 import { isOnePassword } from '../../../shared/rules/agentName'
-import type { Os } from '../../../shared/config/os'
+import { computerName, type Os } from '../../../shared/config/os'
+import { platform } from '../../system/platform'
 import { addressKind, type AddressKind } from '../../../shared/rules/serverRules'
 
 export { addressKind, type AddressKind }
@@ -312,7 +313,7 @@ function denied(kind: LoginTarget['kind'], user?: string): Text {
     case 'password':
       return {
         detail: '비밀번호나 사용자 이름이 맞지 않아요',
-        hints: [USER_HINT, '여러 번 틀리면 서버가 이 PC를 막을 수 있어요 (fail2ban 등)']
+        hints: [USER_HINT, `여러 번 틀리면 서버가 이 ${computerName(platform().os)}를 막을 수 있어요 (fail2ban 등)`]
       }
     case 'agent':
       return {
@@ -358,7 +359,7 @@ export function loginFailure(code: string, methods: string[], { kind, seconds, u
     case 'password-cut':
       return {
         detail: '비밀번호를 보낸 뒤 서버가 연결을 끊었어요. 비밀번호가 틀렸을 수 있어요',
-        hints: [USER_HINT, '여러 번 틀리면 서버가 이 PC를 막을 수 있어요 (fail2ban 등)'],
+        hints: [USER_HINT, `여러 번 틀리면 서버가 이 ${computerName(platform().os)}를 막을 수 있어요 (fail2ban 등)`],
         fix: 'user'
       }
     case 'too-many':

@@ -62,7 +62,7 @@ const count = (n: number): string => n.toLocaleString('ko-KR')
 /** 막대 아래 한 줄 */
 export function detailText(t: Transfer, speed: number | undefined): string {
   const files = t.isFolder ? `파일 ${count(t.filesDone)} / ${count(t.files)}` : undefined
-  if (t.state === 'stopped') return t.message ?? '멈췄어요'
+  if (t.state === 'stopped') return [t.message ?? '멈췄어요', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 ${wordsOf(t.direction).did}` : '취소함'
   if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state !== 'running') return '기다리는 중'
@@ -70,6 +70,9 @@ export function detailText(t: Transfer, speed: number | undefined): string {
   const left = speed && t.bytes > t.bytesDone ? `${durationText((t.bytes - t.bytesDone) / speed)} 남음` : undefined
   return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || wordsOf(t.direction).doing
 }
+
+/** 막대 아래 줄의 말풍선. 실패한 파일이 있으면 그 자리도 */
+export const detailTitle = (t: Transfer, detail: string): string => [detail, ...(t.failures ?? [])].join('\n')
 
 /**
  * 도는 것·기다리는 것(시작한 차례) → 멈춘 것 → 끝난 것·취소한 것(새것이 위).

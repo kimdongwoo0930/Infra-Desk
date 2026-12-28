@@ -54,6 +54,18 @@ test('화면과 main의 글에 맥의 말은 맥의 갈래에만 있다', () => 
   assert.deepEqual(found, [])
 })
 
+test('화면과 main의 글에 "이 PC"를 그대로 적지 않는다. 맥에서는 "이 Mac"이다', () => {
+  const root = fileURLToPath(new URL('../../src', import.meta.url))
+  const found: string[] = []
+  for (const name of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+    const file = name.replaceAll('\\', '/')
+    // shared/config/os.ts의 맥이 아닌 갈래는 늘 PC다
+    if (!/\.tsx?$/.test(file) || file.includes('/mocks/') || file.includes('/gallery/') || file.endsWith('shared/config/os.ts')) continue
+    for (const line of code(readFileSync(join(root, name), 'utf8'))) if (line.includes('이 PC')) found.push(`${file}: ${line.trim()}`)
+  }
+  assert.deepEqual(found, [])
+})
+
 test('Windows의 글에는 맥의 말이 없다', () => {
   for (const testData of [false, true]) {
     for (const [key, value] of Object.entries(osTextFor('windows', testData))) assert.doesNotMatch(value, MAC_WORDS, key)

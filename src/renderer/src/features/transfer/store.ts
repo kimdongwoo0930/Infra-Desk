@@ -11,11 +11,11 @@ import { serverLabel } from '../../lib/serverAddress'
 import { transferTickMs } from '../../config/transfer'
 import { useData } from '../../stores/data'
 import { notify, shortName } from '../../stores/notices'
-import { selectServer, useUi } from '../../stores/ui'
+import { openSettings, selectServer, showSettings, useUi } from '../../stores/ui'
 import { sizeText } from '../editor/describe'
 import { askSameName, type Question } from '../sameName/store'
 import { useWork } from '../files/store'
-import { applied, bySetting, reached, restOf, type Do, type OnSameName } from './answers'
+import { applied, bySetting, reached, restOf, toAsk, type Do, type OnSameName } from './answers'
 import { active, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
 import { uploadEnded } from './uploaded'
 
@@ -161,6 +161,16 @@ function inTurn(serverId: string, way: Way, look: Look, picked?: string): Promis
   return next
 }
 
+/** 받는 폴더가 없으면 설정에서 고를 수 있게 */
+function refused(code: string, message: string): void {
+  if (code !== 'folder-missing') return warn(message)
+  const open = (): void => {
+    openSettings()
+    showSettings('files')
+  }
+  notify({ tag: 'transfer', tone: 'warning', title: message, actions: [{ label: '설정 열기', onClick: open }] })
+}
+
 /** 살펴보고, 같은 이름을 묻고, 시작한다 */
 async function go(serverId: string, way: Way, find: Look, picked?: string): Promise<void> {
   // 기다리는 동안 목록에서 지운 서버
@@ -185,14 +195,14 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
     }
     if (!look) return
     if (!look.ok) {
-      if (look.code !== 'cancelled') warn(look.message)
+      if (look.code !== 'cancelled') refused(look.code, look.message)
       return
     }
     const { ticket, same, skipped } = look.value
     const answers = await answerSame(serverId, ticket, way, same, current)
     if (!answers) return void api.transfers.lookCancel(serverId)
     const started = await api.transfers.start(serverId, ticket, answers)
-    if (!started.ok) return warn(started.message)
+    if (!started.ok) return refused(started.code, started.message)
     if (way.direction === 'download') {
       for (const id of started.value) folders.set(id, way.folder)
       // 먼저 온 알림의 줄에도
@@ -269,6 +279,8 @@ async function answerSame(serverId: string, ticket: number, way: Way, same: Same
   const answers = new Map<number, NameAnswer>()
   const setting = useData.getState().settings?.files.onSameName ?? 'ask'
   let forAll: Do | undefined
+  /** 실제로 물은 수 */
+  let asked = 0
   for (const [index, one] of same.entries()) {
     if (!reached(one, same, answers)) continue
     const decided = bySetting(one, setting) ?? (forAll && applied(one, forAll))
@@ -278,7 +290,9 @@ async function answerSame(serverId: string, ticket: number, way: Way, same: Same
     }
     // 창은 그 서버의 화면 위에
     selectServer(serverId)
-    const answer = await askSameName(question(serverId, ticket, way, same, index, answers, setting), current)
+    const count = { at: asked + 1, of: asked + 1 + toAsk(same, index, answers, setting, forAll) }
+    asked++
+    const answer = await askSameName(question(serverId, ticket, way, same, index, answers, setting, count), current)
     if (!answer || !current()) return undefined
     answers.set(one.key, answer.do === 'rename' ? { key: one.key, do: 'rename', name: answer.name } : { key: one.key, do: answer.do })
     if (answer.all) forAll = answer.do
@@ -286,7 +300,7 @@ async function answerSame(serverId: string, ticket: number, way: Way, same: Same
   return [...answers.values()]
 }
 
-function question(serverId: string, ticket: number, way: Way, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName): Question {
+function question(serverId: string, ticket: number, way: Way, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName, count: { at: number; of: number }): Question {
   const one = same[index]!
   const up = way.direction === 'upload'
   const words = wordsOf(way.direction)
@@ -303,16 +317,17 @@ function question(serverId: string, ticket: number, way: Way, same: SameName[], 
   ]
   return {
     serverId,
-    title: folder ? '같은 이름의 폴더가 있어요' : '같은 이름의 파일이 있어요',
+    // 받는 쪽에 있는 것의 종류로
+    title: one.existing === 'dir' ? '같은 이름의 폴더가 있어요' : one.existing === 'file' ? '같은 이름의 파일이 있어요' : '같은 이름이 있어요',
     place: up ? `${server ? serverLabel(server) : ''} · 올릴 폴더 ${revealed(way.folder)}` : `받는 폴더 · ${revealed(way.folder)}`,
     path: one.path,
-    note: same.length > 1 ? `같은 이름 ${same.length}개 중 ${index + 1}번째` : undefined,
+    note: count.of > 1 ? `같은 이름 ${count.of}개 중 ${count.at}번째` : undefined,
     there: { label: up ? '서버에 있는 것' : `이 ${computer}에 있는 것`, what: what(one.existing, one.there.size), modifiedAt: one.there.modifiedAt },
     coming: { label: `${words.coming} ${folder ? '폴더' : '파일'}`, what: what(one.incoming, one.coming.size), modifiedAt: one.coming.modifiedAt },
     options,
     initial: one.canMerge ? 'merge' : 'rename',
     rename: { suggested: one.suggested, isFolder: folder, verb: up ? '올려요' : '받아요', check: (name) => api.transfers.checkName(serverId, ticket, one.key, name) },
     rest: (choice) => restOf(same, index, answers, choice, setting),
-    many: same.length > 1
+    many: count.of > 1
   }
 }

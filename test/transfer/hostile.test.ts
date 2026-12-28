@@ -1,4 +1,5 @@
 // 못된 서버와 끊김: 이름, 거짓 크기, 끝없는 것, 멈춘 답. 어느 쪽이든 임시 파일이 남지 않는다
+import { computerName } from '../../src/shared/config/os'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { existsSync, readFileSync } from 'node:fs'
@@ -8,6 +9,8 @@ import { localName } from '../../src/shared/rules/localName'
 import { code, ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { hostile } from './setup'
+
+const PC = computerName(platform().os)
 
 const data = Buffer.alloc(200_000, 7)
 const parts = (names: string[]): string[] => names.filter((name) => name.includes('.part'))
@@ -148,7 +151,7 @@ test('훑은 뒤에 커졌다고 하면 남은 공간을 다시 본다. 그대�
   files['/srv/d/grows'] = { size: 2 ** 45, data }
   ok(await s.transfers.start(s.id, look.ticket, []))
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', '파일 1개를 받지 못했어요. 서버의 파일이 커져서 받지 않았어요. 이 PC의 공간이 모자라요', 1])
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `파일 1개를 받지 못했어요. 서버의 파일이 커져서 받지 않았어요. 이 ${PC}의 공간이 모자라요`, 1])
   assert.deepEqual([line!.bytes, line!.bytesDone], [2 * data.length, data.length])
   assert.deepEqual(s.files(), ['d', 'd/same'])
 
@@ -180,7 +183,7 @@ test('크기를 0이라고 하는 것은 한 줄에서 합친 상한이 있고, 
   let asked = 0
   const tight = await hostile(t, { files }, { spaceCheck: 10_000, reserve: 500_000, free: async () => (asked++, 1000) })
   const [low] = await tight.get(['/srv/d'])
-  assert.deepEqual([low!.state, low!.message, low!.filesDone], ['stopped', '파일 4개를 받지 못했어요. 이 PC의 공간이 모자라서 멈췄어요', 2])
+  assert.deepEqual([low!.state, low!.message, low!.filesDone], ['stopped', `파일 4개를 받지 못했어요. 이 ${PC}의 공간이 모자라서 멈췄어요`, 2])
   // 처음 시작할 때 한 번과, 간격을 넘긴 파일마다
   assert.equal(asked, 5)
 })
