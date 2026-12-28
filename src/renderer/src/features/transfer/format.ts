@@ -71,6 +71,18 @@ export function detailText(t: Transfer, speed: number | undefined): string {
   return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || wordsOf(t.direction).doing
 }
 
+/**
+ * 도는 것·기다리는 것(시작한 차례) → 멈춘 것 → 끝난 것·취소한 것(새것이 위).
+ * held: 지금 보이는 차례(마우스나 포커스가 목록 안에 있다). 그 차례를 두고 새것은 뒤에 붙인다
+ */
+export function ordered<T extends Transfer>(all: T[], held?: readonly number[]): T[] {
+  const group = (t: T): number => (active(t) ? 0 : t.state === 'stopped' ? 1 : 2)
+  const sorted = [...all].sort((a, b) => group(a) - group(b) || (group(a) === 0 ? a.id - b.id : b.id - a.id))
+  if (!held) return sorted
+  const at = new Map(held.map((id, n) => [id, n]))
+  return sorted.sort((a, b) => (at.get(a.id) ?? held.length) - (at.get(b.id) ?? held.length))
+}
+
 /** "1개 진행 중 · 1개 멈춤" */
 export function summaryText(all: Transfer[]): string {
   const running = all.filter(active).length

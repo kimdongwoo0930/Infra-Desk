@@ -1,5 +1,6 @@
 // 파일 패널 아래의 전송 목록. 고른 서버의 것만
 import { Check, FolderSearch, FolderTree, X } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { revealLabel } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
@@ -7,13 +8,38 @@ import { cx } from '../../components/ui/cx'
 import { transferListMaxPx } from '../../config/transfer'
 import { useFiles } from '../../stores/files'
 import { inside } from '../files/entries'
-import { active, detailText, summaryText, wordsOf } from './format'
+import { active, detailText, ordered, summaryText, wordsOf } from './format'
 import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
 import { showInTree } from './uploaded'
 
 export function TransferList({ serverId }: { serverId: string }) {
   const all = useTransfers((s) => s.rows)
-  const rows = all.filter((row) => row.serverId === serverId)
+  const list = useRef<HTMLUListElement>(null)
+  /** 지금 보이는 차례 */
+  const seen = useRef<number[]>([])
+  const [, redraw] = useState(0)
+  const mine = all.filter((row) => row.serverId === serverId)
+  // 누르려는 단추가 자리를 옮기지 않게
+  const held = list.current !== null && (list.current.matches(':hover') || list.current.contains(document.activeElement))
+  const rows = ordered(mine, held ? seen.current : undefined)
+  const newest = Math.max(0, ...mine.map((row) => row.id))
+  useLayoutEffect(() => {
+    seen.current = rows.map((row) => row.id)
+  })
+  // 새 줄이 생기면 보이게 굴린다
+  useLayoutEffect(() => {
+    const box = list.current
+    if (!box || held) return
+    const line = box.querySelector<HTMLElement>(`[data-transfer="${newest}"]`)
+    if (line && (line.offsetTop < box.scrollTop || line.offsetTop + line.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = line.offsetTop
+  }, [newest])
+  const release = (): void => {
+    const box = list.current
+    const focused = document.activeElement
+    // 마우스로 눌러서 남은 포커스는 놓는다. 키보드로 온 것은 둔다
+    if (box?.contains(focused) && focused instanceof HTMLElement && !focused.matches(':focus-visible')) focused.blur()
+    redraw((n) => n + 1)
+  }
   if (!rows.length) return null
   const running = rows.some(active)
   return (
@@ -25,7 +51,13 @@ export function TransferList({ serverId }: { serverId: string }) {
           {running ? '모두 취소' : '지우기'}
         </Button>
       </div>
-      <ul className="flex flex-col gap-2.5 overflow-y-auto" style={{ maxHeight: transferListMaxPx }}>
+      <ul
+        ref={list}
+        onMouseLeave={release}
+        onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && redraw((n) => n + 1)}
+        className="relative flex flex-col gap-2.5 overflow-y-auto"
+        style={{ maxHeight: transferListMaxPx }}
+      >
         {rows.map((row) => (
           <Line key={row.id} row={row} />
         ))}
@@ -50,7 +82,7 @@ function Line({ row }: { row: Row }) {
   const detail = detailText(row, row.speed)
   return (
     // 막대가 없는 끝난 줄도 도는 줄과 높이가 같게
-    <li className="flex min-h-12.5 flex-none flex-col gap-1">
+    <li data-transfer={row.id} className="flex min-h-12.5 flex-none flex-col gap-1">
       <div className="flex items-center gap-2 text-small">
         <span className="min-w-0 flex-1 truncate" title={title}>
           {title}
