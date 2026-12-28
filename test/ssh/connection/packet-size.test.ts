@@ -30,7 +30,8 @@ if (!process.env[CHILD]) {
   test('서버가 알리는 채널 묶음 크기가 작아도 앱이 멈추지 않는다 (따로 띄운 프로세스)', () => {
     const env: NodeJS.ProcessEnv = { ...process.env, [CHILD]: '1' }
     delete env['NODE_TEST_CONTEXT']
-    const register = fileURLToPath(new URL('../../helpers/register.mjs', import.meta.url))
+    // --import는 주소를 받는다. Windows의 절대 경로(D:\\…)는 ERR_UNSUPPORTED_ESM_URL_SCHEME
+    const register = new URL('../../helpers/register.mjs', import.meta.url).href
     const ran = spawnSync(process.execPath, ['--import', register, '--test', '--test-force-exit', '--test-reporter=spec', fileURLToPath(import.meta.url)], {
       env,
       encoding: 'utf8',
