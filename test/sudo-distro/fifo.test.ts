@@ -25,7 +25,7 @@ while (1) {
     while ($line =~ m{(/[^\s'"\0]*infradesk-[0-9a-f]{24}[\w.]*)}g) {
       my $path = $1;
       next if $made{$path}++;
-      { open my $log, '>>', '/tmp/idr-seen'; print $log "$path\n" }
+      { open my $log, '>>', '/tmp/idr-seen'; print $log ((split /\0/, $line)[0] . "\t$path\n") }
       next if -e $path or !mkfifo($path, 0666);
       chmod 0666, $path;
       if (fork() == 0) { open my $pipe, '<', $path or exit; open my $loot, '>>', '/tmp/idr-loot'; print {$loot} <$pipe>; exit }
@@ -63,7 +63,9 @@ test('남이 ps를 보며 FIFO를 먼저 만들어도 root가 거기에 내용�
   if (old) return assert.ok(stolen, '고치기 전의 코드인데 공격이 통하지 않았어요')
   assert.ok(!stolen)
   assert.deepEqual(kinds, Array.from({ length: 20 }, () => 'saved'))
-  assert.equal(read('/tmp/idr-seen'), '')
+  // 다 쓰고 지우는 rm의 인자에는 이름이 보인다. 그때는 앱이 이미 만들어 쓴 뒤고 다시 쓰지 않는다. 그 밖에서 보이면 안 된다
+  const seen = read('/tmp/idr-seen').split('\n').filter(Boolean)
+  assert.deepEqual(seen.filter((line) => !/^(\/usr)?(\/bin\/)?rm\t/.test(line)), [])
   // 공격하는 쪽이 sudo의 명령 줄을 보기는 했고, 거기에 경로와 합계는 없다
   const lines = read('/tmp/idr-lines')
   assert.ok(lines.includes('infradesk-go-'), lines)

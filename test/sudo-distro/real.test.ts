@@ -165,3 +165,38 @@ test('맥: 사용자의 .zshenv가 가짜 cat과 sudo를 PATH 앞에 둬도 root
     root(`rm -rf ${home}/fake ${home}/.zshenv ${record}`)
   }
 })
+
+test('남이 쓸 수 있는 폴더에서 임시 이름을 링크로 바꾸는 동안 새로 만들어도 다른 파일은 그대로다', { skip: skip || !linux }, async (t) => {
+  const folder = '/srv/open'
+  const path = `${folder}/conf`
+  const precious = '/home/idadmin/precious'
+  root(`rm -rf ${folder} /tmp/idr-stop; mkdir ${folder}; chmod 777 ${folder}; printf 'keep\\n' > ${precious}; chown idadmin ${precious}; printf 'v\\n' > ${path}; chown idadmin ${path}`)
+  const s = await account(t, 'idadmin')
+  const first = ok(await s.files.read(s.id, path))
+  const attack = `chdir "${folder}"; my $n = 0; while (1) { for my $name (glob(".infradesk-*")) { unlink $name; symlink "${precious}", $name } last if !(++$n % 1000) && -e "/tmp/idr-stop" }`
+  execFileSync('docker', ['exec', '-d', '-u', 'idplain', CONTAINER!, 'perl', '-e', attack])
+  const counts: Record<string, number> = {}
+  let ticket = first.ticket
+  /** 만들지 못한 판 뒤에는 파일을 새로 차리고 다시 연다 */
+  const reopen = async (): Promise<number> => {
+    root(`rm -f ${path}; printf 'v\\n' > ${path}; chown idadmin ${path}`)
+    return ok(await s.files.read(s.id, path)).ticket
+  }
+  try {
+    for (let i = 0; i < 250; i++) {
+      root(`rm -f ${path}`)
+      let result = await s.files.save(s.id, path, ticket, `v${i}\n`)
+      if (result.ok && result.value.kind === 'gone') result = await s.files.save(s.id, path, result.value.ticket, `v${i}\n`)
+      const kind = result.ok ? result.value.kind : result.code
+      counts[kind] = (counts[kind] ?? 0) + 1
+      if (result.ok && result.value.kind === 'saved') ticket = result.value.ticket
+      else ticket = await reopen()
+      assert.equal(root(`cat ${precious}`), 'keep\n', `${i}번째, ${JSON.stringify(counts)}`)
+    }
+  } finally {
+    root('touch /tmp/idr-stop')
+  }
+  t.diagnostic(JSON.stringify(counts))
+  assert.ok(counts['saved'], JSON.stringify(counts))
+})
+

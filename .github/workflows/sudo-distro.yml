@@ -34,7 +34,8 @@ jobs:
           echo "::add-mask::$password"
           echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
-          docker run -d --name server -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
+          # 파일 번호의 상한이 아주 크면 sshd와 sudo가 닫느라 느리다
+          docker run -d --name server --ulimit nofile=1024:4096 -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
           docker cp test/sudo-distro/server.sh server:/root/server.sh
           docker cp "$RUNNER_TEMP/key.pub" server:/root/key.pub
           docker exec -e SUDO_PASSWORD="$password" server sh /root/server.sh /root/key.pub
@@ -47,7 +48,7 @@ jobs:
           SERVER_KEY: ${{ runner.temp }}/key
           CONTAINER: server
           EXPECT_SUDO_RS: ${{ matrix.image == 'ubuntu:26.04' && '1' || '' }}
-        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=180000 test/sudo-distro/*.test.ts
+        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=300000 test/sudo-distro/*.test.ts
       - if: failure()
         run: docker exec server tail -50 /var/log/sshd.log
 
@@ -74,7 +75,8 @@ jobs:
           echo "::add-mask::$password"
           echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
-          docker run -d --name server -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
+          # 파일 번호의 상한이 아주 크면 sshd와 sudo가 닫느라 느리다
+          docker run -d --name server --ulimit nofile=1024:4096 -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
           docker cp test/sudo-distro/server.sh server:/root/server.sh
           docker cp "$RUNNER_TEMP/key.pub" server:/root/key.pub
           docker exec -e SUDO_PASSWORD="$password" server sh /root/server.sh /root/key.pub
@@ -87,7 +89,7 @@ jobs:
           SERVER_KEY: ${{ runner.temp }}/key
           CONTAINER: server
           EXPECT_STOLEN: '1'
-        run: node --import ./test/helpers/register.mjs --test --test-timeout=180000 test/sudo-distro/fifo.test.ts
+        run: node --import ./test/helpers/register.mjs --test --test-timeout=300000 test/sudo-distro/fifo.test.ts
 
   mac:
     runs-on: macos-latest
@@ -113,6 +115,6 @@ jobs:
         env:
           SERVER_PORT: '2222'
           SERVER_KEY: ${{ runner.temp }}/key
-        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=180000 test/sudo-distro/*.test.ts
+        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=300000 test/sudo-distro/*.test.ts
       - if: failure()
         run: sudo tail -50 /private/var/idr-sshd/sshd.log
