@@ -140,7 +140,7 @@ test('저장이 끝났는지 모르면 ●가 남고, 다시 연결되면 한 �
   saves[0]!.answer({ ok: false, code: 'unknown', message: '확인하지 못했어요' })
   assert.equal(await done, false)
   assert.equal(doc().dirty, true)
-  assert.deepEqual(notices, ['확인하지 못했어요'])
+  assert.deepEqual(notices, ['f: 확인하지 못했어요'])
   settled = { kind: 'saved', ticket: 9, size: 4, mode: 0o100644 }
   online('unreachable')
   online('connected')

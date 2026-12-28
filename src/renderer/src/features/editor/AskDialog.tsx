@@ -38,6 +38,7 @@ export function AskDialog() {
         </ul>
       )}
       {shown?.changes && <Changes changes={shown.changes} />}
+      {shown?.note && <p className="text-small text-ink-muted">{shown.note}</p>}
       <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
         {shown?.choices.map((choice, index) => (
           <Button key={choice.id} ref={index === 0 ? first : undefined} variant={choice.variant} onClick={() => asking?.answer(choice.id)}>
@@ -79,7 +80,6 @@ function Changes({ changes }: { changes: NonNullable<Question['changes']> }) {
         ))}
         {diff.more > 0 && <div className="px-2.5 text-ink-muted">외 {diff.more}줄</div>}
       </div>
-      <span className="text-small text-ink-muted">덮어쓰면 서버에서 바뀐 이 내용은 사라져요</span>
     </div>
   )
 }

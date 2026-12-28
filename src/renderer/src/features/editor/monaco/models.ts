@@ -16,6 +16,8 @@ export interface Source {
 interface Entry {
   model: monaco.editor.ITextModel
   revision: number
+  /** 다시 읽은 글을 넣고 저장된 것으로 친다 */
+  replace: (text: string) => void
   /** 줄바꿈이 섞여 있어서 LF로 맞췄다 */
   mixed: boolean
 }
@@ -35,6 +37,10 @@ function settle(model: monaco.editor.ITextModel, text: string): boolean {
   return true
 }
 
+/** 이 글을 model의 편집 하나로 넣을 수 있다. 줄바꿈의 종류가 달라지면 Monaco가 바꿔 버려서 새로 만들어야 한다 */
+const sameEol = (model: monaco.editor.ITextModel, text: string): boolean =>
+  model.getEOL() === '\r\n' ? !/(?<!\r)\n|\r(?!\n)/.test(text) : !text.includes('\r')
+
 /** from부터 to까지에 긴 줄이 있으면 html, xml을 글자색 없는 글로 바꾼다. 다시 읽기 전에는 되돌리지 않는다 */
 function plainIfLong(model: monaco.editor.ITextModel, from = 1, to = model.getLineCount()): void {
   const language = model.getLanguageId()
@@ -47,12 +53,27 @@ function plainIfLong(model: monaco.editor.ITextModel, from = 1, to = model.getLi
 export function modelFor(key: string, { revision, text, language, onChange }: Source): Entry {
   const found = entries.get(key)
   if (found?.revision === revision) return found
-  // 다시 읽었으면 model을 새로 만든다. 실행 취소 기록은 새로 시작한다
+  // 다시 읽은 것은 편집 하나로 넣는다. ⌘Z로 버린 글이 돌아온다(저장 안 됨)
+  if (found && !found.mixed && sameEol(found.model, text) && found.model.getLanguageId() === language) {
+    found.revision = revision
+    found.replace(text)
+    return found
+  }
+  // 그럴 수 없으면 model을 새로 만든다. 실행 취소 기록은 새로 시작한다
   dropBuffer(key)
   const model = monaco.editor.createModel(text, language)
   // 괄호의 색은 설정 파일과 로그에서 뜻이 없다(짝 없는 괄호가 빨갛게 된다). 편집기가 아니라 model의 설정이다
   model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } })
-  const entry: Entry = { model, revision, mixed: settle(model, text) }
+  const replace = (next: string): void => {
+    if (model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true) !== next) {
+      model.pushStackElement()
+      model.pushEditOperations(null, [{ range: model.getFullModelRange(), text: next }], () => null)
+      model.pushStackElement()
+    }
+    saved = model.getAlternativeVersionId()
+    onChange()
+  }
+  const entry: Entry = { model, revision, replace, mixed: settle(model, text) }
   entries.set(key, entry)
   plainIfLong(model)
   let saved = model.getAlternativeVersionId()

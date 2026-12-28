@@ -81,7 +81,8 @@ async function once(serverId: string, path: string): Promise<boolean> {
     if (!docOf(key)) return false
     if (!result.ok) {
       if (result.code === 'unknown') patchDoc(key, { unsure: { text, version } })
-      notify({ tag: noticeTag(key), tone: 'warning', title: result.message })
+      // 여러 파일이 실패해도 어느 것인지 알 수 있게
+      notify({ tag: noticeTag(key), tone: 'warning', title: `${nameOf(path)}: ${result.message}` })
       return false
     }
     const outcome = result.value
@@ -121,8 +122,9 @@ function askConflict(path: string, base: string, outcome: Extract<SaveOutcome, {
   const when = changedAt > 0 ? `${clock(changedAt)}에 ` : ''
   return choose({
     title: '서버에서 파일이 바뀌었어요',
-    body: `${nameOf(path)}을 연 뒤 ${when}서버에서 내용이 바뀌었어요. 터미널이나 다른 사람이 고쳤을 수 있어요.`,
+    body: `${nameOf(path)} 파일을 연 뒤 ${when}서버에서 내용이 바뀌었어요. 터미널이나 다른 사람이 고쳤을 수 있어요.`,
     changes: 'why' in current ? { why: current.why } : { diff: diffLines(base, current.text, fileDiffLimits) },
+    note: 'why' in current ? '다시 불러오면 내가 고친 내용이 사라져요' : '덮어쓰면 서버에서 바뀐 내용이, 다시 불러오면 내가 고친 내용이 사라져요',
     choices: [
       CANCEL,
       { id: 'reload', label: '서버 내용 다시 불러오기' },

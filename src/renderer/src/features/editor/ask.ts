@@ -15,6 +15,8 @@ export interface Question {
   items?: string[]
   /** 다툼 창의 바뀐 곳. null이면 줄바꿈만 다르다 */
   changes?: { diff: Diff | null } | { why: 'not-text' | 'too-big' }
+  /** 바뀐 곳 아래의 한 줄 */
+  note?: string
   /** 첫 번째는 늘 cancel. Esc와 같고 처음 포커스가 간다 */
   choices: Choice[]
 }
