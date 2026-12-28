@@ -2,6 +2,7 @@
 // 저장(save.ts)처럼 원래 파일을 바꿔치기하지 않는다. 원래 내용의 사본은 만들지 않는다: 새 내용이 임시 파일에 온전히 있다
 import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
+import { onlyMine } from './private'
 import type { SaveMarks } from './save'
 
 export const REPLACE_EXIT = {
@@ -27,10 +28,37 @@ export interface Pair {
 }
 
 /**
+ * 임시 파일이 있는 폴더에 들어간다. 이름으로 다시 열면 폴더에 쓸 수 있는 남이 그 사이에 링크와 맞바꿀 수 있어서,
+ * 들어간 뒤에는 상대 이름으로만 쓴다(폴더를 바꿔치기해도 들어간 곳은 그대로고, 그 안에는 나만 넣는다).
+ * onlyMine은 주인만 봐서 모자라다: 내 것이지만 남이 쓸 수 있는 다른 폴더를 우리 이름으로 옮겨 놓을 수 있다.
+ * 남의 쓰기 권한이 있는데 chmod가 먹으면 우리가 만든 것이 아니다. 안 먹으면 권한을 저장하지 않는 디스크(exFAT, CIFS)
+ */
+const ENTER = [
+  'enter() {',
+  `cd -P -- "$1" 2>/dev/null || return ${REPLACE_EXIT.noTemp}`,
+  ...onlyMine(`return ${REPLACE_EXIT.noTemp}`, false),
+  'case $(ls -ld .) in',
+  '?????w*|????????w*)',
+  'chmod u=rwx,go= . 2>/dev/null',
+  `case $(ls -ld .) in ?????w*|????????w*) ;; *) return ${REPLACE_EXIT.noTemp};; esac;;`,
+  'esac',
+  '}'
+]
+
+/**
  * 시작 표시 뒤에 쌍마다 '끝표시 번호 값' 한 줄을 찍는다. 값이 0이면 옮겨 담고 임시 파일을 지운 것.
  * 경로는 한 번씩만 적는다(로그인 셸에 주는 글의 인자 상한)
  */
 export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
+  /** 폴더 → 그 안의 임시 파일들. 번호는 pairs의 것 */
+  const folders = new Map<string, string[]>()
+  for (const [n, { temp, target }] of pairs.entries()) {
+    const slash = temp.lastIndexOf('/')
+    const dir = temp.slice(0, slash) || '/'
+    const puts = folders.get(dir) ?? []
+    folders.set(dir, puts)
+    puts.push(`( put ${shQuoted(`./${temp.slice(slash + 1)}`)} ${shQuoted(target)} ); printf '%s %s %s\\n' "$done" ${n} "$?"`)
+  }
   const lines = [
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     // 끊겨도 시작한 것은 끝까지 한다. 중간에 멈추면 원래 파일이 반쪽이다
@@ -40,7 +68,10 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     'if command -v cmp >/dev/null 2>&1; then cmp -s "$1" "$2"',
     'else s=$(cksum < "$1") && [ -n "$s" ] && [ "$s" = "$(cksum < "$2")" ]; fi',
     '}',
+    ...ENTER,
     'put() {',
+    // 폴더에 못 들어갔거나 내 것이 아니다
+    '[ "$here" = 0 ] || return "$here"',
     `[ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return ${REPLACE_EXIT.noTemp}`,
     `command -v cmp >/dev/null 2>&1 || command -v cksum >/dev/null 2>&1 || return ${REPLACE_EXIT.noCompare}`,
     `[ -f "$2" ] && [ ! -L "$2" ] || return ${REPLACE_EXIT.target}`,
@@ -60,7 +91,7 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     'rm -f "$1"',
     'return 0',
     '}',
-    ...pairs.map(({ temp, target }, n) => `( put ${shQuoted(temp)} ${shQuoted(target)} ); printf '%s %s %s\\n' "$done" ${n} "$?"`)
+    ...[...folders].flatMap(([dir, puts]) => ['(', `enter ${shQuoted(dir)}; here=$?`, ...puts, ')'])
   ]
   return { label: '업로드 덮어쓰기', script: `${lines.join('\n')}\n`, requester: 'user', risk: 'change' }
 }

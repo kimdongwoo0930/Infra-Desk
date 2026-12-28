@@ -7,7 +7,7 @@ import { replaceScript } from '../../src/main/commands/files/common/replace'
 import { ok } from '../helpers/files'
 import { tempDir } from '../helpers/temp'
 import { transfersAt } from '../transfer/setup'
-import { CI, linux, quote, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT } from './at'
+import { CI, linux, put, quote, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT } from './at'
 
 const skip = CI !== 'true' || !linux
 
@@ -33,4 +33,36 @@ test('비운 뒤에 디스크가 꽉 차면 임시 파일이 온전히 남고, �
   const script = replaceScript([{ temp: '/small/r/ta', target: '/small/r/a' }, { temp: '/small/r/tb', target: '/small/r/b' }, { temp: '/small/r/none', target: '/small/r/a' }], { start: 'S', done: 'D' })
   assert.equal(root(`sh -c ${quote(script.script)} 2>/dev/null`), 'S\nD 0 0\nD 1 13\nD 2 10\n')
   assert.equal(root('cat /small/r/a; echo; wc -c < /small/r/tb; ls /small/r'), 'new\n1500000\na\nb\ntb\n')
+})
+
+test('남도 쓸 수 있는 폴더에서 다른 계정이 임시 이름을 링크와 계속 바꿔도 내 비밀 파일이 옮겨 담기지 않는다', { skip, timeout: 60_000 }, async (t) => {
+  root('rm -rf /srv/shared /srv/swap && mkdir -p /srv/shared /srv/swap && printf PRIVATE > /srv/swap/secret && chown idplain /srv/swap/secret && chmod 600 /srv/swap/secret && chmod 755 /srv/swap && chmod 777 /srv/shared && chown idplain /srv/shared')
+  // nobody가 할 수 있는 것: 폴더의 이름을 옮기고 링크를 놓는 것
+  put(
+    '/srv/swap/attack.sh',
+    [
+      'i=0',
+      'while [ ! -e /srv/swap/stop ] && [ $i -lt 2000000 ]; do',
+      'i=$((i+1))',
+      'for p in /srv/shared/.infradesk-*; do',
+      '[ -e "$p" ] || continue',
+      'mv "$p" /srv/shared/aside 2>/dev/null || continue',
+      'ln -s /srv/swap/secret "$p" 2>/dev/null',
+      'rm -f "$p"; mv /srv/shared/aside "$p" 2>/dev/null',
+      'done',
+      'done'
+    ].join('\n')
+  )
+  root('chmod 644 /srv/swap/attack.sh; su nobody -s /bin/sh -c "sh /srv/swap/attack.sh" </dev/null >/dev/null 2>&1 &')
+  t.after(() => void root('touch /srv/swap/stop'))
+  const s = await transfersAt(t, Number(SERVER_PORT), `[127.0.0.1]:${SERVER_PORT} ${SERVER_HOSTKEY}\n`, { kind: 'key-path', path: SERVER_KEY! }, {}, 'idplain')
+  const pc = realpathSync(tempDir())
+  for (let n = 0; n < 40; n++) {
+    root('printf old > /srv/shared/page && chown idplain /srv/shared/page && chmod 644 /srv/shared/page')
+    writeFileSync(join(pc, 'page'), `page ${n}`)
+    const look = ok(await s.transfers.lookUpload(s.id, '/srv/shared', [join(pc, 'page')]))
+    ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+    await s.settled()
+    assert.notEqual(root('cat /srv/shared/page'), 'PRIVATE', `${n}번째`)
+  }
 })

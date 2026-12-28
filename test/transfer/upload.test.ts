@@ -8,6 +8,7 @@ import type { DownloadLook, NameAnswer, Transfer } from '../../src/shared/models
 import { ok } from '../helpers/files'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { until } from '../helpers/pool'
+import { unixModes } from '../helpers/temp'
 import { boxed } from './setup'
 
 const skip = skipBoxed
@@ -198,9 +199,12 @@ test('비운 뒤에 실패하면 임시 파일을 남기고 어디 있는지 알
     s.write(join(s.pc, 'd', name), name === 'b' ? 'BROKEN new' : `new ${name}`)
   }
   const [line] = await s.up([join(s.pc, 'd')], (look) => look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' })))
+  // 남긴 파일은 나만 들어가는 폴더 안에 있고 폴더도 둔다
   const left = temps(s.there())
-  assert.equal(left.length, 1)
-  const kept = join(s.srv, left[0]!)
+  assert.equal(left.length, 2)
+  assert.match(left[1]!, /^\.infradesk-[0-9a-f]{24}\/infradesk-[0-9a-f]{24}$/)
+  const kept = join(s.srv, left[1]!)
+  if (unixModes) assert.equal(statSync(join(s.srv, left[0]!)).mode & 0o777, 0o700)
   assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `덮어쓰다가 멈췄어요. 새 파일은 서버의 ${kept}에 온전히 있어요`, 2])
   assert.deepEqual([read(kept), read(join(s.srv, 'd', 'a')), read(join(s.srv, 'd', 'b')), read(join(s.srv, 'd', 'c'))], ['BROKEN new', 'new a', 'x', 'new c'])
   // 남긴 것은 다음 전송에서도 지우지 않는다
@@ -350,4 +354,28 @@ test('폴더를 만들지 못하면 거기서 멈춘다', { skip }, async (t) =>
   ok(await s.transfers.start(s.id, look.ticket, []))
   assert.deepEqual(states(await s.settled()), [['top', 'stopped', '그사이 같은 이름이 생겨서 올리지 않았어요']])
   assert.deepEqual(s.there(), ['top'])
+})
+
+test('덮어쓸 것을 올리다 취소하면 임시 파일과 폴더를 치운다. 끊겨서 못 치운 것은 다음 전송 연결에서', { skip }, async (t) => {
+  const s = await ready(t, {}, { slow: { rate: 1_000_000 } })
+  const big = s.write(join(s.pc, 'big'), Buffer.alloc(5_000_000, 1))
+  s.write(join(s.srv, 'big'), 'old')
+  const begin = async (): Promise<number> => {
+    const look = await s.look([big])
+    const [id] = ok(await s.transfers.start(s.id, look.ticket, overwriteAll(look)))
+    await until(() => (s.transfers.list().at(-1)?.bytesDone ?? 0) > 0, '올리기 시작')
+    return id!
+  }
+  const id = await begin()
+  s.transfers.cancel(id)
+  await until(() => temps(s.there()).length === 0, '임시 파일과 폴더가 지워짐')
+  assert.deepEqual(s.there(), ['big'])
+
+  await begin()
+  s.proxy!.cut()
+  await s.settled()
+  assert.equal(temps(s.there()).length, 2)
+  await s.up([s.write(join(s.pc, 'small'), 'x')])
+  await until(() => temps(s.there()).length === 0, '남긴 것이 지워짐')
+  assert.deepEqual([s.there(), read(join(s.srv, 'big'))], [['big', 'small'], 'old'])
 })

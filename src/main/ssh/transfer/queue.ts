@@ -60,6 +60,8 @@ export interface Work {
   reason(error: unknown): string
   /** 폴더에서 몇 개만 실패했을 때 */
   failedMany(count: number, reason: string): string
+  /** 줄의 일이 모두 끝났다(다 됐든 멈췄든 취소했든). connected: 끊겨서 멈춘 것이 아니다 */
+  ended?(connected: boolean): void
   /** 받은 것이 생긴 자리. 보이기에 쓴다 */
   path?: string
 }
@@ -118,6 +120,8 @@ interface Line {
   folders?: Promise<void>
   /** 다 끝난 줄은 다시 고르지 않는다 */
   closed: boolean
+  /** ended를 불렀다 */
+  ended?: true
 }
 
 interface Look {
@@ -180,12 +184,20 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       .filter((line) => open(line) && line.shown.direction === direction && (direction === 'download' || line.server.id === serverId))
       .reduce((sum, line) => sum + Math.max(0, line.shown.bytes - line.shown.bytesDone), 0)
 
+  /** 더 할 일도 도는 것도 없는 줄은 한 번 마무리한다 */
+  function wrapUp(line: Line): void {
+    if (line.ended || line.active > 0 || open(line)) return
+    line.ended = true
+    line.work.ended?.(line.shown.message !== DISCONNECTED)
+  }
+
   function stop(line: Line, message: string): void {
     if (!open(line)) return
     line.closed = true
     line.cancel.abort()
     line.shown.state = 'stopped'
     line.shown.message = message
+    wrapUp(line)
     update()
   }
   function stopServer(serverId: string, message: string): void {
@@ -236,6 +248,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   function end(line: Line): void {
     line.active--
     finish(line)
+    wrapUp(line)
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
@@ -479,6 +492,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       line.shown.state = 'cancelled'
       delete line.shown.message
     }
+    wrapUp(line)
     update()
   }
 
@@ -521,6 +535,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         if (!now) {
           line.closed = true
           line.cancel.abort()
+          wrapUp(line)
           lines.delete(id)
         } else if (!sameBound(line.bound, boundTo(now))) stop(line, '서버 정보가 바뀌었어요')
       }

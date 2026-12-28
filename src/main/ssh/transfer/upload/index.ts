@@ -14,7 +14,7 @@ import { platform } from '../../../system/platform'
 import { boundTo, sameBound, type Bound } from '../../files/bound'
 import { attrsOf, FileError, listFolder, whole } from '../../files/list'
 import { renameNew } from '../../files/rename'
-import { removeTemp } from '../../files/save'
+import { isTempPath, removeTemp } from '../../files/save'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
 import { limited } from '../limit'
@@ -71,6 +71,16 @@ const reasonOf = (error: unknown): string => {
 
 const tempName = (folder: string): string => joinPath(folder, `.infradesk-${randomBytes(12).toString('hex')}`)
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+/** 우리 임시 폴더를 지운다. 비어 있지 않으면(남긴 새 파일) 두고 false */
+async function removeFolder(session: Session, path: string): Promise<boolean> {
+  if (!isTempPath(path)) return true
+  try {
+    await session.rmdir(path)
+    return true
+  } catch (error) {
+    return error instanceof SftpError && error.status === SFTP_STATUS.noSuchFile
+  }
+}
 const statusOf = (error: unknown): number | undefined => (error instanceof SftpError ? error.status : undefined)
 const typeOf = (attrs: unknown): number => whole(attrsOf(attrs)['mode'], 0xffff) & 0o170000
 
@@ -142,17 +152,22 @@ async function place(session: Session, temp: string, folder: string, name: strin
 
 export function createUploads({ data, use, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, serverFree = freeOn }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
-  /** 지우지 못한 우리 임시 파일. 그 서버의 다음 전송 연결에서 지운다 */
+  /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
-  const remember = (serverId: string, path: string, bound: Bound): void => {
-    const paths = left.get(serverId) ?? new Map<string, Bound>()
-    left.set(serverId, paths.set(path, bound))
+  const spent = new Map<string, Map<string, Bound>>()
+  const note = (map: Map<string, Map<string, Bound>>, serverId: string, path: string, bound: Bound): void => {
+    const paths = map.get(serverId) ?? new Map<string, Bound>()
+    map.set(serverId, paths.set(path, bound))
   }
+  const remember = (serverId: string, path: string, bound: Bound): void => note(left, serverId, path, bound)
 
   async function tidy(server: Server, session: Session): Promise<void> {
-    const paths = left.get(server.id)
-    if (!paths) return
-    for (const [path, bound] of [...paths]) if (!session.dead && sameBound(bound, boundTo(server)) && (await removeTemp(session, path))) paths.delete(path)
+    const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean>): Promise<void> => {
+      for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
+    }
+    // 파일 먼저, 그다음 빈 폴더
+    await each(left.get(server.id), (path) => removeTemp(session, path))
+    await each(spent.get(server.id), (path) => removeFolder(session, path))
   }
 
   const replacer = createReplacer({
@@ -166,8 +181,43 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
     timeoutMs: (bytes) => replaceBaseMs + Math.ceil((bytes / replaceMinBytesPerSecond) * 1000)
   })
 
+  /**
+   * 덮어쓰기의 임시 파일을 두는, 나만 들어가는 폴더. 올릴 맨 위 폴더 안에 만든다
+   * (남이 쓸 수 있는 폴더에서도 그 안의 것은 바꿔치기할 수 없다. commands/files/common/replace.ts)
+   */
+  async function privateFolder(session: Session, server: Server, bound: Bound, root: string): Promise<string> {
+    const path = tempName(root)
+    try {
+      await session.mkdirWith(path, 0o700)
+      const attrs = await session.lstat(path)
+      if (typeOf(attrs) !== S_IFDIR || (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) !== 0) throw new UploadError('exposed')
+      return path
+    } catch (error) {
+      if (!(await removeFolder(session, path))) note(spent, server.id, path, bound)
+      throw uploadError(session, error)
+    }
+  }
+
   function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>): Work {
     const windows = platform().os === 'windows'
+    /** 처음 덮어쓸 때 한 번 */
+    let holding: Promise<string> | undefined
+    let owner: Server | undefined
+    /** 아직 덮어쓰지 않은 파일. 마지막 것이 끝나면 줄이 끝나기 전에 폴더를 치운다(트리를 다시 읽을 때 보이지 않게) */
+    let waiting = item.files.filter((file) => file.mode === 'overwrite').length
+    /** 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
+    async function clear(connected: boolean): Promise<void> {
+      const made = holding
+      holding = undefined
+      const path = await made?.catch(() => undefined)
+      if (!path) return
+      const server = owner!
+      note(spent, server.id, path, bound)
+      if (connected) await use(server, (session) => tidy(server, session)).catch(() => {})
+    }
+    const replaced = async (error?: unknown): Promise<void> => {
+      if (--waiting === 0) await clear(!(error instanceof UploadError && error.kind === 'disconnected'))
+    }
     return {
       direction: 'upload',
       // 링크인 폴더에 올렸어도 화면의 트리는 고른 경로로 안다
@@ -176,6 +226,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
+      ended: (connected) => void clear(connected),
       slots: { per: 'server', count: uploadParallel, chunk },
       async folders(session, signal, named) {
         const making = limited(limits.parallel)
@@ -213,7 +264,11 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
             else if (there !== S_IFREG && there !== 0) throw new UploadError('not-file')
           }
           const overwrite = mode === 'overwrite'
-          temp = tempName(folder)
+          if (overwrite) {
+            owner = server
+            const own = await (holding ??= privateFolder(session, server, bound, root))
+            temp = joinPath(own, `infradesk-${randomBytes(12).toString('hex')}`)
+          } else temp = tempName(folder)
           const size = await uploadFile({
             session,
             source: job.source,
@@ -228,7 +283,14 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
           })
           if (mode === 'overwrite') {
             kept = true
-            return { later: replacer.add({ server, bound, temp, target, size, signal, finishing }) }
+            const later = replacer.add({ server, bound, temp, target, size, signal, finishing }).then(
+              () => replaced(),
+              async (error: unknown) => {
+                await replaced(error)
+                throw error
+              }
+            )
+            return { later }
           }
           const final = await place(session, temp, folder, job.name, mode)
           kept = true

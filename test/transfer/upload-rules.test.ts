@@ -1,7 +1,7 @@
 // 업로드에서 서버 없이 보는 것: 화면이 보낸 값의 검사, 조각의 자리, 덮어쓰기 글(sh와 dash)
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { replaceScript } from '../../src/main/commands/files/common/replace'
@@ -98,5 +98,46 @@ test('덮어쓰기 글: 옮겨 담은 것, 비우기 전 실패, 비운 뒤 실�
     assert.deepEqual(out.split('\n'), ['S', 'D 0 0', 'D 1 11', 'D 2 11', `D 3 ${unixModes && process.getuid!() !== 0 ? 12 : 0}`, 'D 4 10', 'D 5 13', `D 6 ${unixModes && process.getuid!() !== 0 ? 12 : 0}`, ''], shell)
     assert.deepEqual([readFileSync(ok.target, 'utf8'), existsSync(ok.temp), statSync(ok.target).mode], ['new one', false, mode], shell)
     assert.deepEqual([readFileSync(at('victim'), 'utf8'), readFileSync(broken.temp, 'utf8'), readFileSync(broken.target, 'utf8')], ['victim', 'BROKEN', 'x'], shell)
+  }
+})
+
+test('덮어쓰기 글: 임시 폴더가 바꿔치기됐으면 비우기 전에 멈춘다 (sh, dash)', { skip: !unixModes }, () => {
+  for (const shell of shells) {
+    const top = realpathSync.native(tempDir())
+    const at = (...names: string[]): string => join(top, ...names)
+    const folder = (name: string, mode: number): string => {
+      mkdirSync(at(name))
+      chmodSync(at(name), mode)
+      return at(name)
+    }
+    writeFileSync(at('secret'), 'SECRET', { mode: 0o600 })
+    writeFileSync(at('target'), 'old')
+    const run = (...temps: string[]): string[] => {
+      const script = replaceScript(temps.map((temp) => ({ temp, target: at('target') })), { start: 'S', done: 'D' })
+      return execFileSync(shell, ['-c', script.script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').slice(1, -1)
+    }
+
+    // 내 것이지만 남이 쓸 수 있는 폴더를 우리 이름으로 옮겨 놓았다. 남이 그 안에 넣은 것은 읽지 않는다
+    for (const [n, mode] of [0o775, 0o757, 0o777].entries()) {
+      const theirs = folder(`group${n}`, mode)
+      symlinkSync(at('secret'), join(theirs, 'x'))
+      writeFileSync(join(theirs, 'y'), 'planted')
+      renameSync(theirs, at(`moved${n}`))
+      assert.deepEqual(run(at(`moved${n}`, 'x'), at(`moved${n}`, 'y')).map((line) => line.split(' ')[2]), ['10', '10'], shell)
+    }
+    // 폴더를 링크로 바꿨다: 남이 쓸 수 있는 곳, 그 이름이 없는 내 폴더, 파일, 없는 곳
+    const open = folder('open', 0o777)
+    writeFileSync(join(open, 'x'), 'planted')
+    symlinkSync(open, at('to-open'))
+    symlinkSync(folder('private', 0o700), at('to-private'))
+    symlinkSync(at('secret'), at('to-file'))
+    for (const name of ['to-open', 'to-private', 'to-file', 'none']) assert.deepEqual(run(at(name, 'x')), ['D 0 10'], `${shell} ${name}`)
+    assert.equal(readFileSync(at('target'), 'utf8'), 'old', shell)
+
+    // 폴더가 여럿이면 못 들어간 것만 실패한다
+    writeFileSync(join(folder('ours', 0o700), 'x'), 'new')
+    assert.deepEqual(run(at('none', 'x'), at('ours', 'x')), ['D 0 10', 'D 1 0'], shell)
+    assert.equal(readFileSync(at('target'), 'utf8'), 'new', shell)
+    for (const name of ['target', 'secret']) rmSync(at(name))
   }
 })
