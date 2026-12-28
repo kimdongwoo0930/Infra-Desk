@@ -222,6 +222,8 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
   function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs, stop }: RootLimits): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
+    /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
+    const open = Boolean(stop || script.stoppable)
     return launch(
       { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script)) },
       (channel: ClientChannel, rest: Buffer) =>
@@ -250,15 +252,15 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
             .on('exit', (code: number | null) => {
               exit = code
               // 입력을 기다리던 것(cat)이 남지 않게
-              if (stop) channel.end()
+              if (open) channel.end()
             })
             .on('close', finish)
             // 끝의 표시만 보면 되니 뒤의 것을 남긴다
             .on('data', (data: Buffer) => (out = Buffer.concat([out, data]).subarray(-noiseMaxBytes)))
-          if (!stop) return void channel.end(rootInput(started, script.script))
+          if (!open) return void channel.end(rootInput(started, script.script))
           channel.write(rootInput(started, script.script, true))
-          if (stop.aborted) onStop()
-          else stop.addEventListener('abort', onStop, { once: true })
+          if (stop?.aborted) onStop()
+          else stop?.addEventListener('abort', onStop, { once: true })
         })
     ).then(({ value }) => value)
   }

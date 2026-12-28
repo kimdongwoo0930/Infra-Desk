@@ -88,6 +88,8 @@ export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   limits?: ListLimits
   /** 시험에서 작은 값을 쓴다 */
   copyMs?: number
+  /** 시험에서 작은 값을 쓴다: 지울 것을 살펴보고 세는 시간 */
+  countMs?: number
   /** 시험에서 작은 값을 쓴다 */
   settleEveryMs?: number
   /** 시험에서 작은 값을 쓴다 */
@@ -121,7 +123,7 @@ interface Unsure {
   admin?: true
 }
 
-export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminMaxMs: longestMs = adminMaxMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminMaxMs: longestMs = adminMaxMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
   const admin = createAdmin({ sudo, log, idleMs: rememberMs, maxMs: longestMs, channelIdleMs: channelMs, waitMs, noiseMaxBytes: sudoNoiseMaxBytes, requestMs })
@@ -446,6 +448,7 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
 
   const work = createFileWork({
     use: links.use,
+    countMs,
     admin: {
       route: (server, session, connection, path) => adminRoute(server, session, connection, path, true),
       run: (server, connection, job) =>

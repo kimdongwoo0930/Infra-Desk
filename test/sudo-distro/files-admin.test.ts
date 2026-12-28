@@ -76,6 +76,8 @@ test('관리자 권한이거나 root 로그인이면 지우지 않는 곳이 더
     if (root(`[ -e ${path} ] && echo y || true`) === '') continue
     assert.equal(code(await s.files.work.removeLook(s.id, [path], true)), 'protected', path)
     assert.equal(code(await rootLogin.files.work.removeLook(rootLogin.id, [path])), 'protected', path)
+    assert.equal(code(await s.files.work.rename(s.id, path, 'idr-renamed', true)), 'protected', path)
+    assert.equal(code(await rootLogin.files.work.rename(rootLogin.id, path, 'idr-renamed')), 'protected', path)
   }
   const look = ok(await s.files.work.removeLook(s.id, ['/usr/local/idr'], true))
   assert.deepEqual(ok(await s.files.work.remove(s.id, look.ticket)).failed, [])

@@ -9,7 +9,7 @@ import { checkFileName, freeName, sameNameKey } from '../../../shared/rules/file
 import { joinPath } from '../../../shared/rules/path'
 import { fail } from '../../../shared/rules/serverRules'
 import { removeCountMax } from '../../../shared/config/limits'
-import { accessScript, copyScript, countScript, discardScript, inodeScript, OP_EXIT, readableScript, removeScript, sumsScript, type OpMarks } from '../../commands/files/common/ops'
+import { accessScript, copyScript, countScript, discardScript, inodeScript, OP_EXIT, readableScript, removeScript, sumsScript, uidScript, type OpMarks } from '../../commands/files/common/ops'
 import { isProtected } from '../../commands/files/common/protected'
 import { guardScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
@@ -67,8 +67,10 @@ const gone = (): WorkError => new WorkError('not-found', '없어졌어요')
 const exists = (): WorkError => new WorkError('exists', '같은 이름이 있어요')
 const busyNow = (): WorkError => new WorkError('busy', '저장하는 중이에요')
 const noCommand = (): WorkError => new WorkError('no-command', '이 서버에서는 할 수 없어요')
-/** 앱에서 지우지 않는 곳 */
-const protect = (why: string): WorkError => new WorkError('protected', `이 폴더는 앱에서 지우지 않아요. ${why}`)
+/** 앱에서 지우거나 이름을 바꾸지 않는 곳 */
+const protect = (why: string, verb: Verb = '지우지'): WorkError => new WorkError('protected', `이 폴더는 앱에서 ${verb} 않아요. ${why}`)
+const DENY_WHY = '서버가 켜지지 않거나 다시 들어갈 수 없게 될 수 있어서'
+type Verb = '지우지' | '이름을 바꾸지'
 const WHY = {
   top: '서버가 쓰는 폴더예요',
   home: '로그인 폴더나 그 위의 폴더예요',
@@ -210,17 +212,33 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     copy: (from, temp, item) => rootCopy(serverId, root, from, temp, item)
   })
 
+  /** 연결마다 한 번 묻는다 */
+  const uids = new WeakMap<VerifiedConnection, number>()
+
+  /** 로그인한 계정의 uid. 알 수 없으면(명령을 막은 계정, 느린 서버) undefined이고, 부른 쪽은 root로 여긴다 */
+  async function loginUid(serverId: string, context: Context): Promise<number | undefined> {
+    const known = uids.get(context.connection)
+    if (known !== undefined) return known
+    const marks = newMarks()
+    const ran = await said(userHands(serverId, context), uidScript(marks), marks, sftpOpenTimeoutMs).catch(() => undefined)
+    const found = ran?.done ? /^uid (\d+)$/m.exec(ran.out)?.[1] : undefined
+    if (found === undefined) return undefined
+    uids.set(context.connection, Number(found))
+    return Number(found)
+  }
+
   /**
    * 로그인한 사용자의 권한으로 해 보고, 권한이 없을 때만 need-admin. asAdmin은 사용자가 창에서 그러라고 한 것이다.
-   * at은 하려던 자리
+   * at은 하려던 자리. refuse는 관리자 권한이어도 안 되는 것이면 비밀번호를 묻기 전에 던진다
    */
-  async function elevated<T>(serverId: string, asAdmin: boolean, context: Context, at: string, work: (hands: Hands, uid?: number) => Promise<T>): Promise<T> {
+  async function elevated<T>(serverId: string, asAdmin: boolean, context: Context, at: string, work: (hands: Hands, uid?: number) => Promise<T>, refuse?: () => Promise<void>): Promise<T> {
     const { server, session, connection } = context
     if (!asAdmin) {
       try {
         return await work(userHands(serverId, context))
       } catch (error) {
         if (!denied(error)) throw error
+        await refuse?.()
         await admin.route(server, session, connection, at)
         throw new WorkError('need-admin', '관리자 권한이 필요해요')
       }
@@ -283,13 +301,15 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       if (name === old) return same
       if (busy(serverId, path)) throw busyNow()
       const to = joinPath(folder, name)
-      return elevated(serverId, asAdmin, { session, connection, server }, path, async (hands, uid) => {
+      const context = { session, connection, server }
+      return elevated(serverId, asAdmin, context, path, async (hands, uid) => {
         const using = hands.session
-        if (uid !== undefined) {
-          await guardRoot(hands, uid, [path])
-          admin.confirm(serverId, folder)
-        }
+        if (uid !== undefined) await guardRoot(hands, uid, [path])
         const source = await need(using, path)
+        // 옮기면 지운 것과 같다. 삭제와 같은 곳은 바꾸지 않는다
+        const asRoot = uid !== undefined || (isProtected(await realOf(using, path)) && !((await loginUid(serverId, context)) ?? 0))
+        await guard(using, session, path, source.kind, asRoot, '이름을 바꾸지')
+        if (uid !== undefined) admin.confirm(serverId, folder)
         const there = await namesIn(using, folder, limits).catch(() => undefined)
         if (there?.names.some((other) => other !== old && sameNameKey(other) === sameNameKey(name))) throw exists()
         const realFrom = await realOf(using, path)
@@ -315,7 +335,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         }
         moved(serverId, renamed)
         return renamed
-      })
+      }, () => guard(session, session, path, 'dir', true, '이름을 바꾸지'))
     })
 
   // ── 삭제 ──
@@ -328,31 +348,48 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   }
 
   /**
-   * 앱에서 지우지 않는 곳. 마지막 링크는 따라가지 않는다(링크는 링크만 지운다). asRoot면 더 많다.
+   * 앱에서 지우거나 이름을 바꾸지 않는 곳. SFTP만으로 보는 싼 검사라 폴더를 훑기 전에 한다. 마지막 링크는 따라가지 않는다(링크는 링크만 지운다). asRoot면 더 많다.
    * login은 평소의 세션
    */
-  async function guard(session: Session, login: Session, path: string, kind: ItemKind, asRoot: boolean): Promise<void> {
-    const real = await realOf(session, path)
-    for (const at of [path, real]) if (at === '/' || parentOf(at) === '/') throw protect(WHY.top)
-    if (asRoot && isProtected(real)) throw new WorkError('protected', '서버가 켜지지 않거나 다시 들어갈 수 없게 될 수 있어서 앱에서는 지우지 않아요')
+  async function guard(session: Session, login: Session, path: string, kind: ItemKind, asRoot: boolean, verb: Verb = '지우지'): Promise<void> {
+    // 안을 볼 수 없는 폴더의 것은 받은 경로로 본다
+    const real = await realOf(session, path).catch(() => path)
+    for (const at of [path, real]) if (at === '/' || parentOf(at) === '/') throw protect(WHY.top, verb)
+    if (asRoot && isProtected(real)) throw new WorkError('protected', `${DENY_WHY} 앱에서는 ${verb} 않아요`)
     if (kind !== 'dir') return
     const home = await homeOf(login)
-    for (const at of [home.home, home.real]) if (inside(at, real)) throw protect(WHY.home)
+    for (const at of [home.home, home.real]) if (inside(at, real)) throw protect(WHY.home, verb)
   }
 
   const removeLook = (serverId: string, paths: string[], asAdmin = false): Promise<Result<RemoveLook>> =>
     run(serverId, async (session, connection, server) => {
       const all = outermost(paths)
-      let byRoot = asAdmin
+      const context = { session, connection, server }
+      const login = asAdmin ? undefined : await loginUid(serverId, context)
+      // 모르면 root로 여긴다
+      const byRoot = asAdmin || !login
+      const refuse = async (): Promise<void> => {
+        for (const path of all) await guard(session, session, path, 'dir', true)
+      }
       let looked: Looked[] = []
-      const look = async (hands: Hands): Promise<RemoveItem[]> => {
-        // 일반 계정인지 root인지, 다 지울 수 있는지, inode, 연결된 디스크. 명령을 막은 계정은 모른 채로 간다
+      const look = async (hands: Hands, uid?: number): Promise<RemoveItem[]> => {
+        const items: RemoveItem[] = []
+        looked = []
+        for (const path of all) {
+          const seen = await lstat(hands.session, path)
+          if (!seen) continue
+          await guard(hands.session, session, path, seen.kind, byRoot)
+          items.push({ path, kind: seen.kind })
+          looked.push({ seen })
+        }
+        // 폴더를 훑는 것은 지워도 되는 곳만. 명령을 돌릴 수 있는지 모르면 훑지 않는다
+        if (!items.length || (!asAdmin && login === undefined)) return items
         const marks = newMarks()
-        const access = await said(hands, accessScript(all, marks), marks, countMs).catch(() => undefined)
+        const access = await said(hands, accessScript(items.map((item) => item.path), marks, uid !== undefined), marks, countMs).catch(() => undefined)
         const out = access?.out ?? ''
-        if (!asAdmin) byRoot = /^uid 0$/m.test(out)
         if (/^mounted$/m.test(out)) throw protect(WHY.mounted)
-        if (!asAdmin && !byRoot && (/^blocked$/m.test(out) || all.some((path) => partial.has(`${serverId}\0${path}`)))) {
+        if (!asAdmin && login !== 0 && (/^blocked$/m.test(out) || all.some((path) => partial.has(`${serverId}\0${path}`)))) {
+          await refuse()
           // 관리자 권한을 쓸 수 없는 계정이면 지울 수 있는 만큼만
           const admins = await admin.route(server, session, connection, parentOf(all[0]!)).then(
             () => true,
@@ -361,22 +398,21 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
           if (admins) throw new WorkError('need-admin', '관리자 권한이 필요해요')
         }
         const inodes = inodesIn(out)
-        const items: RemoveItem[] = []
-        looked = []
-        for (const [index, path] of all.entries()) {
-          const seen = await lstat(hands.session, path)
-          if (!seen) continue
-          await guard(hands.session, session, path, seen.kind, byRoot)
-          items.push({ path, kind: seen.kind })
-          looked.push({ seen, inode: inodes.get(index) })
-        }
+        looked.forEach((one, index) => (one.inode = inodes.get(index)))
         return items
       }
-      const items = await elevated(serverId, asAdmin, { session, connection, server }, parentOf(all[0]!), async (hands, uid) => {
-        // 남이 바꿀 수 있는 폴더의 것은 root의 글도 돌리기 전에 거절한다
-        if (uid !== undefined) await guardRoot(hands, uid, all)
-        return look(hands)
-      })
+      const items = await elevated(
+        serverId,
+        asAdmin,
+        context,
+        parentOf(all[0]!),
+        async (hands, uid) => {
+          // 남이 바꿀 수 있는 폴더의 것은 root의 글도 돌리기 전에 거절한다
+          if (uid !== undefined) await guardRoot(hands, uid, all)
+          return look(hands, uid)
+        },
+        refuse
+      )
       if (!items.length) throw gone()
       removeDrop(serverId)
       const ticket = ++tickets
@@ -394,6 +430,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     run(serverId, async (session, connection, server) => {
       const mine = asked.get(serverId)
       if (mine?.ticket !== ticket) throw new WorkError('stale', '다시 골라 주세요')
+      const scans = mine.admin || (await loginUid(serverId, { session, connection, server })) !== undefined
       const count = async (hands: Hands): Promise<RemoveCount> => {
         const each: NonNullable<RemoveCount['each']> = []
         for (const { path, kind } of mine.items) {
@@ -403,7 +440,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
             continue
           }
           const marks = newMarks()
-          const counted = await said(hands, countScript(path, removeCountMax, marks), marks, countMs, mine.cancel.signal).catch(() => undefined)
+          const counted = scans ? await said(hands, countScript(path, removeCountMax, marks, mine.admin), marks, countMs, mine.cancel.signal).catch(() => undefined) : undefined
           const files = /^files +(\d+)$/m.exec(counted?.out ?? '')?.[1]
           const kb = /^kb (\d+)$/m.exec(counted?.out ?? '')?.[1]
           each.push({
@@ -669,7 +706,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
           // cp의 실패는 까닭을 모른다. 꽉 찼는지, 권한 때문인지(그러면 관리자 길로) 본다
           const marks = newMarks()
           const over = mode === 'overwrite' ? joinPath(folder, baseName(source)) : undefined
-          const seen = await said(hands, readableScript(source, folder, over, marks), marks, countMs).catch(() => undefined)
+          const seen = await said(hands, readableScript(source, folder, over, marks, uid !== undefined), marks, countMs).catch(() => undefined)
           if (uid === undefined && /^blocked$/m.test(seen?.out ?? '')) throw new WorkError('permission', '권한이 없어요')
           if (/^full$/m.test(seen?.out ?? '')) throw new WorkError('failed', '디스크에 남은 자리가 없어서 복사하지 못했어요')
           throw error

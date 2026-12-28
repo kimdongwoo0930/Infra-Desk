@@ -7,15 +7,15 @@ import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { checkFileName, freeName, splitName } from '../../src/shared/rules/fileName'
 import { boxedSshd, skipBoxed } from '../helpers/boxed-sshd'
-import { code, filesAt, ok } from '../helpers/files'
+import { code, filesAt, ok, type FilesOptions } from '../helpers/files'
 
 const skip = skipBoxed
 const mac = process.platform === 'darwin'
 
-async function practice(t: TestContext, options: Parameters<typeof boxedSshd>[1] = {}) {
+async function practice(t: TestContext, options: Parameters<typeof boxedSshd>[1] = {}, files: FilesOptions = {}) {
   const server = await boxedSshd(t, options)
   const knownHosts = `[127.0.0.1]:${server.port} ${server.host.line}\n`
-  const made = await filesAt(t, server.port, { knownHosts }, { kind: 'key-path', path: server.key.path }, userInfo().username)
+  const made = await filesAt(t, server.port, { knownHosts, ...files }, { kind: 'key-path', path: server.key.path }, userInfo().username)
   const id = made.saved.id
   const dir = join(server.box, 'work')
   mkdirSync(dir)
@@ -126,7 +126,84 @@ test('지우지 않는 곳: /, 바로 아래, 로그인 폴더와 그 위', { sk
   }
   symlinkSync(dirname(s.box), s.at('up'))
   if (mac) assert.equal(code(await s.work.removeLook(s.id, [join(s.at('up'), s.box.split('/').at(-1)!)])), 'protected')
+  // 막힌 곳에서는 폴더를 훑는 글을 아예 보내지 않는다
+  assert.ok(!s.logged.some((entry) => entry.label === '삭제 권한 보기'))
   assert.ok(existsSync(s.dir))
+})
+
+/** find와 du가 끝나지 않는 서버. 불린 것의 pid를 적는다 */
+async function stuck(t: TestContext, options: Parameters<typeof practice>[2] = {}) {
+  const s = await practice(t, { bin: true }, options)
+  mkdirSync(join(s.box, 'bin'))
+  const pids = join(s.box, 'pids')
+  for (const name of ['find', 'du']) writeFileSync(join(s.box, 'bin', name), `#!/bin/sh\necho $$ >> '${pids}'\nexec sleep 60\n`, { mode: 0o755 })
+  mkdirSync(s.at('deep'))
+  s.write('deep/a')
+  const started = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
+  const alive = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  const wait = async (done: () => boolean, what: string): Promise<void> => {
+    for (let i = 0; i < 500 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(done(), what)
+  }
+  return { ...s, started, begun: () => wait(() => started().length > 0, '시작하지 않았어요'), gone: () => wait(() => !started().some(alive), '서버에 남아 있어요') }
+}
+
+test('훑는 글은 시간을 넘기면 서버에서도 멈춘다', { skip }, async (t) => {
+  const s = await stuck(t, { countMs: 1500 })
+  ok(await s.work.removeLook(s.id, [s.at('deep')]))
+  await s.begun()
+  await s.gone()
+})
+
+test('훑는 글은 창을 닫거나 끊기면 서버에서도 멈춘다', { skip }, async (t) => {
+  for (const stop of ['drop', 'cut'] as const) {
+    const s = await stuck(t, { countMs: 3000 })
+    const look = ok(await s.work.removeLook(s.id, [s.at('deep')]))
+    await s.gone()
+    const before = s.started().length
+    const counting = s.work.removeCount(s.id, look.ticket)
+    await s.begun()
+    for (let i = 0; i < 300 && s.started().length === before; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(s.started().length > before)
+    if (stop === 'drop') s.work.removeDrop(s.id)
+    else s.files.closeAll()
+    const began = Date.now()
+    await s.gone()
+    assert.ok(Date.now() - began < 2000, stop)
+    await counting
+  }
+})
+
+test('root 로그인은 훑기가 시간을 넘겨도, uid를 몰라도 지우지 않는 곳이 더 많다. 이름도 바꾸지 않는다', { skip: skip || !mac }, async (t) => {
+  for (const id of ['echo 0', 'exit 1']) {
+    const s = await stuck(t, { countMs: 1 })
+    writeFileSync(join(s.box, 'bin', 'id'), `#!/bin/sh\n${id}\n`, { mode: 0o755 })
+    // 세기 전에 거절하는 것만 시스템 폴더로 본다. 훑는 글은 가지 않는다
+    for (const path of ['/usr/share', '/private/etc/ssh']) {
+      const removed = await s.work.removeLook(s.id, [path])
+      const renamed = await s.work.rename(s.id, path, 'idr-renamed')
+      assert.deepEqual([code(removed), code(renamed), !renamed.ok && /앱에서는 이름을 바꾸지 않아요/.test(renamed.message)], ['protected', 'protected', true], `${id} ${path}`)
+    }
+    assert.deepEqual(s.started(), [])
+  }
+})
+
+test('root 로그인은 rm -rf 대신 한 칸씩 지운다', { skip: skip || !mac }, async (t) => {
+  const s = await practice(t, { bin: true })
+  mkdirSync(join(s.box, 'bin'))
+  writeFileSync(join(s.box, 'bin', 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 })
+  writeFileSync(join(s.box, 'bin', 'rm'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(s.box, 'rm-calls')}'\nexec /bin/rm "$@"\n`, { mode: 0o755 })
+  mkdirSync(s.at('tree', 'sub'), { recursive: true })
+  s.write('tree/sub/a')
+  assert.deepEqual(ok(await s.remove(s.at('tree'))).failed, [])
+  assert.ok(!existsSync(s.at('tree')))
+  assert.ok(!readFileSync(join(s.box, 'rm-calls'), 'utf8').includes('-rf'))
 })
 
 test('안에 디스크가 연결된 폴더는 지우지 않는다. 연결된 곳 자체도', { skip: skip || !mac }, async (t) => {

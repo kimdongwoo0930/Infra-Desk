@@ -29,6 +29,8 @@ export interface Script {
   logged?: string
   requester: Requester
   risk: Risk
+  /** 표준 입력을 열어 두고 보낸다. 글은 그것이 닫히면 스스로 멈춘다(commands/files/common/stoppable.ts) */
+  stoppable?: true
 }
 
 export type CommandResult =
@@ -64,8 +66,8 @@ export const scriptLine = (script: string): string => `printf '${octal(script)}'
  */
 export const stdinScriptLine = (script: string): string => `/bin/sh -c 'eval "$(printf "${octal(script)}")"'`
 
-export const runScript = (target: Target, { script, logged, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
-  send(target, { ...rest, text: scriptLine(script) }, logged ?? script, limits)
+export const runScript = (target: Target, { script, logged, stoppable, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
+  send(target, { ...rest, text: stoppable ? stdinScriptLine(script) : scriptLine(script) }, logged ?? script, limits, stoppable)
 
 export const runCommand = (target: Target, command: Command, limits: CommandLimits): Promise<CommandResult> => send(target, command, command.text, limits)
 
@@ -73,7 +75,8 @@ function send(
   { connection, server, log }: Target,
   { text, label, requester, risk }: Command,
   written: string,
-  { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits
+  { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits,
+  keepStdin = false
 ): Promise<CommandResult> {
   const began = performance.now()
   return new Promise((resolve) => {
@@ -89,6 +92,8 @@ function send(
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
       try {
+        // 그만둘 때 서버의 글이 알게
+        if (keepStdin) channel?.end()
         channel?.close()
       } catch {
         // 이미 끊긴 연결
@@ -132,7 +137,7 @@ function send(
         // 읽어야 창이 막히지 않는다
         opened.stderr.on('data', count).on('error', () => {})
         // 입력을 기다리는 강제 명령이 있다
-        opened.end()
+        if (!keepStdin) opened.end()
       },
       () => finish({ ok: false, code: 'refused' })
     )
