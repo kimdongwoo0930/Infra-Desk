@@ -72,7 +72,16 @@ test('관리자 통로의 훑는 글도 입력이 닫히면 자식까지 멈춘�
   const sleeping = Number(readFileSync(file, 'utf8'))
   child.stdin.end()
   await ended
-  assert.throws(() => process.kill(sleeping, 0))
+  // 끝난 자식을 시스템이 거두기까지 잠깐 남아 보인다
+  const alive = (): boolean => {
+    try {
+      return process.kill(sleeping, 0)
+    } catch {
+      return false
+    }
+  }
+  for (let i = 0; i < 200 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(alive(), false)
   rmSync(dir, { recursive: true })
 })
 

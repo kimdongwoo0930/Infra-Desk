@@ -130,8 +130,11 @@ for (const user of ['idplain', 'root']) {
 // 살펴보기만 한다(지우는 글까지 가지 않아야 통과)
 test('맥: 로그인 폴더를 다른 이름으로 골라도 지우지 않는다', { skip: skip || linux }, async (t) => {
   const s = await account(t, 'idplain')
-  for (const path of ['/System/Volumes/Data/Users/idplain', '/users/idplain', '/System/Volumes/Data/Users/idplain/.ssh']) {
+  const data = '/System/Volumes/Data/Users/idplain'
+  for (const path of [data, '/users/idplain', `${data}/.ssh`, `${data}/.ssh/authorized_keys`, '/users/idplain/.SSH']) {
     assert.equal(code(await s.files.work.removeLook(s.id, [path])), 'protected', path)
     assert.equal(code(await s.files.work.rename(s.id, path, 'idr-renamed')), 'protected', path)
   }
+  // .ssh 안의 다른 파일은 지울 수 있다
+  ok(await s.files.work.removeLook(s.id, [`${data}/.ssh/config`]))
 })

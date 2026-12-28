@@ -1,0 +1,181 @@
+// 파일 작업: 복사. 임시 폴더(상자) 밖에 쓰지 못하는 sshd에서만 돈다(boxed-sshd.ts)
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { skipBoxed } from '../helpers/boxed-sshd'
+import { code, ok } from '../helpers/files'
+import { practice } from '../helpers/work'
+
+const skip = skipBoxed
+
+test('복사: 링크는 링크로, 권한과 시각은 그대로. 같은 곳에는 새 이름으로', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('src'))
+  mkdirSync(s.at('dest'))
+  s.write('src/secret', 's')
+  chmodSync(s.at('src', 'secret'), 0o600)
+  symlinkSync('secret', s.at('src', 'link'))
+  const [look] = ok(await s.work.pasteLook(s.id, [s.at('src')], s.at('dest')))
+  assert.deepEqual([look!.name, look!.from.kind, look!.to, look!.same], ['src', 'dir', undefined, false])
+  assert.equal(ok(await s.work.paste(s.id, s.at('src'), s.at('dest'), 'new')), s.at('dest', 'src'))
+  assert.equal(statSync(s.at('dest', 'src', 'secret')).mode & 0o777, 0o600)
+  assert.equal(readlinkSync(s.at('dest', 'src', 'link')), 'secret')
+  assert.equal(Math.floor(statSync(s.at('dest', 'src', 'secret')).mtimeMs / 1000), Math.floor(statSync(s.at('src', 'secret')).mtimeMs / 1000))
+  assert.equal(code(await s.work.paste(s.id, s.at('src'), s.at('dest'), 'new')), 'exists')
+  assert.equal(ok(await s.work.paste(s.id, s.at('src'), s.dir, 'rename')), s.at('src (1)'))
+  assert.equal(ok(await s.work.paste(s.id, s.at('src', 'link'), s.dir, 'new')), s.at('link'))
+  assert.ok(lstatSync(s.at('link')).isSymbolicLink())
+  assert.ok(!readdirSync(s.dir).some((name) => name.startsWith('.infradesk')))
+})
+
+test('폴더를 자기 안에 붙이지 않는다. 링크를 거친 자기 안도', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('a', 'b'), { recursive: true })
+  symlinkSync(s.at('a', 'b'), s.at('to-b'))
+  for (const folder of [s.at('a'), s.at('a', 'b'), s.at('to-b')]) {
+    assert.equal(code(await s.work.paste(s.id, s.at('a'), folder, 'rename')), 'same-file', folder)
+    assert.equal(code(await s.work.pasteLook(s.id, [s.at('a')], folder)), 'same-file', folder)
+  }
+  assert.deepEqual(readdirSync(s.at('a', 'b')), [])
+})
+
+test('덮어쓰기는 파일 위에 파일만. 있던 파일의 inode와 권한이 남는다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('dest'))
+  mkdirSync(s.at('dir'))
+  mkdirSync(s.at('dest', 'dir'))
+  s.write('conf', 'new\n')
+  s.write('dest/conf', 'old\n')
+  chmodSync(s.at('dest', 'conf'), 0o640)
+  const inode = statSync(s.at('dest', 'conf')).ino
+  assert.equal(ok(await s.work.paste(s.id, s.at('conf'), s.at('dest'), 'overwrite')), s.at('dest', 'conf'))
+  const after = statSync(s.at('dest', 'conf'))
+  assert.deepEqual([readFileSync(s.at('dest', 'conf'), 'utf8'), after.ino, after.mode & 0o777], ['new\n', inode, 0o640])
+  assert.deepEqual(readdirSync(s.at('dest')).sort(), ['conf', 'dir'])
+  assert.equal(code(await s.work.paste(s.id, s.at('dir'), s.at('dest'), 'overwrite')), 'folder-over')
+  assert.equal(code(await s.work.paste(s.id, s.at('conf'), s.dir, 'overwrite')), 'same-file')
+  // 링크를 거친 같은 파일
+  symlinkSync(s.dir, s.at('self'))
+  assert.equal(code(await s.work.paste(s.id, s.at('conf'), s.at('self'), 'overwrite')), 'same-file')
+  execFileSync('ln', [s.at('conf'), s.at('dir', 'conf')])
+  assert.equal(code(await s.work.paste(s.id, s.at('conf'), s.at('dir'), 'overwrite')), 'same-file')
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), 'new\n')
+})
+
+/** 반쯤 만들고 멈춰 있는 cp. 누구인지 적어 둔다 */
+async function slowCopy(t: TestContext) {
+  const s = await practice(t, { bin: true })
+  mkdirSync(join(s.box, 'bin'))
+  const pid = join(s.box, 'cp.pid')
+  writeFileSync(join(s.box, 'bin', 'cp'), `#!/bin/sh\nfor last; do :; done\nmkdir "$last"; echo part > "$last/part"\necho $$ > '${pid}'\nexec sleep 60\n`, { mode: 0o755 })
+  mkdirSync(s.at('big'))
+  mkdirSync(s.at('dest'))
+  const running = s.work.paste(s.id, s.at('big'), s.at('dest'), 'new')
+  for (let i = 0; i < 500 && !existsSync(pid); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  const child = Number(readFileSync(pid, 'utf8'))
+  const alive = (): boolean => {
+    try {
+      return process.kill(child, 0)
+    } catch {
+      return false
+    }
+  }
+  const cleaned = async (): Promise<void> => {
+    for (let i = 0; i < 300 && (alive() || readdirSync(s.at('dest')).length); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.deepEqual([alive(), readdirSync(s.at('dest'))], [false, []])
+  }
+  return { ...s, running, cleaned }
+}
+
+test('복사를 취소하면 서버의 cp가 멈추고 임시 이름이 지워진다', { skip }, async (t) => {
+  const s = await slowCopy(t)
+  assert.equal(s.work.copies(), 1)
+  s.work.pasteCancel(s.id)
+  assert.equal(code(await s.running), 'cancelled')
+  assert.equal(s.work.copies(), 0)
+  await s.cleaned()
+})
+
+test('입력을 닫아도 cp가 끝나지 않으면 기다리다 스스로 끝내고, 남았을 수 있다고 말한다', { skip }, async (t) => {
+  const s = await practice(t, { bin: true }, { stopMs: 300 })
+  mkdirSync(join(s.box, 'bin'))
+  const pid = join(s.box, 'cp.pid')
+  // TERM을 무시하는 cp
+  writeFileSync(join(s.box, 'bin', 'cp'), `#!/bin/sh\ntrap '' TERM\necho $$ > '${pid}'\nexec sleep 30\n`, { mode: 0o755 })
+  mkdirSync(s.at('big'))
+  mkdirSync(s.at('dest'))
+  const running = s.work.paste(s.id, s.at('big'), s.at('dest'), 'new')
+  for (let i = 0; i < 500 && !(existsSync(pid) && readFileSync(pid, 'utf8').endsWith('\n')); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  const child = Number(readFileSync(pid, 'utf8'))
+  try {
+    const began = Date.now()
+    s.work.pasteCancel(s.id)
+    const result = await running
+    assert.deepEqual([code(result), !result.ok && /남았을 수 있어요/.test(result.message), s.work.copies()], ['unknown', true, 0])
+    assert.ok(Date.now() - began < 3000)
+  } finally {
+    process.kill(child, 'SIGKILL')
+  }
+})
+
+test('복사 중에 연결이 끊겨도 cp가 멈추고 치워진다', { skip }, async (t) => {
+  const s = await slowCopy(t)
+  s.files.closeAll()
+  assert.equal(code(await s.running), 'disconnected')
+  await s.cleaned()
+})
+
+test('부른 바로 뒤에 누른 취소도 듣는다. 끄기 전에 묻는 수도 처음부터 센다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('big'))
+  for (let i = 0; i < 400; i++) s.write(`big/${i}`)
+  mkdirSync(s.at('dest'))
+  s.write('new', 'new\n')
+  s.write('dest/new', 'old\n')
+  // 채널이 열리는 동안과 그 앞
+  for (const wait of [undefined, 0, 5, 20, 40]) {
+    for (const [source, mode] of [['big', 'new'], ['new', 'overwrite']] as const) {
+      const running = s.work.paste(s.id, s.at(source), s.at('dest'), mode)
+      assert.equal(s.work.copies(), 1)
+      if (wait !== undefined) await new Promise((resolve) => setTimeout(resolve, wait))
+      s.work.pasteCancel(s.id)
+      const result = await running
+      // 늦게 누른 것은 이미 끝났을 수 있다. 부른 바로 뒤의 것은 반드시 멈춘다
+      if (wait === undefined) assert.equal(code(result), 'cancelled', mode)
+      if (result.ok) {
+        rmSync(s.at('dest', 'big'), { recursive: true, force: true })
+        s.write('dest/new', 'old\n')
+        continue
+      }
+      assert.equal(code(result), 'cancelled')
+      assert.deepEqual([readdirSync(s.at('dest')), readFileSync(s.at('dest', 'new'), 'utf8')], [['new'], 'old\n'], `${mode} ${wait}`)
+      assert.equal(s.work.copies(), 0)
+    }
+  }
+})
+
+test('덮어쓰기는 원래 파일에 쓰기 전에는 멈춘다', { skip }, async (t) => {
+  const s = await practice(t, { bin: true })
+  mkdirSync(join(s.box, 'bin'))
+  const seen = join(s.box, 'summing')
+  // cksum에서 잠깐 선다: 베낀 뒤, 덮어쓰기 앞
+  writeFileSync(join(s.box, 'bin', 'cksum'), `#!/bin/sh\n: > '${seen}'\nsleep 1\nexec /usr/bin/cksum "$@"\n`, { mode: 0o755 })
+  s.write('new', 'new\n')
+  mkdirSync(s.at('dest'))
+  s.write('dest/new', 'old\n')
+  const running = s.work.paste(s.id, s.at('new'), s.at('dest'), 'overwrite')
+  for (let i = 0; i < 500 && !existsSync(seen); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  s.work.pasteCancel(s.id)
+  assert.equal(code(await running), 'cancelled')
+  assert.deepEqual([readdirSync(s.at('dest')), readFileSync(s.at('dest', 'new'), 'utf8')], [['new'], 'old\n'])
+})
+
+test('글자가 다른 이름으로 가리켜도 폴더를 자기 안에 붙여넣지 않는다', { skip: skip || process.platform !== 'darwin' }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('d', 'inner'), { recursive: true })
+  const alias = `/System/Volumes/Data${realpathSync(s.at('d', 'inner'))}`
+  assert.equal(code(await s.work.paste(s.id, s.at('d'), alias, 'new')), 'same-file')
+  assert.deepEqual(readdirSync(s.at('d', 'inner')), [])
+})

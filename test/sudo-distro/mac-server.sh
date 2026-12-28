@@ -13,6 +13,13 @@ for user in idadmin idnopass idplain; do
   sysadminctl -addUser "$user" -password "$SUDO_PASSWORD" $extra
   createhomedir -c -u "$user" >/dev/null || true
 done
+# 앱이 지우지 않는 .ssh와 authorized_keys, 그 안의 지울 수 있는 다른 파일. sshd는 열쇠를 $dir에서 읽어서 따로 만든다
+ssh=/Users/idplain/.ssh
+mkdir -p "$ssh"
+: > "$ssh/authorized_keys"
+: > "$ssh/config"
+chown -R idplain "$ssh"
+chmod 700 "$ssh"
 # 러너의 설정이 admin 그룹에 NOPASSWD를 줄 수 있어 뒤에 읽히는 이름으로 덮는다
 printf 'idadmin ALL=(ALL) PASSWD: ALL\nidnopass ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/zz-infradesk
 chmod 440 /etc/sudoers.d/zz-infradesk
