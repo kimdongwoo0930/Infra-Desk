@@ -12,6 +12,12 @@ export const transferMaxEntries = 50_000
 export const transferMaxDepth = 64
 /** 크기가 0이라고 하는데 내용이 있는 파일(/proc)을 받는 상한(byte). 끝이 없는 것도 여기서 멈춘다 */
 export const transferUnknownMaxBytes = 64 * 1024 * 1024
+/** 크기를 0이라고 하는 파일을 한 줄(고른 것 하나)에서 합쳐 받는 상한(byte) */
+export const transferUnknownTotalBytes = 256 * 1024 * 1024
+/** 받는 중에 크기가 예상과 다르면 이 PC에 이만큼은 남긴다(byte). 훑은 크기 그대로인 파일에는 걸지 않는다 */
+export const transferReserveBytes = 500 * 1000 * 1000
+/** 크기를 모르는 파일을 받을 때 남은 공간을 다시 보는 간격(byte) */
+export const transferSpaceCheckBytes = 16 * 1024 * 1024
 /** 이름을 훑고 견줄 때 main이 쉬지 않고 도는 가장 긴 시간(ms). 늘리면 조금 빨리 끝나지만 그동안 화면의 요청에 늦게 답한다 */
 export const transferPlanSliceMs = 30
 /** 진행을 화면에 알리는 가장 짧은 간격(ms). 줄이면 막대가 자주 움직이지만 화면이 그만큼 바빠진다 */

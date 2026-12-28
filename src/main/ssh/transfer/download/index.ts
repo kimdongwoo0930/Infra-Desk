@@ -6,7 +6,7 @@ import { fail } from '../../../../shared/rules/serverRules'
 import { localKey, localName } from '../../../../shared/rules/localName'
 import { computerName, type Os } from '../../../../shared/config/os'
 import { checkFileName } from '../../../../shared/rules/fileName'
-import { transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferReadParallel, transferUnknownMaxBytes } from '../../../config/transfer'
+import { transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferReadParallel, transferReserveBytes, transferSpaceCheckBytes, transferUnknownMaxBytes, transferUnknownTotalBytes } from '../../../config/transfer'
 import { entriesIn, freeBytes, infoOf, LocalError, localError, openFolder, type LocalFailure } from '../../../localFiles/downloadFolder'
 import { makeFolder, place, removePart } from '../../../localFiles/partFile'
 import { expandPath } from '../../../system/paths'
@@ -28,6 +28,9 @@ export interface DownloadOptions {
   chunk?: number
   parallel?: number
   unknownMax?: number
+  unknownTotal?: number
+  reserve?: number
+  spaceCheck?: number
   scanLimits?: Partial<ScanLimits>
   free?: (folder: string) => Promise<number>
 }
@@ -43,6 +46,9 @@ const REASONS: Record<DownloadFailure | LocalFailure, string> = {
   'not-regular': '받을 수 없는 종류의 파일이에요',
   shrunk: '받는 동안 서버의 파일이 짧아졌어요',
   'too-big': '크기를 알 수 없는 파일이 너무 커요',
+  'too-much': '크기를 알 수 없는 파일이 합쳐서 너무 커요',
+  grown: '서버의 파일이 커져서 받지 않았어요. 이 PC의 공간이 모자라요',
+  'low-space': '이 PC의 공간이 모자라서 멈췄어요',
   cancelled: '취소했어요',
   disconnected: '연결이 끊겨서 멈췄어요',
   failed: '받지 못했어요',
@@ -77,12 +83,14 @@ function localPlace(os: Os): Place<RemoteNode> {
   }
 }
 
-export function createDownloads({ data, use, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, scanLimits, free = freeBytes }: DownloadOptions) {
+export function createDownloads({ data, use, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 받고 있는 임시 파일. 앱이 꺼질 때 지운다 */
   const temps = new Set<string>()
 
   function work(root: string, item: Item<RemoteNode>): Work {
+    /** 이 줄에서 크기를 0이라고 한 파일로 받은 양과, 다음에 남은 공간을 볼 곳 */
+    const unknown = { total: 0, next: spaceCheck }
     const made: Work = {
       direction: 'download',
       name: item.name,
@@ -100,7 +108,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
           }
         }
       },
-      async file(index, { session, signal, progress, named, slots }) {
+      async file(index, { session, signal, progress, grow, pending, named, slots }) {
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         let temp: string | undefined
@@ -118,6 +126,20 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             workers: parallel,
             unknownMax,
             restricted: () => (restricted = true),
+            // 서버가 말한 크기를 믿고 끝없이 채우지 않게
+            async claim(size) {
+              const extra = size - job.source.size
+              if (extra <= 0) return
+              grow(extra)
+              if ((await free(root)) - pending() < reserve) throw new DownloadError('grown')
+            },
+            async more(bytes) {
+              if ((unknown.total += bytes) > unknownTotal) throw new DownloadError('too-much')
+              grow(bytes)
+              if (unknown.total < unknown.next) return
+              if ((await free(root)) < reserve) throw new DownloadError('low-space')
+              unknown.next = unknown.total + spaceCheck
+            },
             temp: (path) => temps.add((temp = path)),
             progress
           })

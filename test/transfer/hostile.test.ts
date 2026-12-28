@@ -139,3 +139,48 @@ test('받는 중에 서버를 고치면 멈추고, 지우면 목록에서 뺀다
   assert.deepEqual([s.transfers.list(), s.awake.held], [[], 0])
   await until(() => s.files().length === 0, '임시 파일이 지워짐')
 })
+
+test('훑은 뒤에 커졌다고 하면 남은 공간을 다시 본다. 그대로인 것은 그냥 받는다', async (t) => {
+  const files: Record<string, { size?: number; data?: Buffer }> = { '/srv/d/': {}, '/srv/d/grows': { data }, '/srv/d/same': { data } }
+  let space = 1_000_000
+  const s = await hostile(t, { files }, { free: async () => space, reserve: 500_000 })
+  const look = ok(await s.transfers.look(s.id, ['/srv/d']))
+  files['/srv/d/grows'] = { size: 2 ** 45, data }
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  const [line] = await s.settled()
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', '파일 1개를 받지 못했어요. 서버의 파일이 커져서 받지 않았어요. 이 PC의 공간이 모자라요', 1])
+  assert.deepEqual([line!.bytes, line!.bytesDone], [2 * data.length, data.length])
+  assert.deepEqual(s.files(), ['d', 'd/same'])
+
+  // 남은 공간이 남겨 둘 것보다 적어도 그대로인 것은 받는다
+  space = 2 * data.length + 10
+  files['/srv/d/grows'] = { data }
+  const [, again] = await s.get(['/srv/d/same'])
+  assert.equal(again!.state, 'done')
+})
+
+test('조금 커진 것은 자리가 있으면 커진 만큼 다 받는다', async (t) => {
+  const files: Record<string, { size?: number; data?: Buffer }> = { '/srv/log': { data: data.subarray(0, 1000) } }
+  const s = await hostile(t, { files }, { free: async () => 10_000_000, reserve: 500_000 })
+  const look = ok(await s.transfers.look(s.id, ['/srv/log']))
+  files['/srv/log'] = { data }
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  const [line] = await s.settled()
+  assert.deepEqual([line!.state, line!.bytes, line!.bytesDone], ['done', data.length, data.length])
+})
+
+test('크기를 0이라고 하는 것은 한 줄에서 합친 상한이 있고, 받는 동안 남은 공간을 본다', async (t) => {
+  const files: Record<string, { size?: number; data?: Buffer }> = { '/srv/d/': {} }
+  for (let n = 0; n < 6; n++) files[`/srv/d/z${n}`] = { size: 0, data: Buffer.alloc(4000) }
+  const total = await hostile(t, { files }, { unknownMax: 10_000, unknownTotal: 10_000 })
+  const [line] = await total.get(['/srv/d'])
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', '파일 4개를 받지 못했어요. 크기를 알 수 없는 파일이 합쳐서 너무 커요', 2])
+  assert.equal(total.files().length, 3)
+
+  let asked = 0
+  const tight = await hostile(t, { files }, { spaceCheck: 10_000, reserve: 500_000, free: async () => (asked++, 1000) })
+  const [low] = await tight.get(['/srv/d'])
+  assert.deepEqual([low!.state, low!.message, low!.filesDone], ['stopped', '파일 4개를 받지 못했어요. 이 PC의 공간이 모자라서 멈췄어요', 2])
+  // 처음 시작할 때 한 번과, 간격을 넘긴 파일마다
+  assert.equal(asked, 5)
+})

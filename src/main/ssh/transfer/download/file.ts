@@ -8,7 +8,7 @@ import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import type { Share } from '../slots'
 import { S_IFREG } from './scan'
 
-export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'cancelled' | 'disconnected' | 'failed'
+export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'too-much' | 'grown' | 'low-space' | 'cancelled' | 'disconnected' | 'failed'
 
 export class DownloadError extends Error {
   readonly kind: DownloadFailure
@@ -50,6 +50,10 @@ export interface Download {
   /** 이 파일이 한꺼번에 청하는 조각 수의 위 */
   workers: number
   unknownMax: number
+  /** 연 때의 크기를 받아도 되는지. 훑은 것보다 커졌으면 남은 공간을 다시 본다. 안 되면 던진다 */
+  claim: (size: number) => Promise<void>
+  /** 크기를 0이라고 한 파일에서 이만큼 더 받는다. 안 되면 던진다 */
+  more: (bytes: number) => Promise<void>
   /** 서버에서 주인만 읽고 쓰는 파일이다(그룹과 남의 권한이 없다) */
   restricted: () => void
   /** 임시 파일이 생겼다. 앱이 꺼질 때 지우려고 */
@@ -89,6 +93,7 @@ export async function downloadFile(job: Download): Promise<string> {
     // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
     const size = whole(attrsOf(attrs)['size'], Number.MAX_SAFE_INTEGER)
     const modified = whole(attrsOf(attrs)['mtime'], 0xffffffff)
+    await job.claim(size)
     ;({ path: temp, file } = await createPart(job.root, job.folder))
     job.temp(temp)
     const out = file
@@ -149,6 +154,7 @@ export async function downloadFile(job: Download): Promise<string> {
         const got = await read(buffer, 0, job.chunk, received).finally(release)
         if (got === 0) return
         if (received + got > job.unknownMax) throw new DownloadError('too-big')
+        await job.more(got)
         await write(buffer, got, received)
         mark.add(received, received + got)
         received += got

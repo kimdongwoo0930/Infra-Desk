@@ -22,6 +22,10 @@ export interface FileContext {
   signal: AbortSignal
   /** 이 파일에서 지금까지 옮긴 양 */
   progress(bytes: number): void
+  /** 줄의 크기가 훑은 것보다 늘었다. 이 파일이 실패하면 되돌린다 */
+  grow(bytes: number): void
+  /** 받는 쪽이 같은, 도는 줄들의 남은 양(이 줄도) */
+  pending(): number
   /** 줄의 이름이 정해졌다(번호가 붙었을 수 있다) */
   named(name: string): void
   /** 조각의 자리 */
@@ -170,6 +174,12 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   const nextLine = (serverId: string): Line | undefined =>
     [...lines.values()].find((line) => line.server.id === serverId && open(line) && (line.next < line.work.sizes.length || (line.work.sizes.length === 0 && line.active === 0)))
 
+  /** 받는 곳이 같은 것: 받기는 모두 이 PC, 올리기는 그 서버 */
+  const remaining = (direction: Transfer['direction'] | undefined, serverId: string): number =>
+    [...lines.values()]
+      .filter((line) => open(line) && line.shown.direction === direction && (direction === 'download' || line.server.id === serverId))
+      .reduce((sum, line) => sum + Math.max(0, line.shown.bytes - line.shown.bytesDone), 0)
+
   function stop(line: Line, message: string): void {
     if (!open(line)) return
     line.closed = true
@@ -231,8 +241,12 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
   async function move(line: Line, index: number, session: Session, share: Share): Promise<void> {
     let got = 0
+    let grown = 0
     /** 못 옮겼으면 막대에서 뺀다 */
-    const undo = (): void => void (line.shown.bytesDone -= got)
+    const undo = (): void => {
+      line.shown.bytesDone -= got
+      line.shown.bytes -= grown
+    }
     let held = false
     const finishing = (on: boolean): void => {
       if (on === held) return
@@ -254,6 +268,11 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
           got = bytes
           notify()
         },
+        grow: (bytes) => {
+          grown += bytes
+          line.shown.bytes += bytes
+        },
+        pending: () => remaining(line.shown.direction, line.server.id),
         named: (name) => (line.shown.name = name)
       })
       if (rest) {
@@ -422,12 +441,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     if (!found || found.ticket !== ticket || !server || !sameBound(found.bound, boundTo(server))) return stale
     const resolved = found.looked.resolve(answers)
     if (!resolved.ok) return fail(resolved.code, resolved.code === 'invalid-name' ? '쓸 수 없는 이름이에요' : resolved.code === 'need-answer' ? '같은 이름을 어떻게 할지 골라 주세요' : '요청이 올바르지 않아요')
-    const direction = resolved.works[0]?.direction
-    // 받는 곳이 같은 것: 받기는 모두 이 PC, 올리기는 그 서버
-    const pending = [...lines.values()]
-      .filter((line) => open(line) && line.shown.direction === direction && (direction === 'download' || line.server.id === serverId))
-      .reduce((sum, line) => sum + Math.max(0, line.shown.bytes - line.shown.bytesDone), 0)
-    const room = await found.looked.room(resolved.works, pending)
+    const room = await found.looked.room(resolved.works, remaining(resolved.works[0]?.direction, serverId))
     // 그사이 같은 번호로 또 불렀으면 한 번만
     if (looks.get(serverId) !== found) return stale
     if (!room.ok) return room
