@@ -3,6 +3,8 @@ import type { QuitReason } from '../../../../shared/bridge/quit'
 import { revealed } from '../../../../shared/rules/text'
 import { useData } from '../../stores/data'
 import { useWork } from '../files/store'
+import { active } from '../transfer/format'
+import { useTransfers } from '../transfer/store'
 import { closeNotices, notify } from '../../stores/notices'
 import { selectServer } from '../../stores/ui'
 import { fileTabId } from '../../../../shared/rules/fileTab'
@@ -39,12 +41,14 @@ async function answer(reason: QuitReason): Promise<void> {
   const stopsWork = reason === 'quit' || window.api.os !== 'mac'
   const copying = stopsWork && Object.keys(useWork.getState().pasting).length > 0
   const removing = stopsWork && Object.keys(useWork.getState().removing).length > 0
-  if (files.length === 0 && !copying && !removing) return window.api.answerQuit('proceed')
+  const receiving = stopsWork && useTransfers.getState().rows.some(active)
+  if (files.length === 0 && !copying && !removing && !receiving) return window.api.answerQuit('proceed')
   asking = true
   try {
     const leave = reason === 'quit' ? '끄기' : '닫기'
     const stops = [
       copying && `복사하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
+      receiving && `다운로드하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
       removing && `삭제하는 중이에요. ${reason === 'quit' ? '꺼도' : '창을 닫아도'} 서버에서는 지우던 폴더를 끝까지 지워요`
     ]
       .filter(Boolean)

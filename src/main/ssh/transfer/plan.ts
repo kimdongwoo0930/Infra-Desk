@@ -1,10 +1,10 @@
 // 훑은 것과 받는 폴더를 견줘 같은 이름을 찾고, 답을 받아 만들 폴더와 받을 파일의 차례로 바꾼다
 import { join } from 'node:path'
 import type { NameAnswer, SameName } from '../../../shared/models/transfer'
-import type { Os } from '../../../shared/config/os'
+import { computerName, type Os } from '../../../shared/config/os'
 import { checkFileName } from '../../../shared/rules/fileName'
 import { freeLocalName, localKey, localName } from '../../../shared/rules/localName'
-import { entriesIn, type Existing } from '../../localFiles/downloadFolder'
+import { entriesIn, infoOf, type Existing } from '../../localFiles/downloadFolder'
 import type { Taken } from '../../localFiles/partFile'
 import type { RemoteNode } from './scan'
 
@@ -18,6 +18,8 @@ export interface Planned {
   there?: Existing
   /** 물어야 하면 그 번호 */
   key?: number
+  /** 물어야 할 때 그 이름이 있는 이 PC의 폴더 */
+  folder?: string
   children: Planned[]
 }
 
@@ -48,6 +50,7 @@ export async function planNames(root: string, roots: RemoteNode[], os: Os): Prom
         if (!both || top) {
           const key = same.length
           planned.key = key
+          planned.folder = folder!
           same.push({
             key,
             path: path + existing.name,
@@ -57,7 +60,9 @@ export async function planNames(root: string, roots: RemoteNode[], os: Os): Prom
             canMerge: both,
             canOverwrite: remote.kind === 'file' && existing.kind === 'file',
             ...(within !== undefined && { within }),
-            suggested: freeLocalName(name, taken, remote.kind === 'dir')
+            suggested: freeLocalName(name, taken, remote.kind === 'dir'),
+            there: await infoOf(folder!, existing.name),
+            coming: { size: remote.size, modifiedAt: remote.modifiedAt }
           })
           if (both) under = key
         }
@@ -72,6 +77,30 @@ export async function planNames(root: string, roots: RemoteNode[], os: Os): Prom
   }
 
   return { planned: await level(roots, root, '', undefined, true), same }
+}
+
+/** 그대로 쓸 수 있는 이름이 아니면 까닭 */
+function refused(typed: string, os: Os): { name: string } | { message: string } {
+  const checked = checkFileName(typed)
+  if (!checked.ok) return { message: checked.message }
+  if (localName(checked.name, os) !== checked.name) return { message: `이 ${computerName(os)}에서 쓸 수 없는 이름이에요` }
+  return { name: checked.name }
+}
+
+/** 같은 이름 창에서 적은 새 이름. 못 쓰거나 이미 있으면 까닭, 쓸 수 있으면 null */
+export async function checkRename(planned: Planned[], key: number, typed: string, os: Os): Promise<string | null> {
+  const find = (nodes: Planned[]): Planned | undefined => {
+    for (const node of nodes) {
+      const found = node.key === key ? node : find(node.children)
+      if (found) return found
+    }
+    return undefined
+  }
+  const node = find(planned)
+  if (!node) return '다시 골라 주세요'
+  const checked = refused(typed, os)
+  if ('message' in checked) return checked.message
+  return (await entriesIn(node.folder!)).has(localKey(checked.name)) ? '이미 있는 이름이에요' : null
 }
 
 export interface FolderJob {
@@ -92,6 +121,7 @@ export interface FileJob {
 export interface Item {
   name: string
   isFolder: boolean
+  skipped?: RemoteNode['skipped']
   /** 부모가 앞에 온다 */
   folders: FolderJob[]
   files: FileJob[]
@@ -132,8 +162,8 @@ export function resolveAnswers(planned: Planned[], answers: NameAnswer[], os: Os
           mode = 'overwrite'
         } else if (answer.do === 'rename') {
           // 새 이름은 이름 하나이고 이 PC에서 그대로 쓸 수 있어야 한다
-          const checked = checkFileName(answer.name)
-          if (!checked.ok || localName(checked.name, os) !== checked.name) throw new Refused('invalid-name')
+          const checked = refused(answer.name, os)
+          if ('message' in checked) throw new Refused('invalid-name')
           name = checked.name
           mode = 'next'
         } else throw new Refused('invalid-request')
@@ -151,7 +181,7 @@ export function resolveAnswers(planned: Planned[], answers: NameAnswer[], os: Os
   try {
     const items: Item[] = []
     for (const node of planned) {
-      const item: Item = { name: '', isFolder: node.remote.kind === 'dir', folders: [], files: [] }
+      const item: Item = { name: '', isFolder: node.remote.kind === 'dir', ...(node.remote.skipped && { skipped: node.remote.skipped }), folders: [], files: [] }
       add(item, node, undefined, true)
       const top = item.folders[0] ?? item.files[0]
       if (!top) continue

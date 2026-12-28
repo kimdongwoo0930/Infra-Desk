@@ -10,7 +10,8 @@ import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
 import { AskDialog } from '../features/editor/AskDialog'
 import { DeleteDialog } from '../features/files/DeleteDialog'
-import { SameNameDialog } from '../features/files/SameNameDialog'
+import { SameNameDialog } from '../features/sameName/SameNameDialog'
+import { watchTransfers } from '../features/transfer/store'
 import { SudoDialog } from '../features/sudo/SudoDialog'
 import { FileTab } from '../features/editor/FileTab'
 import { watchQuit } from '../features/editor/quit'
@@ -193,6 +194,7 @@ export function AppShell() {
   }, [windowWidth])
 
   useEffect(() => watchQuit(), [])
+  useEffect(() => watchTransfers(), [])
   useEffect(() => {
     window.addEventListener('keydown', onSaveKey, true)
     return () => window.removeEventListener('keydown', onSaveKey, true)

@@ -56,8 +56,10 @@ export function createFileHandlers(files: HandledFiles, data: Pick<DataService, 
     remove: (serverId: unknown, ticket: unknown) => (known(serverId) && Number.isSafeInteger(ticket) ? files.work.remove(serverId, ticket as number) : invalid()),
     pasteLook: (serverId: unknown, sources: unknown, folder: unknown, asAdmin?: unknown) =>
       known(serverId) && isItems(sources) && isCleanPath(folder) && isFlag(asAdmin) ? files.work.pasteLook(serverId, sources, folder, asAdmin === true) : invalid(),
-    paste: (serverId: unknown, source: unknown, folder: unknown, mode: unknown, asAdmin?: unknown) =>
-      known(serverId) && isItem(source) && isCleanPath(folder) && PASTE_MODES.includes(mode as PasteMode) && isFlag(asAdmin) ? files.work.paste(serverId, source, folder, mode as PasteMode, asAdmin === true) : invalid(),
+    paste: (serverId: unknown, source: unknown, folder: unknown, mode: unknown, asAdmin?: unknown, name?: unknown) =>
+      known(serverId) && isItem(source) && isCleanPath(folder) && PASTE_MODES.includes(mode as PasteMode) && isFlag(asAdmin) && (name === undefined || isName(name))
+        ? files.work.paste(serverId, source, folder, mode as PasteMode, asAdmin === true, name)
+        : invalid(),
     pasteCancel: (serverId: unknown) => void (isId(serverId) && files.work.pasteCancel(serverId))
   }
 }

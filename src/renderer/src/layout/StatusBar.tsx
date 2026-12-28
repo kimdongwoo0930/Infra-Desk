@@ -1,4 +1,6 @@
 import { features } from '../api'
+import { active } from '../features/transfer/format'
+import { useTransfers } from '../features/transfer/store'
 import { useOnline } from '../lib/online'
 import { countStatuses, shownKind, statusOf } from '../lib/status'
 import { useData } from '../stores/data'
@@ -11,6 +13,7 @@ export function StatusBar() {
   const seconds = useData((s) => s.settings?.servers.keepaliveSec)
   const version = useData((s) => s.app?.version)
   const tabs = useUi((s) => s.tabs)
+  const transfers = useTransfers((s) => s.rows.filter(active).length)
   const inSettings = useUi((s) => s.view.kind === 'settings')
 
   const online = useOnline()
@@ -26,6 +29,7 @@ export function StatusBar() {
     ? [`서버 ${servers.length}대`, ...(results.length > 0 ? results : servers.length > 0 ? ['연결 확인 전'] : [])]
     : [connected > 0 ? `서버 ${connected}대 연결` : checking ? '서버 확인 중' : '연결된 서버 없음']
   if (terminals > 0) parts.push(`터미널 ${terminals}`)
+  if (transfers > 0) parts.push(`전송 ${transfers}`)
 
   return (
     <footer className="flex h-status-height flex-none items-center gap-2 border-t border-line bg-surface-sunken px-3.5 text-caption text-ink-muted">

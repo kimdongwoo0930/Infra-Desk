@@ -16,7 +16,7 @@ export interface Features {
   editor: boolean
   /** 편집기에서 고쳐 저장하는 것 */
   editorSave: boolean
-  /** 업로드·다운로드, 붙여넣기 */
+  /** 다운로드와 업로드. 업로드는 아직 화면에 없다 */
   transfer: boolean
   /** 터미널 */
   terminal: boolean
@@ -37,7 +37,7 @@ export const REAL_FEATURES: Features = {
   files: true,
   editor: true,
   editorSave: true,
-  transfer: false,
+  transfer: true,
   terminal: true,
   tmux: true,
   tmuxInstall: true,

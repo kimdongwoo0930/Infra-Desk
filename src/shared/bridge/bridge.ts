@@ -108,7 +108,9 @@ export const INVOKE = {
   transfersLook: 'transfers:look',
   transfersLookCancel: 'transfers:lookCancel',
   transfersStart: 'transfers:start',
+  transfersCheckName: 'transfers:checkName',
   transfersList: 'transfers:list',
+  transfersRemove: 'transfers:remove',
   transfersCancel: 'transfers:cancel',
   transfersCancelAll: 'transfers:cancelAll',
   transfersClearDone: 'transfers:clearDone',
@@ -246,7 +248,8 @@ export interface FilesBridge {
   remove(serverId: string, ticket: number): Promise<Result<Removed>>
   pasteLook(serverId: string, sources: string[], folder: string, asAdmin?: boolean): Promise<Result<PasteLook[]>>
   /** 하나를 붙여넣고 그 경로를 돌려준다 */
-  paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean): Promise<Result<string>>
+  /** name: 'rename'에서 사용자가 적은 이름. 없으면 번호를 붙인다 */
+  paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean, name?: string): Promise<Result<string>>
   pasteCancel(serverId: string): Promise<void>
 }
 

@@ -191,3 +191,40 @@ test('받는 폴더가 없거나 쓸 수 없으면, 공간이 모자라면 시�
   await s.data.settings.update({ files: { downloadDir: join(s.into, 'none') } })
   assert.equal(code(await s.transfers.look(s.id, [s.at('a')])), 'folder-missing')
 })
+
+test('같은 이름 창의 크기와 때, 적은 이름의 검사', { skip }, async (t) => {
+  const s = await boxed(t)
+  mkdirSync(s.at('dir'))
+  mkdirSync(s.local('dir'))
+  writeFileSync(s.at('a'), 'server')
+  writeFileSync(s.at('dir', 'b'), 'server')
+  writeFileSync(s.local('a'), 'mine!!!!')
+  writeFileSync(s.local('dir', 'b'), 'me')
+  writeFileSync(s.local('dir', 'taken'), '')
+  const look = ok(await s.transfers.look(s.id, [s.at('a'), s.at('dir')]))
+  const byPath = new Map(look.same.map((same) => [same.path, same]))
+  const a = byPath.get('a')!
+  assert.deepEqual([a.there.size, a.coming.size], [8, 6])
+  assert.ok(a.there.modifiedAt > 0 && a.coming.modifiedAt > 0)
+  const nested = byPath.get('dir/b')!
+  assert.equal(await s.transfers.checkName(s.id, look.ticket, a.key, 'fresh'), null)
+  // 합칠 하위 폴더 안의 것은 그 폴더에서 본다
+  assert.equal(await s.transfers.checkName(s.id, look.ticket, nested.key, 'a'), null)
+  for (const name of ['taken', 'TAKEN']) assert.equal(await s.transfers.checkName(s.id, look.ticket, nested.key, name), '이미 있는 이름이에요')
+  assert.ok(await s.transfers.checkName(s.id, look.ticket, a.key, '../x'))
+  assert.ok(await s.transfers.checkName(s.id, look.ticket, a.key, ''))
+  assert.equal(await s.transfers.checkName(s.id, look.ticket + 1, a.key, 'fresh'), '다시 골라 주세요')
+})
+
+test('폴더의 줄은 그 안에서 건너뛴 수를 갖고, 한 줄씩 지운다', { skip }, async (t) => {
+  const s = await boxed(t)
+  mkdirSync(s.at('dir'))
+  writeFileSync(s.at('dir', 'a'), 'a')
+  symlinkSync('a', s.at('dir', 'link'))
+  writeFileSync(s.at('one'), '1')
+  const done = await s.get([s.at('dir'), s.at('one')])
+  assert.deepEqual(done.map((line) => line.skipped?.links), [1, undefined])
+  assert.equal(s.transfers.running(), 0)
+  s.transfers.remove(done[0]!.id)
+  assert.deepEqual(s.transfers.list().map((line) => line.name), ['one'])
+})

@@ -15,6 +15,8 @@ export interface RemoteNode {
   modifiedAt: number
   /** 직접 고른 링크: 열 때 따라간다 */
   follow?: true
+  /** 고른 폴더에만: 그 안에서 건너뛴 수 */
+  skipped?: Skipped
   children: RemoteNode[]
 }
 
@@ -102,7 +104,12 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
       ...(follow && { follow: true as const }),
       children: []
     }
-    if (node.kind === 'dir') await folder(node, 1)
+    if (node.kind === 'dir') {
+      const before = { ...skipped }
+      await folder(node, 1)
+      const own: Skipped = { links: skipped.links - before.links, special: skipped.special - before.special, badName: skipped.badName - before.badName, denied: skipped.denied - before.denied }
+      if (Object.values(own).some(Boolean)) node.skipped = own
+    }
     roots.push(node)
   }
   return { roots, skipped }

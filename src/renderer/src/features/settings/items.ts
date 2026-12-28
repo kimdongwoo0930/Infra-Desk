@@ -52,6 +52,8 @@ export type Control =
       /** 지울 것이 없을 때 */
       empty?: (context: Context) => boolean
     }
+  /** 다운로드 폴더: 지금 값은 설명에, [바꾸기]는 main이 창을 띄운다. 되돌릴 수 있다 */
+  | { kind: 'folder'; key: SettingKey }
   | { kind: 'always' }
   /** 줄 모양이 아닌 것 */
   | { kind: 'block'; block: 'keys' | 'version' }
@@ -132,15 +134,15 @@ export const ITEMS: Item[] = [
 
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
   { ...item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')), needs: 'editor' },
-  { ...item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'button', label: '바꾸기' }), needs: 'transfer' },
-  { ...item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·붙여넣기에서 같은 이름의 파일을 만나면', {
+  { ...item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'folder', key: 'files.downloadDir' }), needs: 'transfer' },
+  { ...item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·다운로드·붙여넣기에서 같은 이름을 만나면', {
     kind: 'select',
     key: 'files.onSameName',
     options: [
       { value: 'ask', label: '매번 묻기' },
       { value: 'overwrite', label: '덮어쓰기' },
       { value: 'skip', label: '건너뛰기' },
-      { value: 'rename', label: '이름 바꿔서 업로드' }
+      { value: 'rename', label: '번호 붙이기' }
     ]
   }), needs: 'transfer' },
 

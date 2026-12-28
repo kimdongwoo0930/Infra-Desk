@@ -230,3 +230,15 @@ test('권한을 저장하지 않는 디스크에도 파일과 폴더를 복사�
     }
   }
 })
+
+test('적은 새 이름으로 붙인다. 있는 이름이면 번호를 붙이지 않고 실패한다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('dest'))
+  s.write('a', 'new')
+  s.write('dest/taken', 'old')
+  assert.equal(ok(await s.work.paste(s.id, s.at('a'), s.at('dest'), 'rename', false, 'fresh')), s.at('dest', 'fresh'))
+  assert.equal(code(await s.work.paste(s.id, s.at('a'), s.at('dest'), 'rename', false, 'taken')), 'exists')
+  for (const name of ['../x', 'a/b', '..', '']) assert.equal(code(await s.work.paste(s.id, s.at('a'), s.at('dest'), 'rename', false, name)), 'invalid-name', name)
+  assert.equal(readFileSync(s.at('dest', 'taken'), 'utf8'), 'old')
+  assert.deepEqual(readdirSync(s.at('dest')).sort(), ['fresh', 'taken'])
+})

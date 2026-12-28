@@ -9,6 +9,7 @@ import { keys } from './keys'
 import { overview, startTicking } from './overview'
 import { groups, servers } from './servers'
 import { getSettings, settingsChannel, updateSettings } from './settings'
+import { transfers } from './transfers'
 import { delay, ok } from './store'
 import { UPDATE_CHECK_MS } from './timing'
 
@@ -24,6 +25,7 @@ export function createMockApi(): InfraDeskApi {
     importFrom,
     overview,
     files,
+    transfers,
     data,
     settings: {
       async get() {

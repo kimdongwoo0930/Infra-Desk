@@ -24,6 +24,8 @@ export interface Transfer {
   bytesDone: number
   state: TransferState
   message?: string
+  /** 폴더 안에서 건너뛴 것이 있을 때만 */
+  skipped?: Skipped
 }
 
 /** 폴더 안에서 받지 않고 건너뛴 수 */
@@ -52,6 +54,9 @@ export interface SameName {
   within?: number
   /** 이름 바꾸기의 처음 값 */
   suggested: string
+  /** 이 PC에 있는 것과 받을 것의 크기와 수정한 때(ms). 폴더의 크기는 0 */
+  there: { size: number; modifiedAt: number }
+  coming: { size: number; modifiedAt: number }
 }
 
 export type NameAnswer = { key: number } & ({ do: 'overwrite' | 'skip' | 'merge' } | { do: 'rename'; name: string })
@@ -70,7 +75,11 @@ export interface TransferBridge {
   lookCancel(serverId: string): Promise<void>
   /** 같은 이름마다의 답. 돌려주는 것은 목록에 생긴 줄의 번호 */
   start(serverId: string, ticket: number, answers: NameAnswer[]): Promise<Result<number[]>>
+  /** 이름 바꾸기로 적은 이름을 쓸 수 있는지. 못 쓰면 까닭 */
+  checkName(serverId: string, ticket: number, key: number, name: string): Promise<string | null>
   list(): Promise<Transfer[]>
+  /** 끝났거나 멈췄거나 취소한 줄 하나를 목록에서 지운다 */
+  remove(id: number): Promise<void>
   cancel(id: number): Promise<void>
   cancelAll(serverId: string): Promise<void>
   clearDone(serverId: string): Promise<void>

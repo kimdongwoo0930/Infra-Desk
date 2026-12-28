@@ -1,7 +1,7 @@
 // 받는 폴더: 쓸 수 있는지, 안에 무엇이 있는지, 남은 공간. 여기와 partFile.ts만 받는 곳을 만진다
 import { constants } from 'node:fs'
-import { access, readdir, realpath, stat, statfs } from 'node:fs/promises'
-import { sep } from 'node:path'
+import { access, lstat, readdir, realpath, stat, statfs } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 import { localKey } from '../../shared/rules/localName'
 
 export type LocalFailure =
@@ -63,6 +63,12 @@ export async function entriesIn(folder: string): Promise<Map<string, Existing>> 
   } catch (error) {
     throw localError(error)
   }
+}
+
+/** 같은 이름 창에 보일 크기와 때. 링크는 따라가지 않는다. 그사이 없어졌으면 0 */
+export async function infoOf(folder: string, name: string): Promise<{ size: number; modifiedAt: number }> {
+  const found = await lstat(join(folder, name)).catch(() => undefined)
+  return { size: found?.isFile() ? found.size : 0, modifiedAt: found ? Math.floor(found.mtimeMs) : 0 }
 }
 
 /** folder의 진짜 경로가 root이거나 그 안이어야 쓴다 */

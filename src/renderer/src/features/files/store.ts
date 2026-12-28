@@ -1,6 +1,6 @@
 // 파일 작업의 화면 상태와 순서: 새로 만들기, 이름 바꾸기, 삭제, 복사와 붙여넣기. 서버에 하는 일은 모두 main이 한다
 import { create } from 'zustand'
-import type { PasteLook, PasteMode, RemoveCount, RemoveItem, Renamed } from '../../../../shared/models'
+import type { PasteInfo, PasteLook, PasteMode, RemoveCount, RemoveItem, Renamed } from '../../../../shared/models'
 import { copyMaxChars, fileSelectionMax, fileTabsMax } from '../../../../shared/config/limits'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
@@ -10,8 +10,10 @@ import { useData } from '../../stores/data'
 import { moveTree, pickedOf, readFolder, showPaths, toggleFolder, useFiles } from '../../stores/files'
 import { notify, shortName } from '../../stores/notices'
 import { moveFileTabs, openFile, removeTab, selectServer, tabsOf, useUi } from '../../stores/ui'
-import { checkFileName } from '../../../../shared/rules/fileName'
+import { checkFileName, freeName, sameNameKey } from '../../../../shared/rules/fileName'
 import { joinPath } from '../../../../shared/rules/path'
+import { sizeText } from '../editor/describe'
+import { askSameName, useSameName, type Question } from '../sameName/store'
 import { docKey, moveDocs, patchDoc, reloadDoc, useDocs } from '../editor/store'
 import { askWork, type WorkVerb } from '../sudo/ask'
 import { baseName, folderFor, inside, parentOf } from './entries'
@@ -36,19 +38,7 @@ export interface Deleting {
   admin?: true
 }
 
-export type SameChoice = 'overwrite' | 'skip' | 'rename'
-
-export interface SameName {
-  serverId: string
-  look: PasteLook
-  folder: string
-  index: number
-  total: number
-  /** 뒤에 남은 같은 이름의 수 */
-  rest: number
-  /** undefined면 모두 취소 */
-  answer(choice: SameChoice | undefined, all?: boolean): void
-}
+type SameChoice = 'overwrite' | 'skip' | 'rename'
 
 interface Work {
   edit: Edit | null
@@ -62,14 +52,13 @@ interface Work {
   looking: Record<string, true>
   /** 붙여넣은 것. 트리가 포커스를 옮긴 뒤 비운다 */
   landing: { serverId: string; path: string } | null
-  sameName: SameName | null
   /** 삭제가 끝날 때마다 오른다. 트리가 떠난 포커스를 다음 줄로 가져온다 */
   removed: number
   /** 살펴보기를 [취소]할 때마다 오른다. 트리가 잃은 포커스를 있던 줄로 가져온다 */
   lookStopped: number
 }
 
-export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, looking: {}, landing: null, sameName: null, removed: 0, lookStopped: 0 }))
+export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, looking: {}, landing: null, removed: 0, lookStopped: 0 }))
 
 const treeOf = (serverId: string) => useFiles.getState().trees[serverId]
 const warn = (title: string, body?: string): void => notify({ tag: 'file-work', tone: 'warning', title, ...(body && { body }) })
@@ -382,29 +371,56 @@ const stopped = new Set<string>()
 
 export function cancelPaste(serverId: string): void {
   stopped.add(serverId)
-  const { sameName } = useWork.getState()
-  sameName?.answer(undefined)
+  const { asked } = useSameName.getState()
+  if (asked?.serverId === serverId) asked.answer(undefined)
   void api.files.pasteCancel(serverId).catch(() => {})
 }
 
-const askSame = (question: Omit<SameName, 'answer'>): Promise<{ choice: SameChoice | undefined; all: boolean }> =>
-  new Promise((resolve) => {
-    useWork.setState({
-      sameName: {
-        ...question,
-        answer: (choice, all = false) => {
-          useWork.setState({ sameName: null })
-          resolve({ choice, all })
-        }
+/** 폴더가 끼면 덮어쓰지 않는다 */
+const overwritable = (look: PasteLook): boolean => look.from.kind === 'file' && look.to!.kind === 'file'
+/** 묻지 않고 할 수 있는 것 */
+const decided = (look: PasteLook, choice: SameChoice | undefined): SameChoice | undefined => (choice === 'overwrite' && !overwritable(look) ? undefined : choice)
+
+/** 트리가 아는 그 폴더의 이름들. 마지막에는 main이 다시 본다 */
+const namesIn = (serverId: string, folder: string): Set<string> => new Set((treeOf(serverId)?.folders[folder]?.entries ?? []).map((entry) => sameNameKey(entry.name)))
+
+function question(serverId: string, folder: string, look: PasteLook, note: string | undefined, rest: number): Question {
+  const to = look.to!
+  const isFolder = look.from.kind === 'dir'
+  const what = (info: PasteInfo): string => (info.kind === 'dir' ? '폴더' : info.kind === 'link' ? '링크' : sizeText(info.size))
+  const taken = namesIn(serverId, folder).add(sameNameKey(look.name))
+  return {
+    serverId,
+    title: isFolder || to.kind === 'dir' ? '같은 이름의 폴더가 있어요' : '같은 이름의 파일이 있어요',
+    path: joinPath(folder, look.name),
+    note,
+    there: { label: '서버에 있는 것', what: what(to), modifiedAt: to.modifiedAt },
+    coming: { label: isFolder ? '붙여넣을 폴더' : '붙여넣을 파일', what: what(look.from), modifiedAt: look.from.modifiedAt },
+    options: [
+      { value: 'overwrite', label: '덮어쓰기', hint: overwritable(look) ? '서버 파일의 권한과 소유자는 그대로 둬요' : isFolder || to.kind === 'dir' ? '폴더는 덮어쓰지 않아요' : '파일끼리만 덮어써요', off: !overwritable(look) },
+      { value: 'skip', label: '건너뛰기', hint: '이 항목은 붙여넣지 않아요' },
+      { value: 'rename', label: '이름 바꿔서 붙여넣기', hint: '아래 이름으로 붙여넣어요' }
+    ],
+    initial: 'rename',
+    rename: {
+      suggested: freeName(look.name, taken, isFolder),
+      isFolder,
+      check: async (typed) => {
+        const checked = checkFileName(typed)
+        if (!checked.ok) return checked.message
+        return namesIn(serverId, folder).has(sameNameKey(checked.name)) ? '이미 있는 이름이에요' : null
       }
-    })
-  })
+    },
+    rest: () => rest,
+    many: note !== undefined
+  }
+}
 
 export async function paste(serverId: string, folder: string): Promise<void> {
-  const { clip, pasting, sameName } = useWork.getState()
+  const { clip, pasting } = useWork.getState()
   if (!clip || clip.serverId !== serverId) return
   // 같은 이름을 묻는 창은 하나다
-  if (pasting[serverId] !== undefined || sameName) return warn('복사하는 중이에요')
+  if (pasting[serverId] !== undefined) return warn('복사하는 중이에요')
   const say = (name: string): void => useWork.setState((s) => ({ pasting: { ...s.pasting, [serverId]: name } }))
   stopped.delete(serverId)
   say(revealed(baseName(clip.paths[0]!)))
@@ -425,30 +441,36 @@ export async function paste(serverId: string, folder: string): Promise<void> {
     const asks = (look: PasteLook): boolean => !look.same && look.to !== undefined
     const total = looked.value.length
     let forAll: SameChoice | undefined
+    const setting = useData.getState().settings?.files.onSameName ?? 'ask'
+    const bySetting = (look: PasteLook): SameChoice | undefined => (setting === 'ask' ? undefined : decided(look, setting))
     for (const [index, look] of looked.value.entries()) {
       if (stopped.has(serverId)) break
       let mode: PasteMode = look.same ? 'rename' : 'new'
+      let name: string | undefined
       if (asks(look)) {
-        // 폴더가 끼면 덮어쓰지 않는다. 모두에 고른 것이 덮어쓰기여도 다시 묻는다
-        const overwritable = look.from.kind === 'file' && look.to!.kind === 'file'
-        let choice = forAll === 'overwrite' && !overwritable ? undefined : forAll
+        // 모두에 고른 것이 덮어쓰기여도 폴더는 다시 묻는다
+        let choice = bySetting(look) ?? decided(look, forAll)
         if (!choice) {
           // 창은 그 서버의 화면 위에
           selectServer(serverId)
-          const answer = await askSame({ serverId, look, folder, index: index + 1, total, rest: looked.value.slice(index + 1).filter(asks).length })
-          if (!answer.choice) break
-          choice = answer.choice
+          const rest = looked.value.slice(index + 1).filter((one) => asks(one) && !bySetting(one)).length
+          const note = total > 1 ? `붙여넣는 ${total}개 중 ${index + 1}번째` : undefined
+          const answer = await askSameName(question(serverId, folder, look, note, rest), () => !stopped.has(serverId))
+          if (!answer) break
+          choice = answer.do as SameChoice
+          // 적은 이름은 지금 것에만
+          if (choice === 'rename') name = answer.name
           if (answer.all) forAll = choice
         }
         if (choice === 'skip') continue
         mode = choice
       }
       say(revealed(look.name))
-      let result = await api.files.paste(serverId, look.source, folder, mode, asAdmin)
+      let result = await api.files.paste(serverId, look.source, folder, mode, asAdmin, name)
       if (!result.ok && result.code === 'need-admin') {
         if (!(await askWork(serverId, 'paste', folder)) || stopped.has(serverId)) break
         asAdmin = true
-        result = await api.files.paste(serverId, look.source, folder, mode, true)
+        result = await api.files.paste(serverId, look.source, folder, mode, true, name)
       }
       if (result.ok) {
         made.push(result.value)

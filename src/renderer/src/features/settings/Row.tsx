@@ -11,7 +11,7 @@ import { Select } from '../../components/ui/Select'
 import { Switch } from '../../components/ui/Switch'
 import { changeSettings } from '../../stores/data'
 import { useUi } from '../../stores/ui'
-import { features } from '../../api'
+import { api, features } from '../../api'
 import { NOT_YET, text, type Context, type Control, type Item, type SettingKey } from './items'
 import { isOff } from './off'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
@@ -32,7 +32,7 @@ function write(key: SettingKey, value: unknown): void {
 
 /** "바꾼 값" 옆에 적는 기본값. 기본값과 같으면 null */
 function changedFrom(control: Control, settings: Settings): { key: SettingKey; value: unknown; label: string } | null {
-  if (control.kind !== 'switch' && control.kind !== 'number' && control.kind !== 'select') return null
+  if (control.kind !== 'switch' && control.kind !== 'number' && control.kind !== 'select' && control.kind !== 'folder') return null
   // 쓰지 않는 값이라 바뀌었다고도, 되돌리라고도 하지 않는다
   if (control.kind === 'switch' && control.unavailable) return null
   const { key } = control
@@ -45,7 +45,9 @@ function changedFrom(control: Control, settings: Settings): { key: SettingKey; v
         : '끔'
       : control.kind === 'number'
         ? `${String(value)}${control.baseUnit ?? control.unit}`
-        : (control.options.find((o) => o.value === String(value))?.label ?? String(value))
+        : control.kind === 'folder'
+          ? String(value)
+          : (control.options.find((o) => o.value === String(value))?.label ?? String(value))
   return { key, value, label }
 }
 
@@ -194,6 +196,12 @@ function RowControl({
         </OffReason>
       )
     }
+    case 'folder':
+      return (
+        <Button size="sm" aria-label={`${name} 바꾸기`} disabled={off} onClick={() => void api.transfers.pickFolder()}>
+          바꾸기
+        </Button>
+      )
     case 'always':
       return (
         <span className="flex items-center gap-1.5 text-small text-ink-muted">

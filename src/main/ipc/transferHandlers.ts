@@ -22,7 +22,7 @@ const isAnswer = (value: unknown): value is NameAnswer => {
 }
 const isAnswers = (value: unknown): value is NameAnswer[] => Array.isArray(value) && value.length <= transferMaxEntries && value.every(isAnswer)
 
-type Handled = Pick<Transfers, 'look' | 'lookCancel' | 'start' | 'list' | 'cancel' | 'cancelAll' | 'clearDone' | 'reveal'>
+type Handled = Pick<Transfers, 'look' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal'>
 
 export function createTransferHandlers(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>) {
   const known = (id: unknown): id is string => isId(id) && data.servers.get(id) !== undefined
@@ -30,7 +30,10 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
     look: (serverId: unknown, paths: unknown) => (known(serverId) && isItems(paths) ? transfers.look(serverId, paths) : invalid()),
     lookCancel: (serverId: unknown) => void (isId(serverId) && transfers.lookCancel(serverId)),
     start: (serverId: unknown, ticket: unknown, answers: unknown) => (known(serverId) && isNumber(ticket) && isAnswers(answers) ? transfers.start(serverId, ticket, answers) : invalid()),
+    checkName: (serverId: unknown, ticket: unknown, key: unknown, name: unknown) =>
+      known(serverId) && isNumber(ticket) && isNumber(key) && typeof name === 'string' && name.length <= 1024 ? transfers.checkName(serverId, ticket, key, name) : '요청이 올바르지 않아요',
     list: () => transfers.list(),
+    remove: (id: unknown) => void (isNumber(id) && transfers.remove(id)),
     cancel: (id: unknown) => void (isNumber(id) && transfers.cancel(id)),
     cancelAll: (serverId: unknown) => void (isId(serverId) && transfers.cancelAll(serverId)),
     clearDone: (serverId: unknown) => void (isId(serverId) && transfers.clearDone(serverId)),
@@ -43,5 +46,5 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
 /** ipcMain에 올리는 모양 */
 export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>) {
   const h = createTransferHandlers(transfers, data, pickFolder)
-  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersList]: h.list, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
+  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
 }

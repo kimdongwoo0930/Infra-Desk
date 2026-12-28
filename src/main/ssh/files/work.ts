@@ -860,7 +860,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     }
   }
 
-  async function pasteWith(serverId: string, hands: Hands, shownSource: string, shownFolder: string, mode: PasteMode, signal: AbortSignal, uid?: number): Promise<string> {
+  async function pasteWith(serverId: string, hands: Hands, shownSource: string, shownFolder: string, mode: PasteMode, typed: string | undefined, signal: AbortSignal, uid?: number): Promise<string> {
     const { session } = hands
     halt(signal)
     const shown = joinPath(shownFolder, baseName(shownSource))
@@ -883,7 +883,13 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       return joinPath(shownFolder, name)
     }
     const there = await namesIn(session, folder, limits)
-    if (mode === 'rename') name = freeName(name, there.keys, from.kind === 'dir')
+    if (mode === 'rename' && typed !== undefined) {
+      // 사용자가 적은 이름은 번호를 붙여 바꾸지 않는다. 있으면 실패한다
+      const checked = checkFileName(typed)
+      if (!checked.ok) throw new WorkError('invalid-name', checked.message)
+      name = checked.name
+      if (there.keys.has(sameNameKey(name))) throw exists()
+    } else if (mode === 'rename') name = freeName(name, there.keys, from.kind === 'dir')
     else if (there.keys.has(sameNameKey(name))) throw exists()
     const temp = joinPath(folder, tempName())
     const item = tempName()
@@ -906,7 +912,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     return joinPath(shownFolder, name)
   }
 
-  async function paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin = false): Promise<Result<string>> {
+  async function paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin = false, name?: string): Promise<Result<string>> {
     // 부른 바로 뒤의 취소도 듣고, 끄기 전에 묻는 수도 처음부터 센다
     const stopper = new AbortController()
     const running = copying.get(serverId) ?? new Set()
@@ -915,7 +921,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       elevated(asAdmin, { session, connection, server }, folder, async (hands, uid) => {
         if (uid !== undefined) admin.confirm(serverId, folder)
         try {
-          return await pasteWith(serverId, hands, source, folder, mode, stopper.signal, uid)
+          return await pasteWith(serverId, hands, source, folder, mode, name, stopper.signal, uid)
         } catch (error) {
           if (!(error instanceof WorkError && error.kind === 'failed')) throw error
           // cp의 실패는 까닭을 모른다. 꽉 찼는지, 권한 때문인지(그러면 관리자 길로) 본다

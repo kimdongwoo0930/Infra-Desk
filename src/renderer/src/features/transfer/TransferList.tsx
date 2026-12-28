@@ -1,0 +1,75 @@
+// 파일 패널 아래의 전송 목록. 고른 서버의 것만
+import { Check, FolderSearch, X } from 'lucide-react'
+import { revealLabel } from '../../../../shared/config/os'
+import { revealed } from '../../../../shared/rules/text'
+import { Button } from '../../components/ui/Button'
+import { cx } from '../../components/ui/cx'
+import { IconButton } from '../../components/ui/IconButton'
+import { transferListMaxPx } from '../../config/transfer'
+import { active, detailText, summaryText } from './format'
+import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
+
+export function TransferList({ serverId }: { serverId: string }) {
+  const all = useTransfers((s) => s.rows)
+  const rows = all.filter((row) => row.serverId === serverId)
+  if (!rows.length) return null
+  const running = rows.some(active)
+  return (
+    <section aria-label="전송" className="flex flex-none flex-col gap-2 border-t border-line px-3.5 py-2.5">
+      <div className="flex items-center gap-2 text-small">
+        <h3 className="font-bold">전송</h3>
+        <span className="min-w-0 flex-1 truncate text-ink-muted">{summaryText(rows)}</span>
+        <Button size="sm" variant="ghost" onClick={() => (running ? cancelAll(serverId) : clearDone(serverId))}>
+          {running ? '모두 취소' : '지우기'}
+        </Button>
+      </div>
+      <ul className="flex flex-col gap-2.5 overflow-y-auto" style={{ maxHeight: transferListMaxPx }}>
+        {rows.map((row) => (
+          <Line key={row.id} row={row} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Line({ row }: { row: Row }) {
+  const name = revealed(row.name)
+  const title = `다운로드 · ${name} → ${revealed(row.to)}`
+  const busy = active(row)
+  const stopped = row.state === 'stopped'
+  const detail = detailText(row, row.speed)
+  return (
+    <li className="flex flex-none flex-col gap-1">
+      <div className="flex items-center gap-2 text-small">
+        <span className="min-w-0 flex-1 truncate" title={title}>
+          {title}
+        </span>
+        {row.state === 'done' ? (
+          <Check aria-label="끝" className="size-3 flex-none text-success" />
+        ) : (
+          busy && <span className="flex-none text-ink-secondary tabular-nums">{row.percent}%</span>
+        )}
+        <button
+          type="button"
+          aria-label={`${name} ${busy ? '다운로드 취소' : '목록에서 지우기'}`}
+          title={busy ? '취소' : '목록에서 지우기'}
+          onClick={() => (busy ? cancelTransfer(row.id) : removeTransfer(row.id))}
+          className="flex size-5 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+      {(busy || stopped) && (
+        <div role="progressbar" aria-label={`${name} 다운로드`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.percent} className="h-1 overflow-hidden rounded-full bg-line">
+          <div className={cx('h-full rounded-full', stopped ? 'bg-danger' : 'bg-accent')} style={{ width: `${row.percent}%` }} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 text-small">
+        <span className={cx('min-w-0 flex-1 tabular-nums', stopped ? 'line-clamp-2 text-danger' : 'truncate text-ink-muted')} title={detail}>
+          {detail}
+        </span>
+        {row.state === 'done' && <IconButton size="sm" label={revealLabel(window.api.os)} icon={<FolderSearch />} onClick={() => void reveal(row.id)} />}
+      </div>
+    </li>
+  )
+}

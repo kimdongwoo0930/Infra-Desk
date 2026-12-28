@@ -1,0 +1,72 @@
+// 전송 줄에 적는 글과 수. 화면 없이 시험한다
+import type { Skipped, Transfer } from '../../../../shared/models/transfer'
+import { transferSpeedAfterMs, transferSpeedWindowMs } from '../../config/transfer'
+import { sizeText } from '../editor/describe'
+
+export const active = (t: Transfer): boolean => t.state === 'waiting' || t.state === 'scanning' || t.state === 'running'
+
+/** 0~100. 받는 동안 커진 파일도 100을 넘지 않는다. 크기를 모르면 파일 수로 */
+export function percentOf(t: Transfer): number {
+  if (t.state === 'done') return 100
+  const part = t.bytes > 0 ? t.bytesDone / t.bytes : t.files > 0 ? t.filesDone / t.files : 0
+  return Math.min(100, Math.max(0, Math.floor(part * 100)))
+}
+
+export interface Sample {
+  at: number
+  bytes: number
+}
+
+/** 최근 몇 초의 것만 남기고 더한다. 첫 표본은 속도를 보이기 시작할 때를 재려고 따로 둔다 */
+export function sampled(samples: Sample[], next: Sample): Sample[] {
+  const kept = samples.filter((one) => next.at - one.at <= transferSpeedWindowMs)
+  return [...kept, next]
+}
+
+/** 초당 바이트. 아직 보일 만하지 않으면 undefined */
+export function speedOf(samples: Sample[], since: number): number | undefined {
+  const first = samples[0]
+  const last = samples.at(-1)
+  if (!first || !last || last.at - since < transferSpeedAfterMs || last.at <= first.at) return undefined
+  return Math.max(0, last.bytes - first.bytes) / ((last.at - first.at) / 1000)
+}
+
+export function durationText(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds))
+  if (s < 60) return `${s}초`
+  if (s < 3600) return `${Math.ceil(s / 60)}분`
+  const minutes = Math.ceil(s / 60)
+  return `${Math.floor(minutes / 60)}시간${minutes % 60 ? ` ${minutes % 60}분` : ''}`
+}
+
+/** "링크 3개는 건너뛰었어요". 없으면 undefined */
+export function skippedText(skipped: Skipped | undefined): string | undefined {
+  if (!skipped) return undefined
+  const parts = [
+    skipped.links && `링크 ${skipped.links}개`,
+    skipped.special && `특수 파일 ${skipped.special}개`,
+    skipped.badName && `이름을 못 읽은 것 ${skipped.badName}개`,
+    skipped.denied && `권한 없는 폴더 ${skipped.denied}개`
+  ].filter(Boolean)
+  return parts.length ? `${parts.join(', ')}는 건너뛰었어요` : undefined
+}
+
+const count = (n: number): string => n.toLocaleString('ko-KR')
+
+/** 막대 아래 한 줄 */
+export function detailText(t: Transfer, speed: number | undefined): string {
+  const files = t.isFolder ? `파일 ${count(t.filesDone)} / ${count(t.files)}` : undefined
+  if (t.state === 'stopped') return t.message ?? '멈췄어요'
+  if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 받았어요` : '취소함'
+  if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
+  if (t.state !== 'running') return '기다리는 중'
+  const left = speed && t.bytes > t.bytesDone ? `${durationText((t.bytes - t.bytesDone) / speed)} 남음` : undefined
+  return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || '받는 중'
+}
+
+/** "1개 진행 중 · 1개 멈춤" */
+export function summaryText(all: Transfer[]): string {
+  const running = all.filter(active).length
+  const stopped = all.filter((t) => t.state === 'stopped').length
+  return [running && `${running}개 진행 중`, stopped && `${stopped}개 멈춤`].filter(Boolean).join(' · ')
+}

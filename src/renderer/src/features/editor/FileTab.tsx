@@ -5,7 +5,7 @@ import type { OpenedFile, Server } from '../../../../shared/models'
 import { fileProgressAfterMs, fileProgressEveryMs } from '../../../../shared/config/limits'
 import { NOISY_SHELL } from '../../../../shared/rules/fileMessage'
 import { revealed } from '../../../../shared/rules/text'
-import { api } from '../../api'
+import { api, features } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -15,6 +15,7 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { keyText } from '../../lib/osText'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
+import { download } from '../transfer/store'
 import { eolText, LANGUAGES, languageOf, ownerText, sizeText } from './describe'
 import type { Position } from './monaco/CodeView'
 import { checkDoc, NOT_CONNECTED, reloadWithAsk, saveDoc } from './save'
@@ -69,7 +70,7 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
         </div>
       )}
       {doc?.file ? (
-        <Opened key={key} docKey={key} path={path} file={doc.file} revision={doc.revision ?? 0} busy={Boolean(doc.reloading)} />
+        <Opened key={key} serverId={server.id} connected={connected} docKey={key} path={path} file={doc.file} revision={doc.revision ?? 0} busy={Boolean(doc.reloading)} />
       ) : doc?.error ? (
         <div role="alert" title={doc.error === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
           <EmptyState
@@ -181,7 +182,7 @@ function Header({ serverId, path, doc, connected }: { serverId: string; path: st
   )
 }
 
-function Opened({ docKey: key, path, file, revision, busy }: { docKey: string; path: string; file: OpenedFile; revision: number; busy: boolean }) {
+function Opened({ serverId, connected, docKey: key, path, file, revision, busy }: { serverId: string; connected: boolean; docKey: string; path: string; file: OpenedFile; revision: number; busy: boolean }) {
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 })
   const editMax = useData((s) => s.settings?.files.editMaxMB ?? 10)
   const { content } = file
@@ -204,6 +205,15 @@ function Opened({ docKey: key, path, file, revision, busy }: { docKey: string; p
             </p>
             <p className="text-small text-ink-muted">찾기도 불러온 {skipped > 0 ? '앞뒤' : '부분'}에서만 돼요</p>
           </div>
+          {features.transfer && (
+            <div className="ml-auto flex-none">
+              <OffReason reason={connected ? undefined : NOT_CONNECTED}>
+                <Button size="sm" disabled={!connected} onClick={() => void download(serverId, [path])}>
+                  다운로드
+                </Button>
+              </OffReason>
+            </div>
+          )}
         </div>
       )}
       <div className="min-h-0 flex-1">

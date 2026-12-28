@@ -1,4 +1,5 @@
 import type { ScreenBridge } from './bridge'
+import type { TransferBridge } from '../models/transfer'
 import type {
   AppInfo,
   ConnectionCheck,
@@ -105,6 +106,8 @@ export interface InfraDeskApi {
     /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
     summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
   }
+  /** 다운로드. 모양은 models/transfer.ts */
+  transfers: TransferBridge
   files: {
     /** 로그인 폴더 */
     home(serverId: string): Promise<Result<string>>
@@ -142,7 +145,8 @@ export interface InfraDeskApi {
     remove(serverId: string, ticket: number): Promise<Result<Removed>>
     /** 붙여넣기 전에 같은 이름이 있는지 본다 */
     pasteLook(serverId: string, sources: string[], folder: string, asAdmin?: boolean): Promise<Result<PasteLook[]>>
-    paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean): Promise<Result<string>>
+    /** name: 'rename'에서 사용자가 적은 이름. 없으면 번호를 붙인다 */
+    paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean, name?: string): Promise<Result<string>>
     pasteCancel(serverId: string): Promise<void>
   }
   settings: {

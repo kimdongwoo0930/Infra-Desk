@@ -21,7 +21,7 @@ import { createFileLinks, type FileLinksOptions } from '../files/links'
 import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { DownloadError, downloadFile, type DownloadFailure } from './download'
-import { planNames, resolveAnswers, type FileJob, type FolderJob, type Item, type Planned } from './plan'
+import { checkRename, planNames, resolveAnswers, type FileJob, type FolderJob, type Item, type Planned } from './plan'
 import { scan, TooMany, type ScanLimits } from './scan'
 
 export interface TransfersOptions extends Pick<FileLinksOptions, 'connect'> {
@@ -381,7 +381,7 @@ export function createTransfers({ data, home, holdAwake, reveal, changed, connec
     const ids = resolved.items.map((item) => {
       const id = ++lastId
       lines.set(id, {
-        shown: { id, serverId, direction: 'download', name: item.name, isFolder: item.isFolder, files: item.files.length, filesDone: 0, bytes: item.files.reduce((all, file) => all + file.remote.size, 0), bytesDone: 0, state: 'waiting' },
+        shown: { id, serverId, direction: 'download', name: item.name, isFolder: item.isFolder, files: item.files.length, filesDone: 0, bytes: item.files.reduce((all, file) => all + file.remote.size, 0), bytesDone: 0, state: 'waiting', ...(item.skipped && { skipped: item.skipped }) },
         server,
         bound: found.bound,
         root: found.root,
@@ -418,11 +418,23 @@ export function createTransfers({ data, home, holdAwake, reveal, changed, connec
     start,
     list,
     cancel,
+    async checkName(serverId: string, ticket: number, key: number, name: string): Promise<string | null> {
+      const found = looks.get(serverId)
+      if (!found || found.ticket !== ticket) return '다시 골라 주세요'
+      return checkRename(found.planned, key, name, platform().os).catch((error: unknown) => reasonOf(error))
+    },
+    remove(id: number): void {
+      const line = lines.get(id)
+      if (!line || open(line)) return
+      lines.delete(id)
+      update()
+    },
     cancelAll(serverId: string): void {
-      for (const line of [...lines.values()]) if (line.server.id === serverId) cancel(line.shown.id)
+      // 멈춘 줄의 까닭은 남긴다
+      for (const line of [...lines.values()]) if (line.server.id === serverId && open(line)) cancel(line.shown.id)
     },
     clearDone(serverId: string): void {
-      for (const [id, line] of lines) if (line.server.id === serverId && (line.shown.state === 'done' || line.shown.state === 'cancelled')) lines.delete(id)
+      for (const [id, line] of lines) if (line.server.id === serverId && !open(line)) lines.delete(id)
       update()
     },
     async reveal(id: number): Promise<Result<void>> {
@@ -445,6 +457,8 @@ export function createTransfers({ data, home, holdAwake, reveal, changed, connec
       update()
     },
     probe: (): void => links.probe(),
+    /** 도는 다운로드의 줄 수. 끄기 전에 묻는다 */
+    running: (): number => [...lines.values()].filter(open).length,
     /** 앱이 꺼진다. 받던 임시 파일은 바로 지운다 */
     closeAll(): void {
       closed = true

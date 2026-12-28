@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2 } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2 } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
@@ -19,6 +19,8 @@ import { baseName, closed, folderFor, isFolder } from '../features/files/entries
 import { NameInput } from '../features/files/NameInput'
 import { ProgressLine } from '../features/files/ProgressLine'
 import { askRemove, cancelEdit, copyItems, copyPaths, paste, startNew, startRename, useWork, type Edit } from '../features/files/store'
+import { download } from '../features/transfer/store'
+import { TransferList } from '../features/transfer/TransferList'
 import { AdminAction } from '../features/sudo/AdminAction'
 import { useReturnFocus } from '../lib/focus'
 import { useHeld } from '../lib/held'
@@ -120,6 +122,8 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           <ProgressLine serverId={server.id} />
         </>
       )}
+      {/* 끊긴 동안에도 멈춘 줄이 보이게 */}
+      {features.transfer && <TransferList serverId={server.id} />}
     </aside>
   )
 }
@@ -496,6 +500,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     const mac = window.api.os === 'mac'
     return [
       item('열기', <SquareArrowOutUpRight />, () => (isFolder(entry) ? activate(entry) : openEntry(entry)), { shortcut: mac ? '⏎' : 'Enter', tip: off ?? closed(entry) ?? one }),
+      ...(features.transfer ? [item('다운로드', <Download />, () => void download(serverId, targets), { tip: off })] : []),
       { type: 'separator' },
       item('복사', <Copy />, () => copyItems(serverId, targets), { shortcut: keyText('fileCopy'), tip: off }),
       { ...put, ...(off && { tip: off }) },

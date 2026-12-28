@@ -150,9 +150,10 @@ export const api: InfraDeskApi = {
     removeDrop: async (serverId) => window.api.files.removeDrop(serverId),
     remove: (serverId, ticket) => later(async () => window.api.files.remove(serverId, ticket)),
     pasteLook: (serverId, sources, folder, asAdmin) => later(async () => window.api.files.pasteLook(serverId, sources, folder, asAdmin)),
-    paste: (serverId, source, folder, mode, asAdmin) => later(async () => window.api.files.paste(serverId, source, folder, mode, asAdmin)),
+    paste: (serverId, source, folder, mode, asAdmin, name) => later(async () => window.api.files.paste(serverId, source, folder, mode, asAdmin, name)),
     pasteCancel: async (serverId) => window.api.files.pasteCancel(serverId)
   },
+  transfers: window.api.transfers,
   settings: {
     async get() {
       const old = localStorage.getItem(LEGACY_SETTINGS)
