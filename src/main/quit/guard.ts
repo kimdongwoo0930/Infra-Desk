@@ -7,7 +7,7 @@ export interface GuardedWindow {
   id: number
   /** 화면에 묻는다 */
   ask: (reason: QuitReason) => void
-  /** OS의 창. true면 저장 안 하고 끈다 */
+  /** OS의 창. true면 끈다 */
   askOs: (reason: QuitReason, names: string[]) => Promise<boolean>
   close: () => void
 }
@@ -22,12 +22,12 @@ export interface UnsavedGuard {
   /** true면 지금은 닫지 않는다 */
   blocksClose: (window: GuardedWindow) => boolean
   /** true면 지금은 끄지 않는다 */
-  blocksQuit: (windows: GuardedWindow[]) => boolean
+  blocksQuit: (windows: GuardedWindow[], reason?: 'quit' | 'logout') => boolean
   answer: (id: number, answer: QuitAnswer) => void
 }
 
-/** busy: 저장 안 한 파일이 없어도 물어야 하는 일(복사)이 돌고 있다 */
-export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (reason: QuitReason) => boolean = () => false): UnsavedGuard {
+/** busy: 저장 안 한 파일이 없어도 물어야 하는 일(복사, 전송)이 돌고 있다. later: 전송이 끝나면 끄기를 골랐다 */
+export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (reason: QuitReason) => boolean = () => false, later: () => void = () => {}): UnsavedGuard {
   const unsaved = new Map<number, string[]>()
   /** 버려도 된다고 한 창 */
   const approved = new Set<number>()
@@ -41,8 +41,8 @@ export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (re
     waiting.delete(id)
     clearTimeout(asked.timer)
     approved.add(id)
-    if (asked.reason === 'quit') quit()
-    else asked.window.close()
+    if (asked.reason === 'close') asked.window.close()
+    else quit()
   }
 
   const ask = (window: GuardedWindow, reason: QuitReason): void => {
@@ -80,7 +80,7 @@ export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (re
       // 끄려던 것이었는데 화면이 없어졌으면 마저 끈다
       const asked = waiting.get(id)
       waiting.delete(id)
-      if (asked?.reason === 'quit') quit()
+      if (asked && asked.reason !== 'close') quit()
     },
     holds: (id) => (unsaved.get(id)?.length ?? 0) > 0,
     blocksClose: (window) => {
@@ -88,9 +88,9 @@ export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (re
       ask(window, 'close')
       return true
     },
-    blocksQuit: (windows) => {
-      const holding = windows.filter((window) => held(window.id, 'quit'))
-      for (const window of holding) ask(window, 'quit')
+    blocksQuit: (windows, reason = 'quit') => {
+      const holding = windows.filter((window) => held(window.id, reason))
+      for (const window of holding) ask(window, reason)
       return holding.length > 0
     },
     answer: (id, answer) => {
@@ -102,6 +102,8 @@ export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (re
       if (answer === 'proceed') return proceed(id)
       clearTimeout(asked.timer)
       waiting.delete(id)
+      // 버려도 된다고 적지 않는다. 끄기 직전에 다시 묻는다
+      if (answer === 'later') later()
     }
   }
 }

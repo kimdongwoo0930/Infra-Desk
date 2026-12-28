@@ -11,16 +11,19 @@ import {
   type IpcMainInvokeEvent,
   type WebContents
 } from 'electron'
-import { IPC, type ThemeName } from '../shared/bridge/bridge'
+import { EVENTS, IPC, type ThemeName } from '../shared/bridge/bridge'
 import { installAppMenu } from './app/appMenu'
 import { closeDebugging } from './app/debugGuard'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
 import { createPasteGate } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
-import { createUnsavedGuard, type GuardedWindow } from './app/unsavedGuard'
+import { quitChannels } from './quit/channels'
+import { askSilent, askWindowless, busyFor, type ShowQuestion } from './quit/ask'
+import { createDrain, type Work } from './quit/drain'
+import { createUnsavedGuard, type GuardedWindow } from './quit/guard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
-import { sendTo } from './ipc/send'
+import { sendTo, sendToWindows } from './ipc/send'
 import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
@@ -30,7 +33,7 @@ import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
 import { adminForgetOnLock } from './config/serverFiles'
-import { quitSilentMs, unsavedNamesMax, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
+import { quitDrainPollMs, quitSilentMs, unsavedNamesMax, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 // 맨 먼저 해야 한다. 앱이 준비된 뒤에 지우면 통로가 이미 열려 있다
 if (__DEBUG_BUILD__ === 'none') closeDebugging(app.commandLine, process.argv, platform().os === 'windows')
@@ -127,30 +130,41 @@ function handleEdit(): void {
   })
 }
 
-// 맥은 창을 닫아도 앱이 남아서 복사가 이어진다
-const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs, (reason) => (reason === 'quit' || platform().os !== 'mac') && services.files.work.copies() + services.files.work.removes() + services.transfers.running() > 0)
+/** 끄기 전에 볼 하던 일 */
+const work = (): Work => ({ lines: services.transfers.list(), copies: services.files.work.copies(), removes: services.files.work.removes() })
+
+// [전송 끝나면 끄기]의 기다림
+const drain = createDrain(work, () => app.quit(), quitDrainPollMs, () => sendToWindows(EVENTS.quitChanged))
+
+const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs, (reason) => busyFor(reason, platform().os, work()), () => drain.start())
+
+const showOn =
+  (window?: BrowserWindow): ShowQuestion =>
+  async (question) =>
+    (window ? await dialog.showMessageBox(window, question) : await dialog.showMessageBox(question)).response
 
 const guarded = (window: BrowserWindow): GuardedWindow => ({
   id: window.webContents.id,
   ask: (reason) => sendTo(window.webContents, IPC.quitAsk, reason),
-  askOs: async (reason, names) => {
-    const leave = reason === 'quit' ? '끄기' : '닫기'
-    const { response } = await dialog.showMessageBox(window, {
-      type: 'warning',
-      message: names.length ? '저장 안 한 파일이 있어요' : services.files.work.removes() > 0 ? '삭제하는 중이에요' : services.files.work.copies() > 0 ? '복사하는 중이에요' : services.transfers.uploading() ? '업로드하는 중이에요' : '다운로드하는 중이에요',
-      detail: names.length
-        ? `${names.slice(0, 10).join('\n')}\n\n화면이 답하지 않아서 저장할 수 없어요.`
-        : services.files.work.removes() > 0
-          ? `${leave === '끄기' ? '꺼도' : '창을 닫아도'} 서버에서는 지우던 폴더를 끝까지 지워요.`
-          : `${leave === '끄기' ? '끄면' : '창을 닫으면'} 멈춰요.`,
-      buttons: ['취소', names.length ? `저장 안 하고 ${leave}` : leave],
-      defaultId: 0,
-      cancelId: 0
-    })
-    return response === 1
-  },
+  askOs: (reason, names) => askSilent(showOn(window), reason, names, work, platform().os),
   close: () => window.close()
 })
+
+/** 창이 없는 맥에서 묻는 중이거나, 그 창에서 [멈추고 끄기]를 골랐다 */
+let windowless: 'asking' | 'stop' | undefined
+
+/** true면 지금은 끄지 않는다 */
+function blocksWindowlessQuit(): boolean {
+  if (windowless === 'stop' || (!drain.waiting() && !busyFor('quit', platform().os, { ...work(), copies: 0, removes: 0 }))) return false
+  if (windowless === 'asking') return true
+  windowless = 'asking'
+  void askWindowless(showOn(), work()).then((picked) => {
+    windowless = picked === 'stop' ? 'stop' : undefined
+    if (picked === 'stop') app.quit()
+    if (picked === 'wait') drain.start()
+  })
+  return true
+}
 
 function handleUnsaved(): void {
   ipcMain.on(IPC.unsaved, (event, names: unknown) => {
@@ -158,7 +172,7 @@ function handleUnsaved(): void {
     unsaved.report(event.sender.id, names.filter((name): name is string => typeof name === 'string'))
   })
   ipcMain.on(IPC.quitAnswer, (event, answer: unknown) => {
-    if (!fromOurWindow(event) || (answer !== 'seen' && answer !== 'cancel' && answer !== 'proceed')) return
+    if (!fromOurWindow(event) || (answer !== 'seen' && answer !== 'cancel' && answer !== 'proceed' && answer !== 'later')) return
     unsaved.answer(event.sender.id, answer)
   })
 }
@@ -219,7 +233,7 @@ function createWindow(): void {
   window.on('close', block)
   // Windows의 로그아웃·종료
   window.on('query-session-end', (event) => {
-    if (unsaved.blocksQuit([guarded(window)])) event.preventDefault()
+    if (unsaved.blocksQuit([guarded(window)], 'logout')) event.preventDefault()
   })
 
   void window.loadURL(DEV_URL ?? APP_INDEX)
@@ -271,7 +285,7 @@ void app.whenReady().then(() => {
   handleZoom()
   handleEdit()
   handleUnsaved()
-  services.listen(fromOurWindow)
+  services.listen(fromOurWindow, quitChannels(drain))
   installAppMenu(shownOs(app.isPackaged))
   serveApp(RENDERER_DIR)
   createWindow()
@@ -291,11 +305,13 @@ app.on('window-all-closed', () => {
 
 // 저장 안 한 파일이 있으면 화면에 묻고 나서 끈다. 창을 닫기 전, will-quit의 정리 전이다
 app.on('before-quit', (event) => {
-  if (unsaved.blocksQuit(BrowserWindow.getAllWindows().map(guarded))) event.preventDefault()
+  const windows = BrowserWindow.getAllWindows()
+  if (windows.length ? unsaved.blocksQuit(windows.map(guarded)) : blocksWindowlessQuit()) event.preventDefault()
 })
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
+  drain.stop()
   services.terminals.closeAll()
   services.files.closeAll()
   services.transfers.closeAll()

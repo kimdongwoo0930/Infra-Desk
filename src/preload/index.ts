@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
+import type { QuitBridge } from '../shared/bridge/quit'
 import type { Os } from '../shared/config/os'
 import type { TransferBridge } from '../shared/models/transfer'
 import { exposeDevBridge } from './dev'
@@ -132,6 +133,12 @@ const transfers: TransferBridge = {
   onChanged: (cb) => listen(EVENTS.transfersChanged, cb)
 }
 
+const quit: QuitBridge = {
+  state: call(INVOKE.quitState),
+  stop: call(INVOKE.quitStop),
+  onChanged: (cb) => listen(EVENTS.quitChanged, cb)
+}
+
 const terminal: TerminalBridge = {
   create: call(INVOKE.terminalCreate),
   start: call(INVOKE.terminalStart),
@@ -163,6 +170,7 @@ const bridge: PreloadBridge = {
   terminal,
   files,
   transfers,
+  quit,
   leftovers,
   screen,
   os: initial?.os ?? 'mac',
@@ -181,7 +189,7 @@ const bridge: PreloadBridge = {
   unsaved: (names) => ipcRenderer.send(IPC.unsaved, names),
   onQuitAsk: (cb) => {
     const listener = (_event: IpcRendererEvent, reason: unknown): void => {
-      if (reason === 'quit' || reason === 'close') cb(reason)
+      if (reason === 'quit' || reason === 'close' || reason === 'logout') cb(reason)
     }
     ipcRenderer.on(IPC.quitAsk, listener)
     return () => ipcRenderer.removeListener(IPC.quitAsk, listener)

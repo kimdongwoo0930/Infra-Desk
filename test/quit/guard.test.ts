@@ -1,7 +1,7 @@
 // 저장 안 한 파일이 있을 때 끄기·닫기를 막는 것과, 화면이 답하지 않을 때
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createUnsavedGuard, type GuardedWindow } from '../../src/main/app/unsavedGuard'
+import { createUnsavedGuard, type GuardedWindow } from '../../src/main/quit/guard'
 
 const SILENT = 30
 const later = (ms = SILENT * 3): Promise<void> => new Promise((done) => setTimeout(done, ms))
@@ -101,4 +101,39 @@ test('저장 안 한 것이 없어도 복사하는 중이면 묻고, 끄겠다�
   guard.answer(1, 'proceed')
   assert.deepEqual([seen.asked, seen.quit], [1, 1])
   assert.equal(guard.blocksQuit([window]), false)
+})
+
+test('전송이 끝나면 끄기를 고르면 창을 그대로 두고 알려 주며, 다시 끄면 또 묻는다', async () => {
+  let later_ = 0
+  let quit = 0
+  const asked: string[] = []
+  const guard = createUnsavedGuard(() => void quit++, SILENT, () => true, () => void later_++)
+  const window: GuardedWindow = { id: 1, ask: (reason) => void asked.push(reason), askOs: async () => false, close: () => {} }
+  guard.blocksQuit([window])
+  guard.answer(1, 'seen')
+  guard.answer(1, 'later')
+  await later()
+  assert.deepEqual([later_, quit], [1, 0])
+  assert.equal(guard.blocksQuit([window]), true)
+  assert.equal(asked.length, 2)
+  guard.answer(1, 'proceed')
+  assert.equal(quit, 1)
+})
+
+test('끄기 직전에 저장 안 한 파일이 생겼으면 다시 묻는다', () => {
+  const { guard, window, seen } = setup()
+  guard.report(1, ['a'])
+  assert.equal(guard.blocksQuit([window]), true)
+  guard.answer(1, 'later')
+  // 기다림이 끝나 다시 끈다
+  assert.equal(guard.blocksQuit([window]), true)
+  assert.deepEqual(seen.asked, ['quit', 'quit'])
+})
+
+test('로그아웃에서 [저장 안 하고 끄기]를 골라도 앱을 끈다', () => {
+  const { guard, window, seen } = setup()
+  guard.report(1, ['a'])
+  assert.equal(guard.blocksQuit([window], 'logout'), true)
+  guard.answer(1, 'proceed')
+  assert.deepEqual([seen.asked, seen.quit, seen.closed], [['logout'], 1, 0])
 })

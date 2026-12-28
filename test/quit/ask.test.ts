@@ -1,0 +1,61 @@
+// 무엇이 끄기를 붙드는지와, 화면에 물을 수 없을 때의 OS 창
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { askSilent, askWindowless, busyFor, type OsQuestion } from '../../src/main/quit/ask'
+import type { Work } from '../../src/main/quit/drain'
+import type { Transfer } from '../../src/shared/models/transfer'
+
+const line = (state: Transfer['state'], more: Partial<Transfer> = {}): Transfer => ({ id: 1, serverId: 's', direction: 'upload', name: 'f', isFolder: false, files: 1, filesDone: 0, bytes: 10, bytesDone: 0, state, ...more })
+const work = (lines: Transfer[] = [], copies = 0, removes = 0): Work => ({ lines, copies, removes })
+
+function windows(...picks: number[]) {
+  const asked: OsQuestion[] = []
+  return { asked, show: async (question: OsQuestion) => (asked.push(question), picks[asked.length - 1] ?? 0) }
+}
+
+test('옮기는 줄과 저절로 이어질 멈춤만 붙든다', () => {
+  for (const [state, holds] of [[line('running'), true], [line('waiting'), true], [line('scanning'), true], [line('paused', { auto: true }), true], [line('paused'), false], [line('asking'), false], [line('stopped'), false], [line('done'), false]] as const) {
+    assert.equal(busyFor('quit', 'mac', work([state])), holds, `${state.state} ${state.auto}`)
+  }
+})
+
+test('맥에서 창을 닫는 것은 묻지 않고, 로그아웃은 전송 때문에 막지 않는다', () => {
+  const moving = work([line('running')])
+  assert.equal(busyFor('close', 'mac', moving), false)
+  assert.equal(busyFor('close', 'windows', moving), true)
+  assert.equal(busyFor('logout', 'windows', moving), false)
+  assert.equal(busyFor('logout', 'windows', work([], 1)), true)
+})
+
+test('전송이면 [취소] [멈추고 끄기]로 묻고, 복사·삭제가 같이 돌면 덧붙인다', async () => {
+  const { asked, show } = windows(1)
+  const lines = [line('running'), line('paused', { auto: true }), line('running', { direction: 'download' }), line('asking')]
+  assert.equal(await askSilent(show, 'quit', [], () => work(lines, 1), 'mac'), true)
+  assert.deepEqual(asked.map(({ message, detail, buttons }) => [message, detail, buttons]), [
+    ['전송이 아직 끝나지 않았어요', '업로드 2개와 다운로드 1개가 남았어요. 멈추고 꺼도 다음에 이어서 할 수 있어요. 복사하는 중이에요. 끄면 멈춰요', ['취소', '멈추고 끄기']]
+  ])
+})
+
+test('저장 안 한 파일을 먼저 묻는다. 취소하면 전송은 묻지 않는다', async () => {
+  const first = windows(0)
+  assert.equal(await askSilent(first.show, 'quit', ['a.txt'], () => work([line('running')]), 'mac'), false)
+  assert.equal(first.asked.length, 1)
+  const both = windows(1, 0)
+  assert.equal(await askSilent(both.show, 'quit', ['a.txt'], () => work([line('running')]), 'mac'), false)
+  assert.deepEqual(both.asked.map(({ message }) => message), ['저장 안 한 파일이 있어요', '전송이 아직 끝나지 않았어요'])
+  const only = windows(1)
+  assert.equal(await askSilent(only.show, 'quit', ['a.txt'], () => work(), 'mac'), true)
+  assert.equal(only.asked.length, 1)
+})
+
+test('복사·삭제만 돌면 지금까지의 창', async () => {
+  const { asked, show } = windows(0)
+  assert.equal(await askSilent(show, 'quit', [], () => work([], 0, 1), 'mac'), false)
+  assert.deepEqual([asked[0]!.message, asked[0]!.detail, asked[0]!.buttons], ['삭제하는 중이에요', '삭제하는 중이에요. 꺼도 서버에서는 지우던 폴더를 끝까지 지워요', ['취소', '끄기']])
+})
+
+test('창이 없으면 세 갈래로 묻는다', async () => {
+  for (const [pick, expected] of [[0, 'cancel'], [1, 'stop'], [2, 'wait']] as const) {
+    assert.equal(await askWindowless(windows(pick).show, work([line('running')])), expected)
+  }
+})

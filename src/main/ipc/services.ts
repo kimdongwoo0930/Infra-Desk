@@ -223,12 +223,13 @@ export function createServices(onSettings: () => void) {
     }
   })
 
-  function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen) })
+  /** more: 창과 켜고 끄는 일처럼 index.ts가 갖고 있는 채널 */
+  function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean, more: Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>>): void {
+    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
-        return all(event.sender.id)[channel](...args)
+        return all(event.sender.id)[channel]?.(...args)
       })
     }
   }

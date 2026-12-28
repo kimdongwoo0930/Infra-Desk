@@ -28,5 +28,8 @@ export const screenWriteDelayMs = 1000
 /** 끄기 전에 물었는데 화면이 이 안에 답이 없으면 OS의 창으로 묻는다 */
 export const quitSilentMs = 3000
 
+/** [전송 끝나면 끄기]로 기다릴 때 끝났는지 보는 간격(ms). 늘리면 다 끝난 뒤 꺼지기까지 그만큼 늦다 */
+export const quitDrainPollMs = 500
+
 /** 화면이 알려 주는 저장 안 한 파일 이름의 수. 열 수 있는 파일 탭보다 넉넉히 */
 export const unsavedNamesMax = 1000

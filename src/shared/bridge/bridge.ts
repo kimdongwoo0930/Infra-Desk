@@ -12,7 +12,7 @@ import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from 
 import type { TransferBridge } from '../models/transfer'
 import type { RestoredScreen, ScreenLayout } from '../models/screen'
 import type { MenuCommand } from './menu'
-import type { QuitAnswer, QuitReason } from './quit'
+import type { QuitAnswer, QuitBridge, QuitReason } from './quit'
 import type { Os } from '../config/os'
 
 export type ThemeName = 'dark' | 'light'
@@ -120,6 +120,8 @@ export const INVOKE = {
   transfersClearDone: 'transfers:clearDone',
   transfersReveal: 'transfers:reveal',
   transfersPickFolder: 'transfers:pickFolder',
+  quitState: 'quit:state',
+  quitStop: 'quit:stop',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
@@ -145,7 +147,9 @@ export const EVENTS = {
   /** 남아 있는 터미널의 알림 전부 */
   leftoversChanged: 'leftovers:changed',
   transfersChanged: 'transfers:changed',
-  transfersPicked: 'transfers:picked'
+  transfersPicked: 'transfers:picked',
+  /** 끄려고 기다리는 것이 바뀌었다. 값은 state()로 읽는다 */
+  quitChanged: 'quit:changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -302,6 +306,7 @@ export interface PreloadBridge {
   store: DataBridge
   files: FilesBridge
   transfers: TransferBridge
+  quit: QuitBridge
   terminal: TerminalBridge
   leftovers: LeftoverBridge
   screen: ScreenBridge

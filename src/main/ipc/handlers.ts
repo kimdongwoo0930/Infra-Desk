@@ -42,8 +42,8 @@ export interface HandlerDeps {
   beforeServerRemoved?: (id: string) => Promise<boolean>
 }
 
-/** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts, 전송은 transferHandlers.ts가 맡는다 */
-export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}`>, (...args: unknown[]) => unknown>
+/** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts, 전송은 transferHandlers.ts, 끄기는 quit/channels.ts가 맡는다 */
+export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}` | `quit:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
