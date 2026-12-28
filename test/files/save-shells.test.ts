@@ -2,7 +2,7 @@
 // cksum의 값은 진짜 cksum과 견준다
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { adminScript, probeScript, rootInput } from '../../src/main/commands/files/common/admin'
@@ -179,4 +179,20 @@ test('아주 긴 경로도 로그인 셸에 주는 글이 인자 상한을 넘�
   const made = guardScript(long, MARKS, { uid: 0 }).script
   // 리눅스의 인자 하나는 128KB까지
   assert.ok(scriptLine(over).length < 128 * 1024 && scriptLine(made).length < 192 * 1024, `${scriptLine(over).length} ${scriptLine(made).length}`)
+})
+
+test('저장 글(맥): 연 것이 그 이름의 파일이 아니면 아무것도 비우지 않는다. 관리자 권한의 길은 그대로다', { skip: process.platform !== 'darwin' }, () => {
+  const dir = realpathSync.native(tempDir())
+  const at = (name: string): string => join(dir, name)
+  for (const [name, text] of [['target', 'old'], ['temp', 'new'], ['kept', ''], ['victim', 'old']] as const) writeFileSync(at(name), text)
+  const sum = (text: string): string => execFileSync('cksum', { input: text, encoding: 'utf8' }).trim()
+  const paths = { temp: at('temp'), target: at('target'), backup: at('kept'), expected: sum('old'), next: sum('new') }
+  const marks = { start: 'S', done: 'D' }
+  const { script } = overwriteScript(paths, marks)
+  // 4번으로 연 뒤에 이름을 링크로 바꾼다. 가리키는 곳의 내용은 원래 것과 같다
+  const swapped = script.replace('f=$(', `rm "$to" && ln -s '${at('victim')}' "$to"; f=$(`)
+  assert.notEqual(swapped, script)
+  assert.equal(spawnSync('/bin/sh', ['-c', swapped]).status, SAVE_EXIT.target)
+  assert.equal(readFileSync(at('victim'), 'utf8'), 'old')
+  assert.doesNotMatch(overwriteScript(paths, marks, { uid: 501 }).script, /exec 5<>/)
 })

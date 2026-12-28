@@ -2,6 +2,7 @@
 // 저장(save.ts)처럼 원래 파일을 바꿔치기하지 않는다. 원래 내용의 사본은 만들지 않는다: 새 내용이 임시 파일에 온전히 있다
 import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
+import { emptyOpened, sameAsOpened } from './opened'
 import { onlyMine } from './private'
 import type { SaveMarks } from './save'
 
@@ -67,6 +68,19 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     'else s=$(cksum < "$1") && [ -n "$s" ] && [ "$s" = "$(cksum < "$2")" ]; fi',
     '}',
     ...ENTER,
+    'os=$(uname -s)',
+    ...emptyOpened,
+    // /proc이 없는 맥(BSD). 4번이 그 이름의 파일인지 보고, 비우기와 쓰기와 견주기를 모두 연 것에 한다
+    'opened() {',
+    `f=$(${sameAsOpened.id} <&4) && [ -n "$f" ] && [ "$f" = "$(${sameAsOpened.id} "$2")" ] || return ${REPLACE_EXIT.target}`,
+    `exec 5< "$2" || return ${REPLACE_EXIT.notWritable}`,
+    `[ "$f" = "$(${sameAsOpened.id} <&5)" ] || return ${REPLACE_EXIT.target}`,
+    `can_empty || return ${REPLACE_EXIT.notWritable}`,
+    `echo 2>/dev/null > "$1.began" || return ${REPLACE_EXIT.noTemp}`,
+    `empty 4 && cat < "$1" >&4 && cmp -s "$1" - <&5 || return ${REPLACE_EXIT.broken}`,
+    'touch -h -r "$1" "$2" 2>/dev/null',
+    'rm -f "$1" "$1.began"',
+    '}',
     'put() {',
     // 폴더에 못 들어갔거나 내 것이 아니다
     '[ "$here" = 0 ] || return "$here"',
@@ -78,6 +92,7 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     // 비우지 않고 열어 본다
     `( : >> "$2" ) 2>/dev/null || return ${REPLACE_EXIT.notWritable}`,
     `exec 4<> "$2" || return ${REPLACE_EXIT.notWritable}`,
+    'if [ ! -e /proc/self/fd/4 ]; then case $os in Darwin|*BSD) opened "$1" "$2"; return;; esac; fi',
     'out=$2',
     // 여기서부터는 이름이 아니라 연 파일에 쓴다. 검사 뒤에 링크로 바꿔 놓아도 다른 파일에 쓰지 않는다
     'if [ -e /proc/self/fd/4 ]; then',

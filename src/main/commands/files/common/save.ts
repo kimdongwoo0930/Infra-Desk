@@ -3,6 +3,7 @@
 // 견주기와 옮겨 담기가 서버의 한 셸에서 이어진다. 따로 하면 그 사이에 원래 파일이 다른 것으로 바뀔 수 있다
 import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
+import { emptyOpened, sameAsOpened } from './opened'
 import { onlyMine } from './private'
 
 export const SAVE_EXIT = {
@@ -122,6 +123,28 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     `else exit ${SAVE_EXIT.broken}`,
     'fi'
   ]
+  /**
+   * write와 같은 일을 맥에서 로그인한 사용자의 권한으로. 비우기 전에 쓸 것과 읽을 것을 모두 열어 4번과 같은지 본다:
+   * 5 새 내용을 쓴다, 6 원래 내용을 옮긴다, 7 쓴 것을 견준다, 8 되돌려 쓴다, 9 되돌린 것을 견준다
+   */
+  const writeOpened = [
+    ...emptyOpened,
+    `f=$(${sameAsOpened.id} <&4) && [ -n "$f" ] && [ "$f" = "$(${sameAsOpened.id} "$to")" ] || exit ${SAVE_EXIT.target}`,
+    'exec 5<> "$to" 6< "$to" 7< "$to" 8<> "$to" 9< "$to"',
+    ...[5, 6, 7, 8, 9].map((n) => `[ "$f" = "$(${sameAsOpened.id} <&${n})" ] || exit ${SAVE_EXIT.target}`),
+    `now=$(cksum <&4) && [ -n "$now" ] || exit ${SAVE_EXIT.noCksum}`,
+    `[ "$now" = ${shQuoted(expected)} ] || exit ${SAVE_EXIT.changed}`,
+    `can_empty && ${ours('"$kept"')} || exit ${SAVE_EXIT.noBackup}`,
+    `if ! cat <&6 > "$kept" || ! ${same('"$kept"', expected)}; then rm -f "$kept"; exit ${SAVE_EXIT.noBackup}; fi`,
+    `if empty 5 && cat <&3 >&5 && [ "$(cksum <&7)" = ${shQuoted(next)} ]; then`,
+    'rm -f "$from" "$kept"',
+    `printf '%s %s\\n' ${shQuoted(marks.done)} ${shQuoted(next)}`,
+    `elif empty 8 && cat < "$kept" >&8 && [ "$(cksum <&9)" = ${shQuoted(expected)} ]; then`,
+    'rm -f "$from" "$kept"',
+    `exit ${SAVE_EXIT.restored}`,
+    `else exit ${SAVE_EXIT.broken}`,
+    'fi'
+  ]
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ from: temp, to: target, kept: backup }),
@@ -139,8 +162,7 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     ...write('/proc/self/fd/4'),
     // /proc이 없는 곳(macOS)
     'else',
-    ...(root ? folderGuard(root.uid) : []),
-    ...write('"$to"'),
+    ...(root ? [...folderGuard(root.uid), ...write('"$to"')] : ['case $(uname -s) in', 'Darwin|*BSD)', ...writeOpened, ';;', '*)', ...write('"$to"'), ';;', 'esac']),
     'fi'
   ])
   return masked(script, [expected, next])

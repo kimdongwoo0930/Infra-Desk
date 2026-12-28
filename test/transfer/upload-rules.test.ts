@@ -170,3 +170,19 @@ test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 거기일 �
     outside.kill()
   }
 })
+
+/** 검사를 지난 뒤, 열기 앞에 이름을 바꿔치기하는 것을 흉내 낸다: stat을 처음 부를 때 링크를 놓는다 */
+test('덮어쓰기 글(맥): 연 것이 그 이름의 파일이 아니면 아무것도 비우지 않는다', { skip: process.platform !== 'darwin' }, () => {
+  const dir = realpathSync.native(tempDir())
+  const at = (...names: string[]): string => join(dir, ...names)
+  mkdirSync(at('tmp'), { mode: 0o700 })
+  writeFileSync(at('tmp', 't'), 'new')
+  writeFileSync(at('target'), 'old')
+  writeFileSync(at('victim'), 'victim')
+  const { script } = replaceScript([{ temp: at('tmp', 't'), target: at('target') }], { start: 'S', done: 'D' })
+  // 연 뒤에 이름을 링크로 바꾼다
+  const swapped = script.replace('opened "$1" "$2"; return', `rm "$2" && ln -s '${at('victim')}' "$2"; opened "$1" "$2"; return`)
+  assert.notEqual(swapped, script)
+  assert.equal(execFileSync('/bin/sh', ['-c', swapped], { encoding: 'utf8' }), 'S\nD 0 11\n')
+  assert.deepEqual([readFileSync(at('victim'), 'utf8'), readFileSync(at('tmp', 't'), 'utf8')], ['victim', 'new'])
+})

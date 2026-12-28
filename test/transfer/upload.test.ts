@@ -201,8 +201,10 @@ test('비운 뒤에 실패하면 임시 파일을 남기고 어디 있는지 알
   const [line] = await s.up([join(s.pc, 'd')], (look) => look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' })))
   // 남긴 파일은 나만 들어가는 폴더 안에 있고 폴더도 둔다
   const left = temps(s.there())
-  assert.equal(left.length, 2)
+  assert.equal(left.length, 3)
   assert.match(left[1]!, /^\.infradesk-[0-9a-f]{24}\/infradesk-[0-9a-f]{24}$/)
+  // 비우기 시작했다는 표시가 같이 남는다
+  assert.equal(left[2], `${left[1]}.began`)
   const kept = join(s.srv, left[1]!)
   if (unixModes) assert.equal(statSync(join(s.srv, left[0]!)).mode & 0o777, 0o700)
   assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `덮어쓰다가 멈췄어요. 새 파일은 서버의 ${kept}에 온전히 있어요`, 2])
