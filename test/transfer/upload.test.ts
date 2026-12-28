@@ -226,7 +226,7 @@ test('덮어쓰는 중에 취소하면 그 파일은 끝까지 하고, 아직 �
   await until(() => s.told.some((all) => all[0]?.finishing === true), '덮어쓰기에 들어갔다고 알림')
   const later = await s.look([s.write(join(s.pc, 'later'), 'new')])
   const [second] = ok(await s.transfers.start(s.id, later.ticket, overwriteAll(later)))
-  await until(() => temps(s.there()).length === 2, '둘째의 임시 파일')
+  await until(() => temps(s.there()).filter((path) => /\/infradesk-[0-9a-f]{24}$/.test(path)).length === 2, '둘째의 임시 파일')
   s.transfers.cancel(second!)
   s.transfers.cancel(first!)
   s.transfers.remove(first!)
