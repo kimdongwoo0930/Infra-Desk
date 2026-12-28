@@ -1,10 +1,12 @@
-// 연 파일의 내용. 화면의 메모리에만 있고, 탭을 닫으면 버린다. 연결이 끊겨도 읽은 것은 남는다
+// 연 파일의 내용과 저장 상태. 화면의 메모리에만 있고, 탭을 닫으면 버린다. 연결이 끊겨도 읽은 것과 고친 것은 남는다
 import { create } from 'zustand'
 import type { OpenedFile } from '../../../../shared/models'
 import { api } from '../../api'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { loginOf } from '../../stores/files'
+import { notify } from '../../stores/notices'
+import { buffers, dropBuffer } from './buffers'
 
 export interface Doc {
   loading: boolean
@@ -12,6 +14,16 @@ export interface Doc {
   error?: string
   /** 실패의 종류 */
   code?: string
+  /** 다시 읽을 때마다 오른다 */
+  revision?: number
+  /** 저장 안 한 고친 내용이 있다 */
+  dirty?: boolean
+  saving?: boolean
+  reloading?: boolean
+  /** 연 뒤에 서버에서 바뀌었거나 없어졌다 */
+  stale?: 'changed' | 'gone'
+  /** 저장이 끝났는지 모르는 것. 다시 연결되면 확인한다 */
+  unsure?: { text: string; version: number }
 }
 
 export const useDocs = create<{ docs: Record<string, Doc> }>()(() => ({ docs: {} }))
@@ -23,7 +35,7 @@ const latest = new Map<string, number>()
 let asked = 0
 
 /** 굴린 자리와 커서. 내용과 같이 버린다 */
-export const viewStates = new Map<string, unknown>()
+export const viewStates = new Map<string, { state: unknown; atEnd: boolean; revision: number }>()
 
 /** 읽기를 청한 뒤로 서버의 연결이 끊긴 적이 있는 것. 끊겨서 실패했으면 다시 연결됐을 때 한 번 읽는다 */
 const dropped = new Set<string>()
@@ -39,6 +51,43 @@ function readAgain(serverId: string, path: string): void {
 }
 
 const setDoc = (key: string, doc: Doc): void => useDocs.setState((s) => ({ docs: { ...s.docs, [key]: doc } }))
+
+/** 버린 문서는 되살리지 않는다 */
+export function patchDoc(key: string, patch: Partial<Doc>): void {
+  const doc = useDocs.getState().docs[key]
+  if (doc) setDoc(key, { ...doc, ...patch })
+}
+
+/** 편집기의 글이 바뀔 때마다 */
+export function touched(key: string): void {
+  const dirty = buffers.get(key)?.isDirty() ?? false
+  if (Boolean(useDocs.getState().docs[key]?.dirty) !== dirty) patchDoc(key, { dirty })
+}
+
+/** 열어 둔 것은 둔 채로 서버에서 다시 읽는다. 고친 내용은 버려진다(묻는 것은 부르는 쪽) */
+export async function reloadDoc(serverId: string, path: string): Promise<void> {
+  const key = docKey(serverId, path)
+  const doc = useDocs.getState().docs[key]
+  if (!doc?.file || doc.reloading || doc.saving) return
+  const mine = ++asked
+  latest.set(key, mine)
+  patchDoc(key, { reloading: true })
+  const result = await api.files.read(serverId, path)
+  if (latest.get(key) !== mine) return
+  if (result.ok) {
+    patchDoc(key, { reloading: false, file: result.value, revision: (doc.revision ?? 0) + 1, dirty: false, stale: undefined, unsure: undefined })
+  } else if (result.code === 'not-found') {
+    patchDoc(key, { reloading: false, stale: 'gone' })
+  } else {
+    patchDoc(key, { reloading: false })
+    notify({ tag: `read:${key}`, tone: 'warning', title: result.message })
+  }
+}
+
+/** 이 서버에서 저장 안 한 파일의 수 */
+export function unsavedCount(serverId: string): number {
+  return Object.entries(useDocs.getState().docs).filter(([key, doc]) => doc.dirty && key.startsWith(`${serverId}\0`)).length
+}
 
 export async function loadDoc(serverId: string, path: string): Promise<void> {
   const key = docKey(serverId, path)
@@ -59,6 +108,7 @@ export function dropDoc(serverId: string, path: string): void {
   latest.delete(key)
   dropped.delete(key)
   viewStates.delete(key)
+  dropBuffer(key)
   useDocs.setState((s) => {
     const { [key]: _gone, ...docs } = s.docs
     return { docs }

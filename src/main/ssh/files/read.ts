@@ -1,8 +1,8 @@
 // 파일 하나 읽기. 서버가 말하는 크기와 종류는 믿지 않고, 앱이 붙드는 양에는 늘 상한이 있다.
 // 읽은 내용은 로그에도 이 PC의 파일에도 남기지 않는다
-import { createHash } from 'node:crypto'
 import type { LineEnding, OpenedFile } from '../../../shared/models/files'
 import { fileChunkBytes, fileEndsBytes, fileReadMaxMs, fileReadParallel, fileReadParallelStart, fileReadQueueHighMs, fileReadQueueLowMs } from '../../config/serverFiles'
+import { cksum } from './cksum'
 import { attrsOf, FileError, whole } from './list'
 import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
@@ -30,23 +30,16 @@ export const readLimits = (maxBytes: number): ReadLimits => ({
   ms: fileReadMaxMs
 })
 
-/** 다음에 저장할 때 그사이 바뀌었는지 보는 것. 화면에는 보내지 않는다 */
-export interface Snapshot {
-  size: number
-  modifiedAt: number
-  /** 통째로 읽었을 때만 */
-  hash?: string
-}
-
 export interface ReadFile {
   file: Omit<OpenedFile, 'ticket'>
-  snapshot: Snapshot
+  /** 다음에 저장할 때 그사이 바뀌었는지 보는 것. 화면에는 보내지 않는다. cksum은 통째로 읽었을 때만 */
+  snapshot: { size: number; modifiedAt: number; mode: number; cksum?: string }
 }
 
 const S_IFMT = 0o170000
 const S_IFREG = 0o100000
 
-function failureOf(error: unknown): FileError {
+export function failureOf(error: unknown): FileError {
   if (error instanceof FileError) return error
   if (error instanceof SftpOverdue) return new FileError('too-slow')
   const status = error instanceof SftpError ? error.status : undefined
@@ -54,7 +47,7 @@ function failureOf(error: unknown): FileError {
 }
 
 /** FIFO, 장치, 소켓, 폴더는 읽지 않는다. 읽는 쪽이 멈추거나 끝이 없다 */
-function regular(raw: unknown): { size: number; mode: number; uid?: number; modifiedAt: number } {
+export function regular(raw: unknown): { size: number; mode: number; uid?: number; modifiedAt: number } {
   const attrs = attrsOf(raw)
   const mode = whole(attrs['mode'], 0xffff)
   if ((mode & S_IFMT) !== S_IFREG) throw new FileError('not-file')
@@ -95,6 +88,20 @@ function pace(reading: Reading, took: number): void {
   if (queued < queueLowMs) reading.pace = Math.min(parallel, reading.pace + 1)
   else if (queued > queueHighMs) reading.pace = Math.max(1, reading.pace - 1)
 }
+
+const startReading = (session: Session, handle: Buffer, limits: ReadLimits, signal: AbortSignal, progress?: Progress): Reading => ({
+  session,
+  handle,
+  limits,
+  signal,
+  until: performance.now() + limits.ms,
+  asked: 0,
+  pace: Math.min(limits.start, limits.parallel),
+  fastest: Infinity,
+  got: 0,
+  total: 0,
+  progress
+})
 
 /** position부터 length만큼. 조각 여럿을 한꺼번에 청하고 제자리에 놓는다. 파일이 먼저 끝나면 거기까지 */
 async function range(reading: Reading, position: number, length: number): Promise<Buffer> {
@@ -215,10 +222,10 @@ function cutTail(bytes: Buffer): Buffer {
   return bytes.subarray(start)
 }
 
-const BOM = Buffer.from([0xef, 0xbb, 0xbf])
+export const BOM = Buffer.from([0xef, 0xbb, 0xbf])
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-function decode(bytes: Buffer): string {
+export function decode(bytes: Buffer): string {
   if (bytes.includes(0)) throw new FileError('not-text')
   try {
     return utf8.decode(bytes)
@@ -243,6 +250,28 @@ export function lineEnding(...texts: string[]): LineEnding {
   return crlf ? (other ? 'mixed' : 'crlf') : 'lf'
 }
 
+/**
+ * 저장하기 전에 서버의 지금 내용을 보는 것. 상한(limits.max)보다 크면 bytes가 없다.
+ * 보통 파일이 아니면 던진다
+ */
+export async function readCurrent(session: Session, path: string, limits: ReadLimits, signal: AbortSignal): Promise<{ attrs: Attrs; bytes?: Buffer }> {
+  let handle: unknown
+  try {
+    handle = await session.openRead(path)
+    if (!Buffer.isBuffer(handle)) throw new FileError('failed')
+    const attrs = regular(await session.fstat(handle))
+    if (attrs.size > limits.max) return { attrs }
+    const reading = startReading(session, handle, limits, signal)
+    reading.total = attrs.size
+    const { bytes, cut } = await readAll(reading, attrs.size)
+    return cut ? { attrs } : { attrs, bytes }
+  } catch (error) {
+    throw failureOf(error)
+  } finally {
+    if (Buffer.isBuffer(handle)) await session.closeHandle(handle).catch(() => {})
+  }
+}
+
 /** 앞에서부터 읽었는데 상한에서 멈춘 것 */
 async function readAll(reading: Reading, size: number): Promise<{ bytes: Buffer; cut: boolean }> {
   const bytes = await toEnd(reading, size, reading.limits.max + 1)
@@ -260,7 +289,7 @@ export async function readFile(session: Session, path: string, limits: ReadLimit
     throw failureOf(error)
   }
   if (!Buffer.isBuffer(handle)) throw new FileError('failed')
-  const reading: Reading = { session, handle, limits, signal, until: performance.now() + limits.ms, asked: 0, pace: Math.min(limits.start, limits.parallel), fastest: Infinity, got: 0, total: 0, progress }
+  const reading = startReading(session, handle, limits, signal, progress)
   try {
     // 그사이 다른 것으로 바뀌었을 수 있다
     let attrs = regular(await session.fstat(handle))
@@ -286,7 +315,7 @@ export async function readFile(session: Session, path: string, limits: ReadLimit
   }
 }
 
-type Attrs = ReturnType<typeof regular>
+export type Attrs = ReturnType<typeof regular>
 
 const common = ({ size, mode, uid }: Attrs, bom: boolean) => ({ size, mode, ...(uid !== undefined && { uid }), bom })
 
@@ -296,7 +325,7 @@ function wholeFile(attrs: Attrs, bytes: Buffer): ReadFile {
   return {
     // 크기를 속이거나 읽는 동안 바뀐 파일은 읽은 만큼이 크기다
     file: { ...common({ ...attrs, size: bytes.length }, bom), eol: lineEnding(text), content: { kind: 'whole', text } },
-    snapshot: { size: bytes.length, modifiedAt: attrs.modifiedAt, hash: createHash('sha256').update(bytes).digest('hex') }
+    snapshot: { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: cksum(bytes) }
   }
 }
 
@@ -306,6 +335,6 @@ function ends(attrs: Attrs, first: Buffer, last: Buffer, skipped: number): ReadF
   const tail = decode(last)
   return {
     file: { ...common(attrs, bom), eol: lineEnding(head, tail), content: { kind: 'ends', head, tail, skipped: Math.max(0, skipped) } },
-    snapshot: { size: attrs.size, modifiedAt: attrs.modifiedAt }
+    snapshot: { size: attrs.size, modifiedAt: attrs.modifiedAt, mode: attrs.mode }
   }
 }

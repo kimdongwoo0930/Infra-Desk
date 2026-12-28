@@ -1,0 +1,248 @@
+// 파일 하나를 저장한다. 원래 파일은 임시 파일이 온전히 올라간 뒤에, 서버 안에서만 바뀐다.
+//  1. 쓸 수 있는지 본다  2. 나만 읽는 임시 파일로 올린다  3. 서버의 한 명령으로 견주고 옮겨 담는다
+// 1·2에서 그만두거나 3이 손대기 전에 그만두면 원래 파일은 그대로고 임시 파일을 지운다.
+// 쓰다가 실패했거나 답을 못 받으면 임시 파일을 남기고 어디 있는지 알린다. 내용은 로그에도 오류 글에도 담지 않는다
+import { randomBytes } from 'node:crypto'
+import { runScript, type Target } from '../../commands/run'
+import { createScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
+import { fileCopyMaxMs, fileWriteParallel } from '../../config/serverFiles'
+import { isServerPath, joinPath } from '../../../shared/rules/path'
+import { cksum } from './cksum'
+import { attrsOf, FileError, whole } from './list'
+import { BOM, decode, readCurrent, regular, type Attrs, type ReadLimits } from './read'
+import { SFTP_STATUS, SftpError, type Session } from './session'
+
+/** 마지막으로 본 서버의 모습. 그것과 다르면 덮어쓰기 전에 묻는다 */
+export interface Snapshot {
+  size: number
+  modifiedAt: number
+  mode: number
+  /** 내용을 끝까지 봤을 때만. 없으면 덮어쓸 수 없다 */
+  cksum?: string
+  /** 파일이 없는 것을 봤다. 저장하면 새로 만든다 */
+  gone?: true
+}
+
+export type SaveFailure = 'permission' | 'not-file' | 'no-temp' | 'exposed' | 'upload' | 'no-cksum' | 'disconnected' | 'unknown'
+
+export class SaveError extends Error {
+  readonly kind: SaveFailure
+  /** 'unknown'일 때 새 내용이 있는 곳 */
+  readonly temp?: string
+  constructor(kind: SaveFailure, temp?: string) {
+    super(kind)
+    this.kind = kind
+    this.temp = temp
+  }
+}
+
+export type Saved =
+  | { kind: 'saved'; snapshot: Snapshot; uid?: number }
+  | { kind: 'conflict'; snapshot: Snapshot; current: { text: string } | { why: 'not-text' | 'too-big' } }
+  | { kind: 'gone'; snapshot: Snapshot }
+
+export interface SaveJob {
+  session: Session
+  /** 3번의 명령을 보내는 곳. 파일 연결과 같은 연결이다 */
+  target: Target
+  /** 연 때의 실제 경로. 링크를 다시 풀지 않는다 */
+  path: string
+  /** BOM까지 담은 새 내용 */
+  bytes: Buffer
+  seen: Snapshot
+  limits: ReadLimits
+  signal: AbortSignal
+  /** 3번의 명령을 기다리는 시간 */
+  copyMs?: number
+  /** 만든 임시 파일과 지운 임시 파일. 끊겨서 못 지운 것은 받는 쪽이 다음 연결에서 지운다. keep은 지우면 안 되는 것 */
+  temps: { made(path: string): void; gone(path: string): void; keep(path: string): void }
+}
+
+/** 우리가 만든 이름 모양만 지운다 */
+export const isTempPath = (path: string): boolean => /\/\.?infradesk-[0-9a-f]{24}$/.test(path)
+
+const statusOf = (error: unknown): number | undefined => (error instanceof SftpError ? error.status : undefined)
+
+export async function removeTemp(session: Session, path: string): Promise<boolean> {
+  if (!isTempPath(path)) return true
+  try {
+    await session.unlink(path)
+    return true
+  } catch (error) {
+    return statusOf(error) === SFTP_STATUS.noSuchFile
+  }
+}
+
+/** 없으면 undefined */
+export async function look(session: Session, path: string): Promise<Attrs | undefined> {
+  try {
+    return regular(await session.stat(path))
+  } catch (error) {
+    if (statusOf(error) === SFTP_STATUS.noSuchFile) return undefined
+    throw error
+  }
+}
+
+async function writable(session: Session, path: string): Promise<void> {
+  const handle = await session.openWritable(path)
+  if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
+}
+
+const modeOf = (raw: unknown): number => whole(attrsOf(raw)['mode'], 0xffff)
+
+/** 누구나 쓰는데 sticky가 없는 /tmp에서는 남이 임시 파일을 바꿔 놓을 수 있다 */
+async function safeTmp(session: Session): Promise<boolean> {
+  try {
+    const mode = modeOf(await session.stat('/tmp'))
+    return (mode & 0o002) === 0 || (mode & 0o1000) !== 0
+  } catch (error) {
+    if (statusOf(error) === undefined) throw error
+    return false
+  }
+}
+
+/** 임시 파일을 만든다. /tmp가 안 되면 로그인 폴더에. 이름에 원래 파일 이름을 넣지 않는다 */
+async function createTemp({ session, temps }: SaveJob): Promise<{ path: string; handle: Buffer }> {
+  const name = `infradesk-${randomBytes(12).toString('hex')}`
+  const places = [
+    async () => ((await safeTmp(session)) ? `/tmp/${name}` : undefined),
+    async () => {
+      const home = await session.realpath('.')
+      return isServerPath(home) ? joinPath(home, `.${name}`) : undefined
+    }
+  ]
+  for (const place of places) {
+    const path = await place()
+    if (!path) continue
+    // 만들었다는 답이 오기 전에 끊겨도 지울 수 있게 먼저 적는다
+    temps.made(path)
+    try {
+      const handle = await session.createTemp(path)
+      if (!Buffer.isBuffer(handle)) throw new SftpError()
+      return { path, handle }
+    } catch (error) {
+      // 서버가 안 된다고 답했으면 만들어지지 않았다
+      if (statusOf(error) === undefined) throw error
+      temps.gone(path)
+    }
+  }
+  throw new SaveError('no-temp')
+}
+
+/** 내용을 쓰기 전에 남이 읽을 수 없는지 본다. 서버가 권한을 강제하면 한 번 고쳐 본다 */
+async function makePrivate(session: Session, handle: Buffer): Promise<void> {
+  const open = async (): Promise<boolean> => (modeOf(await session.fstat(handle)) & 0o077) !== 0
+  if (!(await open())) return
+  await session.fchmod(handle, 0o600).catch((error: unknown) => {
+    if (statusOf(error) === undefined) throw error
+  })
+  if (await open()) throw new SaveError('exposed')
+}
+
+async function upload({ session, bytes, limits, signal }: SaveJob, handle: Buffer): Promise<void> {
+  const until = performance.now() + limits.ms
+  let next = 0
+  let failed = false
+  const worker = async (): Promise<void> => {
+    while (next < bytes.length && !failed) {
+      if (signal.aborted) throw new FileError('cancelled')
+      const at = next
+      const length = Math.min(limits.chunk, bytes.length - at)
+      next = at + length
+      await session.write(handle, bytes, at, length, at, until)
+    }
+  }
+  const done = await Promise.allSettled(
+    Array.from({ length: fileWriteParallel }, () =>
+      worker().catch((error: unknown) => {
+        failed = true
+        throw error
+      })
+    )
+  )
+  const rejected = done.find((result) => result.status === 'rejected')
+  if (rejected) throw rejected.reason
+}
+
+/** 서버의 지금 내용. 저장하려던 것과 같으면 저장된 것이고, 아니면 다툼 */
+async function compare({ session, path, bytes, limits, signal }: SaveJob): Promise<Extract<Saved, { kind: 'saved' | 'conflict' }>> {
+  const current = await readCurrent(session, path, limits, signal)
+  const { attrs } = current
+  const snapshot: Snapshot = {
+    size: current.bytes?.length ?? attrs.size,
+    modifiedAt: attrs.modifiedAt,
+    mode: attrs.mode,
+    ...(current.bytes && { cksum: cksum(current.bytes) })
+  }
+  if (!current.bytes) return { kind: 'conflict', snapshot, current: { why: 'too-big' } }
+  if (current.bytes.equals(bytes)) return { kind: 'saved', snapshot, uid: attrs.uid }
+  try {
+    const bom = current.bytes.subarray(0, 3).equals(BOM)
+    return { kind: 'conflict', snapshot, current: { text: decode(bom ? current.bytes.subarray(3) : current.bytes) } }
+  } catch {
+    return { kind: 'conflict', snapshot, current: { why: 'not-text' } }
+  }
+}
+
+export async function saveFile(job: SaveJob): Promise<Saved> {
+  const { session, target, path, bytes, seen, signal, temps } = job
+  const gone = (): Saved => ({ kind: 'gone', snapshot: { size: 0, modifiedAt: 0, mode: seen.mode, gone: true } })
+  /** 지워도 되는 임시 파일 */
+  let temp: string | undefined
+  try {
+    // 1
+    const before = await look(session, path)
+    if (!before && !seen.gone) return gone()
+    // 새로 만들려는데 그사이 생겼다
+    if (before && seen.gone) return await compare(job)
+    if (before) await writable(session, path)
+    // 2
+    const made = await createTemp(job)
+    temp = made.path
+    try {
+      await makePrivate(session, made.handle)
+      await upload(job, made.handle)
+      if (regular(await session.fstat(made.handle)).size !== bytes.length) throw new SaveError('upload')
+    } finally {
+      await session.closeHandle(made.handle).catch(() => {})
+    }
+    if (signal.aborted) throw new FileError('cancelled')
+    // 3. 여기서부터는 결과를 알기 전까지 임시 파일이 하나뿐인 온전한 사본일 수 있다
+    if (!seen.gone && seen.cksum === undefined) return await compare(job)
+    const script = seen.gone ? createScript(made.path, path, seen.mode) : overwriteScript(made.path, path, seen.cksum!)
+    temps.keep(made.path)
+    temp = undefined
+    const ran = await runScript(target, script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs })
+    const exit = ran.ok ? ran.exit : null
+    if (exit === 0) {
+      const after = await look(session, path).catch(() => undefined)
+      if (after?.size !== bytes.length) throw new SaveError('unknown', made.path)
+      temp = made.path
+      return { kind: 'saved', uid: after.uid, snapshot: { size: after.size, modifiedAt: after.modifiedAt, mode: after.mode, cksum: cksum(bytes) } }
+    }
+    // 원래 파일에 손대지 않고 그만둔 것
+    if (exit === SAVE_EXIT.noTemp || exit === SAVE_EXIT.target || exit === SAVE_EXIT.changed || exit === SAVE_EXIT.noCksum) {
+      temp = made.path
+      if (exit === SAVE_EXIT.noTemp) throw new SaveError('upload')
+      if (exit === SAVE_EXIT.noCksum) throw new SaveError('no-cksum')
+      // 링크나 폴더로 바뀌었으면 그렇게, 없어졌으면 물어본다
+      if (exit === SAVE_EXIT.target && !seen.gone) {
+        if (!(await look(session, path))) return gone()
+        throw new SaveError('not-file')
+      }
+      return await compare(job)
+    }
+    throw new SaveError('unknown', made.path)
+  } catch (error) {
+    if (error instanceof SaveError) throw error
+    if (statusOf(error) === SFTP_STATUS.permissionDenied) throw new SaveError('permission')
+    if (error instanceof FileError && error.kind === 'not-file') throw new SaveError('not-file')
+    if (error instanceof FileError && error.kind === 'permission') throw new SaveError('permission')
+    throw new SaveError(session.dead ? 'disconnected' : 'upload')
+  } finally {
+    if (temp) {
+      temps.made(temp)
+      if (await removeTemp(session, temp)) temps.gone(temp)
+    }
+  }
+}

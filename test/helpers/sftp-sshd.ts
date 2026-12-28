@@ -21,7 +21,7 @@ export async function practiceSshd(t: TestContext) {
   writeFileSync(join(dir, 'authorized_keys'), `${key.line}\n`, { mode: 0o600 })
   writeFileSync(
     config,
-    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, 'Subsystem sftp internal-sftp', ...NO_PENALTIES].join('\n') + '\n'
+    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, 'Subsystem sftp internal-sftp', `SetEnv HOME=${dir} ZDOTDIR=${dir}`, ...NO_PENALTIES].join('\n') + '\n'
   )
   const child = spawn(SSHD, ['-D', '-f', config, '-E', join(dir, 'log')], { stdio: 'ignore' })
   const exited = new Promise((resolve) => child.once('exit', resolve))
@@ -38,5 +38,5 @@ export async function practiceSshd(t: TestContext) {
     if (!up) await new Promise((resolve) => setTimeout(resolve, 25))
   }
   assert.ok(up, 'sshd가 뜨지 않았어요')
-  return { port, host, key }
+  return { port, host, key, dir }
 }

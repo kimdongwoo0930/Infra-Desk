@@ -85,7 +85,10 @@ export function createServices(onSettings: () => void) {
       terminals.serversChanged()
       leftovers.serversChanged()
     },
-    connected: (serverId, connection) => void leftovers.connected(serverId, connection).catch(() => {})
+    connected: (serverId, connection) => {
+      void leftovers.connected(serverId, connection).catch(() => {})
+      files.connected(serverId)
+    }
   })
 
   // tmux는 기능과 설정이 모두 켜져 있을 때
@@ -106,6 +109,7 @@ export function createServices(onSettings: () => void) {
 
   const files = createServerFiles({
     data,
+    log: commandLog,
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
 

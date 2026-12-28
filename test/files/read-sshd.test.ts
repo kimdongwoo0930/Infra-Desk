@@ -1,7 +1,6 @@
 // 진짜 sshd의 SFTP로 파일 읽기: 글자와 줄바꿈, 상한, 큰 파일의 앞뒤, 링크, 열지 않는 것
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -57,10 +56,8 @@ test('진짜 sshd: 파일 읽기', { skip: skipSshd }, async (t) => {
   assert.equal(whole(await read('link')), 'a\r\nb\r\n')
 
   assert.equal(whole(await read('exact')).length, MiB)
-  assert.equal(files.snapshot(saved.id, at('exact'))!.hash, createHash('sha256').update(exact).digest('hex'))
   const over = ends(await read('over'))
   assert.deepEqual([over.head.length, over.tail.length, over.skipped], [256 * 1024, 256 * 1024, MiB + 1 - 512 * 1024])
-  assert.equal(files.snapshot(saved.id, at('over'))!.hash, undefined)
 
   // 줄 가운데서도 글자 가운데서도 자르지 않는다
   const big = await read('big')
@@ -76,10 +73,7 @@ test('진짜 sshd: 파일 읽기', { skip: skipSshd }, async (t) => {
   assert.deepEqual([await failure('dir'), await failure('pipe'), await failure('zero')], ['not-file', 'not-file', 'not-file'])
   assert.deepEqual([await failure('nowhere'), await failure('broken')], ['not-found', 'not-found'])
   if (process.getuid!() !== 0) assert.equal(await failure('locked'), 'permission')
-  // 열지 않은 것은 기억하지 않는다
-  assert.equal(files.snapshot(saved.id, at('pipe')), undefined)
   files.drop(saved.id, at('exact'))
-  assert.equal(files.snapshot(saved.id, at('exact')), undefined)
   // FIFO를 거절한 뒤에도 같은 연결이 멀쩡하다
   assert.equal(whole(await read('crlf')), 'a\r\nb\r\n')
   files.closeAll()

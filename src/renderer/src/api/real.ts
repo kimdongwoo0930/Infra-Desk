@@ -134,6 +134,9 @@ export const api: InfraDeskApi = {
     home: (serverId) => later(async () => window.api.files.home(serverId)),
     list: (serverId, path) => later(async () => window.api.files.list(serverId, path)),
     read: (serverId, path) => later(async () => window.api.files.read(serverId, path)),
+    save: (serverId, path, ticket, text) => later(async () => window.api.files.save(serverId, path, ticket, text)),
+    settle: async (serverId, path) => window.api.files.settle(serverId, path),
+    check: async (serverId, path) => window.api.files.check(serverId, path),
     progress: async (serverId, path) => window.api.files.progress(serverId, path),
     drop: async (serverId, path) => window.api.files.drop(serverId, path)
   },

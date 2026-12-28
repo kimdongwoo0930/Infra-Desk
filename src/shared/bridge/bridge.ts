@@ -1,7 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
-import type { FileList, OpenedFile } from '../models/files'
+import type { FileList, FileState, OpenedFile, SaveOutcome } from '../models/files'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
@@ -11,6 +11,7 @@ import type { ServerInfo, ServerStatus } from '../models/status'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { RestoredScreen, ScreenLayout } from '../models/screen'
 import type { MenuCommand } from './menu'
+import type { QuitAnswer, QuitReason } from './quit'
 import type { Os } from '../config/os'
 
 export type ThemeName = 'dark' | 'light'
@@ -20,6 +21,11 @@ export const IPC = {
   initialTheme: 'theme:initial',
   copyText: 'clipboard:write-text',
   menuCommand: 'menu:command',
+  /** 화면이 main에: 저장 안 한 파일의 이름 */
+  unsaved: 'window:unsaved',
+  /** main이 화면에: 끄거나 닫아도 되는지 */
+  quitAsk: 'window:quit-ask',
+  quitAnswer: 'window:quit-answer',
   /** 화면이 main에: 화면 전체의 확대·축소·원래 크기 */
   zoom: 'window:zoom',
   /** 화면이 main에: 포커스가 있는 곳에 복사·붙여넣기 */
@@ -81,6 +87,9 @@ export const INVOKE = {
   filesHome: 'files:home',
   filesList: 'files:list',
   filesRead: 'files:read',
+  filesSave: 'files:save',
+  filesCheck: 'files:check',
+  filesSettle: 'files:settle',
   filesProgress: 'files:progress',
   filesDrop: 'files:drop',
   screenRestore: 'screen:restore',
@@ -195,6 +204,9 @@ export interface FilesBridge {
   home(serverId: string): Promise<Result<string>>
   list(serverId: string, path: string): Promise<Result<FileList>>
   read(serverId: string, path: string): Promise<Result<OpenedFile>>
+  save(serverId: string, path: string, ticket: number, text: string): Promise<Result<SaveOutcome>>
+  settle(serverId: string, path: string): Promise<SaveOutcome | null>
+  check(serverId: string, path: string): Promise<FileState | null>
   progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
   drop(serverId: string, path: string): Promise<void>
 }
@@ -254,6 +266,10 @@ export interface PreloadBridge {
   /** 주소처럼 짧은 글을 클립보드에 넣는다. 비밀값은 보내지 않는다 */
   copyText(text: string): void
   onMenuCommand(cb: (command: MenuCommand) => void): () => void
+  /** 저장 안 한 파일의 이름. main이 알고 있어야 끄기 전에 막는다 */
+  unsaved(names: string[]): void
+  onQuitAsk(cb: (reason: QuitReason) => void): () => void
+  answerQuit(answer: QuitAnswer): void
   /** 화면 전체를 한 단계 키우거나(1) 줄인다(-1). 0은 원래 크기 */
   zoom(step: -1 | 0 | 1): void
   /** 편집 메뉴의 복사·붙여넣기와 같은 일 */

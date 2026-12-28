@@ -25,6 +25,7 @@ const SHORTCUTS = {
   closeWindow: { key: 'W', shift: true, other: 'Alt+F4' },
   quickFind: { key: 'K' },
   openFile: { key: 'P' },
+  save: { key: 'S' },
   splitTabs: { key: '\\' },
   findSetting: { key: 'F' },
   // Windows에서 Ctrl++는 Shift까지 눌러야 한다

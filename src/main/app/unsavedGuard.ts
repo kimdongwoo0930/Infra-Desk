@@ -1,0 +1,103 @@
+// 저장 안 한 파일이 있으면 앱을 끄거나 창을 닫기 전에 화면에 묻게 한다.
+// 화면이 답하지 않으면 OS의 창으로 묻는다. 화면이 죽었으면 고친 내용도 없으니 막지 않는다.
+// Electron을 부르지 않아서 시험할 수 있다
+import type { QuitAnswer, QuitReason } from '../../shared/bridge/quit'
+
+export interface GuardedWindow {
+  id: number
+  /** 화면에 묻는다 */
+  ask: (reason: QuitReason) => void
+  /** OS의 창. true면 저장 안 하고 끈다 */
+  askOs: (reason: QuitReason, names: string[]) => Promise<boolean>
+  close: () => void
+}
+
+export interface UnsavedGuard {
+  /** 화면이 알려 준 저장 안 한 파일 */
+  report: (id: number, names: string[]) => void
+  /** 화면이 죽었거나 새로 읽었거나 창이 없어졌다 */
+  forget: (id: number) => void
+  /** true면 지금은 닫지 않는다 */
+  blocksClose: (window: GuardedWindow) => boolean
+  /** true면 지금은 끄지 않는다 */
+  blocksQuit: (windows: GuardedWindow[]) => boolean
+  answer: (id: number, answer: QuitAnswer) => void
+}
+
+export function createUnsavedGuard(quit: () => void, silentMs: number): UnsavedGuard {
+  const unsaved = new Map<number, string[]>()
+  /** 버려도 된다고 한 창 */
+  const approved = new Set<number>()
+  const waiting = new Map<number, { window: GuardedWindow; reason: QuitReason; timer?: ReturnType<typeof setTimeout>; os?: boolean }>()
+
+  const held = (id: number): boolean => !approved.has(id) && (unsaved.get(id)?.length ?? 0) > 0
+
+  const proceed = (id: number): void => {
+    const asked = waiting.get(id)
+    if (!asked) return
+    waiting.delete(id)
+    clearTimeout(asked.timer)
+    approved.add(id)
+    if (asked.reason === 'quit') quit()
+    else asked.window.close()
+  }
+
+  const ask = (window: GuardedWindow, reason: QuitReason): void => {
+    const before = waiting.get(window.id)
+    // OS의 창이 이미 떠 있다
+    if (before?.os) return
+    clearTimeout(before?.timer)
+    const asked: { window: GuardedWindow; reason: QuitReason; timer?: ReturnType<typeof setTimeout>; os?: boolean } = { window, reason }
+    waiting.set(window.id, asked)
+    asked.timer = setTimeout(() => {
+      asked.os = true
+      void window.askOs(reason, unsaved.get(window.id) ?? []).then(
+        (discard) => {
+          if (waiting.get(window.id) !== asked) return
+          if (discard) return proceed(window.id)
+          // 화면이 풀려서 뒤늦게 띄운 창의 답은 받는다
+          asked.os = false
+        },
+        () => waiting.delete(window.id)
+      )
+    }, silentMs)
+    window.ask(reason)
+  }
+
+  return {
+    report: (id, names) => {
+      unsaved.set(id, names)
+      // 다시 고쳤으면 다시 묻는다
+      if (names.length > 0) approved.delete(id)
+    },
+    forget: (id) => {
+      unsaved.delete(id)
+      approved.delete(id)
+      clearTimeout(waiting.get(id)?.timer)
+      // 끄려던 것이었는데 화면이 없어졌으면 마저 끈다
+      const asked = waiting.get(id)
+      waiting.delete(id)
+      if (asked?.reason === 'quit') quit()
+    },
+    blocksClose: (window) => {
+      if (!held(window.id)) return false
+      ask(window, 'close')
+      return true
+    },
+    blocksQuit: (windows) => {
+      const holding = windows.filter((window) => held(window.id))
+      for (const window of holding) ask(window, 'quit')
+      return holding.length > 0
+    },
+    answer: (id, answer) => {
+      const asked = waiting.get(id)
+      if (!asked) return
+      // OS의 창이 뜬 뒤에 온 화면의 답은 받지 않는다
+      if (asked.os) return
+      if (answer === 'seen') return clearTimeout(asked.timer)
+      if (answer === 'proceed') return proceed(id)
+      clearTimeout(asked.timer)
+      waiting.delete(id)
+    }
+  }
+}

@@ -128,7 +128,7 @@ test('탭을 닫으면 읽던 것을 그만두고 핸들을 닫는다', async (t
   files.drop(saved.id, '/srv/a')
   for (const answer of held.splice(0)) answer()
   assert.equal(code(await reading), 'cancelled')
-  assert.deepEqual([seen.reads, seen.closed, files.snapshot(saved.id, '/srv/a')], [asked, 1, undefined])
+  assert.deepEqual([seen.reads, seen.closed], [asked, 1])
 })
 
 test('UTF-8이 아닌 글자와 NUL은 다른 말로 거절한다', async (t) => {

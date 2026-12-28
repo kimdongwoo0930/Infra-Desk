@@ -31,16 +31,17 @@ function belongs(mark: string, before: string, after: string): boolean {
   return mark === '\u200D' && AFTER_PICTURE.test(before) && /^\p{Extended_Pictographic}/u.test(after)
 }
 
+/** 파일의 한 줄. 안 보이는 글자만 드러내고 빈칸은 그대로 */
+export const revealedLine = (value: string): string =>
+  value.replace(HIDDEN, (mark: string, at: number) => {
+    if (belongs(mark, value.slice(Math.max(0, at - 8), at), value.slice(at + mark.length, at + mark.length + 2))) return mark
+    const code = mark.codePointAt(0)!
+    if (code < 0x20) return String.fromCodePoint(0x2400 + code)
+    return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
+  })
+
 /**
  * 이름과 경로를 속일 수 없게 보인다. 제어 문자는 ␀~␡로, 그 밖의 안 보이는 글자는 <U+202E>처럼.
  * 이름의 맨 앞과 맨 뒤 빈칸은 ␣로
  */
-export const revealed = (value: string): string =>
-  value
-    .replace(HIDDEN, (mark: string, at: number) => {
-      if (belongs(mark, value.slice(Math.max(0, at - 8), at), value.slice(at + mark.length, at + mark.length + 2))) return mark
-      const code = mark.codePointAt(0)!
-      if (code < 0x20) return String.fromCodePoint(0x2400 + code)
-      return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
-    })
-    .replace(/(?<=^|\/) +| +(?=\/|$)/g, (spaces) => '\u2423'.repeat(spaces.length))
+export const revealed = (value: string): string => revealedLine(value).replace(/(?<=^|\/) +| +(?=\/|$)/g, (spaces) => '\u2423'.repeat(spaces.length))

@@ -93,6 +93,15 @@ export const files: InfraDeskApi['files'] = {
     return Array.isArray(content) ? fail(...content) : ok(content)
   },
 
+  async save() {
+    return { ok: false, code: 'failed', message: '예시 데이터는 저장하지 않아요' }
+  },
+  async settle() {
+    return null
+  },
+  async check() {
+    return null
+  },
   async progress() {
     return null
   },

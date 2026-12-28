@@ -14,7 +14,7 @@ export interface CommandEntry {
   risk: Risk
   /** 사람이 읽는 짧은 이름 */
   label: string
-  /** 서버에 보낸 글. 코드에 적힌 글뿐이다 */
+  /** 서버에 보낸 글. 코드에 적힌 글과, 파일 명령에는 그 경로(8진수로 바꾸기 전의 글) */
   command: string
   result: 'ok' | 'refused' | 'too-big' | 'timeout' | 'cancelled'
   /** result가 ok일 때. 서버가 알려주지 않으면 null */

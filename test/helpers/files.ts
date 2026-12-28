@@ -5,6 +5,7 @@ import ssh2 from 'ssh2'
 import { createServerFiles, type ServerFilesOptions } from '../../src/main/ssh/files/files'
 import { createSignLine } from '../../src/main/ssh/connection/signLine'
 import { userConnect } from '../../src/main/ssh/pool/userConnect'
+import type { CommandEntry } from '../../src/main/log/record'
 import type { Result } from '../../src/shared/models/result'
 import type { DraftAuth } from '../../src/shared/models/server'
 import type { ServerStatus } from '../../src/shared/models/status'
@@ -17,7 +18,7 @@ export function ok<T>(result: Result<T>): T {
 }
 export const code = (result: Result<unknown>): string => (result.ok ? 'ok' : result.code)
 
-export type FilesOptions = Partial<Omit<ServerFilesOptions, 'data' | 'connect'>> & SetupOptions
+export type FilesOptions = Partial<Omit<ServerFilesOptions, 'data' | 'connect' | 'log'>> & SetupOptions
 
 /** port의 서버를 저장하고 그 서버의 파일을 읽는 것을 만든다. 조회 연결은 쓰지 않는다 */
 export async function filesAt(t: TestContext, port: number, options: FilesOptions = {}, auth: DraftAuth = password, user?: string) {
@@ -26,14 +27,16 @@ export async function filesAt(t: TestContext, port: number, options: FilesOption
   const looked: (ServerStatus | undefined)[] = []
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => base.home, agentSocket: () => undefined }
   const signLine = createSignLine()
+  const logged: CommandEntry[] = []
   const files = createServerFiles({
+    log: { record: (entry) => void logged.push(entry) },
     ...options,
     data: base.data,
     connect: (to, signal) =>
       userConnect({ data: base.data, stepOptions, signLine, hostKeyPassed: base.pool.hostKeyPassed, looked: (_id, failed) => looked.push(failed) }, to, signal)
   })
   t.after(() => files.closeAll())
-  return { ...base, files, saved, looked }
+  return { ...base, files, saved, looked, logged }
 }
 
 export type ServerSftp = ssh2.SFTPWrapper

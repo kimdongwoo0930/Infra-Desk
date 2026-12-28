@@ -1,8 +1,9 @@
 // 맥과 리눅스가 같이 쓰는 키 파일 명령. 사용자가 터미널에 치고 앱이 대신 실행하지 않는다
 import { printable } from '../../../../shared/rules/text'
+import { shQuoted } from '../../quote'
 
 /** 셸에 붙여도 경로가 글자 그대로 넘어가게. 안 보이는 글자가 든 경로는 명령을 만들지 않는다 */
-const quoted = (path: string): string | undefined => (path === printable(path) ? `'${path.replaceAll("'", `'\\''`)}'` : undefined)
+const quoted = (path: string): string | undefined => (path === printable(path) ? shQuoted(path) : undefined)
 
 /** 다른 사용자가 읽지 못하게 */
 export function lockCommand(path: string): string | undefined {

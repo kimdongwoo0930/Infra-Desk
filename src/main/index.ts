@@ -18,6 +18,7 @@ import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
 import { createPasteGate } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
+import { createUnsavedGuard, type GuardedWindow } from './app/unsavedGuard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
 import { sendTo } from './ipc/send'
 import { createServices } from './ipc/services'
@@ -28,7 +29,7 @@ import { watchPower } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
-import { windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
+import { quitSilentMs, unsavedNamesMax, windowHeightPx, windowMinHeightPx, windowMinWidthPx, windowWidthPx } from './config/app'
 
 // 맨 먼저 해야 한다. 앱이 준비된 뒤에 지우면 통로가 이미 열려 있다
 if (__DEBUG_BUILD__ === 'none') closeDebugging(app.commandLine, process.argv, platform().os === 'windows')
@@ -125,6 +126,37 @@ function handleEdit(): void {
   })
 }
 
+const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs)
+
+const guarded = (window: BrowserWindow): GuardedWindow => ({
+  id: window.webContents.id,
+  ask: (reason) => sendTo(window.webContents, IPC.quitAsk, reason),
+  askOs: async (reason, names) => {
+    const leave = reason === 'quit' ? '끄기' : '닫기'
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'warning',
+      message: '저장 안 한 파일이 있어요',
+      detail: `${names.slice(0, 10).join('\n')}\n\n화면이 답하지 않아서 저장할 수 없어요.`,
+      buttons: ['취소', `저장 안 하고 ${leave}`],
+      defaultId: 0,
+      cancelId: 0
+    })
+    return response === 1
+  },
+  close: () => window.close()
+})
+
+function handleUnsaved(): void {
+  ipcMain.on(IPC.unsaved, (event, names: unknown) => {
+    if (!fromOurWindow(event) || !Array.isArray(names) || names.length > unsavedNamesMax) return
+    unsaved.report(event.sender.id, names.filter((name): name is string => typeof name === 'string'))
+  })
+  ipcMain.on(IPC.quitAnswer, (event, answer: unknown) => {
+    if (!fromOurWindow(event) || (answer !== 'seen' && answer !== 'cancel' && answer !== 'proceed')) return
+    unsaved.answer(event.sender.id, answer)
+  })
+}
+
 /** 지금 창에 입힌 테마 */
 let theme: ThemeName = 'dark'
 
@@ -174,6 +206,14 @@ function createWindow(): void {
   window.once('ready-to-show', () => window.show())
   watchRenderer(window, (parent, options) => dialog.showMessageBox(parent, options))
   watchFullScreen(window, (fullScreen) => sendTo(window.webContents, IPC.fullScreen, fullScreen))
+  const block = (event: { preventDefault(): void }): void => {
+    if (unsaved.blocksClose(guarded(window))) event.preventDefault()
+  }
+  window.on('close', block)
+  // Windows의 로그아웃·종료
+  window.on('query-session-end', (event) => {
+    if (unsaved.blocksQuit([guarded(window)])) event.preventDefault()
+  })
 
   void window.loadURL(DEV_URL ?? APP_INDEX)
 }
@@ -196,10 +236,16 @@ app.on('web-contents-created', (_event, contents) => {
     services.terminals.closeOwner(id)
   }
   contents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) cancelChecks()
+    if (!details.isMainFrame || details.isSameDocument) return
+    cancelChecks()
+    unsaved.forget(id)
   })
-  contents.on('render-process-gone', cancelChecks)
-  contents.once('destroyed', cancelChecks)
+  const gone = (): void => {
+    cancelChecks()
+    unsaved.forget(id)
+  }
+  contents.on('render-process-gone', gone)
+  contents.once('destroyed', gone)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 })
 
@@ -217,6 +263,7 @@ void app.whenReady().then(() => {
   handleCopyText()
   handleZoom()
   handleEdit()
+  handleUnsaved()
   services.listen(fromOurWindow)
   installAppMenu(shownOs(app.isPackaged))
   serveApp(RENDERER_DIR)
@@ -232,6 +279,11 @@ void app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (platform().os !== 'mac') app.quit()
+})
+
+// 저장 안 한 파일이 있으면 화면에 묻고 나서 끈다. 창을 닫기 전, will-quit의 정리 전이다
+app.on('before-quit', (event) => {
+  if (unsaved.blocksQuit(BrowserWindow.getAllWindows().map(guarded))) event.preventDefault()
 })
 
 // 쓰던 파일은 끝까지 쓰고 끈다

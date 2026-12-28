@@ -91,6 +91,7 @@ export function menuTemplate(os: Os, { send, developer, terminal, extra = [] }: 
       submenu: [
         { ...command('새 터미널', accelerator('newTerminal', os), 'new-terminal'), enabled: terminal },
         command('서버 편집', accelerator('editServer', os), 'edit-server'),
+        command('저장', accelerator('save', os), 'save'),
         command('탭 닫기', accelerator('closeTab', os), 'close-tab'),
         ...plain('CmdOrCtrl+T', 'new-terminal').map((item) => ({ ...item, enabled: terminal })),
         ...plain('CmdOrCtrl+E', 'edit-server'),

@@ -1,12 +1,15 @@
 // 편집 탭의 입력과 확인. 서버마다 하나이고 탭을 닫거나 저장할 때까지 기억한다. 비밀번호는 메모리에만 둔다
 import { create } from 'zustand'
-import type { ConnectionCheck, ServerDraft, Unsubscribe } from '../../../../shared/models'
+import type { ConnectionCheck, Server, ServerDraft, Unsubscribe } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { useData, whenData } from '../../stores/data'
+import { loginOf } from '../../stores/files'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { hushConnected } from '../../stores/statusWatch'
 import { closeEditTab, openTab, tabsOf, useUi } from '../../stores/ui'
 import { ERROR_FIELDS, isBlocked, rememberBlock } from '../add-server/store'
+import { CANCEL, choose } from '../editor/ask'
+import { unsavedCount } from '../editor/store'
 import { trustedBefore, trustedIn, type Trusted } from '../check/trusted'
 import {
   authFailureOf,
@@ -199,6 +202,16 @@ export async function saveEdit(id: string, checkId?: string): Promise<void> {
     if (mode === 'none' || (mode === 'connection' && isBlocked(values.host, values.port)) || !valid(id)) return
   }
   const draft = (checkId && checked.get(id)) || draftOf(server, values)
+  // 로그인에 쓰는 것이 바뀌면 열어 둔 파일을 버린다
+  const unsaved = loginOf({ ...server, ...draft, auth: draft.auth as Server['auth'] }) === loginOf(server) ? 0 : unsavedCount(id)
+  if (unsaved > 0) {
+    const answer = await choose({
+      title: '서버를 저장할까요?',
+      body: `저장 안 한 파일 ${unsaved}개의 고친 내용이 사라져요`,
+      choices: [CANCEL, { id: 'save', label: '저장', variant: 'danger' }]
+    })
+    if (answer !== 'save' || useEdit.getState().byServer[id]?.saving) return
+  }
   patchEdit(id, { saving: true, saveError: null })
   const result = await api.servers.update(id, withGroup(id, draft), checkId)
   if (!result.ok) {

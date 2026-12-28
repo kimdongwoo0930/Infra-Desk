@@ -20,6 +20,15 @@ export interface Command {
   risk: Risk
 }
 
+/** 경로처럼 사용자가 정한 값이 드는 명령. 값은 quote.ts의 shQuoted로만 넣는다. 파일의 내용이나 비밀값은 넣지 않는다 */
+export interface Script {
+  label: string
+  /** /bin/sh가 읽을 글. 기록에는 이것이 남는다 */
+  script: string
+  requester: Requester
+  risk: Risk
+}
+
 export type CommandResult =
   | { ok: true; stdout: string; exit: number | null }
   /** refused: 서버가 채널이나 실행을 받지 않음 */
@@ -39,9 +48,24 @@ export interface Target {
   log: Recorder
 }
 
-export function runCommand(
+/**
+ * 값이 드는 명령은 이 입구로만 보낸다. 로그인 셸(csh, tcsh, fish)은 작은따옴표 안의 줄바꿈 같은 것을 다르게 읽어서
+ * 이름 속의 글이 명령으로 돌 수 있다. 글 전체를 8진수로 바꿔 보내면 로그인 셸은 숫자와 \만 본다
+ */
+export function scriptLine(script: string): string {
+  const octal = [...Buffer.from(script, 'utf8')].map((byte) => `\\${byte.toString(8).padStart(3, '0')}`).join('')
+  return `printf '${octal}' | /bin/sh`
+}
+
+export const runScript = (target: Target, { script, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
+  send(target, { ...rest, text: scriptLine(script) }, script, limits)
+
+export const runCommand = (target: Target, command: Command, limits: CommandLimits): Promise<CommandResult> => send(target, command, command.text, limits)
+
+function send(
   { connection, server, log }: Target,
   { text, label, requester, risk }: Command,
+  written: string,
   { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits
 ): Promise<CommandResult> {
   const began = performance.now()
@@ -68,7 +92,7 @@ export function runCommand(
         requester,
         risk,
         label,
-        command: text,
+        command: written,
         result: result.ok ? 'ok' : result.code,
         ...(result.ok && { exit: result.exit }),
         ms: Math.round(performance.now() - began)

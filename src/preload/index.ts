@@ -91,6 +91,9 @@ const files: FilesBridge = {
   home: call(INVOKE.filesHome),
   list: call(INVOKE.filesList),
   read: call(INVOKE.filesRead),
+  save: call(INVOKE.filesSave),
+  check: call(INVOKE.filesCheck),
+  settle: call(INVOKE.filesSettle),
   progress: call(INVOKE.filesProgress),
   drop: call(INVOKE.filesDrop)
 }
@@ -139,6 +142,15 @@ const bridge: PreloadBridge = {
     return () => ipcRenderer.removeListener(IPC.menuCommand, listener)
   },
   onFullScreen: fullScreen.on,
+  unsaved: (names) => ipcRenderer.send(IPC.unsaved, names),
+  onQuitAsk: (cb) => {
+    const listener = (_event: IpcRendererEvent, reason: unknown): void => {
+      if (reason === 'quit' || reason === 'close') cb(reason)
+    }
+    ipcRenderer.on(IPC.quitAsk, listener)
+    return () => ipcRenderer.removeListener(IPC.quitAsk, listener)
+  },
+  answerQuit: (answer) => ipcRenderer.send(IPC.quitAnswer, answer),
   zoom: (step) => ipcRenderer.send(IPC.zoom, step),
   edit: (command) => ipcRenderer.send(IPC.edit, command)
 }

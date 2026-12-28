@@ -1,5 +1,5 @@
-// 파일 탭 하나: 위에 경로, 가운데 편집기, 아래에 파일의 정보. 저장은 아직 없어서 읽기 전용
-import { FileX, Info } from 'lucide-react'
+// 파일 탭 하나: 위에 경로와 저장, 가운데 편집기, 아래에 파일의 정보. 큰 파일은 읽기만
+import { FileX, Info, RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { OpenedFile, Server } from '../../../../shared/models'
 import { fileProgressAfterMs, fileProgressEveryMs } from '../../../../shared/config/limits'
@@ -7,13 +7,16 @@ import { NOISY_SHELL } from '../../../../shared/rules/fileMessage'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
+import { OffReason } from '../../components/ui/OffReason'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { keyText } from '../../lib/osText'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { eolText, LANGUAGES, languageOf, ownerText, sizeText } from './describe'
 import type { Position } from './monaco/CodeView'
-import { docKey, loadDoc, useDocs } from './store'
+import { checkDoc, NOT_CONNECTED, reloadWithAsk, saveDoc } from './save'
+import { docKey, loadDoc, useDocs, type Doc } from './store'
 
 /**
  * 편집기는 크다. 처음 파일을 열 때 불러온다.
@@ -36,19 +39,34 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
     if (missing && connected) void loadDoc(server.id, path)
   }, [missing, connected, server.id, path])
 
+  // 탭이나 앱으로 돌아올 때 서버의 파일이 바뀌었는지 가볍게 본다
+  const loaded = doc?.file !== undefined
+  useEffect(() => {
+    if (!loaded || !connected) return
+    const check = (): void => void checkDoc(server.id, path)
+    check()
+    window.addEventListener('focus', check)
+    return () => window.removeEventListener('focus', check)
+  }, [loaded, connected, server.id, path])
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-2.5 pl-4">
-        <span title={revealed(path)} className="min-w-0 truncate font-mono text-small text-ink-secondary">
-          {revealed(path)}
-        </span>
-        <span className="flex-1" />
-        <span className="flex h-5 flex-none items-center rounded-full bg-surface-hover px-2 text-small font-semibold text-ink-secondary">
-          읽기 전용
-        </span>
-      </div>
+      <Header serverId={server.id} path={path} doc={doc} connected={connected} />
+      {doc?.stale && (
+        <div role="status" className="flex flex-none items-center gap-3 border-b border-line bg-surface px-4 py-2">
+          <Info className="size-3.5 flex-none text-warning" />
+          <span className="min-w-0 truncate">{doc.stale === 'changed' ? '서버에서 파일이 바뀌었어요' : '서버에서 파일이 없어졌어요'}</span>
+          {doc.stale === 'changed' && (
+            <OffReason reason={connected ? undefined : '서버에 연결되면 읽을 수 있어요'}>
+              <Button size="sm" onClick={() => void reloadWithAsk(server.id, path)}>
+                다시 읽기
+              </Button>
+            </OffReason>
+          )}
+        </div>
+      )}
       {doc?.file ? (
-        <Opened key={key} docKey={key} path={path} file={doc.file} />
+        <Opened key={key} docKey={key} path={path} file={doc.file} revision={doc.revision ?? 0} busy={Boolean(doc.reloading)} />
       ) : doc?.error ? (
         <div role="alert" title={doc.error === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
           <EmptyState
@@ -77,7 +95,68 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
   )
 }
 
-function Opened({ docKey: key, path, file }: { docKey: string; path: string; file: OpenedFile }) {
+function Header({ serverId, path, doc, connected }: { serverId: string; path: string; doc: Doc | undefined; connected: boolean }) {
+  const file = doc?.file
+  const whole = file?.content.kind === 'whole'
+  return (
+    <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-2.5 pl-4">
+      <span title={revealed(path)} className="min-w-0 truncate font-mono text-small text-ink-secondary">
+        {revealed(path)}
+      </span>
+      {file?.realPath && (
+        <span title={revealed(file.realPath)} className="min-w-0 truncate font-mono text-small text-ink-muted">
+          → {revealed(file.realPath)}
+        </span>
+      )}
+      <span className="flex-1" />
+      {file && !whole && (
+        <span className="flex h-5 flex-none items-center rounded-full bg-surface-hover px-2 text-small font-semibold text-ink-secondary">
+          읽기 전용
+        </span>
+      )}
+      {(doc?.saving || doc?.dirty) && (
+        <span role="status" className="flex flex-none items-center gap-1.5 text-small text-ink-secondary">
+          {!doc.saving && <span aria-hidden="true" className="size-[7px] rounded-full bg-ink" />}
+          {doc.saving ? '저장 중' : '저장 안 됨'}
+        </span>
+      )}
+      {file && (
+        <OffReason reason={connected ? undefined : '서버에 연결되면 읽을 수 있어요'}>
+          <Button
+            size="sm"
+            variant="ghost"
+            square
+            icon={<RefreshCw />}
+            aria-label="다시 읽기"
+            title="다시 읽기"
+            disabled={doc.reloading || doc.saving}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void reloadWithAsk(serverId, path)}
+          />
+        </OffReason>
+      )}
+      {whole && (
+        <>
+          <OffReason reason={connected ? undefined : NOT_CONNECTED}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={connected && !doc?.dirty}
+              // 편집기의 포커스와 조합 중인 글자를 그대로 둔다
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void saveDoc(serverId, path)}
+            >
+              저장
+            </Button>
+          </OffReason>
+          <span className="flex-none font-mono text-small text-ink-muted">{keyText('save')}</span>
+        </>
+      )}
+    </div>
+  )
+}
+
+function Opened({ docKey: key, path, file, revision, busy }: { docKey: string; path: string; file: OpenedFile; revision: number; busy: boolean }) {
   const [position, setPosition] = useState<Position>({ line: 1, column: 1 })
   const editMax = useData((s) => s.settings?.files.editMaxMB ?? 10)
   const { content } = file
@@ -111,6 +190,8 @@ function Opened({ docKey: key, path, file }: { docKey: string; path: string; fil
             head={head}
             tail={tail}
             gap={skipped > 0 ? `가운데 ${sizeText(skipped)}는 불러오지 않았어요` : undefined}
+            revision={revision}
+            busy={busy}
             onPosition={setPosition}
           />
         </Suspense>

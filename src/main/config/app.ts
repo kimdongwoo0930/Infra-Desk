@@ -24,3 +24,9 @@ export const pasteAfterInputMs = 2000
 
 /** 화면의 모양(고른 서버, 탭, 펼친 폴더)이 바뀐 뒤 파일에 적기까지(ms). 늘리면 덜 쓰지만 앱이 갑자기 죽으면 그만큼의 것이 안 돌아온다 */
 export const screenWriteDelayMs = 1000
+
+/** 끄기 전에 물었는데 화면이 이 안에 답이 없으면 OS의 창으로 묻는다 */
+export const quitSilentMs = 3000
+
+/** 화면이 알려 주는 저장 안 한 파일 이름의 수. 열 수 있는 파일 탭보다 넉넉히 */
+export const unsavedNamesMax = 1000

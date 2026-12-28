@@ -4,7 +4,8 @@ import type { LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTab
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { api, features, terminalSupport } from '../api'
-import { dropDoc } from '../features/editor/store'
+import { confirmCloseFile } from '../features/editor/save'
+import { docKey, dropDoc, useDocs } from '../features/editor/store'
 import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
@@ -143,6 +144,13 @@ export function setTerminalState(serverId: string, tabId: string, state: Termina
 /** 셸이 살아 있는 터미널은 묻고 닫는다(설정에서 끌 수 있다). tmux 탭은 끊겨 있어도 서버에 살아 있다 */
 export function closeTab(serverId: string, tabId: string): void {
   const tab = tabsOf(useUi.getState().tabs, serverId).tabs.find((t) => t.id === tabId)
+  if (tab?.kind === 'file') {
+    if (!useDocs.getState().docs[docKey(serverId, tab.path)]?.dirty) return removeTab(serverId, tabId)
+    void confirmCloseFile(serverId, tab.path).then((ok) => {
+      if (ok) removeTab(serverId, tabId)
+    })
+    return
+  }
   const alive = tab?.kind === 'terminal' && (tab.state === 'open' || (tab.tmux && tab.state !== 'exited'))
   const ask = alive && (useData.getState().settings?.confirm.closeTerminal ?? true)
   if (ask) return useUi.setState({ closing: { serverId, tabId } })
@@ -362,3 +370,13 @@ function keepScreen(): void {
 }
 useUi.subscribe(keepScreen)
 useFiles.subscribe(keepScreen)
+
+// 탭과 왼쪽 목록의 ●, 트리의 "편집 중"
+useDocs.subscribe(({ docs }, before) => {
+  if (docs === before.docs) return
+  const dirty = (serverId: string, path: string): boolean => Boolean(docs[docKey(serverId, path)]?.dirty)
+  for (const { serverId, tabs } of Object.values(useUi.getState().tabs)) {
+    if (!tabs.some((t) => t.kind === 'file' && t.dirty !== dirty(serverId, t.path))) continue
+    setTabs(serverId, (current) => ({ ...current, tabs: current.tabs.map((t) => (t.kind === 'file' ? { ...t, dirty: dirty(serverId, t.path) } : t)) }))
+  }
+})

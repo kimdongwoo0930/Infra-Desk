@@ -47,7 +47,12 @@ export interface SftpChannel {
   stat(path: string, done: SftpCallback): void
   opendir(path: string, done: SftpCallback): void
   readdir(handle: Buffer, options: { full: true }, done: SftpCallback): void
-  open(path: string, flags: 'r', done: SftpCallback): void
+  /** 'r+'는 쓸 수 있는지 보는 것(내용은 안 바뀐다), 'wx'는 임시 파일(이미 있으면 실패) */
+  open(path: string, flags: 'r' | 'r+', done: SftpCallback): void
+  open(path: string, flags: 'wx', attrs: { mode: number }, done: SftpCallback): void
+  write(handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, done: SftpCallback<void>): void
+  unlink(path: string, done: SftpCallback<void>): void
+  fsetstat(handle: Buffer, attrs: { mode: number }, done: SftpCallback<void>): void
   fstat(handle: Buffer, done: SftpCallback): void
   read(handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, done: SftpCallback<number>): void
   close(handle: Buffer, done: SftpCallback<void>): void

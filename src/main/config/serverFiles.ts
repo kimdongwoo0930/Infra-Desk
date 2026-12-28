@@ -31,5 +31,10 @@ export const fileReadQueueLowMs = 250
 export const fileReadQueueHighMs = 750
 /** 파일 하나를 읽는 데 쓰는 시간의 끝(ms). 답이 계속 와도 여기서 그만둔다. 늘리면 아주 느린 회선에서도 더 기다린다 */
 export const fileReadMaxMs = 600_000
-/** 읽은 때의 모습을 기억하는 파일 수 */
-export const fileSnapshotsMax = 200
+/** 읽은 때의 모습을 기억하는 파일 수. 열어 둔 파일이 이보다 많으면 오래된 것은 다시 읽어야 저장된다 */
+export const fileSnapshotsMax = 1000
+
+/** 저장할 때 한꺼번에 보내는 조각 수. 늘리면 먼 서버에서 빨리 올라가지만 그동안 트리가 답답해진다 */
+export const fileWriteParallel = 8
+/** 서버 안에서 임시 파일을 원래 파일에 옮겨 담는 시간(ms). 늘리면 느린 디스크를 더 기다린다 */
+export const fileCopyMaxMs = 60_000

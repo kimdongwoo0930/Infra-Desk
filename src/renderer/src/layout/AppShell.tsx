@@ -8,7 +8,11 @@ import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
 import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
+import { AskDialog } from '../features/editor/AskDialog'
 import { FileTab } from '../features/editor/FileTab'
+import { watchQuit } from '../features/editor/quit'
+import { saveDoc } from '../features/editor/save'
+import { unsavedCount } from '../features/editor/store'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
 import { changeFontSize, terminalFocused } from '../features/terminal/fontSize'
@@ -106,10 +110,36 @@ function runCommand(command: MenuCommand): void {
     case 'edit-server':
       if (view.kind === 'server') openEdit(view.serverId)
       return
+    case 'save':
+      saveShown()
+      return
     case 'close-tab':
       if (view.kind === 'add-server') closeAddServer()
       if (view.kind === 'server') closeTab(view.serverId, tabsOf(tabs, view.serverId).activeId)
   }
+}
+
+/** 지금 보는 탭이 파일이면 저장한다. 파일 탭이 아니면 false */
+function saveShown(): boolean {
+  const { view, tabs } = useUi.getState()
+  if (view.kind !== 'server') return false
+  const shown = tabsOf(tabs, view.serverId)
+  const tab = shown.tabs.find((t) => t.id === shown.activeId)
+  if (tab?.kind !== 'file') return false
+  void saveDoc(view.serverId, tab.path)
+  return true
+}
+
+/**
+ * ⌘S는 메뉴보다 화면이 먼저 받는다. 한글을 조합하는 중에도 저장한다(조합 중인 글자는 벌써 글에 있다).
+ * 자리(code)로 본다. 한글 자판에서는 key가 ㄴ이다
+ */
+function onSaveKey(event: KeyboardEvent): void {
+  const mod = window.api.os === 'mac' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  if (event.code !== 'KeyS' || !mod || event.altKey || event.shiftKey) return
+  // 파일 탭이 아니면 그대로 둔다. Ctrl+S는 터미널이 받는다
+  if (dialogOpen() || !saveShown()) return
+  event.preventDefault()
 }
 
 export function AppShell() {
@@ -159,6 +189,11 @@ export function AppShell() {
     useUi.setState({ narrow: windowWidth < narrowWindowPx, ...(windowWidth >= narrowWindowPx && { narrowRight: false }) })
   }, [windowWidth])
 
+  useEffect(() => watchQuit(), [])
+  useEffect(() => {
+    window.addEventListener('keydown', onSaveKey, true)
+    return () => window.removeEventListener('keydown', onSaveKey, true)
+  }, [])
   useEffect(() => window.api.onMenuCommand(runCommand), [])
 
   const copied = useCallback(
@@ -253,6 +288,7 @@ export function AppShell() {
       <StatusBar />
       <CloseTerminalDialog />
       <EndLeftoverDialog />
+      <AskDialog />
       <RemoveServerDialog
         serverId={removing}
         onRemoved={(name) => push({ tone: 'success', title: `${shortName(name)} 서버를 목록에서 삭제했어요` })}
@@ -352,6 +388,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
   const auth = server?.auth
   const key = auth?.kind === 'key' ? keys.find((k) => k.id === auth.keyId) : undefined
   const close = (): void => useUi.setState({ removing: null })
+  const unsaved = serverId ? unsavedCount(serverId) : 0
 
   const remove = async (): Promise<void> => {
     if (!server) return
@@ -377,6 +414,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       title={`${server?.name ?? ''} 서버를 목록에서 삭제할까요?`}
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
+        ...(unsaved > 0 ? [`저장 안 한 파일 ${unsaved}개의 고친 내용이 사라져요`] : []),
         ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t, fileNames(open)).title).join(', ')})를 닫아요`] : []),
         ...(ends ? ['터미널에서 돌던 명령도 끝나요'] : []),
         ...(stays ? ['끊긴 터미널에서 돌던 명령은 서버에 남아요'] : []),

@@ -21,7 +21,7 @@ const roles = (os: Os, developer = false): string[] => items(os, developer).flat
 const ZOOM = ['CmdOrCtrl+Plus', 'CmdOrCtrl+-', 'CmdOrCtrl+0', 'CmdOrCtrl+=', 'CmdOrCtrl+numadd', 'CmdOrCtrl+numsub', 'CmdOrCtrl+num0']
 
 test('맥의 메뉴는 전과 같다', () => {
-  assert.deepEqual(keys('mac'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM, 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
+  assert.deepEqual(keys('mac'), ['CmdOrCtrl+,', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM, 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+S', 'CmdOrCtrl+W', 'Shift+CmdOrCtrl+W'])
   assert.deepEqual(roles('mac'), [
     'about', 'hide', 'hideOthers', 'unhide', 'quit',
     'undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll',
@@ -34,7 +34,7 @@ test('Windows 메뉴: 맥에만 있는 항목이 없고 확대는 화면이 가�
   // 보이는 것은 Shift를 더한 조합, Shift 없는 것은 터미널 밖에서 도는 숨은 항목
   assert.deepEqual(keys('windows'), [
     'CmdOrCtrl+,', 'Shift+CmdOrCtrl+B', 'CmdOrCtrl+B', 'Alt+CmdOrCtrl+B', ...ZOOM,
-    'Shift+CmdOrCtrl+T', 'Shift+CmdOrCtrl+E', 'Shift+CmdOrCtrl+W', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Alt+F4'
+    'Shift+CmdOrCtrl+T', 'Shift+CmdOrCtrl+E', 'CmdOrCtrl+S', 'Shift+CmdOrCtrl+W', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W', 'Alt+F4'
   ])
   const hidden = items('windows').filter((i) => i.visible === false).map((i) => i.accelerator)
   for (const plain of ['CmdOrCtrl+B', 'CmdOrCtrl+T', 'CmdOrCtrl+E', 'CmdOrCtrl+W']) assert.ok(hidden.includes(plain), plain)

@@ -1,4 +1,4 @@
-// 읽기 전용 Monaco. setup.ts를 먼저 불러온 뒤에 가져와야 한다(FileTab)
+// 편집기. 큰 파일은 읽기만 한다. 글은 model에 있고(models.ts) 탭을 떠나면 편집기만 버린다. setup.ts를 먼저 불러온 뒤에 가져와야 한다(FileTab)
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import 'monaco-editor/features/codeEditor/register.js'
 import 'monaco-editor/features/codicon/register.js'
@@ -12,7 +12,8 @@ import './languages'
 import { useEffect, useRef } from 'react'
 import { useData } from '../../../stores/data'
 import type { Language } from '../describe'
-import { viewStates } from '../store'
+import { touched, viewStates } from '../store'
+import { modelFor } from './models'
 import { applyTheme } from './theme'
 
 export interface Position {
@@ -30,6 +31,10 @@ export interface CodeViewProps {
   tail?: string
   /** 앞부분과 뒷부분 사이에 끼우는 글. 없으면 끼우지 않는다 */
   gap?: string
+  /** 다시 읽을 때마다 오른다 */
+  revision: number
+  /** 다시 읽는 동안은 친 것이 버려지니 막는다 */
+  busy: boolean
   onPosition: (position: Position) => void
 }
 
@@ -41,7 +46,11 @@ monaco.editor.addKeybindingRules([
 
 const breaks = (text: string): number => text.match(/\r\n|\r|\n/g)?.length ?? 0
 
-export default function CodeView({ docKey, label, language, head, tail, gap, onPosition }: CodeViewProps) {
+export default function CodeView({ docKey, label, language, head, tail, gap, revision, busy, onPosition }: CodeViewProps) {
+  // 저장하면 글이 바뀌어 오지만 그것은 model에 이미 있다. 편집기는 문서와 revision이 바뀔 때만 새로 만든다
+  const content = useRef({ label, language, head, tail, gap, busy })
+  content.current = { label, language, head, tail, gap, busy }
+  const view = useRef<monaco.editor.IStandaloneCodeEditor>(null)
   const host = useRef<HTMLDivElement>(null)
   const report = useRef(onPosition)
   report.current = onPosition
@@ -53,19 +62,20 @@ export default function CodeView({ docKey, label, language, head, tail, gap, onP
     return () => cancelAnimationFrame(frame)
   }, [theme])
 
+  useEffect(() => view.current?.updateOptions({ readOnly: busy || content.current.tail !== undefined }), [busy])
+
   useEffect(() => {
     applyTheme()
+    const { label, language, head, tail, gap, busy } = content.current
     const first = tail === undefined || !head || /[\r\n]$/.test(head) ? head : `${head}\n`
     /** 앞부분의 줄 수. 그 뒤의 줄 번호는 모른다 */
     const headLines = tail ? breaks(first) : Infinity
-    const model = monaco.editor.createModel(first + (tail ?? ''), language)
-    // 괄호의 색은 설정 파일과 로그에서 뜻이 없다(짝 없는 괄호가 빨갛게 된다). 편집기가 아니라 model의 설정이다
-    model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } })
+    const { model } = modelFor(docKey, { revision, text: first + (tail ?? ''), language, onChange: () => touched(docKey) })
     const editor = monaco.editor.create(host.current!, {
       model,
       theme: 'infradesk',
       ariaLabel: label,
-      readOnly: true,
+      readOnly: busy || tail !== undefined,
       // 큰 파일에서 글자를 치면 커서 옆에 잠깐 뜬다
       ...(tail !== undefined && { readOnlyMessage: { value: '큰 파일이라 읽기만 할 수 있어요' } }),
       // editContext를 켜면 한글 조합 중에 다른 곳을 눌렀을 때 글자가 덮일 수 있었다
@@ -104,8 +114,22 @@ export default function CodeView({ docKey, label, language, head, tail, gap, onP
       editor.changeViewZones((zones) => void zones.addZone({ afterLineNumber: tail ? headLines : model.getLineCount(), heightInPx: 32, domNode: band }))
     }
 
+    view.current = editor
+    // 메뉴의 실행 취소는 입력칸(textarea)의 것이라 글만 되돌리고 편집기의 기록은 모른다. 편집기의 것으로 바꾼다
+    const history = (event: Event): void => {
+      const { inputType } = event as InputEvent
+      if (inputType !== 'historyUndo' && inputType !== 'historyRedo') return
+      event.preventDefault()
+      editor.trigger('menu', inputType === 'historyUndo' ? 'undo' : 'redo', null)
+    }
+    const box = host.current!
+    box.addEventListener('beforeinput', history, true)
     const saved = viewStates.get(docKey)
-    if (saved) editor.restoreViewState(saved as monaco.editor.ICodeEditorViewState)
+    if (saved) {
+      editor.restoreViewState(saved.state as monaco.editor.ICodeEditorViewState)
+      // 맨 끝을 보고 있었으면(로그) 다시 읽은 뒤에는 새 끝을
+      if (saved.revision !== revision && saved.atEnd) editor.revealLine(model.getLineCount(), monaco.editor.ScrollType.Immediate)
+    }
     const tell = (): void => {
       const at = editor.getPosition()
       if (at) report.current({ ...(at.lineNumber <= headLines && { line: at.lineNumber }), column: at.column })
@@ -115,12 +139,14 @@ export default function CodeView({ docKey, label, language, head, tail, gap, onP
     editor.focus()
 
     return () => {
-      viewStates.set(docKey, editor.saveViewState())
+      const atEnd = editor.getScrollTop() > 0 && editor.getScrollTop() + editor.getLayoutInfo().height >= editor.getScrollHeight() - 2
+      viewStates.set(docKey, { state: editor.saveViewState(), atEnd, revision })
+      box.removeEventListener('beforeinput', history, true)
       moved.dispose()
       editor.dispose()
-      model.dispose()
+      view.current = null
     }
-  }, [docKey, label, language, head, tail, gap])
+  }, [docKey, revision])
 
   return <div ref={host} className="h-full w-full overflow-hidden" />
 }

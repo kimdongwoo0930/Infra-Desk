@@ -36,7 +36,7 @@ export const REAL_FEATURES: Features = {
   tailscale: true,
   files: true,
   editor: true,
-  editorSave: false,
+  editorSave: true,
   transfer: false,
   terminal: true,
   tmux: true,

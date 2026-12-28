@@ -35,6 +35,8 @@ export interface OpenedFile {
   mode: number
   /** 서버가 주지 않았으면 없다 */
   uid?: number
+  /** 링크를 거치면 저장되는 진짜 경로. 같으면 없다 */
+  realPath?: string
   bom: boolean
   eol: LineEnding
   content:
@@ -42,3 +44,14 @@ export interface OpenedFile {
     /** skipped: 가운데에서 불러오지 않은 byte 수. 0이면 뒤가 없다(크기를 알 수 없는 파일의 앞부분) */
     | { kind: 'ends'; head: string; tail: string; skipped: number }
 }
+
+/** 저장해 본 결과. 실패는 Result의 글로 */
+export type SaveOutcome =
+  | { kind: 'saved'; ticket: number; size: number; mode: number; uid?: number }
+  /** 연 뒤에 서버에서 바뀌었다. 이 ticket으로 다시 저장하면 지금 본 내용을 덮어쓴다 */
+  | { kind: 'conflict'; ticket: number; changedAt: number; current: { text: string } | { why: 'not-text' | 'too-big' } }
+  /** 서버에서 파일이 없어졌다. 이 ticket으로 다시 저장하면 새로 만든다 */
+  | { kind: 'gone'; ticket: number }
+
+/** 연 뒤에 서버의 파일이 어떤지. 크기와 고친 때만 본 것 */
+export type FileState = 'same' | 'changed' | 'gone'

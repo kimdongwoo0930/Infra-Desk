@@ -105,6 +105,14 @@ export function createSession(channel: SftpChannel, { timeoutMs, broken }: { tim
     /** buffer의 at부터 length만큼 청한다. 돌려주는 것은 받은 byte 수. 0이면 파일 끝 */
     read: (handle: Buffer, buffer: Buffer, at: number, length: number, position: number, until?: number) =>
       request<number>((done) => channel.read(handle, buffer, at, length, position, done), until),
-    closeHandle: (handle: Buffer) => request<void>((done) => channel.close(handle, done))
+    closeHandle: (handle: Buffer) => request<void>((done) => channel.close(handle, done)),
+    /** 쓸 수 있는지만 본다. 내용은 바뀌지 않는다 */
+    openWritable: (path: string) => request<unknown>((done) => channel.open(path, 'r+', done)),
+    /** 이미 있으면 실패. 만들 때부터 나만 읽는다 */
+    createTemp: (path: string) => request<unknown>((done) => channel.open(path, 'wx', { mode: 0o600 }, done)),
+    write: (handle: Buffer, buffer: Buffer, at: number, length: number, position: number, until?: number) =>
+      request<void>((done) => channel.write(handle, buffer, at, length, position, done), until),
+    fchmod: (handle: Buffer, mode: number) => request<void>((done) => channel.fsetstat(handle, { mode }, done)),
+    unlink: (path: string) => request<void>((done) => channel.unlink(path, done))
   }
 }

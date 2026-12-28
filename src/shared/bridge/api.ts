@@ -6,6 +6,8 @@ import type {
   DeepPartial,
   FileList,
   OpenedFile,
+  SaveOutcome,
+  FileState,
   KeyInput,
   KeyInspection,
   KeyRemoveResult,
@@ -102,6 +104,15 @@ export interface InfraDeskApi {
     list(serverId: string, path: string): Promise<Result<FileList>>
     /** path의 파일을 읽는다. 같은 파일을 읽던 것은 그만둔다 */
     read(serverId: string, path: string): Promise<Result<OpenedFile>>
+    /**
+     * 읽은 때의 번호(ticket)가 맞으면 text를 저장한다. 그사이 서버에서 바뀌었으면 저장하지 않고 다툼을 돌려준다.
+     * path는 읽은 것 그대로여야 한다
+     */
+    save(serverId: string, path: string, ticket: number, text: string): Promise<Result<SaveOutcome>>
+    /** 끝을 모르고 끝난 저장을 다시 본다. 서버의 내용이 새 내용과 같으면 saved, 아니거나 모르면 null */
+    settle(serverId: string, path: string): Promise<SaveOutcome | null>
+    /** 읽은 뒤에 서버에서 바뀌었는지 크기와 고친 때만 본다. 알 수 없으면 null */
+    check(serverId: string, path: string): Promise<FileState | null>
     /** 읽는 중인 파일에서 지금까지 받은 양. 읽는 중이 아니면 null */
     progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
     /** 탭을 닫았다. 읽던 것을 그만두고 기억한 것을 버린다 */

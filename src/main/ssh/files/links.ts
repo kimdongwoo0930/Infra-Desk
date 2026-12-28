@@ -90,7 +90,8 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
   }
 
   return {
-    async use<T>(server: Server, work: (session: Session) => Promise<T>): Promise<T> {
+    /** connection은 work가 도는 동안의 그 연결이다. 저장의 명령이 파일과 같은 연결로 가게 넘긴다 */
+    async use<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
       let link = links.get(server.id)
       if (link && !sameLogin(link.server, server)) {
         close(link)
@@ -108,7 +109,7 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
           close(link)
           throw error
         }
-        return await work(session)
+        return await work(session, link.connection!)
       } catch (error) {
         if (link.lost && error instanceof FileError && error.kind === 'failed') throw new FileError('disconnected')
         throw error

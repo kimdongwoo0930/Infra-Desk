@@ -34,3 +34,9 @@ export const treeExpandedMax = 200
 export const fileProgressAfterMs = 1000
 /** 받은 양을 다시 묻는 간격(ms). 줄이면 글이 더 자주 바뀐다 */
 export const fileProgressEveryMs = 500
+
+/** 파일 탭으로 돌아올 때 서버의 파일이 바뀌었는지 다시 보는 최소 간격 */
+export const fileCheckEveryMs = 3000
+
+/** 다툼 창에 보이는 바뀐 곳: 줄 수, 한 줄의 글자 수, 줄을 맞춰 보는 차이의 상한 */
+export const fileDiffLimits = { lines: 8, chars: 200, edits: 500 }

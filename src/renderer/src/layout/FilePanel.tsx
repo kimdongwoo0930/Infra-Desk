@@ -266,6 +266,8 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   /** 탭으로 열어 둔 파일 */
   const openPaths = useUi((s) => tabsOf(s.tabs, serverId).tabs.map((t) => (t.kind === 'file' ? t.path : '')).join('\0'))
   const opened = useMemo(() => new Set(openPaths.split('\0')), [openPaths])
+  const editPaths = useUi((s) => tabsOf(s.tabs, serverId).tabs.map((t) => (t.kind === 'file' && t.dirty ? t.path : '')).join('\0'))
+  const edited = useMemo(() => new Set(editPaths.split('\0')), [editPaths])
   const viewing = useUi((s) => {
     const { tabs, activeId } = tabsOf(s.tabs, serverId)
     const tab = tabs.find((t) => t.id === activeId)
@@ -448,7 +450,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         <span className="min-w-0 truncate">{name}</span>
         {note && <span className="sr-only">, {note}</span>}
         {hint && <span className="sr-only">, {hint}</span>}
-        {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">열림</span>}
+        {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">{edited.has(entry.path) ? '편집 중' : '열림'}</span>}
       </div>
     )
   }
