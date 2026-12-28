@@ -19,7 +19,7 @@ import { registerAppScheme, serveApp } from './app/appProtocol'
 import { createPasteGate } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
 import { quitChannels } from './quit/channels'
-import { askSilent, busyFor, createWindowless, type ShowQuestion } from './quit/ask'
+import { askSilent, blocksAppQuit, busyFor, createWindowless, type ShowQuestion } from './quit/ask'
 import { createDrain, type Work } from './quit/drain'
 import { createUnsavedGuard, type GuardedWindow } from './quit/guard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
@@ -131,7 +131,13 @@ function handleEdit(): void {
 }
 
 /** 끄기 전에 볼 하던 일 */
-const work = (): Work => ({ lines: services.transfers.list(), copies: services.files.work.copies(), removes: services.files.work.removes() })
+const work = (): Work => ({
+  lines: services.transfers.list(),
+  copies: services.files.work.copies(),
+  removes: services.files.work.removes(),
+  choosing: services.transfers.choosing(),
+  failed: services.files.work.failed()
+})
 
 // [전송 끝나면 끄기]의 기다림
 const drain = createDrain(work, () => app.quit(), quitDrainPollMs, () => sendToWindows(EVENTS.quitChanged))
@@ -145,7 +151,10 @@ const showOn =
 
 const guarded = (window: BrowserWindow): GuardedWindow => ({
   id: window.webContents.id,
-  ask: (reason) => sendTo(window.webContents, IPC.quitAsk, reason),
+  ask: (reason) => {
+    drain.mark()
+    sendTo(window.webContents, IPC.quitAsk, reason)
+  },
   askOs: (reason, names) => askSilent(showOn(window), reason, names, work, platform().os),
   close: () => window.close()
 })
@@ -241,6 +250,7 @@ app.on('web-contents-created', (_event, contents) => {
     services.checks.cancelOwner(id)
     services.data.keys.cancelAdd(id)
     services.terminals.closeOwner(id)
+    services.transfers.lookCancelAll()
   }
   contents.on('did-start-navigation', (details) => {
     if (!details.isMainFrame || details.isSameDocument) return
@@ -291,8 +301,7 @@ app.on('window-all-closed', () => {
 
 // 저장 안 한 파일이 있으면 화면에 묻고 나서 끈다. 창을 닫기 전, will-quit의 정리 전이다
 app.on('before-quit', (event) => {
-  const windows = BrowserWindow.getAllWindows()
-  if (windows.length ? unsaved.blocksQuit(windows.map(guarded)) : windowless.blocks()) event.preventDefault()
+  if (blocksAppQuit(BrowserWindow.getAllWindows(), platform().os, (windows) => unsaved.blocksQuit(windows.map(guarded)), windowless.blocks)) event.preventDefault()
 })
 
 // 쓰던 파일은 끝까지 쓰고 끈다

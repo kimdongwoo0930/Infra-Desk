@@ -10,7 +10,10 @@ async function read(): Promise<void> {
   const { waiting, failed } = await window.api.quit.state()
   useQuitWait.setState({ waiting })
   if (!failed) return
-  notify({ tag: 'quit-failed', tone: 'warning', title: `전송 ${failed.count}개를 못 끝내서 앱을 켜 두었어요`, actions: [{ label: '보기', onClick: () => showTransfers(failed.serverId) }] })
+  const view = [{ label: '보기', onClick: () => showTransfers(failed.serverId) }]
+  if (failed.kind === 'transfer') return notify({ tag: 'quit-failed', tone: 'warning', title: `전송 ${failed.count}개를 못 끝내서 앱을 켜 두었어요`, actions: view })
+  // 파일 작업의 실패 알림이 이미 떠 있으면 그 자리를 바꾼다. 까닭은 남긴다
+  notify({ tag: 'file-work', tone: 'warning', title: `${failed.kind === 'copy' ? '복사' : '삭제'}를 못 끝내서 앱을 켜 두었어요`, ...(failed.message && { body: failed.message }), actions: view })
 }
 
 export const stopWaiting = (): void => void window.api.quit.stop()

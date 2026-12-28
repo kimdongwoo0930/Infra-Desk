@@ -761,6 +761,13 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       looking.get(serverId)?.abort()
       looks.delete(serverId)
     },
+    /** 화면이 없어졌다. 살펴보는 것과 답을 기다리는 것은 답할 사람이 없다 */
+    lookCancelAll(): void {
+      for (const stopper of looking.values()) stopper.abort()
+      looks.clear()
+    },
+    /** 살펴보는 중이거나 사용자의 답을 기다리는 서버의 수 */
+    choosing: (): number => new Set([...looking.keys(), ...looks.keys()]).size,
     start,
     list,
     cancel,

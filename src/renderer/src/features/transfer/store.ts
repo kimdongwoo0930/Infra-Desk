@@ -107,6 +107,7 @@ function take(all: Transfer[], first = false): void {
     return { ...one, percent, speed, to: folders.get(one.id)! }
   })
   useTransfers.setState({ rows })
+  settleRestored(rows)
   tick()
 }
 
@@ -118,8 +119,21 @@ function tick(): void {
   timer = setTimeout(() => take(useTransfers.getState().rows), transferTickMs)
 }
 
+/** 켤 때의 알림에 센 줄 */
+let restoredIds: number[] = []
+
+/** 모두 이어 했거나 취소했으면 알림도 닫는다 */
+function settleRestored(rows: Transfer[]): void {
+  if (!restoredIds.length || rows.some((row) => row.state === 'paused' && restoredIds.includes(row.id))) return
+  restoredIds = []
+  closeNotices('transfer-restored')
+}
+
 /** 켰을 때 멈춘 줄이 있으면 하나로 알린다. 저절로 시작하지 않는다. 서버 이름을 읽은 뒤에 */
-function tellRestored(lines: Transfer[]): void {
+function tellRestored(restored: Transfer[]): void {
+  // 서버 이름을 기다리는 동안 이어 했거나 지운 것은 뺀다
+  const rows = useTransfers.getState().rows
+  const lines = rows.length ? restored.filter((line) => rows.some((row) => row.id === line.id && row.state === 'paused')) : restored
   const [one] = lines
   if (!one) return
   if (!useData.getState().loaded) {
@@ -132,6 +146,7 @@ function tellRestored(lines: Transfer[]): void {
   }
   const server = useData.getState().servers.find((s) => s.id === one.serverId)?.name ?? ''
   const servers = [...new Set(lines.map((line) => line.serverId))]
+  restoredIds = lines.map((line) => line.id)
   notify({
     tag: 'transfer-restored',
     tone: 'warning',
@@ -250,7 +265,11 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
     const answers = await answerSame(serverId, ticket, way, same, current)
     if (!answers) return void api.transfers.lookCancel(serverId)
     const started = await api.transfers.start(serverId, ticket, answers)
-    if (!started.ok) return refused(started.code, started.message)
+    if (!started.ok) {
+      // 다시 쓰지 않을 표를 main에 남기지 않는다. 남으면 끝나면 끄려는 기다림이 끝나지 않는다
+      if (started.code !== 'stale') void api.transfers.lookCancel(serverId)
+      return refused(started.code, started.message)
+    }
     if (way.direction === 'download') {
       for (const id of started.value) folders.set(id, way.folder)
       // 먼저 온 알림의 줄에도

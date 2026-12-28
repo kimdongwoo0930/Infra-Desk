@@ -4,13 +4,25 @@ import type { QuitWait } from '../../shared/bridge/quit'
 import type { Transfer } from '../../shared/models/transfer'
 import { holdsQuit, movingLine } from '../../shared/rules/quit'
 
+/** 지금까지 다 잘되지 못한 수와 마지막 것 */
+export interface Failed {
+  count: number
+  serverId: string
+  message: string
+}
+
 export interface Work {
   lines: Transfer[]
   copies: number
   removes: number
+  /** 살펴보는 중이거나 같은 이름의 답을 기다리는 것 */
+  choosing?: number
+  failed?: { copy: Failed; remove: Failed }
 }
 
 export interface Drain {
+  /** 끌지 묻는다. 지금 돌던 것을 기억한다. 묻는 동안 실패한 것도 [전송 끝나면 끄기]가 알아야 한다 */
+  mark: () => void
   start: () => void
   stop: () => void
   waiting: () => boolean
@@ -22,10 +34,24 @@ export function createDrain(read: () => Work, quit: () => void, pollMs: number, 
   let timer: ReturnType<typeof setInterval> | undefined
   let waiting: QuitWait['waiting'] = null
   let failed: QuitWait['failed']
-  /** 고를 때 목록에 있던 줄. 여기 없는 줄은 그 뒤에 시작한 것이다 */
-  let before = new Set<number>()
+  /** 물은 때의 모습 */
+  interface Asked {
+    /** 목록에 있던 줄. 여기 없는 줄은 그 뒤에 시작한 것이다 */
+    before: Set<number>
+    /** 끄기를 붙들던 줄 */
+    holding: number[]
+    copy: number
+    remove: number
+  }
+  let asked: Asked | undefined
+  let from: Asked
   /** 끝나기를 기다리는 줄 */
   const watched = new Set<number>()
+
+  const snapshot = (): Asked => {
+    const { lines, failed } = read()
+    return { before: new Set(lines.map((line) => line.id)), holding: lines.filter(holdsQuit).map((line) => line.id), copy: failed?.copy.count ?? 0, remove: failed?.remove.count ?? 0 }
+  }
 
   const end = (): void => {
     clearInterval(timer)
@@ -35,13 +61,13 @@ export function createDrain(read: () => Work, quit: () => void, pollMs: number, 
   }
 
   const look = (): void => {
-    const { lines, copies, removes } = read()
-    let left = copies + removes
+    const { lines, copies, removes, choosing = 0, failed: works } = read()
+    let left = copies + removes + choosing
     let offline = false
     const broken: Transfer[] = []
     for (const line of lines) {
       // 전부터 멈춰 있던 줄도 다시 돌기 시작하면 기다린다
-      if (!before.has(line.id) || movingLine(line)) watched.add(line.id)
+      if (!from.before.has(line.id) || movingLine(line)) watched.add(line.id)
       if (!watched.has(line.id)) continue
       if (holdsQuit(line)) {
         left++
@@ -51,7 +77,13 @@ export function createDrain(read: () => Work, quit: () => void, pollMs: number, 
     }
     const [first] = broken
     if (first) {
-      failed = { count: broken.length, serverId: first.serverId }
+      failed = { kind: 'transfer', count: broken.length, serverId: first.serverId }
+      return end()
+    }
+    for (const kind of ['copy', 'remove'] as const) {
+      const work = works?.[kind]
+      if (!work || work.count <= from[kind]) continue
+      failed = { kind, count: work.count - from[kind], serverId: work.serverId, message: work.message }
       return end()
     }
     if (left === 0) {
@@ -64,13 +96,14 @@ export function createDrain(read: () => Work, quit: () => void, pollMs: number, 
   }
 
   return {
+    mark: () => void (asked = snapshot()),
     start: () => {
       clearInterval(timer)
       failed = undefined
       watched.clear()
-      const { lines } = read()
-      before = new Set(lines.map((line) => line.id))
-      for (const line of lines) if (holdsQuit(line)) watched.add(line.id)
+      from = asked ?? snapshot()
+      asked = undefined
+      for (const id of from.holding) watched.add(id)
       waiting = { left: 0, offline: false }
       timer = setInterval(look, pollMs)
       look()

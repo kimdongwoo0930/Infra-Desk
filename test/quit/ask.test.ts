@@ -1,7 +1,7 @@
 // 무엇이 끄기를 붙드는지와, 화면에 물을 수 없을 때의 OS 창
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { askSilent, askWindowless, busyFor, createWindowless, type OsQuestion } from '../../src/main/quit/ask'
+import { askSilent, askWindowless, blocksAppQuit, busyFor, createWindowless, type OsQuestion } from '../../src/main/quit/ask'
 import type { Work } from '../../src/main/quit/drain'
 import type { Transfer } from '../../src/shared/models/transfer'
 
@@ -66,7 +66,7 @@ test('창이 없을 때: 옮기는 것이 있으면 한 번만 묻고, 정리를
   let started = 0
   const make = (...picks: number[]) => {
     const { asked, show } = windows(...picks)
-    return { asked, gate: createWindowless(show, () => lines, { waiting: () => false, start: () => void started++ }, () => void quit++) }
+    return { asked, gate: createWindowless(show, () => lines, { waiting: () => false, mark: () => {}, start: () => void started++ }, () => void quit++) }
   }
   const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
@@ -84,4 +84,12 @@ test('창이 없을 때: 옮기는 것이 있으면 한 번만 묻고, 정리를
   const leaving = make()
   leaving.gate.leaving()
   assert.deepEqual([leaving.gate.blocks(), leaving.asked.length], [false, 0])
+})
+
+test('창이 있으면 화면에 묻고, 창 없이 묻는 것은 맥뿐이다', () => {
+  for (const [count, os, expected] of [[1, 'mac', ['unsaved']], [1, 'windows', ['unsaved']], [0, 'mac', ['windowless']], [0, 'windows', []], [0, 'linux', []]] as const) {
+    const asked: string[] = []
+    const blocked = blocksAppQuit(Array(count).fill(1), os, () => (asked.push('unsaved'), true), () => (asked.push('windowless'), true))
+    assert.deepEqual([asked, blocked], [expected, expected.length > 0], `${count} ${os}`)
+  }
 })

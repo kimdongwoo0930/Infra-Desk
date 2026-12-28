@@ -79,3 +79,15 @@ test('저장 안 한 파일을 먼저 묻고 그다음에 전송. 로그아웃�
   assert.deepEqual(answers, ['seen', 'cancel'])
   useDocs.setState({ docs: {} })
 })
+
+test('저장 안 한 파일을 묻는 동안 전송이 끝나거나 실패하면, 잘 끝난 때만 바로 끈다', async () => {
+  useDocs.setState({ docs: { 's\0/a.txt': { dirty: true } } })
+  for (const [state, answer] of [['done', 'proceed'], ['stopped', 'later'], ['asking', 'later']] as const) {
+    useTransfers.setState({ rows: [row()] })
+    await ask('quit')
+    useTransfers.setState({ rows: [row({ state })] })
+    assert.equal(await pick('discard'), null)
+    assert.deepEqual(answers, ['seen', answer])
+  }
+  useDocs.setState({ docs: {} })
+})

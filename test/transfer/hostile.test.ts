@@ -97,6 +97,17 @@ test('훑는 중에 취소한다', async (t) => {
   assert.equal(code(await looking), 'cancelled')
 })
 
+test('살펴보는 중과 답을 기다리는 표를 세고, 화면이 없어지면 버린다', async (t) => {
+  const s = await hostile(t, { files: { '/srv/a': { data } } })
+  const looking = s.transfers.look(s.id, ['/srv/a'])
+  assert.equal(s.transfers.choosing(), 1)
+  const look = ok(await looking)
+  assert.equal(s.transfers.choosing(), 1)
+  s.transfers.lookCancelAll()
+  assert.equal(s.transfers.choosing(), 0)
+  assert.equal(code(await s.transfers.start(s.id, look.ticket, [])), 'stale')
+})
+
 test('채널은 정한 수만큼 쓴다. 서버가 채널을 더 주지 않아도 다 받는다', async (t) => {
   const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`/srv/d/${name}`, { data }]))
   for (const [maxSessions, expected] of [[undefined, 2], [2, 1], [1, 1]] as const) {

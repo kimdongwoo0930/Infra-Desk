@@ -50,14 +50,14 @@ test('취소하거나 지운 줄은 끝난 것으로 친다. 덮어쓰기를 마
   assert.equal(seen.quit, 1)
 })
 
-for (const [name, broken] of [['실패', line(2, 'stopped')], ['물음', line(2, 'asking')], ['눌러야 하는 멈춤', line(2, 'paused', { message: '공간이 부족해요' })]] as const) {
+for (const [name, broken] of [['실패한 줄', line(2, 'stopped')], ['물음', line(2, 'asking')], ['눌러야 하는 멈춤', line(2, 'paused', { message: '공간이 부족해요' })]] as const) {
   test(`${name}이 생기면 끄지 않고 기다림을 풀고, 한 번만 알린다`, async (t) => {
     const { now, seen, drain } = setup(t, { lines: [line(1, 'running'), line(2, 'running')] })
     drain.start()
     now.lines = [line(1, 'running'), broken]
     await later()
     assert.deepEqual([seen.quit, drain.waiting()], [0, false])
-    assert.deepEqual(drain.take(), { waiting: null, failed: { count: 1, serverId: 's2' } })
+    assert.deepEqual(drain.take(), { waiting: null, failed: { kind: 'transfer', count: 1, serverId: 's2' } })
     assert.deepEqual(drain.take(), { waiting: null })
     // 남은 것이 끝나도 끄지 않는다
     now.lines = [line(1, 'done'), broken]
@@ -105,3 +105,50 @@ test('그만두면 끄지 않고, 다시 고르면 그때의 것을 다시 본�
   await later()
   assert.equal(seen.quit, 1)
 })
+
+for (const [name, broken] of [['실패', line(1, 'stopped')], ['물음', line(1, 'asking')], ['눌러야 하는 멈춤', line(1, 'paused', { message: '공간이 부족해요' })]] as const) {
+  test(`끄기 창이 떠 있는 동안 ${name}이 된 줄은 끄지 않고 알린다`, async (t) => {
+    const { now, seen, drain } = setup(t, { lines: [line(1, 'running'), line(2, 'stopped')] })
+    drain.mark()
+    now.lines = [broken, line(2, 'stopped')]
+    drain.start()
+    await later()
+    assert.deepEqual([seen.quit, drain.take().failed], [0, { kind: 'transfer', count: 1, serverId: 's1' }])
+  })
+}
+
+test('묻는 동안 다 끝났으면 바로 끈다', async (t) => {
+  const { now, seen, drain } = setup(t, { lines: [line(1, 'running')] })
+  drain.mark()
+  now.lines = [line(1, 'done')]
+  drain.start()
+  assert.equal(seen.quit, 1)
+})
+
+test('살펴보는 중이거나 같은 이름을 묻는 동안은 끄지 않는다', async (t) => {
+  const { now, seen, drain } = setup(t, { lines: [line(1, 'running')] })
+  drain.start()
+  now.lines = [line(1, 'done')]
+  now.choosing = 1
+  await later()
+  assert.deepEqual([seen.quit, drain.take().waiting?.left], [0, 1])
+  now.choosing = 0
+  await later()
+  assert.equal(seen.quit, 1)
+})
+
+const nothing = { count: 0, serverId: '', message: '' }
+for (const kind of ['copy', 'remove'] as const) {
+  test(`기다리는 동안 ${kind}가 실패하면 끄지 않고 알린다. 전에 실패한 것은 보지 않는다`, async (t) => {
+    const before = { count: 2, serverId: 'old', message: '예전 것' }
+    const { now, seen, drain } = setup(t, { copies: 1, failed: { copy: nothing, remove: nothing, [kind]: before } })
+    drain.mark()
+    drain.start()
+    await later()
+    assert.equal(drain.waiting(), true)
+    now.copies = 0
+    now.failed = { copy: nothing, remove: nothing, [kind]: { count: 3, serverId: 's', message: '권한이 없어요' } }
+    await later()
+    assert.deepEqual([seen.quit, drain.take().failed], [0, { kind, count: 1, serverId: 's', message: '권한이 없어요' }])
+  })
+}

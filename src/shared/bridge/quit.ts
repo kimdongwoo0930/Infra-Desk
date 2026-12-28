@@ -9,8 +9,8 @@ export type QuitAnswer = 'seen' | 'cancel' | 'proceed' | 'later'
 export interface QuitWait {
   /** 끝나면 끄려고 기다리는 중. left는 남은 전송·복사·삭제의 수 */
   waiting: { left: number; offline: boolean } | null
-  /** 못 끝낸 전송이 있어 기다림을 풀었다. 한 번만 온다. serverId는 [보기]가 갈 곳 */
-  failed?: { count: number; serverId: string }
+  /** 못 끝낸 것이 있어 기다림을 풀었다. 한 번만 온다. serverId는 [보기]가 갈 곳, message는 복사·삭제의 까닭 */
+  failed?: { kind: 'transfer' | 'copy' | 'remove'; count: number; serverId: string; message?: string }
 }
 
 export interface QuitBridge {

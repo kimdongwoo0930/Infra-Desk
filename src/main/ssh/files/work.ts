@@ -672,7 +672,25 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
   }
 
-  const remove = (serverId: string, ticket: number): Promise<Result<Removed>> =>
+  /** 다 잘되지 못한 복사·삭제. 끝나면 끄려고 기다릴 때 본다. 사용자가 그만둔 것은 세지 않는다 */
+  const failed = { copy: { count: 0, serverId: '', message: '' }, remove: { count: 0, serverId: '', message: '' } }
+  const failedWork = (kind: keyof typeof failed, serverId: string, message: string): void => void (failed[kind] = { count: failed[kind].count + 1, serverId, message })
+
+  /** 부른 때부터 결과를 적을 때까지 도는 삭제로 센다 */
+  async function remove(serverId: string, ticket: number): Promise<Result<Removed>> {
+    removingNow++
+    try {
+      const done = await removing(serverId, ticket)
+      if (!done.ok) {
+        if (done.code !== 'cancelled') failedWork('remove', serverId, done.message)
+      } else if (done.value.failed[0]) failedWork('remove', serverId, done.value.failed[0].message)
+      return done
+    } finally {
+      removingNow--
+    }
+  }
+
+  const removing = (serverId: string, ticket: number): Promise<Result<Removed>> =>
     run(serverId, async (session, connection, server) => {
       const mine = asked.get(serverId)
       // 번호는 한 번만 듣는다
@@ -704,14 +722,9 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         }
         return result
       }
-      removingNow++
-      try {
-        if (!mine.admin) return await all(userHands({ session, connection, server }))
-        const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
-        return await admin.run(server, connection, (root) => all(rootHands(root), uid ?? 0))
-      } finally {
-        removingNow--
-      }
+      if (!mine.admin) return all(userHands({ session, connection, server }))
+      const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
+      return admin.run(server, connection, (root) => all(rootHands(root), uid ?? 0))
     })
 
   // ── 복사 ──
@@ -934,6 +947,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         }
       })
     )
+    // need-admin도 센다. 사용자가 골라야 이어지는 것이라 끄지 않고 알린다
+    if (!done.ok && done.code !== 'cancelled') failedWork('copy', serverId, done.message)
     running.delete(stopper)
     if (!running.size) copying.delete(serverId)
     return done
@@ -954,7 +969,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     /** 도는 복사의 수. 끄기 전에 묻는다 */
     copies: (): number => [...copying.values()].reduce((sum, running) => sum + running.size, 0),
     /** 도는 삭제의 수 */
-    removes: (): number => removingNow
+    removes: (): number => removingNow,
+    failed: () => ({ ...failed })
   }
 }
 

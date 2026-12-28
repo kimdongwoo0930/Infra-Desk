@@ -40,9 +40,9 @@ const line = (more: Partial<Transfer> = {}): Transfer => ({ id: 1, serverId: 's'
 const shown = (one: Transfer) => [format.detailText(one, undefined), format.toneOf(one), format.actionOf(one)?.label]
 
 test('멈춘 줄의 글과 색과 단추', () => {
-  assert.deepEqual(shown(line({ auto: true })), ['연결이 끊겨서 멈췄어요 · 41%부터 이어서 업로드해요', 'danger', '이어서 업로드'])
+  assert.deepEqual(shown(line({ auto: true })), ['연결이 끊겨서 멈췄어요 · 41%\u2060부터 이어서 업로드해요', 'danger', '이어서 업로드'])
   assert.deepEqual(shown(line({ message: '서버에 공간이 부족해요' })), ['서버에 공간이 부족해요', 'danger', '이어서 업로드'])
-  assert.deepEqual(shown(line()), ['멈춤 · 41%부터 이어서 업로드해요', 'plain', '이어서 업로드'])
+  assert.deepEqual(shown(line()), ['멈춤 · 41%\u2060부터 이어서 업로드해요', 'plain', '이어서 업로드'])
   assert.deepEqual(shown(line({ direction: 'download', bytesDone: 0 })), ['멈춤 · 처음부터 다운로드해요', 'plain', '이어서 다운로드'])
 })
 
@@ -86,6 +86,17 @@ test('켤 때의 멈춘 줄은 하나로 알리고, [모두 이어서]는 서버
   assert.deepEqual(resumed, [['s'], ['t']])
   notices[0]!.actions![1]!.onClick()
   assert.deepEqual(useUi.getState().view, { kind: 'server', serverId: 's' })
+})
+
+test('켤 때의 알림은 센 줄을 모두 이어 했거나 취소했으면 닫힌다', () => {
+  const closed: string[] = []
+  setNotifier(() => {}, (tag) => void closed.push(tag))
+  const three = [line(), line({ id: 2 }), line({ id: 3, serverId: 't' })]
+  changed(three)
+  changed([line({ state: 'running' }), line({ id: 2, state: 'cancelled' }), three[2]!])
+  assert.ok(!closed.includes('transfer-restored'))
+  changed([line({ state: 'running' }), line({ id: 3, serverId: 't', state: 'waiting' })])
+  assert.equal(closed.filter((tag) => tag === 'transfer-restored').length, 1)
 })
 
 test('보고 있지 않은 서버의 물음과 눌러야 하는 멈춤만 알리고, 풀리면 닫는다', () => {

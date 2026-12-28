@@ -48,6 +48,11 @@ export async function askWindowless(show: ShowQuestion, { lines }: Work): Promis
   return picked === 1 ? 'stop' : picked === 2 ? 'wait' : 'cancel'
 }
 
+/** 끄려고 할 때. 창이 있으면 화면에 묻고, 창 없이 남는 것은 맥뿐이다(다른 OS는 마지막 창이 닫혀서 끄는 것이라 이미 물었다) */
+export function blocksAppQuit<W>(windows: W[], os: Os, unsaved: (windows: W[]) => boolean, windowless: () => boolean): boolean {
+  return windows.length ? unsaved(windows) : os === 'mac' && windowless()
+}
+
 export interface Windowless {
   /** 창이 없는 맥에서 끄려고 한다. true면 지금은 끄지 않고 묻는다 */
   blocks: () => boolean
@@ -56,7 +61,7 @@ export interface Windowless {
 }
 
 /** drain: 끝나면 끄려고 기다리는 것 */
-export function createWindowless(show: ShowQuestion, read: () => Work, drain: { waiting: () => boolean; start: () => void }, quit: () => void): Windowless {
+export function createWindowless(show: ShowQuestion, read: () => Work, drain: { waiting: () => boolean; mark: () => void; start: () => void }, quit: () => void): Windowless {
   let asking = false
   let decided = false
   return {
@@ -66,6 +71,7 @@ export function createWindowless(show: ShowQuestion, read: () => Work, drain: { 
       if (decided || (!drain.waiting() && !read().lines.some(holdsQuit))) return false
       if (asking) return true
       asking = true
+      drain.mark()
       void askWindowless(show, read()).then((picked) => {
         asking = false
         if (picked === 'wait') return drain.start()

@@ -74,9 +74,14 @@ async function answer(reason: QuitReason): Promise<void> {
       const stop = await choose({ title: closing ? '창을 닫을까요?' : '앱을 끌까요?', body: works.join('. '), choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
       return window.api.answerQuit(stop === 'stop' ? 'proceed' : 'cancel')
     }
-    // 묻는 동안 끝났을 수 있다
-    const left = useTransfers.getState().rows.filter(holdsQuit)
-    if (left.length === 0) return window.api.answerQuit('proceed')
+    // 묻는 동안 끝났거나 실패했을 수 있다
+    const rows = useTransfers.getState().rows
+    const left = rows.filter(holdsQuit)
+    if (left.length === 0) {
+      // 못 끝낸 것이 있으면 말없이 끄지 않는다. main이 기다림을 풀면서 알린다
+      const broke = transfers.some(({ id }) => rows.some((row) => row.id === id && row.state !== 'done' && row.state !== 'cancelled'))
+      return window.api.answerQuit(broke ? 'later' : 'proceed')
+    }
     // 맥이 아니면 창을 닫는 것이 끄는 것이라 "끄기"라고 한다
     const picked = await choose({
       title: TRANSFER_TITLE,

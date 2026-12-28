@@ -24,7 +24,9 @@ test('복사: 링크는 링크로, 권한과 시각은 그대로. 같은 곳에�
   assert.equal(statSync(s.at('dest', 'src', 'secret')).mode & 0o777, 0o600)
   assert.equal(readlinkSync(s.at('dest', 'src', 'link')), 'secret')
   assert.equal(Math.floor(statSync(s.at('dest', 'src', 'secret')).mtimeMs / 1000), Math.floor(statSync(s.at('src', 'secret')).mtimeMs / 1000))
+  assert.equal(s.work.failed().copy.count, 0)
   assert.equal(code(await s.work.paste(s.id, s.at('src'), s.at('dest'), 'new')), 'exists')
+  assert.deepEqual([s.work.failed().copy.count, s.work.failed().copy.serverId], [1, s.id])
   assert.equal(ok(await s.work.paste(s.id, s.at('src'), s.dir, 'rename')), s.at('src (1)'))
   assert.equal(ok(await s.work.paste(s.id, s.at('src', 'link'), s.dir, 'new')), s.at('link'))
   assert.ok(lstatSync(s.at('link')).isSymbolicLink())
@@ -96,6 +98,8 @@ test('복사를 취소하면 서버의 cp가 멈추고 임시 이름이 지워�
   s.work.pasteCancel(s.id)
   assert.equal(code(await s.running), 'cancelled')
   assert.equal(s.work.copies(), 0)
+  // 사용자가 그만둔 것은 못 끝낸 것이 아니다
+  assert.equal(s.work.failed().copy.count, 0)
   await s.cleaned()
 })
 

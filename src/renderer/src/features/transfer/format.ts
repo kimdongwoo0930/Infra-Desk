@@ -67,7 +67,8 @@ const count = (n: number): string => n.toLocaleString('ko-KR')
 function fromText(t: Transfer): string {
   const { noun } = wordsOf(t.direction)
   const percent = percentOf(t)
-  return percent > 0 ? `${percent}%부터 이어서 ${noun}해요` : `처음부터 ${noun}해요`
+  // %와 "부터" 사이에서 줄이 바뀌지 않게 붙임표(U+2060)를 둔다
+  return percent > 0 ? `${percent}%\u2060부터 이어서 ${noun}해요` : `처음부터 ${noun}해요`
 }
 
 /** here: 이 컴퓨터를 부르는 말 */
