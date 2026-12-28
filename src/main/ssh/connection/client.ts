@@ -9,7 +9,7 @@ import ssh2Constants from 'ssh2/lib/protocol/constants.js'
 import { isTimeout } from './abort'
 import type { HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
-import { greetingPeekMaxChars, kexAlgorithms, sshCompression, unsentMaxBytes } from '../../config/ssh'
+import { channelPacketMinBytes, greetingPeekMaxChars, kexAlgorithms, sshCompression, unsentMaxBytes } from '../../config/ssh'
 
 export interface VerifiedOptions {
   /** 이미 연결된 소켓. 여기서부터는 이 함수가 닫는다 */
@@ -349,7 +349,9 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       // ssh2의 SFTP는 이상한 답을 받으면 'error'를 낸다. 채널을 우리에게 넘기기 전이나 처음 오류 뒤에는
       // 듣는 곳이 없어 앱이 죽는다. 채널이 생기자마자 하나 붙여 둔다
       const confirm = handlers['CHANNEL_OPEN_CONFIRMATION']!.bind(handlers) as (...args: unknown[]) => void
-      handlers['CHANNEL_OPEN_CONFIRMATION'] = ((protocol: unknown, info: { recipient: number }) => {
+      handlers['CHANNEL_OPEN_CONFIRMATION'] = ((protocol: unknown, info: { recipient: number; packetSize?: unknown }) => {
+        // confirm()이 채널을 넘기면 곧바로 보낼 수 있다. 그 전에 끊어야 ssh2가 그 크기로 자르지 않는다
+        if (!(typeof info.packetSize === 'number' && info.packetSize >= channelPacketMinBytes)) return close()
         confirm(protocol, info)
         ;(channels.get(info.recipient) as { on?: (event: 'error', listener: () => void) => void } | null | undefined)?.on?.('error', () => {})
       }) as never

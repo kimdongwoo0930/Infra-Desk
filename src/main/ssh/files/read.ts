@@ -85,7 +85,7 @@ async function range(reading: Reading, position: number, length: number): Promis
         if (++reading.asked > maxAsks || performance.now() > reading.until) throw new FileError('failed')
         let got: number
         try {
-          got = await session.read(handle, buffer, at, stop - at, position + at)
+          got = await session.read(handle, buffer, at, stop - at, position + at, reading.until)
         } catch (error) {
           if (!(error instanceof SftpError && error.status === SFTP_STATUS.eof)) throw error
           got = 0

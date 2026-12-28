@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { createFileHandlers } from '../../src/main/ipc/fileHandlers'
 import type { Result } from '../../src/shared/models/result'
 import { normalizePath } from '../../src/shared/rules/path'
+import { isServerPath } from '../../src/shared/rules/path'
 import { revealed } from '../../src/shared/rules/text'
 
 test('겹친 /와 . ..은 정리한다', () => {
@@ -55,4 +56,29 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
 test('이름의 제어 글자와 방향을 뒤집는 글자는 보이게 바꾼다', () => {
   assert.equal(revealed('a\nb\x7f\u202Etxt.exe'), 'a␊b␡<U+202E>txt.exe')
   assert.equal(revealed("한글 it's 👨‍👩‍👧"), "한글 it's 👨‍👩‍👧")
+})
+
+test('똑같아 보이는 이름을 만드는 글자는 보이게 한다', () => {
+  const hidden = [0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x2800, 0x3164, 0xffa0, 0xfff9, 0xfffa, 0xfffb, 0xfe00, 0xfe0e, 0xfe0f, 0xe0000, 0xe0041, 0xe01ef, 0xe0fff, 0x00a0, 0x2000, 0x200a, 0x202f, 0x205f, 0x3000, 0x200c, 0x200d, 0xd800, 0xdfff]
+  for (const code of hidden) {
+    const shownAs = `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
+    const mark = String.fromCodePoint(code)
+    for (const [before, after] of [['.env', ''], ['a', 'b'], ['1', '2'], ['가', '나'], ['', '.env']]) assert.equal(revealed(before + mark + after), before + shownAs + after, `${before}${shownAs}${after}`)
+  }
+  assert.equal(revealed(' .env '), '␣.env␣')
+  assert.equal(revealed('  '), '␣␣')
+  assert.equal(revealed('/srv/a b /c'), '/srv/a b␣/c')
+})
+
+test('쓰임이 맞는 이음 글자와 꾸밈 글자, 자모로 나뉜 한글은 그대로 둔다', () => {
+  const keep = ['❤️', '👨‍👩‍👧', '1️⃣', '#️⃣', '🏳️‍🌈', '👩🏽‍💻', '❤️‍🔥', 'می‌روم', 'क्‍ष', 'क्‌ष', 'ශ්‍රී', '한글 파일.txt'.normalize('NFD'), 'ㄱㄴㄷ']
+  for (const name of keep) assert.equal(revealed(name), name, JSON.stringify(name))
+  assert.equal(revealed('1️.txt'), '1<U+FE0F>.txt')
+  assert.equal(revealed('👨‍a'), '👨<U+200D>a')
+  assert.equal(revealed('क‍'), 'क<U+200D>')
+})
+
+test('UTF-8로 적을 수 없는 경로는 받지 않는다', () => {
+  for (const path of ['/a\uFFFD', '/a\ud800', '/\udc00/b']) assert.equal(isServerPath(path), false, JSON.stringify(path))
+  assert.equal(isServerPath('/a/👨‍👩‍👧'), true)
 })

@@ -1,5 +1,6 @@
 // 서버마다 파일 전용 연결 하나. 조회·터미널 연결과 따로다. 처음 필요할 때 맺고, 동시에 여러 요청이 와도 로그인은 한 번.
-// 한동안 쓰지 않으면 닫는다. 실패해도 스스로 다시 하지 않는다. 다음 요청이 있어야 다시 맺는다
+// 한동안 쓰지 않으면 닫는다. 실패해도 스스로 다시 하지 않는다. 다음 요청이 있어야 다시 맺는다.
+// SFTP가 망가지거나 답이 끊기면 채널만이 아니라 연결을 끊는다. 채널만 닫으면 서버가 계속 보내는 것이 메모리에 쌓인다
 import type { Server } from '../../../shared/models/server'
 import { sameLogin } from '../check/draft'
 import type { SftpChannel, VerifiedConnection } from '../connection/client'
@@ -12,7 +13,7 @@ export interface FileLinksOptions {
   idleMs: () => number
   openMs: number
   requestMs: number
-  /** 요청의 답이 없을 때 연결이 살아 있는지 살피는 시간 */
+  /** 깨어난 뒤 연결이 살아 있는지 살피는 시간 */
   probeMs: number
 }
 
@@ -72,7 +73,7 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
       connection.onClose(() => close(link))
     }
     const channel = await channelOn(link, connection)
-    const session = createSession(channel, { timeoutMs: requestMs, stalled: () => link.connection?.probe(probeMs) })
+    const session = createSession(channel, { timeoutMs: requestMs, broken: () => close(link) })
     if (signal.aborted) {
       session.drop()
       throw new FileError('failed')
@@ -91,8 +92,6 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
       link.active++
       clearTimeout(link.idle)
       try {
-        // 망가진 채널은 버리고 같은 연결에 새로 연다
-        if (link.session?.dead) link.session = link.opening = undefined
         let session: Session
         try {
           session = await (link.opening ??= open(link))

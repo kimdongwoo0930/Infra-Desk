@@ -165,6 +165,12 @@ type Row =
 /** 펼칠 수 있는 것. 폴더와 폴더를 가리키는 링크 */
 const isFolder = (entry: FileEntry): boolean => entry.kind === 'dir' || entry.linkTo === 'dir'
 
+/** 열 수 없는 까닭 */
+function closed(entry: FileEntry): string | undefined {
+  if (entry.unopenable) return '이름이 UTF-8이 아니라 열 수 없어요'
+  return entry.kind === 'other' || entry.linkTo === 'other' ? '열 수 없는 종류의 파일이에요' : undefined
+}
+
 const names = new Intl.Collator()
 const sortedLists = new WeakMap<FileEntry[], FileEntry[]>()
 /** 폴더 먼저, 이름순. 같은 목록은 한 번만 정렬한다 */
@@ -180,20 +186,20 @@ function sorted(entries: FileEntry[]): FileEntry[] {
 /** 보이는 줄을 위에서부터 rows에 담는다 */
 function flatten(tree: Tree, showHidden: boolean, rows: Row[] = [], path = tree.root, level = 1): Row[] {
   const folder = tree.folders[path]
-  if (folder?.error) rows.push({ type: 'error', key: `${path}:error`, level, text: folder.error })
+  if (folder?.error) rows.push({ type: 'error', key: `error:${path}`, level, text: folder.error })
   if (!folder?.entries) {
-    if (!folder?.error) rows.push({ type: 'loading', key: `${path}:loading`, level })
+    if (!folder?.error) rows.push({ type: 'loading', key: `loading:${path}`, level })
     return rows
   }
   const entries = sorted(folder.entries).filter((e) => showHidden || !e.name.startsWith('.'))
-  if (entries.length === 0) rows.push({ type: 'note', key: `${path}:empty`, level, text: '빈 폴더예요' })
+  if (entries.length === 0) rows.push({ type: 'note', key: `empty:${path}`, level, text: '빈 폴더예요' })
   entries.forEach((entry, i) => {
     const open = isFolder(entry) && !entry.unopenable && Boolean(tree.expanded[entry.path])
     rows.push({ type: 'entry', entry, level, open, parent: path, position: i + 1, of: entries.length })
     if (open) flatten(tree, showHidden, rows, entry.path, level + 1)
   })
   if (folder.truncated) {
-    rows.push({ type: 'note', key: `${path}:more`, level, text: `너무 많아서 ${folder.entries.length.toLocaleString('ko-KR')}개만 보여요` })
+    rows.push({ type: 'note', key: `more:${path}`, level, text: `너무 많아서 ${folder.entries.length.toLocaleString('ko-KR')}개만 보여요` })
   }
   return rows
 }
@@ -271,14 +277,14 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   }
 
   const activate = (entry: FileEntry): void => {
-    if (entry.unopenable) return
+    if (closed(entry)) return
     selectPath(serverId, entry.path)
     if (isFolder(entry)) toggleFolder(serverId, entry.path)
   }
 
   /** 더블클릭이나 Enter. 끊긴 링크도 열어 보면 까닭이 나온다 */
   const openEntry = (entry: FileEntry): void => {
-    if (entry.unopenable || isFolder(entry)) return
+    if (closed(entry) || isFolder(entry)) return
     if (!openFile(serverId, entry.path)) notify({ tone: 'warning', title: `파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요` })
   }
 
@@ -317,6 +323,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     const expandable = isFolder(entry) && !entry.unopenable
     const { icon, folder, note } = lookOf(entry, open)
     const name = revealed(entry.name)
+    const why = closed(entry)
     const order = entries.findIndex((e) => e.index === index)
     return (
       <div
@@ -328,7 +335,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         aria-setsize={row.of}
         aria-expanded={expandable ? open : undefined}
         aria-selected={tree.selected === entry.path}
-        aria-disabled={entry.unopenable}
+        aria-disabled={why !== undefined}
         tabIndex={current?.index === index ? 0 : -1}
         onFocus={() => setFocused(entry.path)}
         onClick={() => activate(entry)}
@@ -347,7 +354,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
               if (expandable && open) toggleFolder(serverId, entry.path)
               else focus(entries.find((e) => e.row.entry.path === parent))
             },
-            Enter: () => (isFolder(entry) ? activate(entry) : (selectPath(serverId, entry.path), openEntry(entry))),
+            Enter: () => (isFolder(entry) || why ? activate(entry) : (selectPath(serverId, entry.path), openEntry(entry))),
             ' ': () => activate(entry)
           }
           const action = keys[event.key]
@@ -356,7 +363,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           action()
         }}
         style={{ ...at, paddingLeft: indent(level) }}
-        title={entry.unopenable ? `${name} · 이름이 UTF-8이 아니라 열 수 없어요` : note ? `${name} · ${note}` : name}
+        title={why ? `${name} · ${why}` : note ? `${name} · ${note}` : name}
         className={cx(
           'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
           (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted',

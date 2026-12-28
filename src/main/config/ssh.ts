@@ -38,6 +38,12 @@ export const greetingPeekMaxChars = 4096
  * 늘리면 서버가 읽지 않고 답만 쌓게 할 때 메모리를 그만큼 더 쓴다. 줄이면 큰 업로드가 끊길 수 있다
  */
 export const unsentMaxBytes = 8 * 1024 * 1024
+/**
+ * 보안. 채널을 열 때 서버가 알리는 "한 번에 받는 크기"의 하한(byte). 이보다 작으면 연결을 끊는다.
+ * ssh2는 이 크기로 잘라 보내서 0이면 끝나지 않는 반복에 빠져 앱이 멈추고, 아주 작으면 큰 붙여넣기가 수백만 묶음이 된다.
+ * 진짜 서버는 32KiB 안팎이다
+ */
+export const channelPacketMinBytes = 1024
 /** 서버 명령 하나를 기다리는 시간(ms). 늘리면 멈춘 명령을 더 오래 기다린다 */
 export const commandTimeoutMs = 10_000
 /** 서버 명령의 출력 상한(byte). 넘으면 명령을 실패로 친다 */

@@ -185,6 +185,7 @@ export function createTmuxSession(channel: ClientChannel, { session, pc, pausabl
     closed = true
     clearTimeout(refillTimer)
     clearTimeout(deadline)
+    parser.close()
     early = []
     attach()
     for (const { done } of waiting.splice(0)) done(undefined)

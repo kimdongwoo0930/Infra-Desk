@@ -1,7 +1,8 @@
 export interface FileEntry {
   name: string
   path: string
-  kind: 'dir' | 'file' | 'link'
+  /** other는 FIFO, 장치, 소켓. 열 수 없다 */
+  kind: 'dir' | 'file' | 'link' | 'other'
   size: number
   modifiedAt: number
   /** 종류와 권한 비트 (st_mode). 서버가 주지 않았으면 0 */
@@ -9,7 +10,7 @@ export interface FileEntry {
   uid: number
   gid: number
   /** 링크가 가리키는 것. 없으면 모른다(권한 없음, 상한을 넘음) */
-  linkTo?: 'dir' | 'file' | 'broken'
+  linkTo?: 'dir' | 'file' | 'other' | 'broken'
   /** 이름이 UTF-8이 아니라서 이 경로로는 열 수 없다 */
   unopenable?: true
 }

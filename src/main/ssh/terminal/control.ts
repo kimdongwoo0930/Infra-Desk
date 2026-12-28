@@ -2,7 +2,7 @@
 //   %begin <때> <번호> <표시> … %end(%error) <같은 셋>   보낸 명령의 답
 //   %output %<칸> <글>                                   칸의 출력. 제어 글자와 \ 는 \ooo로 온다
 // 그 밖의 %줄은 판마다 달라서 session-changed만 보고 넘긴다
-import { controlDrainMaxBytes, controlLineMaxBytes, controlLineMaxParts, controlReplyMaxBytes, controlReplyMaxLines } from '../../config/terminal'
+import { controlDrainMaxBytes, controlLineMaxBytes, controlLineMaxParts, controlReplyMaxBytes, controlReplyMaxLines, controlReplyMaxMs } from '../../config/terminal'
 
 export interface ControlReply {
   ok: boolean
@@ -21,7 +21,7 @@ export interface ControlEvents {
   expected?(): boolean
   /** 세션에 붙었다 */
   attached(): void
-  /** 답 밖의 줄이 상한을 넘었거나 답이 끝없이 온다. 이 뒤의 글은 읽지 않는다 */
+  /** 답 밖의 줄이 상한을 넘었거나 답이 끝없이 오거나 닫히지 않는다. 이 뒤의 글은 읽지 않는다 */
   overflow(): void
 }
 
@@ -30,6 +30,7 @@ export interface ControlLimits {
   replyMaxBytes?: number
   replyMaxLines?: number
   drainMaxBytes?: number
+  replyMaxMs?: number
   /** 답의 끝이 앞 줄에 붙어 오는 판(3.2 전). 아니면 줄 전체가 같아야 끝이다: 칸의 글이 흉내 내기 어렵게 */
   gluedEnd?: boolean
 }
@@ -61,7 +62,7 @@ export function unescapeOutput(data: Buffer): Buffer {
   return out.subarray(0, length)
 }
 
-export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, replyMaxLines = controlReplyMaxLines, drainMaxBytes = controlDrainMaxBytes, gluedEnd = false }: ControlLimits = {}) {
+export function createControlParser(events: ControlEvents, { lineMaxBytes = controlLineMaxBytes, replyMaxBytes = controlReplyMaxBytes, replyMaxLines = controlReplyMaxLines, drainMaxBytes = controlDrainMaxBytes, replyMaxMs = controlReplyMaxMs, gluedEnd = false }: ControlLimits = {}) {
   let parts: Buffer[] = []
   let held = 0
   /** parts 뒤에 이어지는 아직 안 합친 조각 */
@@ -69,6 +70,8 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
   /** 열린 답. guard는 %begin 뒤의 숫자 셋 */
   let block: { guard: string; ours: boolean; lines: Buffer[]; bytes: number; over?: true } | undefined
   let broken = false
+  /** 열린 답의 시간 제한 */
+  let overdue: NodeJS.Timeout | undefined
   /** 답 안의 너무 긴 줄. 줄이 끝날 때까지 담지 않고 흘린다 */
   let skipping = false
   /** 흘리는 줄의 끝. 답의 끝이 붙어 있는지 본다 */
@@ -81,8 +84,13 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
     broken = true
     parts = []
     loose = []
-    block = undefined
+    shut()
     events.overflow()
+  }
+
+  function shut(): void {
+    clearTimeout(overdue)
+    block = undefined
   }
 
   /** 답에 온 것을 센다. 상한을 넘으면 담은 것을 버리고 끝(%end)까지 읽기만 한다 */
@@ -126,7 +134,7 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
       // keep에서 버리는 상한을 넘었으면 닫혔다
       if (!block) return
       const { ours, lines, over } = block
-      block = undefined
+      shut()
       if (ours) events.reply({ ok: end.ok, lines, ...(over && { over }) })
       return
     }
@@ -141,6 +149,7 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
       const guard = text.toString('latin1', space + 1)
       // 셋째 수의 마지막 비트: 이 연결이 보낸 명령이면 1. 여는 명령의 답은 0
       block = { guard, ours: (Number(guard.split(' ')[2]) & 1) === 1 && (events.expected?.() ?? true), lines: [], bytes: 0 }
+      overdue = setTimeout(fail, replyMaxMs)
     } else if (name === '%session-changed') events.attached()
   }
 
@@ -157,6 +166,13 @@ export function createControlParser(events: ControlEvents, { lineMaxBytes = cont
   }
 
   return {
+    /** 채널이 닫혔다. 이 뒤의 글은 읽지 않는다 */
+    close(): void {
+      broken = true
+      parts = []
+      loose = []
+      shut()
+    },
     push(data: Buffer): void {
       let from = 0
       while (!broken) {

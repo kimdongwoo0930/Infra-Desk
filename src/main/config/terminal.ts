@@ -52,6 +52,11 @@ export const tmuxRefillFallbackLines = [1000, 100, 0] as const
  * 보통의 기록(5,000줄, 수 MB)은 몇 초면 오고, 답의 상한(16MiB)까지 찬 것도 2.3Mbps면 들어온다
  */
 export const tmuxRefillDeadlineMs = 60_000
+/**
+ * 보안. 제어 모드의 답 하나가 열린 채(%begin 뒤 %end 전) 있을 수 있는 시간(ms). 넘으면 끊긴 것으로 친다.
+ * 닫히지 않는 답은 뒤의 출력을 모두 삼켜서 화면이 언 채 친 글만 서버로 간다. 늘리면 그만큼 오래 얼어 있는다
+ */
+export const controlReplyMaxMs = tmuxRefillDeadlineMs
 /** 우리 칸을 알기 전에 온 출력을 들고 있는 상한(byte). 넘으면 오래된 것부터 버린다 */
 export const controlEarlyMaxBytes = 1024 * 1024
 /** 그때 조각 하나를 들고 있는 데 드는 몫(byte). 내용이 빈 조각도 이만큼으로 센다 */

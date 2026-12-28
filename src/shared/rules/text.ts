@@ -12,10 +12,35 @@ export const shown = (value: string, max = SHOWN_MAX): string => {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
-/** 제어 문자는 ␀~␡로, 방향 바꿈·폭 없는 문자·줄 바꿈은 <U+202E>처럼. 글자를 잇는 U+200C·200D는 둔다 */
+/** 안 보이는 것: 제어 문자, 줄 바꿈, 화면에 그려지지 않는 글자, 점자 빈칸, 주석 글자, 보통 빈칸이 아닌 빈칸, 짝 없는 서로게이트 */
+const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]|(?! )\p{Zs}/gu
+/** 앞이 그림 글자(꾸밈·살색 붙은 것까지) */
+const AFTER_PICTURE = /\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?$/u
+/** 글자를 잇거나 떼는 데 U+200C·200D를 쓰는 글 */
+const JOINING = ['Arabic', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala']
+const scripts = JOINING.map((name) => `\\p{Script_Extensions=${name}}`).join('')
+const AFTER_JOINING = new RegExp(`(?=[\\p{L}\\p{M}])[${scripts}]$`, 'u')
+const BEFORE_JOINING = new RegExp(`^(?=[\\p{L}\\p{M}])[${scripts}]`, 'u')
+
+/** 쓰임이 맞는 U+200C·200D·FE0F인지. 아니면 똑같아 보이는 다른 이름을 만든 것일 수 있다 */
+function belongs(mark: string, before: string, after: string): boolean {
+  // 그림 글자를 그림 모양으로. 숫자와 # *는 네모 글쇠(1️⃣)일 때만
+  if (mark === '\uFE0F') return /\p{Extended_Pictographic}$/u.test(before) || (/[0-9#*]$/.test(before) && after.startsWith('\u20E3'))
+  if (mark !== '\u200C' && mark !== '\u200D') return false
+  if (AFTER_JOINING.test(before) && BEFORE_JOINING.test(after)) return true
+  return mark === '\u200D' && AFTER_PICTURE.test(before) && /^\p{Extended_Pictographic}/u.test(after)
+}
+
+/**
+ * 이름과 경로를 속일 수 없게 보인다. 제어 문자는 ␀~␡로, 그 밖의 안 보이는 글자는 <U+202E>처럼.
+ * 이름의 맨 앞과 맨 뒤 빈칸은 ␣로
+ */
 export const revealed = (value: string): string =>
-  value.replace(/[\p{Cc}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/gu, (mark) => {
-    const code = mark.codePointAt(0)!
-    if (code < 0x20) return String.fromCodePoint(0x2400 + code)
-    return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
-  })
+  value
+    .replace(HIDDEN, (mark: string, at: number) => {
+      if (belongs(mark, value.slice(Math.max(0, at - 8), at), value.slice(at + mark.length, at + mark.length + 2))) return mark
+      const code = mark.codePointAt(0)!
+      if (code < 0x20) return String.fromCodePoint(0x2400 + code)
+      return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
+    })
+    .replace(/(?<=^|\/) +| +(?=\/|$)/g, (spaces) => '\u2423'.repeat(spaces.length))

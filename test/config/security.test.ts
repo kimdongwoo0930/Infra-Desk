@@ -32,3 +32,7 @@ test('보안값: 키 파일 크기, 키를 푸는 횟수, CSP nonce', () => {
 test('보안값: 서버에 보내지 못하고 쌓이는 것의 상한', () => {
   assert.equal(ssh.unsentMaxBytes, 8388608)
 })
+
+test('보안값: 서버가 알리는 채널 묶음 크기의 하한', () => {
+  assert.equal(ssh.channelPacketMinBytes, 1024)
+})

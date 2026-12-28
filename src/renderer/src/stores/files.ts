@@ -162,7 +162,7 @@ export const selectPath = (serverId: string, path: string): void => change(serve
 export async function goToPath(serverId: string, input: string): Promise<string | null> {
   const tree = useFiles.getState().trees[serverId]
   if (!tree) return null
-  const path = input.trim().replace(/^~(?=\/|$)/, tree.home)
+  const path = input.trim().replace(/^~(?=\/|$)/, () => tree.home)
   if (!path.startsWith('/')) return '/로 시작하는 경로를 넣어주세요'
   const mine = ticket(`${serverId}\0go`)
   const result = await api.files.list(serverId, path)

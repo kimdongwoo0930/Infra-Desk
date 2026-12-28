@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { endCommand, endedSessions, newPcId, newSessionName, openCommand, parseProbe, PC_ID, SESSION_NAME, TMUX_PROBE } from '../../src/main/commands/terminal/tmux'
 import { createControlParser, unescapeOutput, type ControlLimits } from '../../src/main/ssh/terminal/control'
 
@@ -157,3 +158,19 @@ for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/csh', '/usr/bin/f
     }
   })
 }
+
+test('닫히지 않는 답은 시간이 지나면 넘친 것으로 끝낸다. 닫힌 답과 닫힌 파서는 그러지 않는다', async () => {
+  const cases = [
+    ['열린 채', '%begin 1 1 1\nx\n', false, 'overflow'],
+    ['우리 것이 아닌 답', '%begin 1 1 0\n', false, 'overflow'],
+    ['닫힘', '%begin 1 1 1\n%end 1 1 1\n', false, 'ok '],
+    ['채널이 닫힘', '%begin 1 1 1\n', true, '']
+  ] as const
+  for (const [label, text, close, seen] of cases) {
+    const got = parse({ replyMaxMs: 30 })
+    got.parser.push(Buffer.from(text))
+    if (close) got.parser.close()
+    await sleep(80)
+    assert.equal(got.seen.join(), seen, label)
+  }
+})

@@ -3,7 +3,7 @@ import type { FileEntry, FileList } from '../../../shared/models/files'
 import { joinPath, normalizePath } from '../../../shared/rules/path'
 import { serverPathMaxBytes } from '../../../shared/config/limits'
 import { fileNameMaxBytes, folderMaxEntries, folderReadMaxMs, linkLookupMax, linkLookupParallel } from '../../config/serverFiles'
-import { SFTP_STATUS, SftpError, type Session } from './session'
+import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
 export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'not-file' | 'not-text' | 'cancelled' | 'no-sftp' | 'failed'
 
@@ -25,6 +25,10 @@ const LIMITS: ListLimits = { entries: folderMaxEntries, ms: folderReadMaxMs, lin
 const S_IFMT = 0o170000
 const S_IFDIR = 0o040000
 const S_IFLNK = 0o120000
+const S_IFREG = 0o100000
+
+/** 종류 비트가 없으면(서버가 주지 않음) 파일로 친다. 열 때 다시 본다 */
+const kindOf = (type: number): 'dir' | 'file' | 'other' => (type === S_IFDIR ? 'dir' : type === S_IFREG || type === 0 ? 'file' : 'other')
 
 export const whole = (value: unknown, max: number): number => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : 0)
 
@@ -41,7 +45,7 @@ function entryOf(folder: string, name: string, raw: unknown): FileEntry {
   return {
     name,
     path: joinPath(folder, name),
-    kind: type === S_IFDIR ? 'dir' : type === S_IFLNK ? 'link' : 'file',
+    kind: type === S_IFLNK ? 'link' : kindOf(type),
     size: whole(attrs['size'], Number.MAX_SAFE_INTEGER),
     modifiedAt: whole(attrs['mtime'], 0xffffffff) * 1000,
     mode,
@@ -96,9 +100,14 @@ export async function listFolder(session: Session, path: string, limits: ListLim
       }
       let batch: unknown
       try {
-        batch = await session.readdir(handle)
+        batch = await session.readdir(handle, until)
       } catch (error) {
         if (error instanceof SftpError && error.status === SFTP_STATUS.eof) break
+        // 폴더 하나에 쓰는 시간이 다 됐다. 읽은 데까지만
+        if (error instanceof SftpOverdue) {
+          truncated = true
+          break
+        }
         throw new FileError(error instanceof SftpError && error.status === SFTP_STATUS.permissionDenied ? 'permission' : 'failed')
       }
       if (!Array.isArray(batch)) throw new FileError('failed')
@@ -130,7 +139,7 @@ async function lookUpLinks(session: Session, links: FileEntry[], until: number):
       if (session.dead || performance.now() > until) return
       try {
         const mode = whole(attrsOf(await session.stat(entry.path))['mode'], 0xffff)
-        entry.linkTo = (mode & S_IFMT) === S_IFDIR ? 'dir' : 'file'
+        entry.linkTo = kindOf(mode & S_IFMT)
       } catch (error) {
         const status = error instanceof SftpError ? error.status : undefined
         // 없는 곳이거나 자기를 가리키며 도는 것
