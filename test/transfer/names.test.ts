@@ -41,13 +41,21 @@ const cases: [string, (n: number) => string][] = [
   ['1,000글자 한글 이름과 확장자', (n) => `${'가'.repeat(990)}${String(n).padStart(6, '0')}.txt`]
 ]
 
+/**
+ * 재는 것은 빠르기가 아니라 제곱으로 늘지 않는지와 main이 오래 멈추지 않는지다. 느린 컴퓨터에서 걸리지 않게 넉넉하게 둔다.
+ * 이 시험이 잡으려는 옛 코드는 M1급 맥에서 2,000개에 0.3~9초였고 5만 개면 몇 분이다. 지금은 0.2~0.6초
+ */
+const TOTAL_MS = 8000
+/** 쉬지 않으면 긴 이름 5만 개가 한 번에 0.5초 넘게 잡는다. 지금은 0.04초쯤 */
+const STOPPED_MS = 400
+
 for (const [label, name] of cases) {
-  test(`${label} 5만 개: 빨리 끝나고 그동안 main이 오래 멈추지 않는다`, async () => {
+  test(`${label} 5만 개: 끝나고 그동안 main이 오래 멈추지 않는다`, async () => {
     const { names, took, stopped } = await timed(many(50_000, name))
     assert.equal(new Set(names.map(localKey)).size, 50_000)
     assert.ok(names.every((out) => Buffer.byteLength(out) <= 255))
-    assert.ok(took < 1000, `${Math.round(took)}ms`)
-    assert.ok(stopped < 200, `${Math.round(stopped)}ms 멈춤`)
+    assert.ok(took < TOTAL_MS, `${Math.round(took)}ms`)
+    assert.ok(stopped < STOPPED_MS, `${Math.round(stopped)}ms 멈춤`)
   })
 }
 
