@@ -115,46 +115,53 @@ async function range(reading: Reading, position: number, length: number): Promis
   let failed = false
   let working = 0
   const running: Promise<void>[] = []
+  /** 조각마다 채운 byte 수 */
+  const filled: number[] = []
   const worker = async (): Promise<void> => {
-    // 동시에 청하는 수가 줄었으면 남는 일꾼은 다음 조각을 잡지 않고 끝난다
-    while (next < end && working <= reading.pace) {
-      let at = next
-      const stop = Math.min(at + limits.chunk, length)
-      next = stop
-      // 서버가 짧게 주면 남은 것을 이어서 청한다
-      while (at < Math.min(stop, end)) {
-        if (signal.aborted) throw new FileError('cancelled')
-        if (failed) return
-        if (++reading.asked > maxAsks) throw new FileError('failed')
-        const sent = performance.now()
-        if (sent > reading.until) throw new FileError('too-slow')
-        let got: number
-        try {
-          got = await session.read(handle, buffer, at, stop - at, position + at, reading.until)
-        } catch (error) {
-          if (!(error instanceof SftpError && error.status === SFTP_STATUS.eof)) throw error
-          got = 0
+    // 동시에 청하는 수가 줄었으면 남는 일꾼은 다음 조각을 잡지 않고 끝난다. 수는 그만두는 자리에서 바로 줄인다:
+    // 한 박자라도 늦게(.finally, 바깥의 await 뒤) 줄이면 같은 순간에 답을 받은 일꾼들이 서로 남은 줄 알고 모두 끝난다
+    try {
+      while (next < end && working <= reading.pace) {
+        const from = next
+        let at = from
+        const stop = Math.min(at + limits.chunk, length)
+        next = stop
+        // 서버가 짧게 주면 남은 것을 이어서 청한다
+        while (at < Math.min(stop, end)) {
+          if (signal.aborted) throw new FileError('cancelled')
+          if (failed) return
+          if (++reading.asked > maxAsks) throw new FileError('failed')
+          const sent = performance.now()
+          if (sent > reading.until) throw new FileError('too-slow')
+          let got: number
+          try {
+            got = await session.read(handle, buffer, at, stop - at, position + at, reading.until)
+          } catch (error) {
+            if (!(error instanceof SftpError && error.status === SFTP_STATUS.eof)) throw error
+            got = 0
+          }
+          if (!Number.isInteger(got) || got < 0 || got > stop - at) throw new FileError('failed')
+          if (got === 0) end = Math.min(end, at)
+          at += got
+          filled[from / limits.chunk] = at - from
+          pace(reading, performance.now() - sent)
+          reading.got += got
+          reading.progress?.(reading.got, Math.max(reading.total, reading.got))
+          spawn()
         }
-        if (!Number.isInteger(got) || got < 0 || got > stop - at) throw new FileError('failed')
-        if (got === 0) end = Math.min(end, at)
-        at += got
-        pace(reading, performance.now() - sent)
-        reading.got += got
-        reading.progress?.(reading.got, Math.max(reading.total, reading.got))
-        spawn()
       }
+    } finally {
+      working--
     }
   }
   function spawn(): void {
     while (!failed && working < reading.pace && next < end) {
       working++
       running.push(
-        worker()
-          .catch((error: unknown) => {
-            failed = true
-            throw error
-          })
-          .finally(() => void working--)
+        worker().catch((error: unknown) => {
+          failed = true
+          throw error
+        })
       )
     }
   }
@@ -165,6 +172,10 @@ async function range(reading: Reading, position: number, length: number): Promis
     await running[i]!.catch((reason: unknown) => void (rejected ??= { reason }))
   }
   if (rejected) throw rejected.reason
+  // 청하지 않았거나 덜 채운 조각이 있으면 그 자리는 0이다. 어떤 까닭이든 그런 내용은 돌려주지 않는다
+  for (let from = 0; from < end; from += limits.chunk) {
+    if ((filled[from / limits.chunk] ?? 0) < Math.min(from + limits.chunk, end) - from) throw new FileError('failed')
+  }
   return buffer.subarray(0, end)
 }
 
