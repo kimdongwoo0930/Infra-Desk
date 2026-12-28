@@ -3,7 +3,7 @@
 // SFTP가 망가지거나 답이 끊기면 채널만이 아니라 연결을 끊는다. 채널만 닫으면 서버가 계속 보내는 것이 메모리에 쌓인다
 import type { Server } from '../../../shared/models/server'
 import { sameLogin } from '../check/draft'
-import type { SftpChannel, VerifiedConnection } from '../connection/client'
+import { SFTP_NOISE, type SftpChannel, type VerifiedConnection } from '../connection/client'
 import type { Connected } from '../pool/userConnect'
 import { FileError } from './list'
 import { createSession, type Session } from './session'
@@ -51,7 +51,8 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
         timer = setTimeout(stop, openMs)
         link.cancel.signal.addEventListener('abort', stop, { once: true })
         connection.sftp().then(resolve, (error: unknown) => {
-          reject(new FileError(error instanceof Error && NO_SFTP.test(error.message) ? 'no-sftp' : 'failed'))
+          const message = error instanceof Error ? error.message : ''
+          reject(new FileError(message === SFTP_NOISE ? 'noisy' : NO_SFTP.test(message) ? 'no-sftp' : 'failed'))
         })
       })
     } finally {

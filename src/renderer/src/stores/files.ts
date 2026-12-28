@@ -24,9 +24,11 @@ interface Files {
   trees: Record<string, Tree>
   /** 로그인 폴더를 알아내지 못한 까닭 */
   failed: Record<string, string>
+  /** 서버마다 돌고 있는 새로고침과 가고 있는 경로 */
+  busy: Record<string, { refresh?: boolean; go?: string }>
 }
 
-export const useFiles = create<Files>()(() => ({ trees: {}, failed: {} }))
+export const useFiles = create<Files>()(() => ({ trees: {}, failed: {}, busy: {} }))
 
 /** 마지막으로 물은 것의 번호. 늦게 온 옛 답을 버린다 */
 const latest = new Map<string, number>()
@@ -45,6 +47,9 @@ function change(serverId: string, update: (tree: Tree) => Partial<Tree>): void {
     return tree ? { trees: { ...s.trees, [serverId]: { ...tree, ...update(tree) } } } : {}
   })
 }
+
+const setBusy = (serverId: string, busy: Files['busy'][string]): void =>
+  useFiles.setState((s) => ({ busy: { ...s.busy, [serverId]: { ...s.busy[serverId], ...busy } } }))
 
 const setFolder = (serverId: string, path: string, folder: (old?: Folder) => Folder): void =>
   change(serverId, (t) => ({ folders: { ...t.folders, [path]: folder(t.folders[path]) } }))
@@ -132,16 +137,19 @@ export function retryTree(serverId: string): void {
   void openTree(serverId)
 }
 
-/** 보이는 폴더를 다시 읽고, 접어 둔 폴더에 읽어 둔 것은 버려서 펼 때 다시 읽는다 */
+/** 보이는 폴더를 다시 읽고, 접어 둔 폴더에 읽어 둔 것은 버려서 펼 때 다시 읽는다. 도는 중에 또 누른 것은 흘린다 */
 export function refreshTree(serverId: string): void {
   const tree = useFiles.getState().trees[serverId]
   if (!tree) return retryTree(serverId)
+  if (useFiles.getState().busy[serverId]?.refresh) return
   const shown = shownFolders(tree)
   change(serverId, (t) => ({ folders: Object.fromEntries(Object.entries(t.folders).filter(([path]) => shown.includes(path))) }))
-  for (const path of shown) {
+  setBusy(serverId, { refresh: true })
+  const reads = shown.map((path) => {
     setFolder(serverId, path, (old) => ({ ...old, loading: true }))
-    void readFolder(serverId, path)
-  }
+    return readFolder(serverId, path)
+  })
+  void Promise.allSettled(reads).then(() => setBusy(serverId, { refresh: false }))
 }
 
 export function toggleFolder(serverId: string, path: string): void {
@@ -158,12 +166,29 @@ export function toggleFolder(serverId: string, path: string): void {
 
 export const selectPath = (serverId: string, path: string): void => change(serverId, () => ({ selected: path }))
 
+/** 가고 있는 경로의 답. 같은 곳을 또 청하면 같이 기다린다 */
+const going = new Map<string, Promise<string | null>>()
+
 /** 직접 입력한 경로로 간다. 안 되면 오류 글을 돌려준다 */
 export async function goToPath(serverId: string, input: string): Promise<string | null> {
   const tree = useFiles.getState().trees[serverId]
   if (!tree) return null
   const path = input.trim().replace(/^~(?=\/|$)/, () => tree.home)
   if (!path.startsWith('/')) return '/로 시작하는 경로를 넣어주세요'
+  return go(serverId, path)
+}
+
+function go(serverId: string, path: string): Promise<string | null> {
+  const before = going.get(serverId)
+  if (before && useFiles.getState().busy[serverId]?.go === path) return before
+  const done = move(serverId, path)
+  going.set(serverId, done)
+  setBusy(serverId, { go: path })
+  void done.finally(() => going.get(serverId) === done && setBusy(serverId, { go: undefined }))
+  return done
+}
+
+async function move(serverId: string, path: string): Promise<string | null> {
   const mine = ticket(`${serverId}\0go`)
   const result = await api.files.list(serverId, path)
   if (!mine()) return null

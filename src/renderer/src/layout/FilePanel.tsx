@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, File, FileSymlink, FileX, Folder, FolderOpen, FolderSymlink, Lock, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
+import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
 import { revealed } from '../../../shared/rules/text'
 import { features } from '../api'
 import { Button } from '../components/ui/Button'
@@ -10,8 +11,9 @@ import { inputClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
-import { treeOverscanRows, treeRowPx } from '../config/layout'
+import { spinDelayMs, spinMinMs, treeOverscanRows, treeRowPx } from '../config/layout'
 import { useReturnFocus } from '../lib/focus'
+import { useHeld } from '../lib/held'
 import { statusOf } from '../lib/status'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
@@ -41,6 +43,8 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
   const tree = useFiles((s) => s.trees[server.id])
   const failed = useFiles((s) => s.failed[server.id])
   const connected = status === 'connected'
+  const busy = useFiles((s) => Boolean(s.busy[server.id]?.refresh || s.busy[server.id]?.go))
+  const spinning = useHeld(busy, spinDelayMs, spinMinMs)
   const panel = useReturnFocus<HTMLElement>()
 
   // 이 패널이 펴져 있을 때만 있으므로, 접혀 있으면 연결하지 않는다
@@ -59,7 +63,15 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           <span className="text-body-strong">파일</span>
           <span className="text-ink-muted"> · {server.name}</span>
         </h2>
-        {connected && features.files && <IconButton size="sm" label="새로고침" icon={<RefreshCw />} onClick={() => refreshTree(server.id)} />}
+        {connected && features.files && (
+          <IconButton
+            size="sm"
+            label="새로고침"
+            icon={<RefreshCw className={spinning ? 'motion-safe:animate-spin motion-reduce:opacity-40' : undefined} />}
+            aria-busy={spinning || undefined}
+            onClick={() => refreshTree(server.id)}
+          />
+        )}
       </div>
       {!features.files || (status !== 'connected' && status !== 'checking') ? (
         <div className="flex flex-1 items-center justify-center">
@@ -95,10 +107,23 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
   )
 }
 
+/** 칸에 들어 있는 글의 끝(지금 폴더)이 보이게 굴린다. 글의 방향을 뒤집으면 /의 자리가 틀어진다 */
+const showTail = (input: HTMLInputElement | null): void => {
+  if (input && input !== document.activeElement) input.scrollLeft = input.scrollWidth
+}
+
 function PathInput({ serverId, root, disabled }: { serverId: string; root: string; disabled: boolean }) {
   const [value, setValue] = useState(root)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
+  const input = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => showTail(input.current), [value])
+  useEffect(() => {
+    // 패널의 폭이 바뀌어도 끝이 보이게
+    const observer = new ResizeObserver(() => showTail(input.current))
+    observer.observe(input.current!)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     setValue(root)
     setError(null)
@@ -107,8 +132,15 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
   return (
     <div className="flex-none border-b border-line p-3">
       <input
+        ref={input}
         type="text"
         aria-label="경로"
+        title={revealed(root)}
+        // 브라우저가 포커스를 잃은 칸을 앞으로 되돌린 뒤에 다시 굴린다
+        onBlur={(event) => {
+          const box = event.currentTarget
+          requestAnimationFrame(() => showTail(box))
+        }}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? id : undefined}
         spellCheck={false}
@@ -144,7 +176,7 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
 
 function Failure({ text, retry }: { text: string; retry: () => void }) {
   return (
-    <div role="alert" className="flex flex-1 items-center justify-center">
+    <div role="alert" title={text === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
       <EmptyState
         icon={<FolderOpen />}
         title={text}
@@ -276,6 +308,20 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     setView({ top: element.scrollTop, height: element.clientHeight })
   }
 
+  // 그리기 전의 화면에서 본다. 포커스가 있던 줄이 새 목록에 없으면 지운 뒤에는 알 수 없다
+  const held = box.current?.contains(document.activeElement) ?? false
+  /** 포커스가 있던 항목의 차례 */
+  const spot = useRef(0)
+  useLayoutEffect(() => {
+    if (focused === null) return
+    const order = entries.findIndex((e) => e.row.entry.path === focused)
+    if (order >= 0) spot.current = order
+    else if (held) focus(entries[Math.min(spot.current, entries.length - 1)])
+  }, [entries, focused])
+
+  /** 한 화면에 들어가는 줄 수에서 하나 뺀 만큼 */
+  const page = (): number => Math.max(1, Math.floor((box.current?.clientHeight ?? 0) / treeRowPx) - 1)
+
   const activate = (entry: FileEntry): void => {
     if (closed(entry)) return
     selectPath(serverId, entry.path)
@@ -311,7 +357,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
       return (
         <p
           key={row.key}
-          title={row.text}
+          title={row.text === NOISY_SHELL.message ? NOISY_SHELL.hint : row.text}
           className={cx('truncate pr-2 text-small leading-[28px]', row.type === 'error' ? 'text-danger' : 'text-ink-muted')}
           style={{ ...at, paddingLeft: indent(row.level) + 20 }}
         >
@@ -346,6 +392,8 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
             ArrowUp: () => focus(entries[order - 1]),
             Home: () => focus(entries[0]),
             End: () => focus(entries.at(-1)),
+            PageUp: () => focus(entries[Math.max(0, order - page())]),
+            PageDown: () => focus(entries[Math.min(entries.length - 1, order + page())]),
             ArrowRight: () => {
               if (expandable && !open) toggleFolder(serverId, entry.path)
               else if (expandable) focus(entries[order + 1])

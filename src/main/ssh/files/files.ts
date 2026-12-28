@@ -2,6 +2,7 @@
 // 읽기는 명령 기록에 남기지 않는다. Electron을 가져오지 않는다
 import type { FileList, OpenedFile } from '../../../shared/models/files'
 import type { Result } from '../../../shared/models/result'
+import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
 import { fail } from '../../../shared/rules/serverRules'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
@@ -20,6 +21,7 @@ const MESSAGES: Record<FileFailure, string> = {
   'not-text': '글자 파일이 아니라서 열 수 없어요',
   cancelled: '읽기를 그만뒀어요',
   'no-sftp': '이 서버는 SFTP를 지원하지 않아요',
+  noisy: NOISY_SHELL.message,
   failed: '폴더를 읽지 못했어요'
 }
 

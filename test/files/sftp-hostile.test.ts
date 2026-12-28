@@ -300,3 +300,14 @@ test('FIFO, 장치, 소켓과 그것을 가리키는 링크는 열 수 없는 �
   const kinds = Object.fromEntries(ok(await files.list(saved.id, '/dev')).entries.map((e) => [e.name, e.linkTo ? `${e.kind}>${e.linkTo}` : e.kind]))
   assert.deepEqual(kinds, { fifo: 'other', char: 'other', block: 'other', socket: 'other', plain: 'file', bare: 'file', link: 'link>other' })
 })
+
+for (const [label, text] of [['영어', 'Welcome to practice\n'], ['한글', '어서 오세요\n'], ['빈 줄', '\n'], ['긴 글', 'x'.repeat(100_000)]] as const) {
+  test(`셸 설정이 글(${label})을 찍는 서버는 까닭을 알리고 연결을 남기지 않는다`, async (t) => {
+    const ssh = await sftpServer(t, { sftp: (sftp) => raw(sftp, Buffer.from(text.slice(0, 30_000))) })
+    const { files, saved } = await filesAt(t, ssh.port)
+    const result = await files.home(saved.id)
+    assert.deepEqual([code(result), result.ok ? '' : result.message], ['noisy', '서버의 셸 설정이 글을 찍어서 파일을 볼 수 없어요'])
+    assert.equal(files.count(), 0)
+    await until(() => ssh.sockets.size === 0, '연결이 닫힘')
+  })
+}

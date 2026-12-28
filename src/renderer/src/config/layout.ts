@@ -16,3 +16,7 @@ export const dragScrollStepPx = 8
 export const treeRowPx = 28
 /** 파일 트리에서 보이는 곳 위아래로 더 그려 두는 줄 수. 늘리면 빨리 굴려도 덜 비지만 그리는 일이 는다 */
 export const treeOverscanRows = 12
+/** 새로고침·경로 이동이 이보다(ms) 빨리 끝나면 도는 표시를 보이지 않는다. 줄이면 빠른 서버에서 깜빡인다 */
+export const spinDelayMs = 200
+/** 도는 표시를 한 번 보이면 이만큼(ms)은 둔다. 늘리면 답이 온 뒤에도 더 돈다 */
+export const spinMinMs = 500

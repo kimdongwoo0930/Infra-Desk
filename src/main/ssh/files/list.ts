@@ -5,7 +5,7 @@ import { serverPathMaxBytes } from '../../../shared/config/limits'
 import { fileNameMaxBytes, folderMaxEntries, folderReadMaxMs, linkLookupMax, linkLookupParallel } from '../../config/serverFiles'
 import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
-export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'not-file' | 'not-text' | 'cancelled' | 'no-sftp' | 'failed'
+export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'not-file' | 'not-text' | 'cancelled' | 'no-sftp' | 'noisy' | 'failed'
 
 export class FileError extends Error {
   readonly kind: FileFailure

@@ -29,15 +29,16 @@ interface Store<T> {
   setState(next: Partial<T>): void
 }
 interface Files {
-  useFiles: Store<{ trees: Record<string, Tree>; failed: Record<string, string> }>
+  useFiles: Store<{ trees: Record<string, Tree>; failed: Record<string, string>; busy: Record<string, { refresh?: boolean; go?: string }> }>
   openTree(id: string): Promise<void>
   retryTree(id: string): void
   refreshTree(id: string): void
+  readFolder(id: string, path: string): Promise<void>
   toggleFolder(id: string, path: string): void
   goToPath(id: string, input: string): Promise<string | null>
 }
 const load = (name: string) => import(`../../src/renderer/src/stores/${name}.ts`)
-const { goToPath, openTree, refreshTree, retryTree, toggleFolder, useFiles } = (await load('files')) as Files
+const { goToPath, openTree, readFolder, refreshTree, retryTree, toggleFolder, useFiles } = (await load('files')) as Files
 const { useData } = (await load('data')) as { useData: Store<{ loaded: boolean; servers: Server[] }> }
 
 const entry = (folder: string, name: string, kind: FileEntry['kind'] = 'dir'): FileEntry => ({ name, path: `${folder}/${name}`, kind, size: 0, modifiedAt: 0, mode: 0, uid: 0, gid: 0 })
@@ -57,7 +58,7 @@ const names = (path: string): string[] | undefined => tree().folders[path]?.entr
 
 async function opened(): Promise<void> {
   asked.length = 0
-  useFiles.setState({ trees: {}, failed: {} })
+  useFiles.setState({ trees: {}, failed: {}, busy: {} })
   void openTree('s')
   await settle()
   await answer('/h', ['a', 'b'])
@@ -92,7 +93,8 @@ test('다시 읽는 동안 이전 값을 두고, 늦게 온 옛 답은 버린다
   await opened()
   refreshTree('s')
   assert.deepEqual(names('/h'), ['a', 'b'])
-  refreshTree('s')
+  // [새로고침]은 도는 동안 겹치지 않으므로 같은 폴더를 바로 한 번 더 읽는다
+  void readFolder('s', '/h')
   const [old, fresh] = asked.splice(0)
   fresh!.answer({ ok: true, value: { path: '/h', entries: [entry('/h', 'new')], truncated: false } })
   await settle()
@@ -140,4 +142,22 @@ test('로그인에 쓰는 것이 바뀌면 처음부터 읽는다', async () => 
   assert.ok(useFiles.getState().trees['s'])
   useData.setState({ servers: [{ ...server, user: 'root' }] })
   assert.equal(useFiles.getState().trees['s'], undefined)
+})
+
+test('새로고침은 도는 동안 다시 누른 것을 흘리고, 답이 다 오면 busy가 풀린다. 같은 경로 이동도 한 번만 묻는다', async () => {
+  await opened()
+  const busy = (): number => Number(Boolean(useFiles.getState().busy['s']?.refresh)) + Number(useFiles.getState().busy['s']?.go !== undefined)
+  refreshTree('s')
+  refreshTree('s')
+  assert.deepEqual([asked.length, busy()], [1, 1])
+  await answer('/h', ['a'])
+  await settle()
+  assert.equal(busy(), 0)
+  const first = goToPath('s', '/x')
+  const second = goToPath('s', '/x')
+  assert.deepEqual([asked.length, busy()], [1, 1])
+  await answer('/x', ['y'])
+  assert.deepEqual([await first, await second], [null, null])
+  await settle()
+  assert.equal(busy(), 0)
 })

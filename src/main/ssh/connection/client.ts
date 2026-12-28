@@ -55,6 +55,9 @@ export interface SftpChannel {
   on(event: 'error' | 'end' | 'close', listener: () => void): unknown
 }
 
+/** sftp()가 실패한 까닭: SFTP가 시작하기 전에 SFTP가 아닌 글이 왔다. 셸 설정이 글을 찍는 서버다 */
+export const SFTP_NOISE = 'sftp-noise'
+
 /** 지문을 통과했고 서버의 서명까지 확인된 연결 */
 export interface VerifiedConnection {
   /** 한 번만 */
@@ -122,6 +125,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       resolve?.(reply)
     }
     let listeners: (() => void)[] = []
+    /** 열고 있는 SFTP에 글이 섞였을 때 */
+    let noisy: (() => void) | undefined
     let silent = false
     let authenticated = false
     const drop = (serverEnded = false): void => {
@@ -188,6 +193,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       sftp: () =>
         new Promise((resolve, reject) => {
           if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
+          noisy = () => reject(new Error(SFTP_NOISE))
           try {
             client.sftp((error, channel) => (error ? reject(error) : resolve(channel as unknown as SftpChannel)))
           } catch (error) {
@@ -338,11 +344,24 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       }) as never
       // ssh2는 채널이 끝난(EOF, CLOSE) 뒤에 온 데이터도 스트림에 넣는다. 그 오류는 받을 곳이 없으면 앱을 죽인다
       const channels = (client as unknown as { _chanMgr: { get(id: number): unknown } })._chanMgr
+      /** 첫 글을 받은 SFTP 채널. 글이 섞인 것은 true */
+      const spoken = new WeakMap<object, boolean>()
       for (const name of ['CHANNEL_DATA', 'CHANNEL_EXTENDED_DATA']) {
         const push = handlers[name]!.bind(handlers) as (...args: unknown[]) => void
         handlers[name] = ((protocol: unknown, recipient: number, ...rest: unknown[]) => {
-          const channel = channels.get(recipient) as { incoming?: { state: string } } | null | undefined
+          const channel = channels.get(recipient) as { _init?: unknown; incoming?: { state: string } } | null | undefined
           if (channel?.incoming && channel.incoming.state !== 'open') return
+          // SFTP 채널만 _init이 있다. type은 셸·명령과 같은 'session'이다
+          if (name === 'CHANNEL_DATA' && typeof channel?._init === 'function') {
+            const data = rest[0] as Buffer
+            // SFTP의 첫 답은 길이(4byte)로 시작해서 첫 바이트가 0이다. 글은 0으로 시작하지 않는다
+            if (!spoken.has(channel) && data.length > 0) {
+              spoken.set(channel, data[0] !== 0)
+              if (data[0] !== 0) noisy?.()
+            }
+            // 섞인 뒤의 것은 ssh2에 넘기지 않는다. 길이로 잘못 읽어 메모리를 잡는다
+            if (spoken.get(channel)) return
+          }
           push(protocol, recipient, ...rest)
         }) as never
       }

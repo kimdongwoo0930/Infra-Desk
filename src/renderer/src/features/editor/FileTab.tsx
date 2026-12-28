@@ -2,6 +2,7 @@
 import { FileX, Info } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { OpenedFile, Server } from '../../../../shared/models'
+import { NOISY_SHELL } from '../../../../shared/rules/fileMessage'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -46,7 +47,7 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
       {doc?.file ? (
         <Opened key={key} docKey={key} path={path} file={doc.file} />
       ) : doc?.error ? (
-        <div role="alert" className="flex flex-1 items-center justify-center">
+        <div role="alert" title={doc.error === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
           <EmptyState
             icon={<FileX />}
             title={doc.error}
