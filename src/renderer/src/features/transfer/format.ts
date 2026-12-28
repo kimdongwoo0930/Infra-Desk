@@ -1,4 +1,5 @@
 // 전송 줄에 적는 글과 수. 화면 없이 시험한다
+import { computerName } from '../../../../shared/config/os'
 import type { Skipped, Transfer } from '../../../../shared/models/transfer'
 import { transferSpeedAfterMs, transferSpeedWindowMs } from '../../config/transfer'
 import { sizeText } from '../editor/describe'
@@ -62,14 +63,30 @@ export function skippedText(skipped: Skipped | undefined): string | undefined {
 
 const count = (n: number): string => n.toLocaleString('ko-KR')
 
+/** 멈춘 줄의 "41%부터 이어서 업로드해요" */
+function fromText(t: Transfer): string {
+  const { noun } = wordsOf(t.direction)
+  const percent = percentOf(t)
+  return percent > 0 ? `${percent}%부터 이어서 ${noun}해요` : `처음부터 ${noun}해요`
+}
+
+/** here: 이 컴퓨터를 부르는 말 */
+function askText(t: Transfer, here: string): string {
+  if (t.ask?.kind === 'target') return '멈춘 사이 덮어쓸 파일이 바뀌었어요'
+  return `멈춘 사이 ${t.direction === 'upload' ? `이 ${here}의` : '서버의'} 파일이 바뀌었어요`
+}
+
 /** 막대 아래 한 줄 */
-export function detailText(t: Transfer, speed: number | undefined): string {
+export function detailText(t: Transfer, speed: number | undefined, here = computerName('mac')): string {
   const files = t.isFolder ? `파일 ${count(t.filesDone)} / ${count(t.files)}` : undefined
   if (t.state === 'stopped') return [t.message ?? '멈췄어요', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 ${wordsOf(t.direction).did}` : '취소함'
   if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
-  if (t.state === 'paused') return t.message ?? (t.auto ? '멈춤 · 연결되면 이어서 해요' : '멈춤')
-  if (t.state === 'asking') return '바뀐 파일이 있어요'
+  if (t.state === 'paused') {
+    if (t.auto) return `${t.message ?? '연결이 끊겨서 멈췄어요'} · ${fromText(t)}`
+    return t.message ?? `멈춤 · ${fromText(t)}`
+  }
+  if (t.state === 'asking') return t.ask && t.ask.count > 1 ? `바뀐 파일 ${count(t.ask.count)}개` : askText(t, here)
   if (t.state !== 'running') return '기다리는 중'
   if (t.checking) return '앞부분을 확인하는 중'
   if (t.finishing) return '서버에서 덮어쓰는 중'
@@ -77,8 +94,42 @@ export function detailText(t: Transfer, speed: number | undefined): string {
   return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || wordsOf(t.direction).doing
 }
 
-/** 막대 아래 줄의 말풍선. 실패한 파일이 있으면 그 자리도 */
-export const detailTitle = (t: Transfer, detail: string): string => [detail, ...(t.failures ?? [])].join('\n')
+/** 막대 아래 줄의 말풍선. 실패했거나 바뀐 파일이 있으면 그 자리도 */
+export function detailTitle(t: Transfer, detail: string, here = computerName('mac')): string {
+  const places = t.ask?.places ?? []
+  const more = t.ask && places.length && t.ask.count > places.length ? [`외 ${count(t.ask.count - places.length)}개`] : []
+  const why = t.ask && t.ask.count > 1 ? [askText(t, here)] : []
+  return [detail, ...why, ...places, ...more, ...(t.failures ?? [])].join('\n')
+}
+
+/** 막대와 그 아래 글의 색. plain은 앱을 껐다 켠 멈춤 */
+export function toneOf(t: Transfer): 'danger' | 'plain' | 'warning' | 'going' {
+  if (t.state === 'stopped') return 'danger'
+  if (t.state === 'asking') return 'warning'
+  if (t.state === 'paused') return t.auto || t.message !== undefined ? 'danger' : 'plain'
+  return 'going'
+}
+
+/** 줄의 작은 단추. 없으면 undefined */
+export function actionOf(t: Transfer): { label: string; answer?: 'source' | 'target' } | undefined {
+  const { noun } = wordsOf(t.direction)
+  if (t.state === 'paused') return { label: `이어서 ${noun}` }
+  if (t.state === 'asking' && t.ask) return { label: t.ask.kind === 'source' ? `처음부터 다시 ${noun}` : '그래도 덮어쓰기', answer: t.ask.kind }
+  if (t.state === 'stopped' && t.left) return { label: '다시 시도' }
+  return undefined
+}
+
+/** 그 줄이 없어지면 갈 곳: 다음 줄, 없으면 앞 줄 */
+export function neighbor(ids: readonly number[], id: number): number | undefined {
+  const at = ids.indexOf(id)
+  return at < 0 ? undefined : (ids[at + 1] ?? ids[at - 1])
+}
+
+/** 본 것 뒤에 생긴 줄 가운데 첫 줄 */
+export function firstNew(ids: readonly number[], seen: number): number | undefined {
+  const added = ids.filter((id) => id > seen)
+  return added.length ? Math.min(...added) : undefined
+}
 
 /**
  * 도는 것·기다리는 것(시작한 차례) → 멈춘 것 → 끝난 것·취소한 것(새것이 위).

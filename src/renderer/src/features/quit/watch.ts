@@ -1,16 +1,16 @@
 // 앱 끄기와 창 닫기 전의 물음. 저장 안 한 파일의 이름을 main에 알려 두고, main이 물으면 답한다
 import type { QuitReason } from '../../../../shared/bridge/quit'
+import { holdsQuit, TRANSFER_TITLE, transferBody, workSentences } from '../../../../shared/rules/quit'
 import { revealed } from '../../../../shared/rules/text'
 import { useData } from '../../stores/data'
 import { useWork } from '../files/store'
-import { active } from '../transfer/format'
 import { useTransfers } from '../transfer/store'
 import { closeNotices, notify } from '../../stores/notices'
 import { selectServer } from '../../stores/ui'
 import { fileTabId } from '../../../../shared/rules/fileTab'
-import { CANCEL, choose } from './ask'
-import { nameOf, saveDoc } from './save'
-import { useDocs } from './store'
+import { CANCEL, choose } from '../editor/ask'
+import { nameOf, saveDoc } from '../editor/save'
+import { useDocs } from '../editor/store'
 
 interface Unsaved {
   serverId: string
@@ -37,44 +37,53 @@ async function answer(reason: QuitReason): Promise<void> {
     return
   }
   const files = unsaved()
-  // 맥은 창을 닫아도 앱이 남아서 복사가 이어진다
-  const stopsWork = reason === 'quit' || window.api.os !== 'mac'
+  // 맥은 창을 닫아도 앱이 남아서 복사가 이어진다. 맥이 아니면 창을 닫는 것이 끄는 것이다
+  const stopsWork = reason !== 'close' || window.api.os !== 'mac'
+  const closing = reason === 'close'
   const copying = stopsWork && Object.keys(useWork.getState().pasting).length > 0
   const removing = stopsWork && Object.keys(useWork.getState().removing).length > 0
-  const moving = stopsWork ? useTransfers.getState().rows.filter((row) => active(row) || row.finishing) : []
-  const receiving = moving.some((row) => row.direction === 'download')
-  const sending = moving.some((row) => row.direction === 'upload')
-  if (files.length === 0 && !copying && !removing && !receiving && !sending) return window.api.answerQuit('proceed')
+  // 로그아웃은 전송 때문에 막지 않는다. 눌러야 이어지는 것과 물음은 적어 뒀으니 묻지 않는다
+  const transfers = stopsWork && reason !== 'logout' ? useTransfers.getState().rows.filter(holdsQuit) : []
+  const works = workSentences(closing, copying, removing)
+  if (files.length === 0 && works.length === 0 && transfers.length === 0) return window.api.answerQuit('proceed')
   asking = true
   try {
-    const leave = reason === 'quit' ? '끄기' : '닫기'
-    const stops = [
-      copying && `복사하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
-      receiving && `다운로드하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
-      sending && `업로드하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
-      removing && `삭제하는 중이에요. ${reason === 'quit' ? '꺼도' : '창을 닫아도'} 서버에서는 지우던 폴더를 끝까지 지워요`
-    ]
-      .filter(Boolean)
-      .join('. ')
-    if (files.length === 0) {
-      const stop = await choose({ title: reason === 'quit' ? '앱을 끌까요?' : '창을 닫을까요?', body: stops, choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
+    const leave = closing ? '닫기' : '끄기'
+    // 저장 안 한 파일을 먼저 묻고, 전송은 따로 묻는다. 전송이 있으면 복사·삭제의 말은 그 창에 적는다
+    if (files.length > 0) {
+      const picked = await choose({
+        title: closing ? '창을 닫을까요?' : '저장 안 한 파일이 있어요',
+        body: [closing ? '창을 닫으면 저장 안 한 고친 내용이 사라져요' : '끄면 고친 내용이 사라져요', ...(transfers.length ? [] : works)].join('. '),
+        items: files.map(label),
+        choices: [CANCEL, { id: 'discard', label: `저장 안 하고 ${leave}`, variant: 'danger-outline' }, { id: 'save', label: `저장하고 ${leave}`, variant: 'primary' }]
+      })
+      if (picked !== 'discard' && picked !== 'save') return window.api.answerQuit('cancel')
+      if (picked === 'save') {
+        saving = true
+        for (const file of unsaved()) {
+          // 다툼 창과 실패 알림이 그 탭 위에 뜨게
+          selectServer(file.serverId, fileTabId(file.path))
+          if (!(await saveDoc(file.serverId, file.path))) return window.api.answerQuit('cancel')
+        }
+        if (unsaved().length > 0) return window.api.answerQuit('cancel')
+        closeNotices('quit')
+        saving = false
+      }
+      if (transfers.length === 0) return window.api.answerQuit('proceed')
+    } else if (transfers.length === 0) {
+      const stop = await choose({ title: closing ? '창을 닫을까요?' : '앱을 끌까요?', body: works.join('. '), choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
       return window.api.answerQuit(stop === 'stop' ? 'proceed' : 'cancel')
     }
+    // 묻는 동안 끝났을 수 있다
+    const left = useTransfers.getState().rows.filter(holdsQuit)
+    if (left.length === 0) return window.api.answerQuit('proceed')
+    // 맥이 아니면 창을 닫는 것이 끄는 것이라 "끄기"라고 한다
     const picked = await choose({
-      title: reason === 'quit' ? '저장 안 한 파일이 있어요' : '창을 닫을까요?',
-      body: `${reason === 'quit' ? '끄면 고친 내용이 사라져요' : '창을 닫으면 저장 안 한 고친 내용이 사라져요'}${stops ? `. ${stops}` : ''}`,
-      items: files.map(label),
-      choices: [CANCEL, { id: 'discard', label: `저장 안 하고 ${leave}`, variant: 'danger-outline' }, { id: 'save', label: `저장하고 ${leave}`, variant: 'primary' }]
+      title: TRANSFER_TITLE,
+      body: [transferBody(left), ...workSentences(false, copying, removing)].join('. '),
+      choices: [CANCEL, { id: 'stop', label: '멈추고 끄기' }, { id: 'wait', label: '전송 끝나면 끄기', variant: 'primary' }]
     })
-    if (picked === 'discard') return window.api.answerQuit('proceed')
-    if (picked !== 'save') return window.api.answerQuit('cancel')
-    saving = true
-    for (const file of unsaved()) {
-      // 다툼 창과 실패 알림이 그 탭 위에 뜨게
-      selectServer(file.serverId, fileTabId(file.path))
-      if (!(await saveDoc(file.serverId, file.path))) return window.api.answerQuit('cancel')
-    }
-    window.api.answerQuit(unsaved().length === 0 ? 'proceed' : 'cancel')
+    window.api.answerQuit(picked === 'stop' ? 'proceed' : picked === 'wait' ? 'later' : 'cancel')
   } finally {
     if (saving) closeNotices('quit')
     saving = asking = false

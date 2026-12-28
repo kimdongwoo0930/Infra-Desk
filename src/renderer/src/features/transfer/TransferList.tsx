@@ -1,15 +1,15 @@
 // 파일 패널 아래의 전송 목록. 고른 서버의 것만
 import { Check, FolderSearch, FolderTree, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { revealLabel } from '../../../../shared/config/os'
+import { computerName, revealLabel } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { transferListMaxPx } from '../../config/transfer'
 import { useFiles } from '../../stores/files'
 import { inside } from '../files/entries'
-import { active, detailText, detailTitle, ordered, summaryText, wordsOf } from './format'
-import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
+import { actionOf, active, detailText, detailTitle, firstNew, neighbor, ordered, summaryText, toneOf, wordsOf } from './format'
+import { cancelAll, cancelTransfer, clearDone, removeTransfer, resumeAll, resumeTransfer, reveal, useTransfers, type Row } from './store'
 import { showInTree } from './uploaded'
 
 export function TransferList({ serverId }: { serverId: string }) {
@@ -23,16 +23,22 @@ export function TransferList({ serverId }: { serverId: string }) {
   const held = list.current !== null && (list.current.matches(':hover') || list.current.contains(document.activeElement))
   const rows = ordered(mine, held ? seen.current : undefined)
   const newest = Math.max(0, ...mine.map((row) => row.id))
+  /** 굴릴지 정할 때 이미 본 가장 새 줄 */
+  const known = useRef({ serverId, newest })
   useLayoutEffect(() => {
     seen.current = rows.map((row) => row.id)
   })
-  // 새 줄이 생기면 보이게 굴린다
+  // 새 줄이 생기면 보이게 굴린다. 한꺼번에 생겼으면 먼저 옮기는 첫 줄로
   useLayoutEffect(() => {
+    const before = known.current
+    known.current = { serverId, newest }
     const box = list.current
-    if (!box || held) return
-    const line = box.querySelector<HTMLElement>(`[data-transfer="${newest}"]`)
+    if (!box || held || before.serverId !== serverId) return
+    const added = firstNew(mine.map((row) => row.id), before.newest)
+    if (added === undefined) return
+    const line = box.querySelector<HTMLElement>(`[data-transfer="${added}"]`)
     if (line && (line.offsetTop < box.scrollTop || line.offsetTop + line.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = line.offsetTop
-  }, [newest])
+  }, [serverId, newest])
   const release = (): void => {
     const box = list.current
     const focused = document.activeElement
@@ -42,12 +48,35 @@ export function TransferList({ serverId }: { serverId: string }) {
   }
   if (!rows.length) return null
   const running = rows.some(active)
+  const paused = rows.filter((row) => row.state === 'paused').length
   return (
     <section aria-label="전송" className="flex flex-none flex-col gap-2 border-t border-line px-3.5 py-2.5">
       <div className="flex items-center gap-2 text-small">
         <h3 className="font-bold">전송</h3>
         <span className="min-w-0 flex-1 truncate text-ink-muted">{summaryText(rows)}</span>
-        <Button size="sm" variant="ghost" onClick={() => (running ? cancelAll(serverId) : clearDone(serverId))}>
+        {paused > 1 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={(event) => {
+              // 단추가 없어진다. 키보드로 눌렀으면 첫 줄에 남긴다
+              if (event.detail === 0) focusClose(list.current, rows[0]?.id)
+              resumeAll(serverId)
+            }}
+          >
+            모두 이어서
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={(event) => {
+            if (running) return cancelAll(serverId)
+            // 다 지워지면 이 칸이 없어진다
+            if (event.detail === 0) focusTree()
+            clearDone(serverId)
+          }}
+        >
           {running ? '모두 취소' : '지우기'}
         </Button>
       </div>
@@ -59,12 +88,31 @@ export function TransferList({ serverId }: { serverId: string }) {
         style={{ maxHeight: transferListMaxPx }}
       >
         {rows.map((row) => (
-          <Line key={row.id} row={row} />
+          <Line
+            key={row.id}
+            row={row}
+            onClose={(keyboard) => {
+              // 키보드로 눌렀으면 포커스를 다음 줄의 ×로. 지우는 것이고 마지막이면 파일 트리로
+              if (keyboard) {
+                const next = neighbor(rows.map((one) => one.id), row.id)
+                if (next !== undefined) focusClose(list.current, next)
+                else if (!active(row)) focusTree()
+              }
+              if (active(row)) cancelTransfer(row.id)
+              else removeTransfer(row.id)
+            }}
+          />
         ))}
       </ul>
     </section>
   )
 }
+
+const focusClose = (box: HTMLElement | null, id: number | undefined): void => box?.querySelector<HTMLElement>(`[data-transfer="${id}"] [data-close]`)?.focus()
+const focusTree = (): void => document.querySelector<HTMLElement>('[role="tree"] [tabindex="0"]')?.focus()
+
+const barColors = { danger: 'bg-danger', plain: 'bg-ink-muted', warning: 'bg-warning', going: 'bg-accent' }
+const textColors = { danger: 'text-danger', plain: 'text-ink-muted', warning: 'text-warning', going: 'text-ink-muted' }
 
 /** 트리의 맨 위 폴더 아래면 거기서부터, 아니면 전체 경로 */
 function placeText(folder: string, root: string | undefined): string {
@@ -72,14 +120,18 @@ function placeText(folder: string, root: string | undefined): string {
   return folder.slice(root === '/' ? 1 : root.length + 1)
 }
 
-function Line({ row }: { row: Row }) {
+function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void }) {
   const name = revealed(row.name)
   const up = row.direction === 'upload'
   const root = useFiles((s) => s.trees[row.serverId]?.root)
   const title = `${wordsOf(row.direction).noun} · ${name} → ${revealed(up ? placeText(row.folder ?? '', root) : row.to)}`
   const busy = active(row)
   const stopped = row.state === 'stopped'
-  const detail = detailText(row, row.speed)
+  const held = row.state === 'paused' || row.state === 'asking'
+  const here = computerName(window.api.os)
+  const detail = detailText(row, row.speed, here)
+  const tone = toneOf(row)
+  const action = actionOf(row)
   return (
     // 막대가 없는 끝난 줄도 도는 줄과 높이가 같게
     <li data-transfer={row.id} className="flex min-h-12.5 flex-none flex-col gap-1">
@@ -90,13 +142,15 @@ function Line({ row }: { row: Row }) {
         {row.state === 'done' ? (
           <Check aria-label="끝" className="size-3 flex-none text-success" />
         ) : (
-          busy && <span className="flex-none text-ink-secondary tabular-nums">{row.percent}%</span>
+          // 멈춘 줄의 퍼센트는 아래 글에 있다
+          busy && !held && <span className="flex-none text-ink-secondary tabular-nums">{row.percent}%</span>
         )}
         <button
           type="button"
+          data-close
           aria-label={`${name} ${busy ? `${wordsOf(row.direction).noun} 취소` : '목록에서 지우기'}`}
           title={busy ? '취소' : '목록에서 지우기'}
-          onClick={() => (busy ? cancelTransfer(row.id) : removeTransfer(row.id))}
+          onClick={(event) => onClose(event.detail === 0)}
           className="flex size-5 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
         >
           <X className="size-3" />
@@ -104,13 +158,28 @@ function Line({ row }: { row: Row }) {
       </div>
       {(busy || stopped) && (
         <div role="progressbar" aria-label={`${name} ${wordsOf(row.direction).noun}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.percent} className="h-1 overflow-hidden rounded-full bg-line">
-          <div className={cx('h-full rounded-full', stopped ? 'bg-danger' : 'bg-accent')} style={{ width: `${row.percent}%` }} />
+          <div className={cx('h-full rounded-full', barColors[tone])} style={{ width: `${row.percent}%` }} />
         </div>
       )}
       <div className="flex items-center gap-2 text-small">
-        <span className={cx('min-w-0 flex-1 tabular-nums', stopped ? 'line-clamp-2 text-danger' : 'truncate text-ink-muted')} title={detailTitle(row, detail)}>
+        <span className={cx('min-w-0 flex-1 tabular-nums', stopped || held ? 'line-clamp-2' : 'truncate', textColors[tone])} title={detailTitle(row, detail, here)}>
           {detail}
         </span>
+        {action && (
+          <Button
+            size="sm"
+            // 글이 두 줄이어도 단추는 한 줄
+            className="flex-none"
+            aria-label={`${name} ${action.label}`}
+            onClick={(event) => {
+              // 누르면 단추가 없어진다. 포커스는 같은 줄에 남긴다
+              if (event.detail === 0) event.currentTarget.closest('li')?.querySelector<HTMLElement>('[data-close]')?.focus()
+              resumeTransfer(row.id, action.answer, action.answer && row.ask?.count)
+            }}
+          >
+            {action.label}
+          </Button>
+        )}
         {row.state === 'done' && (
           // 줄이 높아지지 않게 글 높이에 맞춘 단추
           <button

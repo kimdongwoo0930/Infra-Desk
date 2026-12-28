@@ -83,6 +83,7 @@ export const transfers: TransferBridge = {
     return name === 'README.md' ? '이미 있는 이름이에요' : null
   },
   list: async () => list(),
+  takeRestored: async () => [],
   async cancel(id) {
     const row = rows.get(id)
     if (row) row.state = 'cancelled'

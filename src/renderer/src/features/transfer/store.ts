@@ -9,14 +9,14 @@ import { api } from '../../api'
 import { removeLookNoticeMs } from '../../config/layout'
 import { serverLabel } from '../../lib/serverAddress'
 import { transferTickMs } from '../../config/transfer'
-import { useData } from '../../stores/data'
-import { notify, shortName } from '../../stores/notices'
+import { changeSettings, useData } from '../../stores/data'
+import { closeNotices, notify, shortName } from '../../stores/notices'
 import { openSettings, selectServer, showSettings, useUi } from '../../stores/ui'
 import { sizeText } from '../editor/describe'
 import { askSameName, type Question } from '../sameName/store'
 import { useWork } from '../files/store'
 import { applied, bySetting, reached, restOf, toAsk, type Do, type OnSameName } from './answers'
-import { active, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
+import { active, detailText, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
 import { uploadEnded } from './uploaded'
 
 export interface Row extends Transfer {
@@ -56,6 +56,18 @@ function watching(serverId: string): boolean {
   return narrow ? narrowRight : (useData.getState().settings?.general.rightPanel ?? true)
 }
 
+/** 그 서버로 가서 파일 패널을 연다 */
+export function showTransfers(serverId: string): void {
+  selectServer(serverId)
+  if (useUi.getState().narrow) useUi.setState({ narrowRight: true })
+  else if (useData.getState().settings?.general.rightPanel === false) changeSettings(() => ({ general: { rightPanel: true } }))
+}
+
+const viewAction = (serverId: string) => ({ label: '보기', onClick: () => showTransfers(serverId) })
+
+/** 사람이 골라야 이어지는 줄 */
+const stuck = (t: Transfer): boolean => t.state === 'asking' || (t.state === 'paused' && !t.auto)
+
 /** 처음 받은 목록의 끝난 줄은 알리지 않는다 */
 function take(all: Transfer[], first = false): void {
   const before = new Map(useTransfers.getState().rows.map((row) => [row.id, row]))
@@ -72,7 +84,15 @@ function take(all: Transfer[], first = false): void {
     } else speeds.delete(one.id)
     /** 지금 끝났다 */
     const ended = !first && !active(one) && (!old || active(old))
-    if (ended && one.direction === 'upload') uploadEnded(one)
+    // 묻는 동안에도 올라간 것은 트리에 보인다
+    const asked = !first && one.state === 'asking' && old?.state !== 'asking'
+    if ((ended || asked) && one.direction === 'upload') uploadEnded(one)
+    if (old && stuck(old) && !stuck(one)) closeNotices(`transfer:${one.id}`)
+    // 되살린 줄(까닭 없는 멈춤)은 켤 때 한꺼번에 알린다
+    if (!first && stuck(one) && !(old && stuck(old)) && (one.state === 'asking' || one.message !== undefined) && !watching(one.serverId)) {
+      const name = shortName(revealed(one.name))
+      notify({ tag: `transfer:${one.id}`, tone: 'warning', title: `${wordsOf(one.direction).noun}가 멈췄어요`, body: `${name}: ${detailText(one, undefined, computerName(window.api.os))}`, actions: [viewAction(one.serverId)] })
+    }
     if (ended && one.state !== 'cancelled' && !watching(one.serverId)) {
       const verb = wordsOf(one.direction).noun
       const name = shortName(revealed(one.name))
@@ -82,7 +102,9 @@ function take(all: Transfer[], first = false): void {
           : { tag: `transfer:${one.id}`, tone: 'warning', title: `${verb}가 멈췄어요`, body: `${name}: ${one.message ?? ''}` }
       )
     }
-    return { ...one, percent: Math.max(old?.percent ?? 0, percentOf(one)), speed, to: folders.get(one.id)! }
+    // 멈춘 줄은 이어 할 곳을 글에 적으므로 진짜 값. 도는 줄은 뒤로 가지 않는다
+    const percent = one.state === 'paused' || one.state === 'asking' ? percentOf(one) : Math.max(old?.percent ?? 0, percentOf(one))
+    return { ...one, percent, speed, to: folders.get(one.id)! }
   })
   useTransfers.setState({ rows })
   tick()
@@ -96,6 +118,29 @@ function tick(): void {
   timer = setTimeout(() => take(useTransfers.getState().rows), transferTickMs)
 }
 
+/** 켰을 때 멈춘 줄이 있으면 하나로 알린다. 저절로 시작하지 않는다. 서버 이름을 읽은 뒤에 */
+function tellRestored(lines: Transfer[]): void {
+  const [one] = lines
+  if (!one) return
+  if (!useData.getState().loaded) {
+    const stop = useData.subscribe((data) => {
+      if (!data.loaded) return
+      stop()
+      tellRestored(lines)
+    })
+    return
+  }
+  const server = useData.getState().servers.find((s) => s.id === one.serverId)?.name ?? ''
+  const servers = [...new Set(lines.map((line) => line.serverId))]
+  notify({
+    tag: 'transfer-restored',
+    tone: 'warning',
+    title: `멈춘 전송이 ${lines.length}개 있어요`,
+    body: `${server} · ${shortName(revealed(one.name))}${lines.length > 1 ? ` 외 ${lines.length - 1}개` : ''}`,
+    actions: [{ label: '모두 이어서', onClick: () => servers.forEach(resumeAll) }, viewAction(one.serverId)]
+  })
+}
+
 export function watchTransfers(): () => void {
   let told = false
   const stop = api.transfers.onChanged((all) => {
@@ -103,12 +148,15 @@ export function watchTransfers(): () => void {
     take(all)
   })
   void api.transfers.list().then((all) => !told && take(all, true))
+  void api.transfers.takeRestored().then(tellRestored)
   return () => {
     stop()
     clearTimeout(timer)
   }
 }
 
+export const resumeTransfer = (id: number, answer?: 'source' | 'target', count?: number): void => void api.transfers.resume(id, answer, count)
+export const resumeAll = (serverId: string): void => void api.transfers.resumeAll(serverId)
 export const cancelTransfer = (id: number): void => void api.transfers.cancel(id)
 export const removeTransfer = (id: number): void => void api.transfers.remove(id)
 export const cancelAll = (serverId: string): void => void api.transfers.cancelAll(serverId)

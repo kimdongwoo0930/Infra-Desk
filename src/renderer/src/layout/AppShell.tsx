@@ -14,7 +14,9 @@ import { SameNameDialog } from '../features/sameName/SameNameDialog'
 import { watchTransfers } from '../features/transfer/store'
 import { SudoDialog } from '../features/sudo/SudoDialog'
 import { FileTab } from '../features/editor/FileTab'
-import { watchQuit } from '../features/editor/quit'
+import { QuitBand } from '../features/quit/QuitBand'
+import { watchQuitWait } from '../features/quit/store'
+import { watchQuit } from '../features/quit/watch'
 import { saveDoc } from '../features/editor/save'
 import { unsavedCount } from '../features/editor/store'
 import { Home } from '../features/home/Home'
@@ -196,6 +198,7 @@ export function AppShell() {
   }, [windowWidth])
 
   useEffect(() => watchQuit(), [])
+  useEffect(() => watchQuitWait(), [])
   useEffect(() => watchTransfers(), [])
   useEffect(() => {
     window.addEventListener('keydown', onSaveKey, true)
@@ -233,6 +236,7 @@ export function AppShell() {
         onToggleRight={toggleRight}
       />
       <ConnectionBand />
+      <QuitBand />
       <div className="flex min-h-0 flex-1">
         {inSettings && <SettingsSidebar width={leftWidth} />}
         {leftOpen && (
