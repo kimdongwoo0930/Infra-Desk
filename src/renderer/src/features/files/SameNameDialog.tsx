@@ -1,6 +1,6 @@
 // 붙일 폴더에 같은 이름이 있을 때. 하나씩 묻고, 남은 것에도 같게 할 수 있다
 import { RadioGroup } from 'radix-ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { joinPath } from '../../../../shared/rules/path'
 import { freeName, sameNameKey } from '../../../../shared/rules/fileName'
 import { revealed } from '../../../../shared/rules/text'
@@ -10,11 +10,19 @@ import { Checkbox } from '../../components/ui/Checkbox'
 import { cx } from '../../components/ui/cx'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { sizeText } from '../editor/describe'
-import { useWork, type SameChoice, type SameName } from './store'
+import { serverLabel } from '../../lib/serverAddress'
+import { useData } from '../../stores/data'
+import { cancelPaste, useWork, type SameChoice, type SameName } from './store'
 
 export function SameNameDialog() {
   const question = useWork((s) => s.sameName)
-  return question ? <Question key={question.look.source} question={question} /> : null
+  const server = useData((s) => s.servers.find((one) => one.id === question?.serverId))
+  // 창이 뜬 채 서버가 목록에서 지워지면 닫는다
+  const removed = question !== null && !server
+  useEffect(() => {
+    if (removed) cancelPaste(question.serverId)
+  }, [removed])
+  return question && server ? <Question key={question.look.source} question={question} server={serverLabel(server)} /> : null
 }
 
 function whenText(at: number): string {
@@ -24,7 +32,7 @@ function whenText(at: number): string {
   return date.toLocaleDateString('ko-KR', { ...(date.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), month: 'long', day: 'numeric' })
 }
 
-function Question({ question }: { question: SameName }) {
+function Question({ question, server }: { question: SameName; server: string }) {
   const { look, folder, index, total, rest, answer } = question
   const from = look.from
   const to = look.to!
@@ -45,6 +53,7 @@ function Question({ question }: { question: SameName }) {
 
   return (
     <DialogFrame open onClose={() => answer(undefined)} title="같은 이름의 파일이 있어요" className="w-110">
+      <p className="text-small break-all text-ink-muted">{server}</p>
       <p className="text-body break-all text-ink-secondary">
         <span className="font-mono text-small text-ink">{revealed(joinPath(folder, look.name))}</span>
         {total > 1 && ` · 붙여넣는 ${total}개 중 ${index}번째`}

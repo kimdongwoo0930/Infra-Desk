@@ -68,8 +68,8 @@ for (const user of ['idplain', 'root']) {
     root(`mkdir -p /srv/outer/mnt; printf 'd\\n' > /srv/outer/mnt/on-disk; printf 'f\\n' > /srv/outer/first; chown -R ${user} /srv/outer`)
     const s = await ready(t, user)
     for (const path of ['/srv/outer', '/srv/outer/mnt']) {
-      const { result } = await s.remove(path)
-      assert.ok(result.removed.length === 0 && /연결/.test(result.failed[0]!.message), JSON.stringify(result))
+      const result = await s.files.work.removeLook(s.id, [path])
+      assert.ok(!result.ok && /연결/.test(result.message), JSON.stringify(result))
     }
     assert.equal(root('cat /srv/outer/mnt/on-disk /srv/outer/first'), 'd\nf\n')
   })

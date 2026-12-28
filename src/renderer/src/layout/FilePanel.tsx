@@ -15,7 +15,7 @@ import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Tip } from '../components/ui/Tip'
 import { spinDelayMs, spinMinMs, treeOverscanRows, treeRowPx } from '../config/layout'
-import { closed, folderFor, isFolder } from '../features/files/entries'
+import { baseName, closed, folderFor, isFolder } from '../features/files/entries'
 import { NameInput } from '../features/files/NameInput'
 import { ProgressLine } from '../features/files/ProgressLine'
 import { askRemove, cancelEdit, copyItems, copyPaths, paste, startNew, startRename, useWork, type Edit } from '../features/files/store'
@@ -26,7 +26,7 @@ import { keyText } from '../lib/osText'
 import { statusOf } from '../lib/status'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
-import { notify } from '../stores/notices'
+import { notify, shortName } from '../stores/notices'
 import { openFile, tabsOf, useUi } from '../stores/ui'
 import { compareNames } from '../lib/fileOrder'
 import { clearReveal, goToPath, goUp, openTree, pickedOf, pickRange, refreshTree, retryTree, selectPath, togglePick, toggleFolder, useFiles, type Tree } from '../stores/files'
@@ -396,6 +396,16 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     setLand(null)
     focus(target)
   }, [entries, land])
+  // 메뉴로 지우면 포커스가 트리를 떠난다. 끝난 뒤에 지운 자리의 줄로
+  const removedCount = useWork((s) => s.removed)
+  const deletedAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (deletedAt.current === null) return
+    const at = Math.min(deletedAt.current, entries.length - 1)
+    deletedAt.current = null
+    if (document.activeElement === document.body) focus(entries[at])
+  }, [removedCount])
+
   /** 이름 칸이 끝났다. 만든 것이나 있던 줄로 */
   const settled = (path?: string): void => setLand(path ?? focused ?? tree.selected)
 
@@ -447,7 +457,9 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
       item('새 파일', <FilePlus />, () => startNew(serverId, 'file', menuAt)),
       item('새 폴더', <FolderPlus />, () => startNew(serverId, 'dir', menuAt))
     ]
-    const put = item('붙여넣기', <ClipboardPaste />, () => pasteInto(menuAt), { shortcut: keyText('filePaste'), tip: pasteOff })
+    // 무엇을 복사했는지 보이게
+    const copied = pasteOff ? '' : ` · ${clip!.paths.length > 1 ? `${clip!.paths.length}개` : shortName(revealed(baseName(clip!.paths[0]!)))}`
+    const put = item(`붙여넣기${copied}`, <ClipboardPaste />, () => pasteInto(menuAt), { shortcut: keyText('filePaste'), tip: pasteOff })
     if (!entry) return [put, ...make]
     const mac = window.api.os === 'mac'
     return [
@@ -460,7 +472,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
       item('이름 바꾸기', <PenLine />, () => startRename(serverId, entry.path), { shortcut: 'F2', tip: off ?? one }),
       ...make,
       { type: 'separator' },
-      item('삭제', <Trash2 />, () => void askRemove(serverId, targets), { shortcut: mac ? '⌫' : 'Delete', tip: off, danger: true })
+      item('삭제', <Trash2 />, () => ((deletedAt.current = entries.findIndex((e) => targets.includes(e.row.entry.path))), void askRemove(serverId, targets)), { shortcut: mac ? '⌫' : 'Delete', tip: off, danger: true })
     ]
   }
 

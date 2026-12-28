@@ -1,7 +1,7 @@
 // 관리자 권한으로 열기·저장의 창 (design/screens/FileSudo). 비밀번호는 칸에만 있고, 보내자마자 비운다
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { adminIdleMs, adminMaxMs, sshDefaultPort, sudoPasswordMaxChars } from '../../../../shared/config/limits'
+import { adminIdleMs, adminMaxMs, sudoPasswordMaxChars } from '../../../../shared/config/limits'
 import { minuteMs } from '../../../../shared/config/time'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { PasswordInput } from '../../components/ui/PasswordInput'
+import { serverLabel } from '../../lib/serverAddress'
 import { useData } from '../../stores/data'
 import { useSudo, type SudoAsk, type WorkVerb } from './ask'
 
@@ -52,8 +53,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
   // 닫히는 동안에도 이름이 남게
   const kept = useRef(server)
   if (server) kept.current = server
-  const { name = '', user = '', host = '', port = sshDefaultPort } = kept.current ?? {}
-  const address = `${user}@${host.includes(':') ? `[${host}]` : host}${port === sshDefaultPort ? '' : `:${port}`}`
+  const name = kept.current?.name ?? ''
   // 창이 뜬 채 서버가 지워지면 닫는다
   const removed = !server
   useEffect(() => {
@@ -106,7 +106,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
           readOnly={busy}
         />
       )}
-      <Target ask={ask} server={`${revealed(name)} · ${revealed(address)}`} />
+      <Target ask={ask} server={serverLabel(kept.current)} />
       <div className="mt-1 flex items-center justify-end gap-2">
         <Button ref={cancel} type="button" onClick={() => ask.done(false)}>
           취소

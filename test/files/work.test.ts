@@ -139,15 +139,45 @@ test('안에 디스크가 연결된 폴더는 지우지 않는다. 연결된 곳
   execFileSync('hdiutil', ['attach', image, '-mountpoint', mount, '-nobrowse'], { stdio: 'ignore' })
   try {
     writeFileSync(join(mount, 'on-disk'), 'd')
+    // 세기 전에 거절한다
     for (const path of [s.at('outer'), mount]) {
-      const result = await s.remove(path)
-      assert.ok(result.ok && result.value.removed.length === 0 && /연결/.test(result.value.failed[0]!.message), JSON.stringify(result))
+      const result = await s.work.removeLook(s.id, [path])
+      assert.ok(!result.ok && /연결/.test(result.message), JSON.stringify(result))
     }
     assert.deepEqual([readFileSync(join(mount, 'on-disk'), 'utf8'), existsSync(s.at('outer', 'first'))], ['d', true])
   } finally {
     // 여기서 떼야 실패해도 연결된 채로 남지 않는다
     execFileSync('hdiutil', ['detach', mount, '-force'], { stdio: 'ignore' })
   }
+})
+
+test('삭제: 창이 뜬 사이 같은 이름의 다른 것이 되면 지우지 않는다. 이미 없으면 지운 것으로 친다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('swap'))
+  s.write('swap/old')
+  mkdirSync(s.at('grown'))
+  s.write('grown/a')
+  s.write('file', 'aaaa')
+  s.write('gone')
+  mkdirSync(s.at('kept'))
+  s.write('kept/a')
+  const paths = ['swap', 'grown', 'file', 'gone', 'kept'].map((name) => s.at(name))
+  const look = ok(await s.work.removeLook(s.id, paths))
+  const count = ok(await s.work.removeCount(s.id, look.ticket))
+  assert.deepEqual(count.each!.map((one) => one.files), [1, 1, 1, 1, 1])
+  execFileSync('mv', [s.at('swap'), s.at('moved')])
+  mkdirSync(s.at('swap'))
+  s.write('swap/important')
+  // 고친 때의 초가 달라지게
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  s.write('grown/new')
+  execFileSync('mv', [s.at('file'), s.at('file.old')])
+  execFileSync('cp', ['-p', s.at('file.old'), s.at('file')])
+  execFileSync('rm', [s.at('gone')])
+  const result = ok(await s.work.remove(s.id, look.ticket))
+  assert.deepEqual(result.removed, [s.at('gone'), s.at('kept')])
+  assert.deepEqual(result.failed.map((one) => [one.path, one.message]), paths.slice(0, 3).map((path) => [path, '그사이 바뀌었어요. 다시 골라 주세요']))
+  assert.deepEqual(['swap/important', 'grown/new', 'file'].map((name) => existsSync(s.at(name))), [true, true, true])
 })
 
 test('권한 없는 것이 섞이면 일부만 지웠다고 말한다', { skip: skip || process.getuid?.() === 0 }, async (t) => {

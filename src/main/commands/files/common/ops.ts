@@ -57,12 +57,24 @@ const WALK = [
   '}'
 ]
 
+/** 파일이나 폴더의 inode 번호. 같은 이름의 다른 것으로 바뀌었는지 본다 */
+const inodeOf = (path: string): string => `$(ls -di -- ${path} 2>/dev/null | { read -r a b; printf %s "$a"; })`
+
+/** paths를 차례대로 "ino 번호 inode" */
+const inodeLines = ['i=0', 'for f do', `printf 'ino %s %s\\n' "$i" "${inodeOf('"$f"')}"`, 'i=$((i + 1))', 'done']
+
+export const inodeScript = (paths: string[], marks: OpMarks): Script =>
+  script('지울 것 다시 보기', 'read', [say(marks.start), `set -- ${paths.map(shQuoted).join(' ')}`, ...inodeLines, say(marks.done)])
+
+/** $r이나 그 안에 연결된 디스크가 없는 것이 확실할 때만 0 */
+const noMount = ['if [ -r /proc/self/mountinfo ]; then', LINUX_NO_MOUNT, 'else', MAC_NO_MOUNT, 'fi']
+
 /**
  * 폴더 하나를 통째로. parent/name을 지운다. 지우기 전에 서버에서도 지우지 않는 곳인지 본다.
  * asRoot(관리자 권한이거나 root 로그인)면 지우지 않는 곳이 더 많고, rm -rf 대신 한 칸씩 들어가며 지운다.
  * home은 로그인한 사용자의 로그인 폴더(sudo 아래의 $HOME은 믿지 않는다)
  */
-export const removeScript = (parent: string, name: string, marks: OpMarks, root?: { home: string }): Script =>
+export const removeScript = (parent: string, name: string, marks: OpMarks, root?: { home: string }, inode?: string): Script =>
   script('폴더 삭제', 'danger', [
     say(marks.start),
     ...assign({ p: parent, n: name, ...(root && { u: root.home }) }),
@@ -78,11 +90,10 @@ export const removeScript = (parent: string, name: string, marks: OpMarks, root?
     `case $r in /*/*) ;; *) exit ${OP_EXIT.protected};; esac`,
     ...(root ? protectedLines(OP_EXIT.protected) : []),
     // 연결된 디스크가 없다고 확인될 때만 지운다
-    'if [ -r /proc/self/mountinfo ]; then',
-    `${LINUX_NO_MOUNT}\n[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
-    'else',
-    `${MAC_NO_MOUNT}\n[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
-    'fi',
+    ...noMount,
+    `[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
+    // 살펴본 그 폴더인지 지우기 바로 앞에서 한 번 더
+    ...(inode ? [`[ "${inodeOf('"./$n"')}" = ${shQuoted(inode)} ] || exit ${OP_EXIT.changed}`] : []),
     ...(root ? [...WALK, 'enter "$n"'] : ['rm -rf -- "./$n"']),
     `if [ -e "./$n" ] || [ -L "./$n" ]; then exit ${OP_EXIT.partial}; fi`,
     say(marks.done)
@@ -97,6 +108,7 @@ export const accessScript = (paths: string[], marks: OpMarks): Script =>
     say(marks.start),
     `printf 'uid %s\\n' "$(id -u)"`,
     `set -- ${paths.map(shQuoted).join(' ')}`,
+    ...inodeLines,
     'for f do',
     'd=${f%/*}; [ -n "$d" ] || d=/',
     '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
@@ -104,6 +116,11 @@ export const accessScript = (paths: string[], marks: OpMarks): Script =>
     'if [ -k "$d" ] && [ ! -O "$d" ] && [ ! -O "$f" ]; then echo blocked; fi',
     'if [ -d "$f" ] && [ ! -L "$f" ]; then',
     `find "$f" -type d -exec sh -c 'for x do [ -r "$x" ] && [ -w "$x" ] && [ -x "$x" ] || echo blocked; done' _ {} + 2>/dev/null | head -n 1`,
+    'r=$(cd -P -- "$f" 2>/dev/null && pwd -P)',
+    'if [ -n "$r" ]; then',
+    ...noMount,
+    '[ $? = 0 ] || echo mounted',
+    'fi',
     'fi',
     'done',
     say(marks.done)
@@ -116,6 +133,9 @@ export const readableScript = (source: string, folder: string, over: string | un
     ...assign({ s: source, d: folder, ...(over !== undefined && { o: over }) }),
     '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
     ...(over === undefined ? [] : ['[ -w "$o" ] || echo blocked']),
+    // 남은 자리가 원본보다 작으면 꽉 찬 것
+    `a=$(df -Pk -- "$d" 2>/dev/null | awk 'NR == 2 { print $4 }'); n=$(du -sk -- "$s" 2>/dev/null | awk '{ print $1; exit }')`,
+    '[ -n "$a" ] && [ -n "$n" ] && [ "$a" -lt "$n" ] && echo full',
     `if [ ! -L "$s" ]; then find "$s" \\( -type f -o -type d \\) -exec sh -c 'for x do [ -r "$x" ] || echo blocked; [ ! -d "$x" ] || [ -x "$x" ] || echo blocked; done' _ {} + 2>/dev/null | head -n 1; fi`,
     say(marks.done)
   ])

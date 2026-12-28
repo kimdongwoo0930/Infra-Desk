@@ -1,4 +1,4 @@
-// 트리 줄에서 바로 이름을 적는 칸. Enter로 끝내고 Esc나 빈 칸은 그만둔다
+// 트리 줄에서 바로 이름을 적는 칸. Enter나 다른 곳을 누르면 끝내고, Esc와 빈 칸, 그대로인 이름은 그만둔다
 import { useEffect, useId, useRef, useState } from 'react'
 import { splitName } from '../../../../shared/rules/fileName'
 import { isComposing } from '../../components/ui/ime'
@@ -50,8 +50,13 @@ export function NameInput({ initial = '', label, folder = false, onDone }: { ini
           }
           if (event.key === 'Enter') void submitEdit(value).then((path) => (path !== undefined || !useWork.getState().edit) && onDone(path))
         }}
-        // 다른 곳을 누르면 그만둔다. 창을 바꾼 것은 그대로 둔다
-        onBlur={() => document.hasFocus() && !sending && cancelEdit()}
+        // 다른 곳을 누르면 Enter처럼. 창을 바꾼 것은 그대로 둔다
+        onBlur={() => {
+          const { edit } = useWork.getState()
+          if (!document.hasFocus() || !edit || edit.sending) return
+          if (!value.trim() || value === initial) return cancelEdit()
+          void submitEdit(value, true)
+        }}
         // 트리 줄에 들어가게 보통 입력칸보다 낮다
         className="h-6 w-full min-w-0 rounded-sm border border-accent bg-surface-input px-1 text-ink focus:outline-hidden aria-invalid:border-danger"
       />

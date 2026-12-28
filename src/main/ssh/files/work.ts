@@ -9,7 +9,7 @@ import { checkFileName, freeName, sameNameKey } from '../../../shared/rules/file
 import { joinPath } from '../../../shared/rules/path'
 import { fail } from '../../../shared/rules/serverRules'
 import { removeCountMax } from '../../../shared/config/limits'
-import { accessScript, copyScript, countScript, discardScript, OP_EXIT, readableScript, removeScript, sumsScript, type OpMarks } from '../../commands/files/common/ops'
+import { accessScript, copyScript, countScript, discardScript, inodeScript, OP_EXIT, readableScript, removeScript, sumsScript, type OpMarks } from '../../commands/files/common/ops'
 import { isProtected } from '../../commands/files/common/protected'
 import { guardScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
@@ -139,6 +139,16 @@ async function namesIn(session: Session, folder: string, limits?: ListLimits): P
   return { names, keys: new Set(names.map(sameNameKey)), truncated: list.truncated }
 }
 
+/** 살펴볼 때 적은 것. 지우기 전에 같은 것인지 견준다 */
+interface Looked {
+  seen: Seen
+  /** 명령을 돌릴 수 있을 때만 */
+  inode?: string
+}
+
+const changedNow = (): WorkError => new WorkError('changed', '그사이 바뀌었어요. 다시 골라 주세요')
+const inodesIn = (out: string): Map<number, string> => new Map([...out.matchAll(/^ino (\d+) (\d+)$/gm)].map((found) => [Number(found[1]), found[2]!]))
+
 /** 겹치는 것을 버리고, 다른 것의 안에 있는 것은 바깥 것만 */
 const outermost = (paths: string[]): string[] => {
   const all = [...new Set(paths)]
@@ -147,7 +157,9 @@ const outermost = (paths: string[]): string[] => {
 
 export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs }: FileWorkOptions) {
   /** 서버마다 지우려고 물어 둔 것 하나 */
-  const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string } }>()
+  const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string }; looked: Looked[] }>()
+  /** 지우는 중인 것의 수 */
+  let removingNow = 0
   /** 권한이 없어서 일부만 지운 것. 다시 지우면 관리자 권한으로 */
   const partial = new Set<string>()
   /** 서버마다 도는 복사의 멈춤 */
@@ -332,39 +344,43 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     run(serverId, async (session, connection, server) => {
       const all = outermost(paths)
       let byRoot = asAdmin
+      let looked: Looked[] = []
       const look = async (hands: Hands): Promise<RemoveItem[]> => {
-        // 일반 계정인지 root인지, 다 지울 수 있는지. 명령을 막은 계정은 모른 채로 간다
-        if (!asAdmin) {
-          const marks = newMarks()
-          const access = await said(hands, accessScript(all, marks), marks, countMs).catch(() => undefined)
-          byRoot = /^uid 0$/m.test(access?.out ?? '')
-          if (!byRoot && (/^blocked$/m.test(access?.out ?? '') || all.some((path) => partial.has(`${serverId}\0${path}`)))) {
-            // 관리자 권한을 쓸 수 없는 계정이면 지울 수 있는 만큼만
-            const admins = await admin.route(server, session, connection, parentOf(all[0]!)).then(
-              () => true,
-              () => false
-            )
-            if (admins) throw new WorkError('need-admin', '관리자 권한이 필요해요')
-          }
+        // 일반 계정인지 root인지, 다 지울 수 있는지, inode, 연결된 디스크. 명령을 막은 계정은 모른 채로 간다
+        const marks = newMarks()
+        const access = await said(hands, accessScript(all, marks), marks, countMs).catch(() => undefined)
+        const out = access?.out ?? ''
+        if (!asAdmin) byRoot = /^uid 0$/m.test(out)
+        if (/^mounted$/m.test(out)) throw protect(WHY.mounted)
+        if (!asAdmin && !byRoot && (/^blocked$/m.test(out) || all.some((path) => partial.has(`${serverId}\0${path}`)))) {
+          // 관리자 권한을 쓸 수 없는 계정이면 지울 수 있는 만큼만
+          const admins = await admin.route(server, session, connection, parentOf(all[0]!)).then(
+            () => true,
+            () => false
+          )
+          if (admins) throw new WorkError('need-admin', '관리자 권한이 필요해요')
         }
+        const inodes = inodesIn(out)
         const items: RemoveItem[] = []
-        for (const path of all) {
+        looked = []
+        for (const [index, path] of all.entries()) {
           const seen = await lstat(hands.session, path)
           if (!seen) continue
           await guard(hands.session, session, path, seen.kind, byRoot)
           items.push({ path, kind: seen.kind })
+          looked.push({ seen, inode: inodes.get(index) })
         }
         return items
       }
       const items = await elevated(serverId, asAdmin, { session, connection, server }, parentOf(all[0]!), async (hands, uid) => {
-        const found = await look(hands)
-        if (uid !== undefined) await guardRoot(hands, uid, found.map((item) => item.path))
-        return found
+        // 남이 바꿀 수 있는 폴더의 것은 root의 글도 돌리기 전에 거절한다
+        if (uid !== undefined) await guardRoot(hands, uid, all)
+        return look(hands)
       })
       if (!items.length) throw gone()
       removeDrop(serverId)
       const ticket = ++tickets
-      asked.set(serverId, { ticket, server, items, cancel: new AbortController(), admin: asAdmin, ...(byRoot && { root: { home: (await homeOf(session)).real } }) })
+      asked.set(serverId, { ticket, server, items, looked, cancel: new AbortController(), admin: asAdmin, ...(byRoot && { root: { home: (await homeOf(session)).real } }) })
       return { ticket, items, ...(asAdmin && { admin: true as const }) }
     })
 
@@ -379,21 +395,29 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       const mine = asked.get(serverId)
       if (mine?.ticket !== ticket) throw new WorkError('stale', '다시 골라 주세요')
       const count = async (hands: Hands): Promise<RemoveCount> => {
-        const total: RemoveCount = { files: 0, bytes: 0 }
+        const each: NonNullable<RemoveCount['each']> = []
         for (const { path, kind } of mine.items) {
           if (mine.cancel.signal.aborted) throw new WorkError('cancelled', '그만뒀어요')
           if (kind !== 'dir') {
-            total.files++
-            total.bytes += (await lstat(hands.session, path))?.size ?? 0
+            each.push({ files: 1, bytes: (await lstat(hands.session, path))?.size ?? 0 })
             continue
           }
           const marks = newMarks()
           const counted = await said(hands, countScript(path, removeCountMax, marks), marks, countMs, mine.cancel.signal).catch(() => undefined)
           const files = /^files +(\d+)$/m.exec(counted?.out ?? '')?.[1]
           const kb = /^kb (\d+)$/m.exec(counted?.out ?? '')?.[1]
-          if (!counted?.done || files === undefined) total.unknown = true
-          total.files += Number(files ?? 0)
-          total.bytes += Number(kb ?? 0) * 1024
+          each.push({
+            files: Number(files ?? 0),
+            bytes: Number(kb ?? 0) * 1024,
+            ...((!counted?.done || files === undefined) && { unknown: true }),
+            ...(Number(files ?? 0) > removeCountMax && { over: true })
+          })
+        }
+        const total: RemoveCount = { files: 0, bytes: 0, each }
+        for (const one of each) {
+          total.files += one.files
+          total.bytes += one.bytes
+          if (one.unknown) total.unknown = true
         }
         if (total.files > removeCountMax) total.over = true
         return total
@@ -401,10 +425,13 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       return mine.admin ? admin.run(server, connection, (root) => count(rootHands(serverId, root))) : count(userHands(serverId, { session, connection, server }))
     })
 
-  async function removeOne(hands: Hands, login: Session, { path, kind }: RemoveItem, root: { home: string } | undefined, uid?: number): Promise<void> {
+  async function removeOne(hands: Hands, login: Session, { path, kind }: RemoveItem, { seen, inode }: Looked, root: { home: string } | undefined, uid?: number): Promise<void> {
     const using = hands.session
-    const now = await need(using, path)
-    if (now.kind !== kind) throw new WorkError('changed', '그사이 다른 것으로 바뀌었어요')
+    const now = await lstat(using, path)
+    // 이미 없으면 바라던 대로다
+    if (!now) return
+    // 폴더의 고친 때는 바로 아래에 생기거나 없어지면 바뀐다. 더 깊은 곳은 견주지 않는다
+    if (now.kind !== kind || now.size !== seen.size || now.modifiedAt !== seen.modifiedAt || now.uid !== seen.uid) throw changedNow()
     await guard(using, login, path, kind, root !== undefined)
     if (uid !== undefined) await guardRoot(hands, uid, [path])
     if (kind !== 'dir') return using.unlink(path)
@@ -415,11 +442,11 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       if (statusOf(error) !== SFTP_STATUS.failure) throw error
     }
     const marks = newMarks()
-    const ran = await said(hands, removeScript(parentOf(path), baseName(path), marks, root), marks, removeMs)
+    const ran = await said(hands, removeScript(parentOf(path), baseName(path), marks, root, inode), marks, removeMs)
     if (ran.done) return
     if (ran.exit === OP_EXIT.protected) throw protect(WHY.home)
     if (ran.exit === OP_EXIT.mounted) throw protect(WHY.mounted)
-    if (ran.exit === OP_EXIT.changed) throw new WorkError('changed', '그사이 다른 것으로 바뀌었어요')
+    if (ran.exit === OP_EXIT.changed) throw changedNow()
     if (ran.exit === OP_EXIT.noFolder) throw new WorkError('permission', '권한이 없어요')
     if (ran.exit === OP_EXIT.partial) throw new WorkError('permission', '권한이 없어서 일부만 지웠어요')
     throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
@@ -435,9 +462,16 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       if (mine.items.some(({ path }) => busy(serverId, path))) throw busyNow()
       const all = async (hands: Hands, uid?: number): Promise<Removed> => {
         const result: Removed = { removed: [], failed: [] }
-        for (const item of mine.items) {
+        // 그사이 같은 이름의 다른 것이 됐는지. 명령을 돌릴 수 없으면 크기와 고친 때로만 본다
+        const marks = newMarks()
+        const again = await said(hands, inodeScript(mine.items.map(({ path }) => path), marks), marks, countMs).catch(() => undefined)
+        const inodes = inodesIn(again?.out ?? '')
+        for (const [index, item] of mine.items.entries()) {
           try {
-            await removeOne(hands, session, item, mine.root, uid)
+            const before = mine.looked[index]!
+            const now = inodes.get(index)
+            if (before.inode && now && now !== before.inode) throw changedNow()
+            await removeOne(hands, session, item, before, mine.root, uid)
             result.removed.push(item.path)
             partial.delete(`${serverId}\0${item.path}`)
           } catch (error) {
@@ -450,9 +484,14 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         }
         return result
       }
-      if (!mine.admin) return all(userHands(serverId, { session, connection, server }))
-      const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
-      return admin.run(server, connection, (root) => all(rootHands(serverId, root), uid ?? 0))
+      removingNow++
+      try {
+        if (!mine.admin) return await all(userHands(serverId, { session, connection, server }))
+        const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
+        return await admin.run(server, connection, (root) => all(rootHands(serverId, root), uid ?? 0))
+      } finally {
+        removingNow--
+      }
     })
 
   // ── 복사 ──
@@ -626,12 +665,13 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         try {
           return await pasteWith(serverId, hands, source, folder, mode, uid)
         } catch (error) {
-          if (uid !== undefined || !(error instanceof WorkError && error.kind === 'failed')) throw error
-          // cp의 실패는 까닭을 모른다. 권한 때문이면 관리자 길로
+          if (!(error instanceof WorkError && error.kind === 'failed')) throw error
+          // cp의 실패는 까닭을 모른다. 꽉 찼는지, 권한 때문인지(그러면 관리자 길로) 본다
           const marks = newMarks()
           const over = mode === 'overwrite' ? joinPath(folder, baseName(source)) : undefined
           const seen = await said(hands, readableScript(source, folder, over, marks), marks, countMs).catch(() => undefined)
-          if (/^blocked$/m.test(seen?.out ?? '')) throw new WorkError('permission', '권한이 없어요')
+          if (uid === undefined && /^blocked$/m.test(seen?.out ?? '')) throw new WorkError('permission', '권한이 없어요')
+          if (/^full$/m.test(seen?.out ?? '')) throw new WorkError('failed', '디스크에 남은 자리가 없어서 복사하지 못했어요')
           throw error
         }
       })
@@ -650,7 +690,9 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       for (const stop of copying.get(serverId) ?? []) stop()
     },
     /** 도는 복사의 수. 끄기 전에 묻는다 */
-    copies: (): number => [...copying.values()].reduce((sum, running) => sum + running.size, 0)
+    copies: (): number => [...copying.values()].reduce((sum, running) => sum + running.size, 0),
+    /** 도는 삭제의 수 */
+    removes: (): number => removingNow
   }
 }
 

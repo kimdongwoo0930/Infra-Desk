@@ -36,19 +36,26 @@ async function answer(reason: QuitReason): Promise<void> {
   }
   const files = unsaved()
   // 맥은 창을 닫아도 앱이 남아서 복사가 이어진다
-  const copying = (reason === 'quit' || window.api.os !== 'mac') && Object.keys(useWork.getState().pasting).length > 0
-  if (files.length === 0 && !copying) return window.api.answerQuit('proceed')
+  const stopsWork = reason === 'quit' || window.api.os !== 'mac'
+  const copying = stopsWork && Object.keys(useWork.getState().pasting).length > 0
+  const removing = stopsWork && Object.keys(useWork.getState().removing).length > 0
+  if (files.length === 0 && !copying && !removing) return window.api.answerQuit('proceed')
   asking = true
   try {
     const leave = reason === 'quit' ? '끄기' : '닫기'
-    const stops = `복사하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`
+    const stops = [
+      copying && `복사하는 중이에요. ${reason === 'quit' ? '끄면' : '창을 닫으면'} 멈춰요`,
+      removing && `삭제하는 중이에요. ${reason === 'quit' ? '꺼도' : '창을 닫아도'} 서버에서는 지우던 폴더를 끝까지 지워요`
+    ]
+      .filter(Boolean)
+      .join('. ')
     if (files.length === 0) {
       const stop = await choose({ title: reason === 'quit' ? '앱을 끌까요?' : '창을 닫을까요?', body: stops, choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
       return window.api.answerQuit(stop === 'stop' ? 'proceed' : 'cancel')
     }
     const picked = await choose({
       title: reason === 'quit' ? '저장 안 한 파일이 있어요' : '창을 닫을까요?',
-      body: `${reason === 'quit' ? '끄면 고친 내용이 사라져요' : '창을 닫으면 저장 안 한 고친 내용이 사라져요'}${copying ? `. ${stops}` : ''}`,
+      body: `${reason === 'quit' ? '끄면 고친 내용이 사라져요' : '창을 닫으면 저장 안 한 고친 내용이 사라져요'}${stops ? `. ${stops}` : ''}`,
       items: files.map(label),
       choices: [CANCEL, { id: 'discard', label: `저장 안 하고 ${leave}`, variant: 'danger-outline' }, { id: 'save', label: `저장하고 ${leave}`, variant: 'primary' }]
     })

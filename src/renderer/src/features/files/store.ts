@@ -4,10 +4,14 @@ import type { PasteLook, PasteMode, RemoveCount, RemoveItem, Renamed } from '../
 import { copyMaxChars, fileSelectionMax, fileTabsMax } from '../../../../shared/config/limits'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
+import { statusOf } from '../../lib/status'
+import { useData } from '../../stores/data'
 import { moveTree, readFolder, showPaths, toggleFolder, useFiles } from '../../stores/files'
 import { notify, shortName } from '../../stores/notices'
-import { moveFileTabs, openFile, removeTab, tabsOf, useUi } from '../../stores/ui'
-import { docKey, moveDocs, patchDoc, useDocs } from '../editor/store'
+import { moveFileTabs, openFile, removeTab, selectServer, tabsOf, useUi } from '../../stores/ui'
+import { checkFileName } from '../../../../shared/rules/fileName'
+import { joinPath } from '../../../../shared/rules/path'
+import { docKey, moveDocs, patchDoc, reloadDoc, useDocs } from '../editor/store'
 import { askWork, type WorkVerb } from '../sudo/ask'
 import { baseName, folderFor, inside, parentOf } from './entries'
 
@@ -34,6 +38,7 @@ export interface Deleting {
 export type SameChoice = 'overwrite' | 'skip' | 'rename'
 
 export interface SameName {
+  serverId: string
   look: PasteLook
   folder: string
   index: number
@@ -53,9 +58,11 @@ interface Work {
   pasting: Record<string, string>
   removing: Record<string, string>
   sameName: SameName | null
+  /** 삭제가 끝날 때마다 오른다. 트리가 떠난 포커스를 다음 줄로 가져온다 */
+  removed: number
 }
 
-export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, sameName: null }))
+export const useWork = create<Work>()(() => ({ edit: null, deleting: null, clip: null, pasting: {}, removing: {}, sameName: null, removed: 0 }))
 
 const treeOf = (serverId: string) => useFiles.getState().trees[serverId]
 const warn = (title: string, body?: string): void => notify({ tag: 'file-work', tone: 'warning', title, ...(body && { body }) })
@@ -98,8 +105,29 @@ export const startRename = (serverId: string, path: string): void => useWork.set
 
 export const cancelEdit = (): void => useWork.setState({ edit: null })
 
-/** 만들거나 바꾼다. 된 경로를 돌려주고, 안 되면 칸을 닫지 않고 까닭을 적는다 */
-export async function submitEdit(typed: string): Promise<string | undefined> {
+/** to나 그 안의 경로로 열려 있는 파일 탭. from과 그 안의 것은 함께 옮겨 가는 것이라 뺀다 */
+const tabsAt = (serverId: string, from: string, to: string) =>
+  tabsOf(useUi.getState().tabs, serverId).tabs.flatMap((tab) => (tab.kind === 'file' && inside(tab.path, to) && !inside(tab.path, from) ? [tab] : []))
+const isDirty = (serverId: string, path: string): boolean => useDocs.getState().docs[docKey(serverId, path)]?.dirty === true
+
+/** 저장하는 중이라 못 바꿨으면 저장이 끝날 때 그 글을 지운다 */
+function clearWhenSaved(serverId: string, path: string): void {
+  const prefix = docKey(serverId, path)
+  const saving = (): boolean => Object.entries(useDocs.getState().docs).some(([key, doc]) => doc.saving && (key === prefix || key.startsWith(`${prefix}/`)))
+  const clear = (): void => useWork.setState((s) => (s.edit?.path === path && s.edit.error ? { edit: { ...s.edit, error: undefined } } : {}))
+  if (!saving()) return
+  const stop = useDocs.subscribe(() => {
+    if (saving()) return
+    stop()
+    clear()
+  })
+}
+
+/**
+ * 만들거나 바꾼다. 된 경로를 돌려주고, 안 되면 칸을 닫지 않고 까닭을 적는다.
+ * left는 다른 곳을 눌러서 온 것: 안 되면 칸을 닫고 알림으로 말한다
+ */
+export async function submitEdit(typed: string, left = false): Promise<string | undefined> {
   const edit = useWork.getState().edit
   if (!edit || edit.sending) return
   const { serverId, folder, path } = edit
@@ -107,14 +135,27 @@ export async function submitEdit(typed: string): Promise<string | undefined> {
   useWork.setState({ edit: { ...edit, sending: true, error: undefined } })
   const mine = (): boolean => useWork.getState().edit?.sending === true && useWork.getState().edit?.folder === folder
   const failed = (message: string): void => {
-    if (mine()) useWork.setState({ edit: { ...edit, sending: false, error: message } })
+    if (mine() && left) {
+      cancelEdit()
+      warn(message)
+    } else if (mine()) useWork.setState({ edit: { ...edit, sending: false, error: message } })
     else warn(message)
   }
 
   if (edit.kind === 'rename') {
+    const checked = checkFileName(typed)
+    if (checked.ok && typed !== baseName(path!)) {
+      // 옮겨 갈 이름에 저장 안 한 글이 있으면 서버에 보내기 전에 막는다. 그 글이 사라지지 않게
+      const held = tabsAt(serverId, path!, joinPath(folder, checked.name)).find((tab) => isDirty(serverId, tab.path))
+      if (held) return void failed(`저장 안 한 ${shortName(revealed(baseName(held.path)))} 탭이 열려 있어요`)
+    }
     const result = await elevating(serverId, 'rename', folder, (asAdmin) => api.files.rename(serverId, path!, typed, asAdmin))
     if (!result) return void cancelEdit()
-    if (!result.ok) return void failed(result.message)
+    if (!result.ok) {
+      failed(result.message)
+      if (result.code === 'busy') clearWhenSaved(serverId, path!)
+      return
+    }
     follow(serverId, result.value)
     if (mine()) cancelEdit()
     if (result.value.to === path) return path
@@ -130,6 +171,12 @@ export async function submitEdit(typed: string): Promise<string | undefined> {
   if (mine()) cancelEdit()
   await reread(serverId, folder)
   showPaths(serverId, [result.value])
+  // 없어진 파일의 탭이 그 이름으로 남아 있었으면: 고친 것이 없으면 다시 읽고, 있으면 저장할 때 견주게
+  const old = useDocs.getState().docs[docKey(serverId, result.value)]
+  if (old?.stale === 'gone') {
+    if (old.dirty) patchDoc(docKey(serverId, result.value), { stale: 'changed' })
+    else void reloadDoc(serverId, result.value)
+  }
   if (edit.kind === 'file' && !openFile(serverId, result.value)) warn(`파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요`)
   return result.value
 }
@@ -137,7 +184,18 @@ export async function submitEdit(typed: string): Promise<string | undefined> {
 /** 열어 둔 것이 새 이름을 따라간다 */
 function follow(serverId: string, { from, to, realFrom, realTo }: Renamed): void {
   if (from === to) return
-  const map = (path: string): string => (inside(path, from) ? to + path.slice(from.length) : path)
+  // 옮겨 갈 이름의 탭은 닫는다. 그사이 고친 것이 있으면 그 탭은 두고, 그 자리로 갈 것은 옮기지 않는다. 같은 id가 둘이 되지 않게
+  const taken = new Set<string>()
+  for (const tab of tabsAt(serverId, from, to)) {
+    if (isDirty(serverId, tab.path)) {
+      taken.add(tab.path)
+      patchDoc(docKey(serverId, tab.path), { stale: 'changed' })
+    } else removeTab(serverId, tab.id)
+  }
+  const map = (path: string): string => {
+    const next = inside(path, from) ? to + path.slice(from.length) : path
+    return taken.has(next) ? path : next
+  }
   const real = (path: string): string => (inside(path, realFrom) ? realTo + path.slice(realFrom.length) : path)
   moveFileTabs(serverId, map)
   moveDocs(serverId, map, real)
@@ -169,6 +227,12 @@ export async function askRemove(serverId: string, paths: string[]): Promise<void
   if (useWork.getState().removing[serverId] !== undefined) return warn('삭제하는 중이에요')
   const look = await elevating(serverId, 'delete', parentOf(paths[0]!), (asAdmin) => api.files.removeLook(serverId, paths, asAdmin))
   if (!look) return
+  // 기다리는 동안 다른 서버를 보러 갔으면 그 화면 위에 띄우지 않는다
+  const { view } = useUi.getState()
+  if (view.kind !== 'server' || view.serverId !== serverId) {
+    if (look.ok) void api.files.removeDrop(serverId).catch(() => {})
+    return
+  }
   if (!look.ok) {
     warn(look.message)
     // 없어졌으면 트리가 옛것이다
@@ -198,8 +262,11 @@ export async function confirmRemove(): Promise<void> {
   useWork.setState((s) => ({ deleting: null, removing: { ...s.removing, [serverId]: name } }))
   const result = await api.files.remove(serverId, ticket)
   useWork.setState((s) => ({ removing: without(s.removing, serverId) }))
-  if (!result.ok) warn(result.message)
-  else {
+  if (!result.ok) {
+    warn(result.message)
+    // 끊겨도 서버는 끝까지 지웠을 수 있다. 다시 연결되면 읽는다
+    rereadOnReconnect(serverId, items.map(({ path }) => parentOf(path)))
+  } else {
     afterRemove(serverId, result.value.removed)
     const [first] = result.value.failed
     if (first) warn(result.value.removed.length ? '일부를 삭제하지 못했어요' : '삭제하지 못했어요', `${shortName(revealed(baseName(first.path)))}: ${first.message}`)
@@ -209,6 +276,18 @@ export async function confirmRemove(): Promise<void> {
   if (!result.ok || result.value.failed.length) {
     for (const folder of Object.keys(treeOf(serverId)?.folders ?? {})) if (items.some(({ path }) => inside(folder, path))) void reread(serverId, folder)
   }
+  useWork.setState((s) => ({ removed: s.removed + 1 }))
+}
+
+function rereadOnReconnect(serverId: string, folders: string[]): void {
+  const connected = (): boolean => statusOf(useData.getState().statuses, serverId) === 'connected'
+  let lost = !connected()
+  const stop = useData.subscribe(() => {
+    if (!connected()) return void (lost = true)
+    if (!lost) return
+    stop()
+    for (const folder of new Set(folders)) void reread(serverId, folder)
+  })
 }
 
 /** 지운 것의 탭: 고친 것이 없으면 닫고, 있으면 남겨서 저장하면 다시 만들 수 있게 */
@@ -283,7 +362,9 @@ export async function paste(serverId: string, folder: string): Promise<void> {
         const overwritable = look.from.kind === 'file' && look.to!.kind === 'file'
         let choice = forAll === 'overwrite' && !overwritable ? undefined : forAll
         if (!choice) {
-          const answer = await askSame({ look, folder, index: index + 1, total, rest: looked.value.slice(index + 1).filter(asks).length })
+          // 창은 그 서버의 화면 위에
+          selectServer(serverId)
+          const answer = await askSame({ serverId, look, folder, index: index + 1, total, rest: looked.value.slice(index + 1).filter(asks).length })
           if (!answer.choice) break
           choice = answer.choice
           if (answer.all) forAll = choice
@@ -300,6 +381,12 @@ export async function paste(serverId: string, folder: string): Promise<void> {
       }
       if (result.ok) {
         made.push(result.value)
+        // 덮은 파일이 열려 있으면: 고친 것이 없으면 다시 읽고, 있으면 알린다
+        if (mode === 'overwrite') {
+          const key = docKey(serverId, result.value)
+          if (isDirty(serverId, result.value)) patchDoc(key, { stale: 'changed' })
+          else void reloadDoc(serverId, result.value)
+        }
         await reread(serverId, folder)
         continue
       }

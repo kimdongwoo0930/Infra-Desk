@@ -97,6 +97,8 @@ export interface RemoveCount {
   bytes: number
   over?: true
   unknown?: true
+  /** 살펴본 항목의 차례대로. 합계가 아니라 항목마다 */
+  each?: Omit<RemoveCount, 'each'>[]
 }
 
 export interface Removed {
