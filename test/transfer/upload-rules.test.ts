@@ -143,10 +143,14 @@ test('덮어쓰기 글: 임시 폴더가 바꿔치기됐으면 비우기 전에 
   }
 })
 
-test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 거기일 때만 아직 도는 것이다. 끄지 않는다', { skip: process.platform === 'win32' }, async () => {
-  const dir = realpathSync.native(tempDir())
+test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 우리 임시 폴더일 때만 아직 도는 것이다. 경로에 한글이 있어도. 끄지 않는다', { skip: process.platform === 'win32' }, async () => {
+  // 서버의 명령은 LC_ALL=C로 돈다. 맥의 lsof는 그때 한글을 \xed처럼 찍는다
+  const base = join(realpathSync.native(tempDir()), '한글 폴더')
+  const dir = join(base, `.infradesk-${'a'.repeat(24)}`)
+  const other = join(base, `.infradesk-${'b'.repeat(24)}`)
+  for (const path of [dir, other]) mkdirSync(path, { recursive: true })
   const elsewhere = realpathSync.native(tempDir())
-  const ended = (folder = dir): boolean => execFileSync('/bin/sh', ['-c', runningScript(folder, { done: 'D' }).script], { encoding: 'utf8', timeout: 10_000 }) === 'D\n'
+  const ended = (folder = dir): boolean => execFileSync('/bin/sh', ['-c', runningScript(folder, { done: 'D' }).script], { encoding: 'utf8', timeout: 10_000, env: { ...process.env, LC_ALL: 'C' } }) === 'D\n'
   assert.deepEqual([ended(), ended(join(dir, 'none'))], [true, true])
   const sleeper = (cwd: string) => spawn('/bin/sleep', ['20'], { cwd, stdio: 'ignore' })
   const inside = sleeper(dir)
@@ -156,6 +160,9 @@ test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 거기일 �
     writeFileSync(join(dir, 'run'), `${inside.pid}\n`)
     assert.equal(ended(), false)
     assert.equal(inside.exitCode, null)
+    // 한 글이 폴더 여럿을 돈다. 지금 다른 임시 폴더에 있어도 도는 것이다
+    writeFileSync(join(other, 'run'), `${inside.pid}\n`)
+    assert.equal(ended(other), false)
     // 같은 pid를 다른 프로세스가 쓰게 됐다
     writeFileSync(join(dir, 'run'), `${outside.pid}\n`)
     assert.equal(ended(), true)
@@ -164,6 +171,10 @@ test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 거기일 �
     writeFileSync(join(dir, 'run'), `${inside.pid}\n`)
     assert.equal(ended(), true)
     writeFileSync(join(dir, 'run'), '-1; echo D\n')
+    assert.equal(ended(), true)
+    // 남이 놓은 FIFO를 열고 멈추지 않는다
+    rmSync(join(dir, 'run'))
+    execFileSync('mkfifo', [join(dir, 'run')])
     assert.equal(ended(), true)
   } finally {
     inside.kill()

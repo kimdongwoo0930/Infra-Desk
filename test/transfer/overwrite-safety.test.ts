@@ -104,3 +104,64 @@ for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000
     }
   })
 }
+
+/** slow가 있는 동안 덮어쓰기의 cat이 앞을 쓰고 쉰다 */
+function slowCat(box: string, seconds: number): { on(): void; off(): void } {
+  const slow = join(box, 'slow')
+  mkdirSync(join(box, 'bin'), { recursive: true })
+  writeFileSync(join(box, 'bin', 'cat'), `#!/bin/sh\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${seconds}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+  return { on: () => writeFileSync(slow, ''), off: () => rmSync(slow) }
+}
+
+test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 둘째도 다시 올릴 때 기다린다', { skip: skipBoxed }, async (t) => {
+  const s = await boxed(t, { replaceWait: { pollMs: 200, maxMs: 30_000 } }, { bin: true, slow: {} })
+  const cat = slowCat(s.server.box, 2)
+  const send = async (names: string[], text: string): Promise<void> => {
+    for (const name of names) writeFileSync(join(s.into, name), text)
+    const look = ok(await s.transfers.lookUpload(s.id, s.at(), names.map((name) => join(s.into, name))))
+    ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+  }
+  for (const name of ['first', 'second']) writeFileSync(s.at(name), 'old')
+  cat.on()
+  await send(['first', 'second'], 'A'.repeat(3000))
+  // 둘 다 명령에 들어간 뒤에 끊는다
+  await until(() => s.transfers.list().length === 2 && s.transfers.list().every((line) => line.finishing === true) && statSync(s.at('first')).size === 1000, '첫 파일을 쓰는 중')
+  s.proxy!.cut()
+  await until(() => s.transfers.running() === 0, '끊김')
+  cat.off()
+  await send(['second'], 'B'.repeat(3000))
+  const lines = await s.settled()
+  // 앞의 것이 마저 덮은 뒤라 내용이 바뀐 것이고, 덮지 않는다
+  assert.equal(lines.at(-1)!.state, 'stopped')
+  assert.match(lines.at(-1)!.message!, /그사이 파일이 바뀌어서/)
+  await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  assert.deepEqual(['first', 'second'].map((name) => readFileSync(s.at(name), 'utf8')), ['A'.repeat(3000), 'A'.repeat(3000)])
+})
+
+test('결과를 못 받은 뒤에 서버의 주소를 고쳐도, 앞의 글이 끝났으면 그 파일을 다시 덮는다', { skip: skipBoxed }, async (t) => {
+  const s = await boxed(t, { replaceWait: { pollMs: 100, maxMs: 1500 } }, { bin: true, slow: {} })
+  const cat = slowCat(s.server.box, 1)
+  const send = async (text: string): Promise<void> => {
+    writeFileSync(join(s.into, 'conf'), text)
+    const look = ok(await s.transfers.lookUpload(s.id, s.at(), [join(s.into, 'conf')]))
+    ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+  }
+  writeFileSync(s.at('conf'), 'old')
+  cat.on()
+  await send('A'.repeat(3000))
+  await until(() => s.transfers.list()[0]?.finishing === true && statSync(s.at('conf')).size === 1000, '쓰는 중')
+  s.proxy!.cut()
+  await until(() => s.transfers.running() === 0, '끊김')
+  cat.off()
+  await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  // 같은 연습용 sshd를 다른 이름으로. 지문은 확인을 거쳐 다시 적힌 것으로
+  const { groupId, name, port, user, auth, source } = s.data.servers.get(s.id)!
+  assert.ok((await s.data.servers.update(s.id, { groupId, name, port, user, auth, source, host: 'localhost' })).ok)
+  s.transfers.serversChanged()
+  const known = join(s.home, '.ssh', 'known_hosts')
+  writeFileSync(known, readFileSync(known, 'utf8').replaceAll('[127.0.0.1]', '[localhost]'))
+  await send('B'.repeat(10))
+  const last = (await s.settled()).at(-1)!
+  assert.deepEqual([last.state, last.message], ['done', undefined])
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), 'B'.repeat(10))
+})

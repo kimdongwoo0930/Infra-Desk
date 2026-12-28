@@ -74,18 +74,31 @@ test('임시 폴더가 남이 쓸 수 있는 내 폴더로 가는 링크면 권�
   assert.equal(root('stat -c %a /srv/trap/mine; cat /srv/trap/a; echo; ls /srv/trap/mine'), '775\nold\nt\n')
 })
 
-test('앞의 덮어쓰기가 아직 도는지 pid와 그 지금 폴더로 안다', { skip }, () => {
-  root('rm -rf /srv/run && mkdir -p /srv/run && cd /srv/run && { sh -c \'echo $$ > run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 1')
-  const script = runningScript('/srv/run', { done: 'D' }).script
+test('앞의 덮어쓰기가 아직 도는지 pid와 그 지금 폴더의 이름으로 안다', { skip }, () => {
+  const dir = `/srv/run/.infradesk-${'a'.repeat(24)}`
+  root(`rm -rf /srv/run && mkdir -p ${dir} && cd ${dir} && { sh -c 'echo $$ > run; exec sleep 30' >/dev/null 2>&1 & } ; sleep 1`)
+  const script = runningScript(dir, { done: 'D' }).script
   const ask = (): string => root(`sh -c ${quote(script)}`)
   assert.equal(ask(), '')
-  root('kill "$(cat /srv/run/run)"; sleep 1')
+  root(`kill "$(cat ${dir}/run)"; sleep 1`)
   assert.equal(ask(), 'D\n')
   // 죽었는데 부모가 거두지 않은 좀비(init 없이 띄운 컨테이너). kill -0은 되고 지금 폴더는 읽히지 않는다
-  root('cd /srv/run && { sh -c \'sleep 1 & echo $! > run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 2')
-  assert.equal(root('cut -d" " -f3 "/proc/$(cat /srv/run/run)/stat"; kill -0 "$(cat /srv/run/run)" && echo there'), 'Z\nthere\n')
+  root(`cd ${dir} && { sh -c 'sleep 1 & echo $! > run; exec sleep 30' >/dev/null 2>&1 & } ; sleep 2`)
+  assert.equal(root(`cut -d" " -f3 "/proc/$(cat ${dir}/run)/stat"; kill -0 "$(cat ${dir}/run)" && echo there`), 'Z\nthere\n')
   assert.equal(ask(), 'D\n')
   // 그 pid를 다른 곳의 프로세스가 쓰고 있다
-  root('cd / && { sh -c \'echo $$ > /srv/run/run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 1')
+  root(`cd / && { sh -c 'echo $$ > ${dir}/run; exec sleep 30' >/dev/null 2>&1 & } ; sleep 1`)
   assert.equal(ask(), 'D\n')
+})
+
+test('한 글이 폴더 여럿을 덮을 때 뒤의 폴더도 처음부터 도는 것으로 보인다', { skip, timeout: 60_000 }, () => {
+  const [one, two] = ['b', 'c'].map((letter) => `/srv/two/.infradesk-${letter.repeat(24)}`)
+  root(`rm -rf /srv/two && mkdir -p /srv/two/bin ${one} ${two} && chmod 700 ${one} ${two} && printf new > ${one}/t && printf new > ${two}/t && printf old > /srv/two/a && printf old > /srv/two/b`)
+  put('/srv/two/bin/cat', '#!/bin/sh\n[ ! -e /srv/two/slow ] || sleep 3\nexec /bin/cat "$@"\n')
+  const script = replaceScript([{ temp: `${one}/t`, target: '/srv/two/a' }, { temp: `${two}/t`, target: '/srv/two/b' }], { start: 'S', done: 'D' }).script
+  root(`chmod 755 /srv/two/bin/cat && touch /srv/two/slow && { PATH=/srv/two/bin:$PATH sh -c ${quote(script)} >/srv/two/out 2>&1 & } ; sleep 1`)
+  assert.equal(root(`sh -c ${quote(runningScript(two!, { done: 'D' }).script)}`), '')
+  root('sleep 7')
+  assert.equal(root(`sh -c ${quote(runningScript(two!, { done: 'D' }).script)}`), 'D\n')
+  assert.equal(root(`cat /srv/two/a /srv/two/b; echo; ls -A ${one} ${two}; cat /srv/two/out`), `newnew\n${one}:\n\n${two}:\nS\nD 0 0\nD 1 0\n`)
 })
