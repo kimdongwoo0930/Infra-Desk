@@ -7,6 +7,7 @@ import { attrsOf, FileError, whole } from '../../files/list'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import type { Share } from '../slots'
 import { S_IFREG } from './scan'
+import { AskError } from '../resume/signals'
 
 export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'too-much' | 'grown' | 'low-space' | 'cancelled' | 'disconnected' | 'failed'
 
@@ -219,7 +220,7 @@ export async function downloadFile(job: Download): Promise<string> {
     await file?.close().catch(() => {})
     if (temp && !job.keeps?.()) await removePart(temp)
     if (session.dead) throw new DownloadError('disconnected')
-    if (error instanceof DownloadError || error instanceof FileError) throw error
+    if (error instanceof DownloadError || error instanceof FileError || error instanceof AskError) throw error
     throw localError(error)
   } finally {
     over = true
