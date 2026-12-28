@@ -23,7 +23,7 @@ const fake = (name: string, file: Work['file'], ended: Work['ended']): Work => (
 })
 
 /** 덮어쓰기에 들어간 줄(cover)과, 그 뒤에 끊겨서 모든 줄을 멈추게 하는 줄 */
-async function pausedWhileCovering(t: TestContext) {
+async function pausedWhileCovering(t: TestContext, left?: string) {
   const s = await boxed(t)
   const queue = createQueue({ data: s.data, connect: s.connect, holdAwake: () => () => {}, reveal: () => {}, changed: () => {}, notifyMs: 0 })
   t.after(() => queue.closeAll())
@@ -33,16 +33,18 @@ async function pausedWhileCovering(t: TestContext) {
     const look = ok(await queue.look(s.id, async () => ({ ok: true, value: { value: { files: 1 } as never, checkName: async () => null, resolve: () => ({ ok: true, works: [work] }), room: async () => ({ ok: true, value: undefined }) } })))
     return ok(await queue.start(s.id, look.ticket, []))[0]!
   }
-  const id = await send(
-    fake(
+  const id = await send({
+    ...fake(
       'cover',
       async (_, context) => {
+        if (left) context.keep({ temp: '/x', mark: 1, size: 1, modifiedAt: 1, replacing: true })
         context.finishing(true)
         return { later: new Promise<void>((done, fail) => Object.assign(cover, { done, fail })) }
       },
       () => void ended++
-    )
-  )
+    ),
+    ...(left && { discard: () => left })
+  })
   const line = () => queue.list().find((one) => one.id === id)!
   await until(() => line().finishing === true, '덮어쓰기에 들어감')
   await send(fake('cut', async () => Promise.reject(Object.assign(new Error(), { kind: 'disconnected' })), undefined))
@@ -96,4 +98,12 @@ test('이어 할 것이 없거나 사용자가 누른 것은 저절로 하는 �
     return { ok: false, code: 'failed', message: '' }
   })
   assert.deepEqual(used, ['user'])
+})
+
+test('멈춘 줄을 덮어쓰는 중에 취소하고 결과까지 못 받으면, 남긴 새 파일을 알린다', { skip: skipBoxed }, async (t) => {
+  const s = await pausedWhileCovering(t, '새 파일이 남아 있으면 서버의 /x에 있어요')
+  s.queue.cancel(s.id)
+  s.cover.fail(new Interrupted(false, '결과를 몰라요'))
+  await until(() => s.line().state !== 'running', '끝')
+  assert.deepEqual([s.line().state, s.line().message], ['stopped', '새 파일이 남아 있으면 서버의 /x에 있어요'])
 })

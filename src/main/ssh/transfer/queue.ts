@@ -325,7 +325,13 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     if (shown.state !== 'running' && !(shown.state === 'waiting' && !ledger.pending && line.work.sizes.length > 0)) return
     if (line.cancel.signal.aborted) {
       // 덮어쓰는 중에 취소했다. 그것이 마지막이었으면 다 된 것이다
-      return conclude(line, () => (shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled'))
+      // 덮어쓰기의 결과를 못 받았으면 남긴 새 파일을 알려야 한다. 그 안내는 버릴 때 나온다
+      discard(line)
+      return conclude(line, () => {
+        if (!line.warned) return void (shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled')
+        shown.state = 'stopped'
+        shown.message = line.warned
+      })
     }
     if (line.closed || ledger.pending) return
     const asking = ledger.asking()
