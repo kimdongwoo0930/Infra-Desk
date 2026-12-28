@@ -19,7 +19,7 @@ type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'changed' | '
 async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
   const base = setup(t, [port], { enabled: false, ...(knownHosts && { knownHosts }) })
   const saved = await base.save(base.draft(port, { ...(user && { user }), ...(auth?.kind === 'password' && { password: PASSWORD }) }, auth))
-  const into = realpathSync(tempDir())
+  const into = realpathSync.native(tempDir())
   await base.data.settings.update({ files: { downloadDir: into } })
   const awake = { held: 0, times: 0 }
   const shown: string[] = []

@@ -82,7 +82,7 @@ test('화면이 보낸 이상한 값은 거절한다', () => {
 
 test('Windows에서 이름을 주는 것이 잠깐 잡혀 있으면 다시 해 본다', async (t) => {
   t.after(usePlatform('win32'))
-  const root = realpathSync(tempDir())
+  const root = realpathSync.native(tempDir())
   for (const mode of ['fail', 'overwrite'] as const) {
     const temp = join(root, `.part-${mode}`)
     writeFileSync(temp, mode)
