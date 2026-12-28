@@ -1,0 +1,118 @@
+# 관리자 권한(sudo)을 배포판마다 진짜 sudo로. 손으로 돌리거나 sudo-distro로 시작하는 임시 브랜치에 올려서 본다
+name: sudo-distro
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['sudo-distro**']
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'rockylinux:9', 'fedora:latest', 'alpine:latest']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - name: 서버 띄우기
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+          docker run -d --name server -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
+          docker cp test/sudo-distro/server.sh server:/root/server.sh
+          docker cp "$RUNNER_TEMP/key.pub" server:/root/key.pub
+          docker exec -e SUDO_PASSWORD="$password" server sh /root/server.sh /root/key.pub
+          docker exec -d server /usr/sbin/sshd -D -E /var/log/sshd.log
+          echo "SERVER_HOSTKEY=$(docker exec server cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >> "$GITHUB_ENV"
+          for i in $(seq 50); do nc -z 127.0.0.1 2222 && break; sleep 0.2; done
+      - name: 시험
+        env:
+          SERVER_PORT: '2222'
+          SERVER_KEY: ${{ runner.temp }}/key
+          CONTAINER: server
+          EXPECT_SUDO_RS: ${{ matrix.image == 'ubuntu:26.04' && '1' || '' }}
+        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=180000 test/sudo-distro/*.test.ts
+      - if: failure()
+        run: docker exec server tail -50 /var/log/sshd.log
+
+  # 고치기 전의 코드(9fc55fb)로 FIFO 공격이 진짜 통하는지. 통해야 성공이다
+  fifo-old:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - run: git checkout 9fc55fb -- src
+      - name: 서버 띄우기
+        env:
+          IMAGE: ubuntu:24.04
+        run: |
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+          docker run -d --name server -p 127.0.0.1:2222:22 --tmpfs /small:size=2m "$IMAGE" sleep infinity
+          docker cp test/sudo-distro/server.sh server:/root/server.sh
+          docker cp "$RUNNER_TEMP/key.pub" server:/root/key.pub
+          docker exec -e SUDO_PASSWORD="$password" server sh /root/server.sh /root/key.pub
+          docker exec -d server /usr/sbin/sshd -D -E /var/log/sshd.log
+          echo "SERVER_HOSTKEY=$(docker exec server cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >> "$GITHUB_ENV"
+          for i in $(seq 50); do nc -z 127.0.0.1 2222 && break; sleep 0.2; done
+      - name: 시험
+        env:
+          SERVER_PORT: '2222'
+          SERVER_KEY: ${{ runner.temp }}/key
+          CONTAINER: server
+          EXPECT_STOLEN: '1'
+        run: node --import ./test/helpers/register.mjs --test --test-timeout=180000 test/sudo-distro/fifo.test.ts
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.0.0
+      - run: npm install -g npm@12.2.3
+      - run: npm ci
+      - name: 서버 띄우기
+        run: |
+          password="Aa1-$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+          sudo GITHUB_ACTIONS=true SUDO_PASSWORD="$password" bash test/sudo-distro/mac-server.sh "$RUNNER_TEMP/key.pub" /private/var/idr-sshd
+          echo "SERVER_HOSTKEY=$(cut -d' ' -f1,2 /private/var/idr-sshd/hostkey.pub)" >> "$GITHUB_ENV"
+      - name: 시험
+        env:
+          SERVER_PORT: '2222'
+          SERVER_KEY: ${{ runner.temp }}/key
+        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=180000 test/sudo-distro/*.test.ts
+      - if: failure()
+        run: sudo tail -50 /private/var/idr-sshd/sshd.log
