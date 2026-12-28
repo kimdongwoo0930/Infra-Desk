@@ -1,0 +1,268 @@
+// 이어 붙이기 전의 확인과, 답만 잃어버린 것, 폴더, 셸 없는 서버. 상자 서버와 임시 폴더만
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { ok } from '../helpers/files'
+import { until } from '../helpers/pool'
+import { tempDir } from '../helpers/temp'
+import { boxed } from './setup'
+
+const skip = process.platform === 'win32'
+const MB = 1024 * 1024
+const SIZE = 12 * MB
+const options = { resumeMin: MB, resumeTail: 64 * 1024, idleMs: () => 60_000 }
+const slow = { rate: 12 * MB, downRate: 12 * MB }
+const sha = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+const HALF = SIZE / 2
+
+type Boxed = Awaited<ReturnType<typeof boxed>>
+const line = (s: Boxed) => s.transfers.list()[0]!
+const all = (dir: string): string[] => (readdirSync(dir, { recursive: true }) as string[]).sort()
+
+async function cutAt(s: Boxed, bytes: number): Promise<void> {
+  await until(() => line(s).bytesDone >= bytes, '어느 만큼 옮김', 20_000)
+  s.proxy!.cut()
+  await until(() => line(s).state === 'paused', '멈춤')
+}
+
+/** 눌러서 이어 하고, 그동안 양쪽으로 건넌 양 */
+async function again(s: Boxed, answer?: 'source' | 'target') {
+  const before = { ...s.proxy!.moved }
+  s.transfers.resume(line(s).id, answer)
+  await until(() => !['waiting', 'running', 'paused'].includes(line(s).state), `이어 한 것이 끝남(${line(s).state})`, 20_000)
+  return { up: s.proxy!.moved.up - before.up, down: s.proxy!.moved.down - before.down }
+}
+
+/** 받다가 반에서 끊는다. part는 이 PC의 임시 파일 */
+async function halfDownload(t: TestContext, extra: Parameters<typeof boxed>[2] = {}) {
+  const s = await boxed(t, options, { slow, ...extra })
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  utimesSync(s.at('big'), 1_700_000_000, 1_700_000_000)
+  const look = ok(await s.transfers.look(s.id, [s.at('big')]))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await cutAt(s, HALF)
+  const part = (): string => join(s.into, s.files().find((name) => name.endsWith('.part'))!)
+  return { s, part }
+}
+
+/** 올리다가 반에서 끊는다 */
+async function halfUpload(t: TestContext, overwrite = false, extra: Parameters<typeof boxed>[2] = {}) {
+  const s = await boxed(t, options, { slow, ...extra })
+  const local = join(tempDir(), 'big')
+  writeFileSync(local, randomBytes(SIZE))
+  utimesSync(local, 1_700_000_000, 1_700_000_000)
+  const dest = join(s.server.box, 'dest')
+  mkdirSync(dest)
+  if (overwrite) writeFileSync(join(dest, 'big'), 'old')
+  const look = ok(await s.transfers.lookUpload(s.id, dest, [local]))
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+  await cutAt(s, HALF)
+  const temp = (): string => join(dest, all(dest).find((name) => /infradesk-[0-9a-f]{24}$/.test(name) && statSync(join(dest, name)).isFile())!)
+  return { s, local, dest, temp }
+}
+
+function spoil(path: string, at: number): void {
+  const file = openSync(path, 'r+')
+  writeSync(file, Buffer.alloc(4096), 0, 4096, at)
+  closeSync(file)
+}
+
+test('받던 임시 파일의 앞부분이 망가졌으면 처음부터 받는다', { skip }, async (t) => {
+  const { s, part } = await halfDownload(t)
+  spoil(part(), MB)
+  const moved = await again(s)
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+  assert.ok(moved.down > SIZE, `처음부터 ${moved.down}`)
+})
+
+test('올리던 임시 파일의 앞부분이 망가졌으면 처음부터 올린다', { skip }, async (t) => {
+  const { s, local, dest, temp } = await halfUpload(t)
+  spoil(temp(), MB)
+  const moved = await again(s)
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(sha(join(dest, 'big')), sha(local))
+  assert.deepEqual(all(dest), ['big'])
+  assert.ok(moved.up > SIZE, `처음부터 ${moved.up}`)
+})
+
+test('받던 임시 파일이 링크로 바뀌었으면 링크 너머를 건드리지 않고 처음부터 받는다', { skip }, async (t) => {
+  const { s, part } = await halfDownload(t)
+  const victim = join(tempDir(), 'victim')
+  writeFileSync(victim, readFileSync(part()))
+  const before = sha(victim)
+  const path = part()
+  rmSync(path)
+  symlinkSync(victim, path)
+  await again(s)
+  assert.equal(line(s).state, 'done')
+  assert.equal(sha(victim), before)
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+})
+
+test('올리던 임시 파일이 링크로 바뀌었으면 링크 너머를 건드리지 않고 처음부터 올린다', { skip }, async (t) => {
+  const { s, local, dest, temp } = await halfUpload(t)
+  const victim = join(dest, 'victim')
+  const path = temp()
+  copyFileSync(path, victim)
+  const before = sha(victim)
+  rmSync(path)
+  symlinkSync(victim, path)
+  await again(s)
+  assert.equal(line(s).state, 'done')
+  assert.equal(sha(victim), before)
+  assert.equal(sha(join(dest, 'big')), sha(local))
+})
+
+test('받던 원본이 같은 크기로 바뀌었으면 묻고, 답하면 새 것을 처음부터 받는다', { skip }, async (t) => {
+  const { s } = await halfDownload(t)
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).ask], ['asking', { kind: 'source', count: 1 }])
+  await again(s, 'source')
+  assert.equal(line(s).state, 'done')
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+  assert.deepEqual(s.files(), ['big'])
+})
+
+test('올리던 원본이 같은 크기로 바뀌었으면 묻는다. 답한 뒤에 또 바뀌면 다시 묻는다', { skip }, async (t) => {
+  const { s, local, dest } = await halfUpload(t)
+  writeFileSync(local, randomBytes(SIZE))
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).ask?.kind], ['asking', 'source'])
+  writeFileSync(local, randomBytes(SIZE - 1))
+  await again(s, 'source')
+  assert.deepEqual([line(s).state, line(s).ask?.kind], ['asking', 'source'])
+  await again(s, 'source')
+  assert.equal(line(s).state, 'done')
+  assert.equal(sha(join(dest, 'big')), sha(local))
+})
+
+test('뒤에 쌓이기만 한 로그는 묻지 않고 처음 연 때의 크기까지 이어 간다', { skip }, async (t) => {
+  const { s } = await halfDownload(t)
+  const first = sha(s.at('big'))
+  appendFileSync(s.at('big'), 'more\n')
+  const moved = await again(s)
+  assert.deepEqual([line(s).state, statSync(s.local('big')).size, sha(s.local('big'))], ['done', SIZE, first])
+  assert.ok(moved.down < HALF + 3 * MB, `${moved.down}`)
+})
+
+test('올리던 로그가 뒤에 쌓여도 묻지 않고 이어 올린다', { skip }, async (t) => {
+  const { s, local, dest } = await halfUpload(t)
+  const first = sha(local)
+  appendFileSync(local, 'more\n')
+  const moved = await again(s)
+  assert.deepEqual([line(s).state, sha(join(dest, 'big'))], ['done', first])
+  assert.ok(moved.up < HALF + 3 * MB, `${moved.up}`)
+})
+
+test('올리던 사이에 덮을 파일이 바뀌었으면 묻고, 답하면 올려 둔 것으로 덮는다', { skip }, async (t) => {
+  const { s, local, dest } = await halfUpload(t, true)
+  writeFileSync(join(dest, 'big'), 'changed on the server')
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).ask], ['asking', { kind: 'target', count: 1 }])
+  assert.equal(readFileSync(join(dest, 'big'), 'utf8'), 'changed on the server')
+  await again(s, 'target')
+  assert.equal(line(s).state, 'done')
+  assert.equal(sha(join(dest, 'big')), sha(local))
+  assert.deepEqual(all(dest), ['big'])
+})
+
+test('이름을 주고 답만 잃었으면 다시 옮기지 않고 끝난 것으로 본다', { skip }, async (t) => {
+  const up = await halfUpload(t)
+  // 서버는 이름까지 준 것처럼
+  rmSync(up.temp())
+  copyFileSync(up.local, join(up.dest, 'big'))
+  utimesSync(join(up.dest, 'big'), 1_700_000_000, 1_700_000_000)
+  const sent = await again(up.s)
+  assert.deepEqual([line(up.s).state, all(up.dest)], ['done', ['big']])
+  assert.ok(sent.up < MB, `${sent.up}`)
+
+  const down = await halfDownload(t)
+  rmSync(down.part())
+  copyFileSync(down.s.at('big'), down.s.local('big'))
+  utimesSync(down.s.local('big'), 1_700_000_000, 1_700_000_000)
+  const got = await again(down.s)
+  assert.deepEqual([line(down.s).state, down.s.files()], ['done', ['big']])
+  assert.ok(got.down < MB, `${got.down}`)
+})
+
+/** slow가 있는 동안의 cat은 앞을 쓰고 쉰 뒤 code로 끝나거나 마저 쓴다 */
+async function cutOverwrite(t: TestContext, seconds: number, then: string) {
+  const s = await boxed(t, options, { bin: true, slow: {} })
+  const flag = join(s.server.box, 'flag')
+  mkdirSync(join(s.server.box, 'bin'), { recursive: true })
+  writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\nif [ -e "${flag}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/rm "${flag}"; /bin/sleep ${seconds}; ${then} fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+  const local = join(tempDir(), 'conf')
+  writeFileSync(local, 'A'.repeat(5000))
+  writeFileSync(s.at('conf'), 'old')
+  writeFileSync(flag, '')
+  const look = ok(await s.transfers.lookUpload(s.id, s.at(), [local]))
+  ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+  await until(() => line(s).finishing === true && statSync(s.at('conf')).size === 1000, '덮어쓰는 중')
+  s.proxy!.cut()
+  await until(() => line(s).state === 'paused', '멈춤')
+  return { s, local }
+}
+
+test('덮어쓰기의 답만 잃었으면, 글이 끝나기를 기다려 내용이 같을 때 끝난 것으로 본다', { skip }, async (t) => {
+  const { s, local } = await cutOverwrite(t, 2, '')
+  const moved = await again(s)
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), readFileSync(local, 'utf8'))
+  assert.deepEqual(readdirSync(s.at()), ['conf'])
+  assert.ok(moved.up < 100_000, `${moved.up}`)
+})
+
+test('비운 뒤에 끝난 덮어쓰기는, 견주지 않고 올려 둔 것으로 다시 덮는다', { skip }, async (t) => {
+  const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
+  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  assert.equal(statSync(s.at('conf')).size, 1000)
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), readFileSync(local, 'utf8'))
+  assert.deepEqual(readdirSync(s.at()), ['conf'])
+})
+
+/** 작은 것 300개와 큰 것 하나 */
+function tree(root: string): void {
+  mkdirSync(join(root, 'sub', 'deep'), { recursive: true })
+  for (let n = 0; n < 300; n++) writeFileSync(join(root, n % 2 ? 'sub' : 'sub/deep', `s${n}`), randomBytes(2000))
+  writeFileSync(join(root, 'zbig'), randomBytes(SIZE))
+}
+const contents = (root: string): string[] => all(root).map((name) => (statSync(join(root, name)).isDirectory() ? `${name}/` : `${name} ${sha(join(root, name))}`))
+
+for (const direction of ['download', 'upload'] as const) {
+  test(`폴더(작은 것 300개와 큰 것)를 ${direction === 'upload' ? '올리다' : '받다'} 끊겨도 이어서 같은 내용이 된다`, { skip, timeout: 60_000 }, async (t) => {
+    const s = await boxed(t, options, { slow })
+    const from = direction === 'upload' ? join(tempDir(), 'top') : s.at('top')
+    mkdirSync(from, { recursive: true })
+    tree(from)
+    const dest = join(s.server.box, 'dest')
+    mkdirSync(dest)
+    const look = ok(await (direction === 'upload' ? s.transfers.lookUpload(s.id, dest, [from]) : s.transfers.look(s.id, [from])))
+    ok(await s.transfers.start(s.id, look.ticket, []))
+    await cutAt(s, HALF)
+    const moved = await again(s)
+    assert.deepEqual([line(s).state, line(s).message, line(s).filesDone, line(s).bytesDone], ['done', undefined, 301, SIZE + 600_000])
+    assert.deepEqual(contents(direction === 'upload' ? join(dest, 'top') : s.local('top')), contents(from))
+    assert.ok(moved[direction === 'upload' ? 'up' : 'down'] < HALF + 4 * MB, JSON.stringify(moved))
+  })
+}
+
+test('셸이 없는(SFTP만 되는) 서버는 앞부분을 잴 수 없어 처음부터 한다', { skip: process.platform !== 'darwin' }, async (t) => {
+  const up = await halfUpload(t, false, { restricted: true })
+  const sent = await again(up.s)
+  assert.deepEqual([line(up.s).state, line(up.s).message], ['done', undefined])
+  assert.equal(sha(join(up.dest, 'big')), sha(up.local))
+  assert.deepEqual(all(up.dest), ['big'])
+  assert.ok(sent.up > SIZE, `${sent.up}`)
+
+  const down = await halfDownload(t, { restricted: true })
+  await again(down.s)
+  assert.equal(line(down.s).state, 'done')
+  assert.equal(sha(down.s.local('big')), sha(down.s.at('big')))
+  assert.ok(!existsSync(join(down.s.into, 'big (2)')))
+})
