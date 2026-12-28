@@ -9,7 +9,10 @@ export const wordsOf = (direction: Transfer['direction']) =>
     ? { noun: '업로드', what: '올릴 것', coming: '올릴', able: '올릴 수 있는', doing: '올리는 중', did: '올렸어요' }
     : { noun: '다운로드', what: '받을 것', coming: '받을', able: '받을 수 있는', doing: '받는 중', did: '받았어요' }
 
-export const active = (t: Transfer): boolean => t.state === 'waiting' || t.state === 'scanning' || t.state === 'running'
+/** 옮기는 중이거나 차례를 기다린다 */
+const moving = (t: Transfer): boolean => t.state === 'waiting' || t.state === 'scanning' || t.state === 'running'
+/** 아직 끝나지 않은 것. 멈춰 둔 것과 묻는 것도(취소할 수 있다) */
+export const active = (t: Transfer): boolean => moving(t) || t.state === 'paused' || t.state === 'asking'
 
 /** 0~100. 받는 동안 커진 파일도 100을 넘지 않는다. 크기를 모르면 파일 수로 */
 export function percentOf(t: Transfer): number {
@@ -65,7 +68,10 @@ export function detailText(t: Transfer, speed: number | undefined): string {
   if (t.state === 'stopped') return [t.message ?? '멈췄어요', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 ${wordsOf(t.direction).did}` : '취소함'
   if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
+  if (t.state === 'paused') return t.message ?? (t.auto ? '멈춤 · 연결되면 이어서 해요' : '멈춤')
+  if (t.state === 'asking') return '바뀐 파일이 있어요'
   if (t.state !== 'running') return '기다리는 중'
+  if (t.checking) return '앞부분을 확인하는 중'
   if (t.finishing) return '서버에서 덮어쓰는 중'
   const left = speed && t.bytes > t.bytesDone ? `${durationText((t.bytes - t.bytesDone) / speed)} 남음` : undefined
   return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || wordsOf(t.direction).doing
@@ -88,7 +94,7 @@ export function ordered<T extends Transfer>(all: T[], held?: readonly number[]):
 
 /** "1개 진행 중 · 1개 멈춤" */
 export function summaryText(all: Transfer[]): string {
-  const running = all.filter(active).length
-  const stopped = all.filter((t) => t.state === 'stopped').length
+  const running = all.filter(moving).length
+  const stopped = all.filter((t) => t.state === 'stopped' || t.state === 'paused' || t.state === 'asking').length
   return [running && `${running}개 진행 중`, stopped && `${stopped}개 멈춤`].filter(Boolean).join(' · ')
 }

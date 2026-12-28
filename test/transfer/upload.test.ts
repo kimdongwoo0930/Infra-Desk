@@ -264,7 +264,7 @@ test('올리는 중에 취소하면 임시 파일을 지운다. 끊겨서 못 �
   await begin()
   s.proxy!.cut()
   const lines = await s.settled()
-  assert.deepEqual([lines.at(-1)!.state, lines.at(-1)!.message], ['stopped', '연결이 끊겨서 멈췄어요'])
+  assert.deepEqual([lines.at(-1)!.state, lines.at(-1)!.auto], ['paused', true])
   assert.equal(temps(s.there()).length, 1)
   // 남이 만든 비슷한 이름은 건드리지 않는다
   s.write(join(s.srv, '.infradesk-000000000000000000000000'), 'not ours')
@@ -375,14 +375,14 @@ test('덮어쓸 것을 올리다 취소하면 임시 파일과 폴더를 치운�
 
   await begin()
   s.proxy!.cut()
-  await s.settled()
+  const [, paused] = await s.settled()
   assert.equal(temps(s.there()).length, 2)
+  // 멈춰 둔 것을 그만두면 다음 전송 연결에서 치운다
+  s.transfers.cancel(paused!.id)
   await s.up([s.write(join(s.pc, 'small'), 'x')])
   await until(() => temps(s.there()).length === 0, '남긴 것이 지워짐')
   assert.deepEqual([s.there(), read(join(s.srv, 'big'))], [['big', 'small'], 'old'])
 })
-
-const CHANGED = '그사이 파일이 바뀌어서 덮어쓰지 않았어요'
 
 test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다: 창이 떠 있는 동안, 올리는 중, 덮어쓰기 명령 바로 앞. 나머지는 계속', { skip }, async (t) => {
   const s = await ready(t, {}, { bin: true, slow: { rate: 1_000_000 } })
@@ -400,9 +400,17 @@ test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다:
   await until(() => s.there().some((name) => /\/infradesk-[0-9a-f]{24}$/.test(name) && statSync(join(s.srv, name)).size > 100_000), '큰 것을 올리는 중')
   appendFileSync(join(s.srv, 'd', 'sending'), 'one more\n')
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `파일 2개를 올리지 못했어요. ${CHANGED}`, 1])
+  assert.deepEqual([line!.state, line!.ask, line!.filesDone], ['asking', { kind: 'target', count: 2 }, 1])
   assert.deepEqual(['asked', 'sending', 'other'].map((name) => read(join(s.srv, 'd', name))), ['old\none more\n', 'old\none more\n', 'new other'])
+  // [그래도 덮어쓰기]. 올려 둔 것은 다시 올리지 않는다
+  const sent = s.proxy!.moved.up
+  s.transfers.resume(line!.id, 'target')
+  const [answered] = await s.settled()
+  assert.deepEqual([answered!.state, answered!.filesDone], ['done', 3])
+  assert.equal(read(join(s.srv, 'd', 'asked')), 'new asked')
+  assert.equal(statSync(join(s.srv, 'd', 'sending')).size, 3_000_000)
   assert.deepEqual(temps(s.there()), [])
+  assert.ok(s.proxy!.moved.up - sent < 1_000_000, `다시 올린 양 ${s.proxy!.moved.up - sent}`)
 
   // 앞의 덮어쓰기 명령이 도는 동안 다 올라와 기다리는 것
   s.write(join(s.srv, 'slow'), 'old')
@@ -416,6 +424,8 @@ test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다:
   appendFileSync(join(s.srv, 'queued'), '!')
   cat.go()
   const lines = await s.settled()
-  assert.deepEqual(states(lines.slice(-2)), [['slow', 'done', undefined], ['queued', 'stopped', CHANGED]])
-  assert.deepEqual([read(join(s.srv, 'queued')), temps(s.there())], ['old!', []])
+  assert.deepEqual(states(lines.slice(-2)), [['slow', 'done', undefined], ['queued', 'asking', undefined]])
+  s.transfers.cancel(lines.at(-1)!.id)
+  await until(() => temps(s.there()).length === 0, '임시 파일이 지워짐')
+  assert.equal(read(join(s.srv, 'queued')), 'old!')
 })

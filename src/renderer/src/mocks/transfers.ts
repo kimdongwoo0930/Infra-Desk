@@ -88,6 +88,12 @@ export const transfers: TransferBridge = {
     if (row) row.state = 'cancelled'
     tell()
   },
+  async resume(id) {
+    const row = rows.get(id)
+    if (row) row.state = 'waiting'
+    tell()
+  },
+  async resumeAll() {},
   async cancelAll(serverId) {
     for (const row of rows.values()) if (row.serverId === serverId && running(row)) row.state = 'cancelled'
     tell()

@@ -91,9 +91,12 @@ for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000
     rmSync(slow)
     await send('B'.repeat(3000))
     const [, second] = await s.settled()
-    assert.equal(second!.state, 'stopped')
-    // 앞의 것이 마저 쓴 뒤에는 내용이 바뀐 것이라 덮지 않고, 끝나지 않으면 그렇게 말한다. 어느 쪽도 섞이지 않는다
-    assert.match(second!.message!, maxMs > wait * 1000 ? /그사이 파일이 바뀌어서/ : /앞의 덮어쓰기가 서버에서 아직/)
+    // 앞의 것이 마저 쓴 뒤에는 내용이 바뀐 것이라 묻고, 끝나지 않으면 그렇게 말한다. 어느 쪽도 섞이지 않는다
+    if (maxMs > wait * 1000) assert.deepEqual([second!.state, second!.ask?.kind], ['asking', 'target'])
+    else {
+      assert.equal(second!.state, 'stopped')
+      assert.match(second!.message!, /앞의 덮어쓰기가 서버에서 아직/)
+    }
     await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
     assert.equal(readFileSync(target, 'utf8'), 'A'.repeat(3000))
     if (maxMs > wait * 1000) {
@@ -135,8 +138,7 @@ test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 �
   await send(['second'], 'B'.repeat(3000))
   const lines = await s.settled()
   // 앞의 것이 마저 덮은 뒤라 내용이 바뀐 것이고, 덮지 않는다
-  assert.equal(lines.at(-1)!.state, 'stopped')
-  assert.match(lines.at(-1)!.message!, /그사이 파일이 바뀌어서/)
+  assert.deepEqual([lines.at(-1)!.state, lines.at(-1)!.ask?.kind], ['asking', 'target'])
   await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
   assert.deepEqual(['first', 'second'].map((name) => readFileSync(s.at(name), 'utf8')), ['A'.repeat(3000), 'A'.repeat(3000)])
 })

@@ -63,18 +63,18 @@ test('답이 멈춘 파일: 취소는 곧 듣고 임시 파일이 남지 않는�
   await until(() => s.files().length === 0, '임시 파일이 지워짐')
 })
 
-test('답이 멈추면 시간이 지나 멈춤', async (t) => {
+test('답이 멈추면 시간이 지나 멈춰 둔다', async (t) => {
   const s = await hostile(t, { files: { '/srv/big': { data } }, read: () => true }, { requestMs: 300 })
   const [line] = await s.get(['/srv/big'])
-  assert.deepEqual([line!.state, line!.message], ['stopped', '연결이 끊겨서 멈췄어요'])
+  assert.deepEqual([line!.state, line!.auto], ['paused', true])
   assert.deepEqual([s.files(), s.awake.held], [[], 0])
 })
 
-test('받는 중에 끊기면 그 서버의 것이 모두 멈추고 임시 파일이 없다. 저절로 다시 붙지 않는다', async (t) => {
+test('받는 중에 끊기면 그 서버의 것이 모두 멈춰 두고 적게 받은 임시 파일은 없다. 조회 연결이 없으면 스스로 붙지 않는다', async (t) => {
   let cut = 0
   const s = await hostile(t, { files: { '/srv/a': { data }, '/srv/b': { data }, '/srv/c': { data } }, read: (_sftp, _id, offset, _length, connection) => (offset > 60_000 ? (cut++, connection.end(), true) : false) }, { parallel: 2 })
   const lines = await s.get(['/srv/a', '/srv/b', '/srv/c'])
-  assert.deepEqual(lines.map((l) => [l.state, l.message]), Array(3).fill(['stopped', '연결이 끊겨서 멈췄어요']))
+  assert.deepEqual(lines.map((l) => [l.state, l.message]), Array(3).fill(['paused', undefined]))
   assert.deepEqual([s.files(), s.awake.held], [[], 0])
   const after = cut
   await new Promise((resolve) => setTimeout(resolve, 200))

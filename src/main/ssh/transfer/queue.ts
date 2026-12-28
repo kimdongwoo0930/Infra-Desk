@@ -7,23 +7,44 @@ import { fail } from '../../../shared/rules/serverRules'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
 import { sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
-import { transferFailuresKept, transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
+import { resumeBusyRetryMs, resumeRetryMs, resumeRetryResetBytes, resumeRetryResetMs, transferFailuresKept, transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
 import type { DataService } from '../../store/dataService'
+import type { VerifiedConnection } from '../connection/client'
 import { boundTo, sameBound, type Bound } from '../files/bound'
 import { createFileLinks, type FileLinksOptions } from '../files/links'
 import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { createSlots, type Share, type Slots } from './slots'
+import { Ledger, type Accepted, type AskKind, type LedgerState, type Partial } from './resume/ledger'
+import { createRetry } from './resume/retry'
+import { AskError, Interrupted, PAUSE } from './resume/signals'
 
 export interface FileContext {
   server: Server
   session: Session
-  /** 취소했거나 멈췄다 */
+  /** session의 연결. 같은 연결로 명령을 보낸다 */
+  connection: VerifiedConnection
+  /** 취소했거나 멈췄다. 이어 할 것이면 reason이 PAUSE */
   signal: AbortSignal
+  /** 지난번에 옮기다 만 것 */
+  partial: Partial | undefined
+  /** 옮기는 동안 적어 둔다. 지우려면 undefined */
+  keep(partial: Partial | undefined): void
+  /** 물은 것에 답한 값 */
+  accepted: Accepted | undefined
+  /** 끊겼다 이어 하는 줄이다 */
+  interrupted: boolean
+  /** 지난번에 받는 쪽에 주려던 이름(번호가 붙은 것) */
+  tried: string | undefined
+  trying(name: string): void
+  /** 앞부분을 견주는 중 */
+  checking(on: boolean): void
+  /** 이 파일 말고는 남은 것이 없다 */
+  last(): boolean
   /** 이 파일에서 지금까지 옮긴 양 */
   progress(bytes: number): void
-  /** 줄의 크기가 훑은 것보다 늘었다. 이 파일이 실패하면 되돌린다 */
-  grow(bytes: number): void
+  /** 이 파일이 훑은 것보다 이만큼 크다. 이 파일이 실패하면 되돌린다 */
+  grow(extra: number): void
   /** 받는 쪽이 같은, 도는 줄들의 남은 양(이 줄도) */
   pending(): number
   /** 줄의 이름이 정해졌다(번호가 붙었을 수 있다) */
@@ -66,6 +87,14 @@ export interface Work {
   ended?(connected: boolean): void | Promise<void>
   /** 받은 것이 생긴 자리. 보이기에 쓴다 */
   path?: string
+  /** 이어 하기 전에. 할 수 없으면 까닭(남은 양이 들어갈 자리, 받는 폴더) */
+  ready?(session: Session, remaining: number): Promise<string | undefined>
+  /** 취소했거나 버리는 줄에 남은 임시 파일 */
+  discard?(server: Server, partial: Partial): void
+  /** 지금까지 만든 서버·이 PC의 폴더. plan과 함께 work를 다시 만든다 */
+  folderPaths?(): (string | null)[]
+  /** 디스크에 적어 두고 다시 만드는 데 쓰는 것 */
+  readonly plan?: unknown
 }
 
 /** 훑어 본 것. 답을 받으면 줄이 된다 */
@@ -96,9 +125,42 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   filesPerChannel?: number
   /** 채널이 열렸을 때와 닫기 전. 남긴 임시 파일을 지운다 */
   tidy?: (server: Server, session: Session) => Promise<void>
+  /** 저절로 하는 로그인. 없으면 connect */
+  quietConnect?: QueueOptions['connect']
+  /** 조회 연결이 연결돼 있다. 아니면 스스로 다시 하지 않는다 */
+  online?: (serverId: string) => boolean
+  retryMs?: readonly number[]
+  retryResetBytes?: number
+  retryResetMs?: number
+  busyRetryMs?: number
+  /** 적어 둘 것이 바뀌었다. soon: 곧 적는다 */
+  dirty?: (soon: boolean) => void
+}
+
+/** 디스크에 적는 줄. 계획(work.plan)은 따로 적는다 */
+export interface SavedLine {
+  id: number
+  serverId: string
+  address: string
+  bound?: string
+  fingerprint?: string
+  name: string
+  isFolder: boolean
+  direction: Transfer['direction']
+  folder?: string
+  skipped?: Skipped
+  files: number
+  filesDone: number
+  bytes: number
+  bytesDone: number
+  grown: [number, number][]
+  ledger: LedgerState
 }
 
 export const DISCONNECTED = '연결이 끊겨서 멈췄어요'
+
+/** 이어 하기 전에 볼 것에서 걸렸다. 눌러야 다시 본다 */
+class NotReady extends Error {}
 
 export const gigabytes = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)}GB` : `${Math.max(1, Math.ceil(bytes / 1e6))}MB`)
 
@@ -107,8 +169,13 @@ interface Line {
   server: Server
   bound: Bound
   work: Work
-  /** 다음에 옮길 파일 */
-  next: number
+  ledger: Ledger
+  /** 이 줄이 처음 붙은 연결의 지문. 다른 지문의 서버에는 이어 하지 않는다 */
+  fingerprint?: string
+  /** 아직 끝나지 않은 파일마다 bytesDone에 센 양 */
+  counted: Map<number, number>
+  /** 훑은 것보다 큰 만큼 */
+  grown: Map<number, number>
   /** 지금 옮기는 파일 수 */
   active: number
   failed: number
@@ -120,12 +187,16 @@ interface Line {
   cancel: AbortController
   /** 폴더를 만드는 일. 처음 차례가 온 줄이 한 번 */
   folders?: Promise<void>
+  /** 이어 하기 전에 볼 것(자리, 폴더)을 봐야 한다 */
+  unready: boolean
   /** 다 끝난 줄은 다시 고르지 않는다 */
   closed: boolean
   /** ended를 불렀다. 그 마무리가 끝나면 풀린다 */
   ended?: Promise<void>
   /** ended를 부를 때까지 기다리는 것 */
   waiting?: () => void
+  /** 멈춘 것을 다시 돌려 달라고 했는데 앞의 파일이 아직 정리 중이다 */
+  again?: true
 }
 
 interface Look {
@@ -136,8 +207,16 @@ interface Look {
 
 const kindOf = (error: unknown): string | undefined => (typeof error === 'object' && error !== null ? (error as { kind?: string }).kind : undefined)
 
-export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
-  const links = createFileLinks({ connect, openMs, requestMs, probeMs: wakeProbeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
+export function createQueue({ data, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
+  /** 다음에 맺는 연결이 저절로 하는 것인 서버 */
+  const quiet = new Set<string>()
+  const links = createFileLinks({
+    connect: (server, signal) => (quiet.has(server.id) ? quietConnect : connect)(server, signal),
+    openMs,
+    requestMs,
+    probeMs: wakeProbeMs,
+    idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs)
+  })
 
   const lines = new Map<number, Line>()
   const looks = new Map<string, Look>()
@@ -151,6 +230,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   let lastId = 0
   let lastTicket = 0
   let closed = false
+  const retry = createRetry({ online, run: (serverId) => resumeAuto(serverId), delays: retryMs, resetBytes: retryResetBytes, resetMs: retryResetMs, busyMs: busyRetryMs })
 
   // ---- 화면에 알리기와 잠들지 않게 ----
   let timer: NodeJS.Timeout | undefined
@@ -179,8 +259,10 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
 
   // ---- 차례 ----
   const open = (line: Line): boolean => !line.closed && !line.cancel.signal.aborted
+  /** 아직 끝나지 않은 줄. 멈춰 둔 것과 묻는 것도 */
+  const unfinished = (line: Line): boolean => open(line) || line.shown.state === 'paused'
   const nextLine = (serverId: string): Line | undefined =>
-    [...lines.values()].find((line) => line.server.id === serverId && open(line) && (line.next < line.work.sizes.length || (line.work.sizes.length === 0 && line.active === 0)))
+    [...lines.values()].find((line) => line.server.id === serverId && open(line) && (line.ledger.pending || (line.work.sizes.length === 0 && line.active === 0 && line.shown.state === 'waiting')))
 
   /** 받는 곳이 같은 것: 받기는 모두 이 PC, 올리기는 그 서버 */
   const remaining = (direction: Transfer['direction'] | undefined, serverId: string): number =>
@@ -188,87 +270,196 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       .filter((line) => open(line) && line.shown.direction === direction && (direction === 'download' || line.server.id === serverId))
       .reduce((sum, line) => sum + Math.max(0, line.shown.bytes - line.shown.bytesDone), 0)
 
+  const count = (line: Line, index: number, bytes: number): void => {
+    line.shown.bytesDone += bytes - (line.counted.get(index) ?? 0)
+    if (bytes) line.counted.set(index, bytes)
+    else line.counted.delete(index)
+  }
+  const grow = (line: Line, index: number, extra: number): void => {
+    line.shown.bytes += extra - (line.grown.get(index) ?? 0)
+    if (extra) line.grown.set(index, extra)
+    else line.grown.delete(index)
+  }
+  /** 못 옮겼으면 막대에서 뺀다 */
+  const uncount = (line: Line, index: number): void => {
+    count(line, index, 0)
+    grow(line, index, 0)
+  }
+
   /** 더 할 일도 도는 것도 없는 줄은 한 번 마무리한다 */
   function wrapUp(line: Line): void {
-    if (line.ended || line.active > 0 || open(line)) return
-    line.ended = Promise.resolve(line.work.ended?.(line.shown.message !== DISCONNECTED)).catch(() => {})
+    if (line.ended || line.active > 0 || open(line) || line.shown.state === 'paused') return
+    line.ended = Promise.resolve(line.work.ended?.(true)).catch(() => {})
     line.waiting?.()
   }
 
+  /** 남겨 둔 임시 파일을 버린다. 더는 이어 하지 않는 줄 */
+  function discard(line: Line): void {
+    // 옮기는 중인 것은 그 파일이 끝날 때 치운다(end)
+    for (const partial of line.ledger.takeIdle()) line.work.discard?.(line.server, partial)
+  }
+
   function stop(line: Line, message: string): void {
-    if (!open(line)) return
+    if (!unfinished(line)) return
     line.closed = true
     line.cancel.abort()
     line.shown.state = 'stopped'
     line.shown.message = message
+    delete line.shown.auto
+    delete line.shown.ask
+    discard(line)
     wrapUp(line)
+    dirty(true)
     update()
   }
   function stopServer(serverId: string, message: string): void {
     for (const line of lines.values()) if (line.server.id === serverId) stop(line, message)
   }
 
+  /** auto면 연결됐을 때 저절로 이어진다 */
+  function pause(line: Line, auto: boolean, message?: string): void {
+    if (!open(line)) return
+    line.cancel.abort(PAUSE)
+    line.ledger.interrupted = true
+    line.shown.state = 'paused'
+    if (auto) line.shown.auto = true
+    else delete line.shown.auto
+    if (message) line.shown.message = message
+    else delete line.shown.message
+    delete line.shown.ask
+    delete line.shown.checking
+    dirty(true)
+    update()
+  }
+  function pauseServer(serverId: string, busy = false): void {
+    let any = false
+    for (const line of lines.values()) {
+      if (line.server.id !== serverId || !open(line) || !(line.ledger.pending || line.active > 0 || line.work.sizes.length === 0)) continue
+      any = true
+      pause(line, true)
+    }
+    if (any) retry.lost(serverId, busy)
+  }
+
+  /** 멈춘 줄을 다시 돌린다 */
+  function restart(line: Line): void {
+    // 앞의 파일들이 아직 정리 중이다. 끝나면 돌린다
+    if (line.active > 0) return void (line.again = true)
+    delete line.again
+    const now = data.servers.get(line.server.id)
+    if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
+    line.server = now
+    line.cancel = new AbortController()
+    line.closed = false
+    line.ended = undefined
+    line.folders = undefined
+    line.unready = true
+    line.shown.state = 'waiting'
+    delete line.shown.auto
+    delete line.shown.message
+    delete line.shown.left
+    // 옮기던 것은 다시 할 것이다
+    update()
+    for (const wake of wakers.get(line.server.id) ?? []) wake()
+    pump(line.server.id)
+    // 남은 것이 물을 것뿐이다
+    finish(line)
+  }
+
+  function resumeAuto(serverId: string): void {
+    quiet.add(serverId)
+    for (const line of lines.values()) if (line.server.id === serverId && line.shown.state === 'paused' && line.shown.auto) restart(line)
+  }
+
   /** 파일이 하나 끝날 때마다. 남은 것이 없으면 줄의 끝을 정한다 */
   function finish(line: Line): void {
     if (line.active > 0) return
-    const { shown } = line
-    if (line.warned) {
+    const { shown, ledger } = line
+    if (line.warned && !ledger.pending && shown.state !== 'paused') {
       line.closed = true
       shown.state = 'stopped'
       shown.message = line.warnings > 1 ? `${line.warned} (이런 파일 ${line.warnings}개)` : line.warned
+      discard(line)
       return update()
     }
     // 멈추거나 취소한 줄은 이미 정해졌다
-    if (shown.state !== 'running') return
+    if (shown.state !== 'running' && !(shown.state === 'waiting' && !ledger.pending && line.work.sizes.length > 0)) return
     if (line.cancel.signal.aborted) {
       // 덮어쓰는 중에 취소했다. 그것이 마지막이었으면 다 된 것이다
       shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled'
       return update()
     }
-    if (line.closed || line.next < line.work.sizes.length) return
+    if (line.closed || ledger.pending) return
+    const asking = ledger.asking()
+    if (asking) {
+      shown.state = 'asking'
+      shown.ask = asking
+      dirty(true)
+      return update()
+    }
     line.closed = true
     if (line.failed === 0) shown.state = 'done'
     else {
       shown.state = 'stopped'
       shown.message = shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
+      if (ledger.failed.size) shown.left = ledger.failed.size
     }
+    dirty(true)
     update()
   }
 
-  /** 파일 하나의 실패. dead: 옮기던 채널이 망가졌다 */
-  function failed(line: Line, index: number, dead: boolean, error: unknown): void {
+  /** 파일 하나가 못 끝났다. dead: 옮기던 채널이 망가졌다 */
+  function failed(line: Line, index: number, signal: AbortSignal, dead: boolean, error: unknown): void {
     const note = (): void => {
       if (line.shown.isFolder && (line.shown.failures?.length ?? 0) < transferFailuresKept) line.shown.failures = [...(line.shown.failures ?? []), line.work.where(index)]
     }
+    /** 이어 할 것: 막대는 옮긴 데까지 둔다 */
+    const later = (): void => {
+      line.ledger.back(index)
+      count(line, index, line.ledger.partials.get(index)?.mark ?? 0)
+    }
     if (error instanceof Warned) {
+      uncount(line, index)
+      line.ledger.done(index)
       line.warned ??= error.message
       line.warnings++
       note()
-    } else if (line.cancel.signal.aborted) return
+    } else if (signal.aborted) {
+      if (signal.reason === PAUSE) later()
+    } else if (error instanceof AskError) {
+      line.ledger.ask(index, error.ask)
+      count(line, index, line.ledger.partials.get(index)?.mark ?? 0)
+    }
     // finish()보다 먼저 멈춰야 '끝'이 되지 않는다
-    else if (dead || kindOf(error) === 'disconnected') stopServer(line.server.id, DISCONNECTED)
-    else {
+    else if (dead || kindOf(error) === 'disconnected') {
+      later()
+      pauseServer(line.server.id)
+    } else if (error instanceof Interrupted) {
+      later()
+      pause(line, true, error.message)
+      retry.lost(line.server.id, error.busy)
+    } else {
+      uncount(line, index)
+      line.ledger.fail(index)
       line.failed++
       line.firstReason ??= line.work.reason(error)
       note()
     }
+    dirty(false)
   }
 
   function end(line: Line): void {
     line.active--
     finish(line)
+    if (line.active === 0 && !unfinished(line)) discard(line)
     wrapUp(line)
+    if (line.again && line.active === 0 && line.shown.state === 'paused') restart(line)
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
-  async function move(line: Line, index: number, session: Session, share: Share): Promise<void> {
-    let got = 0
-    let grown = 0
-    /** 못 옮겼으면 막대에서 뺀다 */
-    const undo = (): void => {
-      line.shown.bytesDone -= got
-      line.shown.bytes -= grown
-    }
+  async function move(line: Line, index: number, session: Session, connection: VerifiedConnection, share: Share): Promise<void> {
+    const { ledger, server } = line
+    const { signal } = line.cancel
     let held = false
     const finishing = (on: boolean): void => {
       if (on === held) return
@@ -278,23 +469,49 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       else delete line.shown.finishing
       update()
     }
+    const succeeded = (): void => {
+      line.shown.filesDone++
+      line.counted.delete(index)
+      line.grown.delete(index)
+      ledger.done(index)
+      dirty(false)
+    }
     try {
       const rest = await line.work.file(index, {
-        server: line.server,
+        server,
         session,
-        signal: line.cancel.signal,
+        connection,
+        signal,
         slots: share,
         finishing,
-        progress: (bytes) => {
-          line.shown.bytesDone += bytes - got
-          got = bytes
+        partial: ledger.partials.get(index),
+        keep: (partial) => {
+          if (partial) ledger.partials.set(index, partial)
+          else ledger.partials.delete(index)
+          dirty(false)
+        },
+        accepted: ledger.accepted.get(index),
+        interrupted: ledger.interrupted,
+        tried: ledger.tried.get(index),
+        trying: (name) => {
+          ledger.tried.set(index, name)
+          dirty(false)
+        },
+        checking: (on) => {
+          if (on) line.shown.checking = true
+          else delete line.shown.checking
           notify()
         },
-        grow: (bytes) => {
-          grown += bytes
-          line.shown.bytes += bytes
+        last: () => ledger.closing,
+        progress: (bytes) => {
+          const before = line.counted.get(index) ?? 0
+          count(line, index, bytes)
+          if (bytes > before) retry.moved(server.id, bytes - before)
+          dirty(false)
+          notify()
         },
-        pending: () => remaining(line.shown.direction, line.server.id),
+        grow: (extra) => grow(line, index, extra),
+        pending: () => remaining(line.shown.direction, server.id),
         named: (name) => (line.shown.name = name)
       })
       if (rest) {
@@ -302,28 +519,27 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         void rest.later
           .then(
             // 취소한 뒤에 끝났어도 덮어쓴 것은 덮어쓴 것이다
-            () => void line.shown.filesDone++,
-            (error: unknown) => {
-              undo()
-              // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
-              failed(line, index, false, error)
-            }
+            succeeded,
+            // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
+            (error: unknown) => failed(line, index, signal, false, error)
           )
           .finally(() => {
             finishing(false)
             end(line)
           })
-      } else if (!line.cancel.signal.aborted) line.shown.filesDone++
+      } else if (!signal.aborted) succeeded()
+      else failed(line, index, signal, false, undefined)
     } catch (error) {
-      undo()
-      failed(line, index, session.dead, error)
+      failed(line, index, signal, session.dead, error)
     }
   }
 
   /** 줄의 다음 일 하나. 첫 await 전에 차례와 조각 자리를 가져간다 */
-  function step(line: Line, session: Session, slots: Slots): Promise<void> {
-    const index = line.next < line.work.sizes.length ? line.next++ : undefined
-    const share = slots.share(index === undefined ? 0 : Math.max(1, Math.ceil(line.work.sizes[index]! / line.work.slots.chunk)))
+  function step(line: Line, session: Session, connection: VerifiedConnection, slots: Slots): Promise<void> {
+    const index = line.ledger.take()
+    const size = index === undefined ? 0 : line.work.sizes[index]! - (line.ledger.partials.get(index)?.mark ?? 0)
+    const share = slots.share(index === undefined ? 0 : Math.max(1, Math.ceil(size / line.work.slots.chunk)))
+    const { signal } = line.cancel
     line.active++
     line.shown.state = 'running'
     update()
@@ -332,17 +548,31 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         const now = data.servers.get(line.server.id)
         if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
         try {
-          await (line.folders ??= line.work.folders(session, line.cancel.signal, (name) => (line.shown.name = name)))
+          await (line.folders ??= prepare(line, session, signal))
         } catch (error) {
-          if (session.dead) return stopServer(line.server.id, DISCONNECTED)
+          if (signal.aborted) return
+          if (session.dead) return pauseServer(line.server.id)
+          if (error instanceof NotReady) return pause(line, false, error.message)
           return stop(line, line.work.reason(error))
         }
-        if (index !== undefined && !line.cancel.signal.aborted) await move(line, index, session, share)
+        if (index !== undefined && !signal.aborted) await move(line, index, session, connection, share)
       } finally {
+        // 옮기지 않고 그만둔 것은 다음에 다시 한다
+        if (index !== undefined && signal.reason === PAUSE) line.ledger.back(index)
         share.done()
         end(line)
       }
     })()
+  }
+
+  /** 줄마다 한 번(다시 돌릴 때마다): 볼 것을 보고 폴더를 만든다 */
+  async function prepare(line: Line, session: Session, signal: AbortSignal): Promise<void> {
+    if (line.unready) {
+      const why = await line.work.ready?.(session, Math.max(0, line.shown.bytes - line.shown.bytesDone))
+      if (why) throw new NotReady(why)
+      line.unready = false
+    }
+    await line.work.folders(session, signal, (name) => (line.shown.name = name))
   }
 
   /** 서버의 줄을 정한 수까지 돌린다 */
@@ -354,7 +584,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   }
 
   /** 채널 하나가 차례가 없을 때까지 옮긴다. 조각 자리가 남으면 파일을 겹쳐 돌린다 */
-  async function drain(serverId: string, session: Session): Promise<void> {
+  async function drain(serverId: string, session: Session, connection: VerifiedConnection): Promise<void> {
     /** 이 채널만의 조각 자리 */
     const own = new Map<string, Slots>()
     const slotsFor = ({ work }: Line): Slots => {
@@ -374,10 +604,17 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         while (!closed && !session.dead && running.size < filesPerChannel) {
           const line = nextLine(serverId)
           if (!line) break
+          // 지문은 처음 붙은 것과 같아야 한다. 저장한 지문이 없던 서버는 주소만으로는 같은 곳인지 모른다
+          const print = connection.fingerprint()
+          if (line.fingerprint !== undefined && line.fingerprint !== print) {
+            stop(line, '서버 정보가 바뀌었어요')
+            continue
+          }
+          line.fingerprint = print
           const slots = slotsFor(line)
           if (!watched.has(slots)) watched.set(slots, slots.watch(wake))
           if (running.size && !slots.room) break
-          const one: Promise<void> = step(line, session, slots).finally(() => {
+          const one: Promise<void> = step(line, session, connection, slots).finally(() => {
             running.delete(one)
             wake()
           })
@@ -404,7 +641,9 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     try {
       const server = data.servers.get(serverId)
       if (!server) return stopServer(serverId, '서버를 찾을 수 없어요')
-      await links.use(server, async (primary) => {
+      await links.use(server, async (primary, connection) => {
+        quiet.delete(serverId)
+        retry.attached(serverId)
         const own = await links.another(server).catch(() => undefined)
         // 서버가 채널을 더 주지 않으면 남는 줄 하나가 먼저 연 채널로 옮긴다
         if (!own && lanes.get(serverId)! > 1) {
@@ -414,16 +653,18 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         const session = own ?? primary
         try {
           await tidy?.(server, session)
-          await drain(serverId, session)
-          if (session.dead) stopServer(serverId, DISCONNECTED)
+          await drain(serverId, session, connection)
+          if (session.dead) pauseServer(serverId)
           else await tidy?.(server, session)
         } finally {
           own?.drop()
         }
       })
     } catch (error) {
-      // 이어 하기가 생기기 전까지는 저절로 다시 붙지 않는다
-      stopServer(serverId, error instanceof FileError && error.kind === 'disconnected' ? DISCONNECTED : '서버에 연결하지 못했어요')
+      const kind = error instanceof FileError ? error.kind : undefined
+      // 서버가 SFTP를 주지 않는 것은 다시 해도 같다
+      if (kind === 'no-sftp' || kind === 'noisy') stopServer(serverId, '서버에 연결하지 못했어요')
+      else pauseServer(serverId)
     } finally {
       leave()
       // 끝나는 사이에 더해진 것
@@ -475,16 +716,23 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         server,
         bound: found.bound,
         work,
-        next: 0,
+        ledger: new Ledger(work.sizes.length),
+        counted: new Map(),
+        grown: new Map(),
         active: 0,
         failed: 0,
         finishing: 0,
         warnings: 0,
         cancel: new AbortController(),
+        unready: false,
         closed: false
       })
       return id
     })
+    // 사용자가 시작한 것이다
+    quiet.delete(serverId)
+    retry.reset(serverId)
+    dirty(true)
     update()
     for (const wake of wakers.get(serverId) ?? []) wake()
     pump(serverId)
@@ -493,16 +741,56 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
 
   function cancel(id: number): void {
     const line = lines.get(id)
-    if (!line || (line.shown.state !== 'stopped' && !open(line))) return
+    if (!line || (line.shown.state !== 'stopped' && !unfinished(line))) return
     line.closed = true
     line.cancel.abort()
+    delete line.shown.auto
+    delete line.shown.ask
+    delete line.shown.left
+    delete line.shown.checking
     // 덮어쓰는 중이면 끝난 뒤에 finish가 정한다
     if (!line.finishing) {
       line.shown.state = 'cancelled'
       delete line.shown.message
     }
+    discard(line)
     wrapUp(line)
+    dirty(true)
     update()
+  }
+
+  /** 단추. 멈춘 줄을 이어 하거나, 실패한 파일을 다시 하거나, 물은 것에 답한다 */
+  function resume(id: number, answer?: AskKind): void {
+    const line = lines.get(id)
+    if (!line) return
+    const { shown, ledger } = line
+    quiet.delete(line.server.id)
+    retry.reset(line.server.id)
+    if (answer) {
+      if (!open(line) && shown.state !== 'paused') return
+      if (!ledger.answer(answer).length) return
+      dirty(true)
+      // 다른 파일이 도는 중이면 그 줄이 이어서 한다
+      if (shown.state === 'running' || shown.state === 'waiting') {
+        const next = ledger.asking()
+        if (next) shown.ask = next
+        else delete shown.ask
+        for (const wake of wakers.get(line.server.id) ?? []) wake()
+        return update()
+      }
+      delete shown.ask
+      return restart(line)
+    }
+    if (shown.state === 'paused') return restart(line)
+    if (shown.state === 'stopped' && shown.left) {
+      ledger.retryFailed()
+      ledger.interrupted = true
+      line.failed = 0
+      line.firstReason = undefined
+      delete shown.failures
+      shown.state = 'paused'
+      restart(line)
+    }
   }
 
   return {
@@ -514,6 +802,84 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     start,
     list,
     cancel,
+    resume,
+    resumeAll(serverId: string): void {
+      for (const line of [...lines.values()]) if (line.server.id === serverId && line.shown.state === 'paused') resume(line.shown.id)
+    },
+    /** 조회 연결이 연결됐다. 끊겨서 멈춘 것을 이어 한다 */
+    connected(serverId: string): void {
+      retry.reset(serverId)
+      resumeAuto(serverId)
+    },
+    /** 화면에 보일 것 말고 적어 둘 것 */
+    saved(): { line: SavedLine; work: Work }[] {
+      return [...lines.values()]
+        .filter((line) => unfinished(line) && line.work.plan !== undefined)
+        .map((line) => {
+          const { shown, ledger } = line
+          const state = ledger.save()
+          let bytesDone = shown.bytesDone
+          for (const index of state.redo) bytesDone += (ledger.partials.get(index)?.mark ?? 0) - (line.counted.get(index) ?? 0)
+          return {
+            work: line.work,
+            line: {
+              id: shown.id,
+              serverId: line.server.id,
+              address: line.bound.address,
+              ...(line.bound.fingerprint !== undefined && { bound: line.bound.fingerprint }),
+              ...(line.fingerprint !== undefined && { fingerprint: line.fingerprint }),
+              name: shown.name,
+              isFolder: shown.isFolder,
+              direction: shown.direction,
+              ...(shown.folder !== undefined && { folder: shown.folder }),
+              ...(shown.skipped && { skipped: shown.skipped }),
+              files: shown.files,
+              filesDone: shown.filesDone,
+              bytes: shown.bytes,
+              bytesDone,
+              grown: [...line.grown],
+              ledger: state
+            }
+          }
+        })
+    },
+    /** 저장해 둔 줄. 눌러야 이어 한다. 서버가 그 서버가 아니면 멈춘 것으로 */
+    restore(saved: SavedLine, work: Work): void {
+      const server = data.servers.get(saved.serverId)
+      if (!server) return
+      const ledger = Ledger.load(work.sizes.length, saved.ledger)
+      const id = saved.id
+      lastId = Math.max(lastId, id)
+      const line: Line = {
+        shown: { id, serverId: saved.serverId, direction: saved.direction, name: saved.name, isFolder: saved.isFolder, files: saved.files, filesDone: saved.filesDone, bytes: saved.bytes, bytesDone: saved.bytesDone, state: 'paused', ...(saved.skipped && { skipped: saved.skipped }), ...(saved.folder !== undefined && { folder: saved.folder }) },
+        server,
+        bound: { address: saved.address, fingerprint: saved.bound },
+        fingerprint: saved.fingerprint,
+        work,
+        ledger,
+        counted: new Map([...ledger.partials].map(([index, partial]) => [index, partial.mark])),
+        grown: new Map(saved.grown),
+        active: 0,
+        failed: ledger.failed.size,
+        finishing: 0,
+        warnings: 0,
+        cancel: new AbortController(),
+        unready: true,
+        closed: false
+      }
+      line.cancel.abort(PAUSE)
+      lines.set(id, line)
+      if (!sameBound(line.bound, boundTo(server))) stop(line, '서버 정보가 바뀌었어요')
+      update()
+    },
+    /** 아직 끝나지 않은 것과, 끝난 것 가운데 잘 안 된 것이 있는지 */
+    summary(): { busy: boolean; unfinished: boolean } {
+      const all = [...lines.values()]
+      return {
+        busy: all.some((line) => line.shown.state === 'waiting' || line.shown.state === 'running' || line.finishing > 0),
+        unfinished: all.some((line) => line.shown.state !== 'done' && line.shown.state !== 'cancelled')
+      }
+    },
     async checkName(serverId: string, ticket: number, key: number, name: string): Promise<string | null> {
       const found = looks.get(serverId)
       if (!found || found.ticket !== ticket) return '다시 골라 주세요'
@@ -521,16 +887,16 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     },
     remove(id: number): void {
       const line = lines.get(id)
-      if (!line || open(line) || line.finishing) return
+      if (!line || unfinished(line) || line.finishing) return
       lines.delete(id)
       update()
     },
     cancelAll(serverId: string): void {
       // 멈춘 줄의 까닭은 남긴다
-      for (const line of [...lines.values()]) if (line.server.id === serverId && open(line)) cancel(line.shown.id)
+      for (const line of [...lines.values()]) if (line.server.id === serverId && unfinished(line)) cancel(line.shown.id)
     },
     clearDone(serverId: string): void {
-      for (const [id, line] of lines) if (line.server.id === serverId && !open(line) && !line.finishing) lines.delete(id)
+      for (const [id, line] of lines) if (line.server.id === serverId && !unfinished(line) && !line.finishing) lines.delete(id)
       update()
     },
     revealPath(id: number): string | undefined {
@@ -541,10 +907,11 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     async stopServerLines(serverId: string): Promise<void> {
       looking.get(serverId)?.abort()
       looks.delete(serverId)
+      retry.reset(serverId)
       const gone = [...lines.values()].filter((line) => line.server.id === serverId)
       await Promise.all(
         gone.map(async (line) => {
-          if (open(line)) cancel(line.shown.id)
+          if (unfinished(line)) cancel(line.shown.id)
           if (!line.ended) await new Promise<void>((resolve) => (line.waiting = resolve))
           await line.ended
         })
@@ -557,23 +924,29 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         if (!now) {
           line.closed = true
           line.cancel.abort()
+          discard(line)
+          line.shown.state = 'cancelled'
           wrapUp(line)
           lines.delete(id)
+          retry.reset(line.server.id)
         } else if (!sameBound(line.bound, boundTo(now))) stop(line, '서버 정보가 바뀌었어요')
       }
       for (const id of [...looks.keys()]) if (!data.servers.get(id)) looks.delete(id)
+      dirty(true)
       update()
     },
     probe: (): void => links.probe(),
     /** 도는 줄의 수. 끄기 전에 묻는다 */
-    running: (): number => [...lines.values()].filter((line) => open(line) || line.finishing > 0).length,
-    uploading: (): boolean => [...lines.values()].some((line) => line.shown.direction === 'upload' && (open(line) || line.finishing > 0)),
+    running: (): number => [...lines.values()].filter((line) => open(line) && line.shown.state !== 'asking' || line.finishing > 0).length,
+    uploading: (): boolean => [...lines.values()].some((line) => line.shown.direction === 'upload' && (open(line) && line.shown.state !== 'asking' || line.finishing > 0)),
     use: links.use,
     useOpen: links.useOpen,
     closeAll(): void {
       closed = true
       clearTimeout(timer)
-      for (const line of lines.values()) line.cancel.abort()
+      retry.closeAll()
+      // 임시 파일은 두고 그만둔다. 저장해 둔 것은 다음에 이어 한다
+      for (const line of lines.values()) line.cancel.abort(PAUSE)
       for (const stopper of looking.values()) stopper.abort()
       links.closeAll()
       release?.()

@@ -123,6 +123,8 @@ const transfers: TransferBridge = {
   remove: call(INVOKE.transfersRemove),
   cancel: call(INVOKE.transfersCancel),
   cancelAll: call(INVOKE.transfersCancelAll),
+  resume: call(INVOKE.transfersResume),
+  resumeAll: call(INVOKE.transfersResumeAll),
   clearDone: call(INVOKE.transfersClearDone),
   reveal: call(INVOKE.transfersReveal),
   pickFolder: call(INVOKE.transfersPickFolder),

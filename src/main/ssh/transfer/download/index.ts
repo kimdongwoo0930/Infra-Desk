@@ -1,27 +1,40 @@
 // 다운로드: 서버에서 훑고, 받는 폴더와 견주고, 파일을 받아 이름을 준다
-import { rmSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { constants, rmSync } from 'node:fs'
+import { chmod, lstat, open, realpath, unlink, type FileHandle } from 'node:fs/promises'
+import { basename, dirname, join, sep } from 'node:path'
 import type { Server } from '../../../../shared/models/server'
 import { fail } from '../../../../shared/rules/serverRules'
 import { localKey, localName } from '../../../../shared/rules/localName'
 import { computerName, type Os } from '../../../../shared/config/os'
 import { checkFileName } from '../../../../shared/rules/fileName'
-import { transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferReadParallel, transferReserveBytes, transferSpaceCheckBytes, transferUnknownMaxBytes, transferUnknownTotalBytes } from '../../../config/transfer'
+import { resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferReadParallel, transferReserveBytes, transferSpaceCheckBytes, transferUnknownMaxBytes, transferUnknownTotalBytes } from '../../../config/transfer'
 import { entriesIn, freeBytes, infoOf, LocalError, localError, openFolder, type LocalFailure } from '../../../localFiles/downloadFolder'
-import { makeFolder, place, removePart } from '../../../localFiles/partFile'
+import { createPart, makeFolder, place, removePart } from '../../../localFiles/partFile'
+import { headHash } from '../../../localFiles/hash'
 import { expandPath } from '../../../system/paths'
 import { platform } from '../../../system/platform'
 import type { DataService } from '../../../store/dataService'
 import { FileError } from '../../files/list'
 import type { Session } from '../../files/session'
 import { checkRename, planNames, resolveAnswers, whereOf, type Item, type Place } from '../names'
-import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
-import { DownloadError, downloadFile, type DownloadFailure } from './file'
+import { gigabytes, type FileContext, type Prepare, type Queue, type Work } from '../queue'
+import type { Recorder } from '../../../log/record'
+import { changedSince, type Stamp } from '../../../../shared/rules/changed'
+import type { Partial as Kept } from '../resume/ledger'
+import { remoteHash } from '../resume/remoteHash'
+import { AskError, paused } from '../resume/signals'
+import { looksSent, sameStamp, verify } from '../resume/verify'
+import { DownloadError, downloadFile, type Begun, type DownloadFailure, type Opened } from './file'
 import { scan, TooMany, type RemoteNode, type ScanLimits } from './scan'
 
 export interface DownloadOptions {
   data: DataService
   use: Queue['use']
+  log: Recorder
+  resumeMin?: number
+  resumeTail?: number
+  /** 도중인 임시 파일을 적어 두어 다음에 이어 받을 수 있다. 없으면 끌 때 모두 지운다 */
+  keepParts?: boolean
   /** 설정의 '~/'를 푸는 홈. 시험은 임시 폴더 */
   home: () => string
   /** 아래는 시험에서 작은 값을 쓴다 */
@@ -85,12 +98,53 @@ function localPlace(os: Os): Place<RemoteNode> {
   }
 }
 
-export function createDownloads({ data, use, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes }: DownloadOptions) {
-  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
-  /** 받고 있는 임시 파일. 앱이 꺼질 때 지운다 */
-  const temps = new Set<string>()
+/** 다시 만들 때 쓰는 줄의 계획 */
+export interface DownloadPlan {
+  direction: 'download'
+  root: string
+  item: Item<RemoteNode>
+}
 
-  function work(root: string, item: Item<RemoteNode>): Work {
+const PART_NAME = /^\.infradesk-[0-9a-f]{24}\.part$/
+
+/** 우리가 만든 임시 파일만 지운다: 이름 모양, 보통 파일, 부모의 진짜 경로가 받는 폴더 안 */
+export async function removeKeptPart(root: string, path: string): Promise<void> {
+  if (!PART_NAME.test(basename(path))) return
+  const found = await lstat(path).catch(() => undefined)
+  if (!found?.isFile()) return
+  const parent = await realpath(dirname(path)).catch(() => undefined)
+  if (parent !== undefined && (parent === root || parent.startsWith(root.endsWith(sep) ? root : root + sep))) await unlink(path).catch(() => {})
+}
+
+const stampAt = async (path: string): Promise<(Stamp & { file: boolean }) | undefined> => {
+  const found = await lstat(path).catch(() => undefined)
+  return found && { file: found.isFile(), size: found.size, modifiedAt: Math.floor(found.mtimeMs) }
+}
+
+/** 지난번의 임시 파일을 링크를 따라가지 않고 열어, 우리가 쓰던 그것인지 본다 */
+async function openKept(partial: Kept): Promise<FileHandle | undefined> {
+  if (!PART_NAME.test(basename(partial.temp))) return undefined
+  const file = await open(partial.temp, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => undefined)
+  if (!file) return undefined
+  const found = await file.stat().catch(() => undefined)
+  const mine = found?.isFile() && (partial.uid === undefined || found.uid === partial.uid) && (!platform().hasFileModes || (found.mode & 0o022) === 0) && found.size >= partial.mark
+  if (mine) return file
+  await file.close().catch(() => {})
+  return undefined
+}
+
+export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes }: DownloadOptions) {
+  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
+  /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
+  const temps = new Map<string, () => boolean>()
+
+  function work(root: string, item: Item<RemoteNode>, restored?: (string | null)[]): Work {
+    restored?.forEach((path, n) => {
+      if (path !== null && item.folders[n]) item.folders[n].path = path
+    })
+    /** 폴더를 한 번 만들어 봤다. 다시 만들 때는 안의 것이 있을 수 있다 */
+    let tried = restored !== undefined
+    const plan: DownloadPlan = { direction: 'download', root, item }
     /** 이 줄에서 크기를 0이라고 한 파일로 받은 양과, 다음에 남은 공간을 볼 곳 */
     const unknown = { total: 0, next: spaceCheck }
     const made: Work = {
@@ -100,22 +154,71 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
       slots: { per: 'channel', count: parallel, chunk },
+      plan,
+      folderPaths: () => item.folders.map((folder) => folder.path ?? null),
+      async ready(_session, remaining) {
+        const pc = computerName(platform().os)
+        if ((await openFolder(root).catch(() => undefined)) !== root) return '받는 폴더가 없어요. 외장 디스크면 연결한 뒤 다시 이어 받아 주세요'
+        const space = await free(root).catch(() => undefined)
+        if (space !== undefined && remaining > space) return `이 ${pc}의 공간이 ${gigabytes(remaining - space)} 모자라요`
+        return undefined
+      },
+      discard(_server, partial) {
+        temps.delete(partial.temp)
+        if (partial.temp) void removeKeptPart(root, partial.temp)
+      },
       async folders(_session, signal, named) {
+        const redo = tried
+        tried = true
         for (const folder of item.folders) {
           if (signal.aborted) return
-          folder.path = await makeFolder(root, folder.parent?.path ?? root, folder.name, folder.mode)
+          // 이어 할 때는 앞에서 만든 그 폴더에
+          const parent = folder.parent?.path ?? root
+          const again = folder.path !== undefined
+          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode)
           if (!folder.parent) {
             made.path = folder.path
             named(basename(folder.path))
           }
         }
       },
-      async file(index, { session, signal, progress, grow, pending, named, slots }) {
+      async file(index, context) {
+        const { session, signal, progress, grow, pending, named, slots, interrupted, accepted } = context
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
+        const expected = accepted?.target ?? job.replaces
+        /** 지금 적어 둔 것. 옮기는 동안 watermark를 고친다 */
+        let partial: Kept | undefined = context.partial && { ...context.partial }
+        const set = (next: Kept | undefined): void => context.keep((partial = next))
+        /** 다 쓰지 않았거나 지울 임시 파일 */
         let temp: string | undefined
-        let restricted = false
+        /** 서버의 파일을 연 때의 것 */
+        let opened: { size: number; modifiedAt: number; restricted: boolean } | undefined
+        /** 크기를 모르는 파일에서 받은 양 */
+        let unsizedBytes = 0
+        const finished = (final: string): void => {
+          if (!job.folder) {
+            made.path = final
+            named(basename(final))
+          }
+        }
+        /** 끊겼다 이어 하는 줄: 받는 쪽의 그 이름이 우리가 넣은 것이면 그 경로 */
+        const arrived = async (sent: Stamp): Promise<string | undefined> => {
+          if (!interrupted) return undefined
+          const path = join(folder, context.tried ?? job.name)
+          const there = await stampAt(path)
+          const ours = there?.file && looksSent(there, sent) && (job.mode !== 'overwrite' || !expected || changedSince(expected, there))
+          return ours ? path : undefined
+        }
         try {
+          // 이름을 주고 적기 전에 꺼졌다
+          if (partial && !(partial.temp && (await lstat(partial.temp).catch(() => undefined)))) {
+            const final = await arrived(partial)
+            if (final) {
+              progress(partial.size)
+              return finished(final)
+            }
+          }
           temp = await downloadFile({
             session,
             path: job.source.path,
@@ -127,7 +230,6 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             slots,
             workers: parallel,
             unknownMax,
-            restricted: () => (restricted = true),
             // 서버가 말한 크기를 믿고 끝없이 채우지 않게
             async claim(size) {
               const extra = size - job.source.size
@@ -137,20 +239,61 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             },
             async more(bytes) {
               if ((unknown.total += bytes) > unknownTotal) throw new DownloadError('too-much')
-              grow(bytes)
+              grow((unsizedBytes += bytes))
               if (unknown.total < unknown.next) return
               if ((await free(root)) < reserve) throw new DownloadError('low-space')
               unknown.next = unknown.total + spaceCheck
             },
-            temp: (path) => temps.add((temp = path)),
-            progress
+            async begin(found) {
+              opened = found
+              const now = { size: found.size, modifiedAt: found.modifiedAt }
+              if (partial) {
+                const begun = await again(context, job.source.path, found, partial)
+                if (begun) return begun
+              } else if (accepted?.source && !sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: now })
+              const fresh = await createPart(root, folder)
+              temps.set(fresh.path, () => partial !== undefined && resumable(partial))
+              temp = fresh.path
+              if (found.size > 0) set({ temp: fresh.path, mark: 0, ...now, uid: (await fresh.file.stat()).uid, ...(found.restricted && { restricted: true }) })
+              else set(undefined)
+              return { ...fresh, from: 0, ...now }
+            },
+            // 끊겨서 그만둔 것은 이어 받을 수 있으면 둔다
+            keeps: () => (paused(signal) || session.dead) && partial !== undefined && resumable(partial),
+            progress(received, mark) {
+              if (partial) {
+                partial.mark = mark
+                context.keep(partial)
+              }
+              progress(received)
+            }
           })
           if (signal.aborted) return
-          const final = await place(root, temp, folder, job.name, job.mode, { expected: job.replaces, restricted })
-          if (!job.folder) {
-            made.path = final
-            named(basename(final))
+          const restricted = partial?.restricted === true || opened?.restricted === true
+          const sent: Stamp = partial ?? opened!
+          if (partial) set({ ...partial, mark: partial.size })
+          const done = await arrived(sent)
+          if (done) return finished(done)
+          try {
+            finished(await place(root, temp, folder, job.name, job.mode, { expected, restricted, trying: context.trying }))
+          } catch (error) {
+            if (!(error instanceof LocalError && error.kind === 'changed') || !partial) throw error
+            const there = await stampAt(join(folder, job.name))
+            // 답을 기다리는 동안 나만 읽게
+            await chmod(temp, 0o600).catch(() => {})
+            throw new AskError({ kind: 'target', seen: { size: there?.size ?? 0, modifiedAt: there?.modifiedAt ?? 0 } })
           }
+        } catch (error) {
+          const stopped = paused(signal) || session.dead
+          if (error instanceof AskError) {
+            // 덮어쓸 것이 바뀐 것은 받은 것을 둔다. 보낼 것이 바뀐 것은 처음부터다
+            if (error.ask.kind === 'target') temp = undefined
+            else set(undefined)
+          } else if (stopped && partial && resumable(partial)) temp = undefined
+          // 적게 옮긴 것은 임시 파일 없이 연 때의 값만
+          else if (stopped && partial) set({ ...partial, temp: '', mark: 0 })
+          else set(undefined)
+          throw error
         } finally {
           if (temp) {
             await removePart(temp)
@@ -163,6 +306,53 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
       failedMany: (count, reason) => `파일 ${count}개를 받지 못했어요. ${reason}`
     }
     return made
+  }
+
+  const resumable = (partial: Kept): boolean => partial.temp !== '' && partial.mark > 0 && (partial.mark >= resumeMin || partial.mark === partial.size)
+
+  /** 지난번의 임시 파일에 이어 받는다. 처음부터면 undefined, 물어야 하면 던진다 */
+  async function again(context: FileContext, path: string, remote: Opened, partial: Kept): Promise<Begun | undefined> {
+    const { signal, connection, server, checking } = context
+    let file: FileHandle | undefined
+    const local = (buffer: Buffer, length: number, position: number): Promise<number> => file!.read(buffer, 0, length, position).then((got) => got.bytesRead)
+    let used = false
+    try {
+      const verdict = await verify({
+        partial,
+        source: remote,
+        min: resumeMin,
+        async temp() {
+          file = await openKept(partial)
+          if (!file) return false
+          checking(true)
+          const length = Math.min(resumeTail, partial.mark)
+          const [mine, theirs] = [Buffer.alloc(length), Buffer.alloc(length)]
+          const [got, said] = await Promise.all([file.read(mine, 0, length, partial.mark - length), remote.read(theirs, length, partial.mark - length)])
+          return got.bytesRead === length && said === length && mine.equals(theirs)
+        },
+        async prefix() {
+          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, path, partial.mark), headHash(local, partial.mark, signal)])
+          return theirs !== undefined && theirs === mine
+        }
+      })
+      if (signal.aborted) throw new DownloadError('cancelled')
+      if (verdict.do === 'resume') {
+        await file!.truncate(partial.mark)
+        temps.set(partial.temp, () => resumable(partial))
+        used = true
+        return { path: partial.temp, file: file!, from: partial.mark, size: partial.size, modifiedAt: partial.modifiedAt }
+      }
+      // 확인하다 끊긴 것은 다음에 다시 본다
+      await context.session.realpath('.').catch(() => {})
+      if (context.session.dead) throw new DownloadError('disconnected')
+      if (partial.temp) await removeKeptPart(dirname(partial.temp), partial.temp)
+      context.progress(0)
+      if (verdict.do === 'ask') throw new AskError(verdict.ask)
+      return undefined
+    } finally {
+      checking(false)
+      if (!used) await file?.close().catch(() => {})
+    }
   }
 
   const prepare =
@@ -226,8 +416,10 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
 
   return {
     prepare,
+    restore: (plan: DownloadPlan, paths: (string | null)[]): Work => work(plan.root, plan.item, paths),
     closeAll(): void {
-      for (const temp of temps) {
+      for (const [temp, keeps] of temps) {
+        if (keepParts && keeps()) continue
         try {
           rmSync(temp, { force: true })
         } catch {

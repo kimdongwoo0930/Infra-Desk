@@ -8,8 +8,9 @@ import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { numbered } from '../../../../shared/rules/localName'
 import { isServerPath, joinPath } from '../../../../shared/rules/path'
 import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
-import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, replaceWaitMaxMs, replaceWaitPollMs, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
-import { SourceError, type SourceFailure } from '../../../localFiles/source'
+import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, replaceWaitMaxMs, replaceWaitPollMs, resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
+import { headHash } from '../../../localFiles/hash'
+import { localAttrs, openSource, SourceError, type SourceFailure } from '../../../localFiles/source'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
 import { platform } from '../../../system/platform'
@@ -21,10 +22,25 @@ import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
 import { limited } from '../limit'
 import { checkRename, planNames, resolveAnswers, whereOf, type Existing, type FolderJob, type Item, type Place } from '../names'
-import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
+import { gigabytes, type FileContext, type Later, type Prepare, type Queue, type Work } from '../queue'
+import type { Partial as Kept } from '../resume/ledger'
+import { remoteHash } from '../resume/remoteHash'
+import { AskError, Interrupted, paused } from '../resume/signals'
+import { looksSent, sameStamp, verify } from '../resume/verify'
 import { stampOf, uploadError, UploadError, uploadFile, type UploadFailure } from './file'
-import { createReplacer, type OwnFolder } from './overwrite'
+import { BUSY, createReplacer, type OwnFolder } from './overwrite'
 import { BadName, scanLocal, type LocalNode } from './scan'
+
+/** 디스크에 적어 두고 줄의 일을 다시 만드는 것 */
+export interface UploadPlan {
+  direction: 'upload'
+  /** 올릴 폴더의 진짜 경로 */
+  root: string
+  /** 화면이 고른 경로 */
+  folder: string
+  item: Item<LocalNode>
+  bound: Bound
+}
 
 export interface UploadOptions {
   data: DataService
@@ -41,6 +57,8 @@ export interface UploadOptions {
   replaceWait?: { pollMs: number; maxMs: number }
   /** 서버의 남은 자리 */
   serverFree?: typeof freeOn
+  resumeMin?: number
+  resumeTail?: number
 }
 
 const NUMBERS_MAX = 1000
@@ -79,6 +97,7 @@ const reasonOf = (error: unknown): string => {
 
 const tempName = (folder: string): string => joinPath(folder, `.infradesk-${randomBytes(12).toString('hex')}`)
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/'))
 /** 우리 임시 폴더를 지운다. 비어 있지 않으면(남긴 새 파일) 두고 false */
 async function removeFolder(session: Session, path: string): Promise<boolean> {
   if (!isTempPath(path)) return true
@@ -153,9 +172,10 @@ function byDepth<N>(folders: FolderJob<N>[]): FolderJob<N>[][] {
 }
 
 /** 새 파일의 임시 파일에 이름을 준다. 돌려주는 것은 생긴 이름 */
-async function place(session: Session, temp: string, folder: string, name: string, mode: 'fail' | 'next'): Promise<string> {
+async function place(session: Session, temp: string, folder: string, name: string, mode: 'fail' | 'next', trying: (name: string) => void): Promise<string> {
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const final = numbered(name, n, false)
+    if (n > 0) trying(final)
     try {
       await renameNew(session, temp, joinPath(folder, final))
       return final
@@ -168,7 +188,7 @@ async function place(session: Session, temp: string, folder: string, name: strin
   throw new UploadError('exists')
 }
 
-export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn }: UploadOptions) {
+export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
@@ -217,27 +237,150 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     }
   }
 
-  function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>): Work {
+  /** 이어 붙일 만큼 옮겼거나 다 옮겼다 */
+  const resumable = (partial: Kept): boolean => partial.temp !== '' && partial.mark > 0 && (partial.mark >= resumeMin || partial.mark === partial.size)
+
+  /** session의 손잡이에서 length만큼. 파일이 짧으면 덜 채운다 */
+  async function readFully(session: Session, handle: Buffer, buffer: Buffer, length: number, position: number): Promise<number> {
+    let got = 0
+    while (got < length) {
+      const more = await session.read(handle, buffer, got, length - got, position + got).catch((error: unknown) => {
+        if (statusOf(error) === SFTP_STATUS.eof) return 0
+        throw error
+      })
+      if (!more) break
+      got += more
+    }
+    return got
+  }
+
+  async function localHash(source: LocalNode, length: number, signal: AbortSignal): Promise<string | undefined> {
+    const file = await openSource(source.path, { follow: source.follow, within: source.within })
+    try {
+      return await headHash((buffer, size, position) => file.read(buffer, size, position), length, signal)
+    } finally {
+      await file.close()
+    }
+  }
+
+  /**
+   * 지난번의 임시 파일을 확인한다. 이어 올리면 확인한 손잡이를 돌려주고, 처음부터면 지우고 undefined,
+   * 물어야 하면 던진다
+   */
+  async function again(context: FileContext, source: LocalNode, partial: Kept, guarded: boolean): Promise<Buffer | undefined> {
+    const { server, session, connection, signal, checking } = context
+    let handle: Buffer | undefined
+    let used = false
+    try {
+      const now = await localAttrs(source.path, source.follow === true)
+      const verdict = await verify({
+        partial,
+        source: now,
+        min: resumeMin,
+        async temp() {
+          if (guarded) {
+            const folder = await session.lstat(parentOf(partial.temp)).catch(() => undefined)
+            if (!folder || typeOf(folder) !== S_IFDIR || (whole(attrsOf(folder)['mode'], 0xffff) & 0o077) !== 0) return false
+          }
+          const named = await stampAt(session, partial.temp)
+          if (named?.type !== S_IFREG) return false
+          const opened = await session.openWritable(partial.temp).catch(() => undefined)
+          if (!Buffer.isBuffer(opened)) return false
+          handle = opened
+          const attrs = attrsOf(await session.fstat(opened))
+          const mode = whole(attrs['mode'], 0xffff)
+          // 다 올리고 권한을 되돌린 뒤에 끊겼을 수 있다
+          const restored = partial.mark === partial.size && partial.mode !== undefined && (mode & 0o777) === partial.mode
+          if ((mode & 0o170000) !== S_IFREG || (!restored && (mode & 0o022) !== 0)) return false
+          if ((partial.uid !== undefined && attrs['uid'] !== partial.uid) || whole(attrs['size'], Number.MAX_SAFE_INTEGER) < partial.mark) return false
+          checking(true)
+          const length = Math.min(resumeTail, partial.mark)
+          const [theirs, mine] = [Buffer.alloc(length), Buffer.alloc(length)]
+          const local = await openSource(source.path, { follow: source.follow, within: source.within })
+          try {
+            for (let at = 0; at < length; ) {
+              const got = await local.read(mine.subarray(at), length - at, partial.mark - length + at)
+              if (!got) return false
+              at += got
+            }
+          } finally {
+            await local.close()
+          }
+          return (await readFully(session, opened, theirs, length, partial.mark - length)) === length && mine.equals(theirs)
+        },
+        async prefix() {
+          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, partial.temp, partial.mark), localHash(source, partial.mark, signal)])
+          return theirs !== undefined && theirs === mine
+        }
+      })
+      if (signal.aborted) throw new UploadError('cancelled')
+      if (verdict.do === 'resume') {
+        used = true
+        return handle
+      }
+      // 확인하다 끊긴 것은 다음에 다시 본다
+      await session.stat(parentOf(partial.temp) || '/').catch((error: unknown) => {
+        if (session.dead) throw new UploadError('disconnected')
+        if (statusOf(error) === undefined) throw error
+      })
+      if (partial.temp && !(await removeTemp(session, partial.temp))) remember(server.id, partial.temp, boundTo(server))
+      context.keep(undefined)
+      context.progress(0)
+      if (verdict.do === 'ask') throw new AskError(verdict.ask)
+      return undefined
+    } finally {
+      checking(false)
+      if (handle && !used) await session.closeHandle(handle).catch(() => {})
+    }
+  }
+
+  function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>, restored?: (string | null)[]): Work {
     const windows = platform().os === 'windows'
+    const plan: UploadPlan = { direction: 'upload', root, folder, item, bound }
+    restored?.forEach((path, n) => {
+      if (path !== null && item.folders[n]) item.folders[n].path = path
+    })
+    /** 폴더를 한 번 만들어 봤다. 다시 만들 때는 안의 것이 있을 수 있다 */
+    let tried = restored !== undefined
     /** 처음 덮어쓸 때 한 번 */
     let holding: Promise<string> | undefined
+    /** 이 줄의 임시 파일을 둔 나만 들어가는 폴더. 끝나면 치운다 */
+    const mine = new Set<string>()
     const own: OwnFolder = {}
     let owner: Server | undefined
-    /** 아직 덮어쓰지 않은 파일. 마지막 것이 끝나면 줄이 끝나기 전에 폴더를 치운다(트리를 다시 읽을 때 보이지 않게) */
-    let waiting = item.files.filter((file) => file.mode === 'overwrite').length
     /** 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
     async function clear(connected: boolean): Promise<void> {
       const made = holding
       holding = undefined
       const path = await made?.catch(() => undefined)
-      if (!path) return
-      const server = owner!
-      note(spent, server.id, path, bound)
+      if (path) mine.add(path)
+      const server = owner
+      if (!server || !mine.size) return
+      // 비어 있지 않으면(남긴 새 파일) 지워지지 않는다
+      for (const one of mine) note(spent, server.id, one, bound)
       if (connected) await useOpen(server, (session) => tidy(server, session)).catch(() => {})
     }
-    const replaced = async (error?: unknown): Promise<void> => {
-      if (--waiting === 0) await clear(!(error instanceof UploadError && error.kind === 'disconnected'))
+
+    /** 다 올린 임시 파일로 덮는다 */
+    function cover(context: FileContext, partial: Kept, target: string, expected: Stamp | undefined, began: boolean): Later {
+      const { server, signal, finishing, interrupted } = context
+      /** 이 파일이 마지막이면 줄이 끝나기 전에 폴더를 치운다(트리를 다시 읽을 때 보이지 않게) */
+      const replaced = async (error?: unknown): Promise<void> => {
+        // 멈춘 것은 다시 할 것이다
+        if (error && paused(signal)) return
+        if (context.last()) await clear(!(error instanceof UploadError && error.kind === 'disconnected'))
+      }
+      const sending = (): void => context.keep({ ...partial, replacing: true })
+      const later = replacer.add({ server, bound, temp: partial.temp, target, expected, size: partial.size, signal, finishing, own, sending, resumed: interrupted, ...(began && { began: true as const }) }).then(
+        () => replaced(),
+        async (error: unknown) => {
+          if (!(error instanceof AskError || error instanceof Interrupted)) await replaced(error)
+          throw error
+        }
+      )
+      return { later }
     }
+
     return {
       direction: 'upload',
       // 링크인 폴더에 올렸어도 화면의 트리는 고른 경로로 안다
@@ -246,12 +389,28 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
+      plan,
+      folderPaths: () => item.folders.map((made) => made.path ?? null),
       ended: clear,
       where: (index) => whereOf(item, index),
       slots: { per: 'server', count: uploadParallel, chunk },
+      async ready(session, remaining) {
+        const free = await serverFree(session, root)
+        return free !== undefined && remaining > free ? `서버의 공간이 ${gigabytes(remaining - free)} 모자라요` : undefined
+      },
+      discard(server, partial) {
+        // 덮다 만 것은 하나뿐인 온전한 새 파일일 수 있다
+        if (partial.replacing || !partial.temp) return
+        remember(server.id, partial.temp, bound)
+        const parent = parentOf(partial.temp)
+        if (isTempPath(parent)) note(spent, server.id, parent, bound)
+        void useOpen(server, (session) => tidy(server, session)).catch(() => {})
+      },
       async folders(session, signal, named) {
         const making = limited(limits.parallel)
         let failed = false
+        const redo = tried
+        tried = true
         // 같은 깊이끼리 나란히. 위의 것이 있어야 아래를 만든다
         for (const level of byDepth(item.folders)) {
           await Promise.all(
@@ -260,7 +419,10 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
                 if (signal.aborted || failed) return
                 // scp처럼 이 PC의 권한으로 만들고 서버의 umask가 깎는다
                 const mode = windows ? 0o777 : (folder.source.mode & 0o777) | 0o700
-                folder.path = await makeFolder(session, folder.parent?.path ?? root, folder.name, folder.mode, mode).catch((error: unknown) => {
+                const parent = folder.parent?.path ?? root
+                // 지난번에 만든 이름이 있으면 그 폴더에. 안의 것은 만들고 답을 못 받았을 수 있다
+                const again = folder.path !== undefined
+                folder.path = await makeFolder(session, parent, again ? baseName(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, mode).catch((error: unknown) => {
                   failed = true
                   throw error
                 })
@@ -271,70 +433,164 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
           if (signal.aborted) return
         }
       },
-      async file(index, { server, session, signal, progress, named, slots, finishing }) {
+      async file(index, context) {
+        const { server, session, signal, progress, named, slots, interrupted, accepted } = context
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         const target = joinPath(folder, job.name)
+        const expected = accepted?.target ?? job.replaces
+        /** 지금 적어 둔 것. 옮기는 동안 watermark를 고친다 */
+        let partial: Kept | undefined = context.partial && { ...context.partial }
+        const set = (next: Kept | undefined): void => context.keep((partial = next))
+        /** 덜 올렸거나 지울 임시 파일 */
         let temp: string | undefined
-        let kept = false
+        let handle: Buffer | undefined
         let sent = 0
         /** 덮어쓰기 명령에 넘겼다. 아니면 여기서 남은 수를 줄인다 */
         let handed = false
         let ended: unknown
+        /** 끊겼다 이어 하는 줄: 그 이름이 우리가 넣은 것이면 그 이름 */
+        const arrived = async (ours: Stamp): Promise<string | undefined> => {
+          if (!interrupted) return undefined
+          const name = context.tried ?? job.name
+          const there = await stampAt(session, joinPath(folder, name))
+          return there?.type === S_IFREG && looksSent(there, ours) && (job.mode !== 'overwrite' || !expected || changedSince(expected, there)) ? name : undefined
+        }
+        const finished = (name: string): void => {
+          if (!job.folder) named(name)
+        }
         try {
+          if (partial?.replacing) {
+            owner = server
+            const inside = parentOf(partial.temp)
+            mine.add(inside)
+            if (!(await replacer.settled(server, context.connection, inside, signal))) {
+              if (signal.aborted) return
+              throw new Interrupted(true, BUSY)
+            }
+            const left = await stampAt(session, partial.temp)
+            if (left?.type === S_IFREG && (await stampAt(session, `${partial.temp}.began`)) && left.size === partial.size) {
+              // 원래 파일을 비우기 시작했었다. 견주지 않고 다시 덮는다
+              progress(partial.size)
+              handed = true
+              return cover(context, partial, target, undefined, true)
+            }
+            if (!left) {
+              const now = await localAttrs(job.source.path, job.source.follow === true)
+              const there = await stampAt(session, target)
+              if (there?.type === S_IFREG && there.size === partial.size && sameStamp(partial, now)) {
+                const [theirs, ours] = await Promise.all([remoteHash({ connection: context.connection, server, log, signal }, target, partial.size), localHash(job.source, partial.size, signal)])
+                if (theirs !== undefined && theirs === ours) {
+                  progress(partial.size)
+                  set(undefined)
+                  if (context.last()) await clear(true)
+                  return
+                }
+              }
+              // 끊겨서 견주지 못한 것은 다음에 다시 본다
+              await session.stat(folder)
+              if (signal.aborted) return
+              set(undefined)
+              progress(0)
+              if (!sameStamp(context.partial!, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
+            } else set({ ...partial, replacing: undefined })
+          }
+          // 이름을 주고 적기 전에 끊겼다
+          if (partial && !(partial.temp && (await stampAt(session, partial.temp)))) {
+            const name = await arrived(partial)
+            if (name) {
+              progress(partial.size)
+              return finished(name)
+            }
+          }
           let mode = job.mode
           if (mode === 'overwrite') {
             const there = await stampAt(session, target)
             if (there === undefined) mode = 'fail'
             else if (there.type !== S_IFREG && there.type !== 0) throw new UploadError('not-file')
-            else if (job.replaces && changedSince(job.replaces, there)) throw new UploadError('changed')
+            else if (expected && changedSince(expected, there)) throw new AskError({ kind: 'target', seen: { size: there.size, modifiedAt: there.modifiedAt } })
           }
           const overwrite = mode === 'overwrite'
           if (overwrite) {
             owner = server
             if (own.spoiled) throw new UploadError('folder')
-            const made = await (holding ??= privateFolder(session, server, bound, root))
-            temp = joinPath(made, `infradesk-${randomBytes(12).toString('hex')}`)
-          } else temp = tempName(folder)
+          }
+          if (partial) {
+            temp = partial.temp || undefined
+            // 덮어쓰기의 임시 파일인지는 놓인 곳이 말한다
+            const guarded = isTempPath(parentOf(partial.temp))
+            if (guarded) mine.add(parentOf(partial.temp))
+            handle = await again(context, job.source, partial, guarded)
+            if (!handle) {
+              temp = undefined
+              partial = undefined
+            }
+          } else if (accepted?.source) {
+            const now = await localAttrs(job.source.path, job.source.follow === true)
+            if (!sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
+          }
+          if (!handle) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
+          const resume = handle && partial ? { handle, from: partial.mark, size: partial.size, modifiedAt: partial.modifiedAt, ...(partial.mode !== undefined && { mode: partial.mode }) } : undefined
+          handle = undefined
           const size = await uploadFile({
             session,
             source: job.source,
-            temp,
+            temp: temp!,
             mode: overwrite ? 0o600 : windows ? 0o666 : (job.source.mode & 0o777) | 0o600,
             private: overwrite,
             signal,
             chunk,
             slots,
             workers: uploadParallel,
-            progress: (bytes) => progress((sent = bytes))
-          })
-          if (mode === 'overwrite') {
-            kept = true
-            const later = replacer.add({ server, bound, temp, target, expected: job.replaces, size, signal, finishing, own }).then(
-              () => replaced(),
-              async (error: unknown) => {
-                await replaced(error)
-                throw error
+            ...(resume && { resume }),
+            ...(!overwrite && { guardFrom: resumeMin }),
+            created: (made) => set({ temp: made.resumable ? temp! : '', mark: 0, size: made.size, modifiedAt: made.modifiedAt, ...(made.uid !== undefined && { uid: made.uid }), ...(made.mode !== undefined && { mode: made.mode }) }),
+            progress: (bytes, mark) => {
+              if (partial?.temp) {
+                partial.mark = mark
+                context.keep(partial)
               }
-            )
+              progress((sent = bytes))
+            }
+          })
+          const whole: Kept = { ...partial!, temp: temp!, mark: size, size }
+          set(whole)
+          if (mode === 'overwrite') {
+            temp = undefined
             handed = true
-            return { later }
+            return cover(context, whole, target, expected, false)
           }
-          const final = await place(session, temp, folder, job.name, mode)
-          kept = true
-          if (!job.folder) named(final)
+          const final = await place(session, temp!, folder, job.name, mode, context.trying)
+          temp = undefined
+          finished(final)
         } catch (error) {
           const failure = uploadError(session, error)
-          // SFTP는 꽉 찬 것을 따로 알려주지 않는다. 남은 자리가 덜 보낸 것보다 적으면 그 때문이다(임시 파일을 지우기 전에 잰다)
-          if (failure instanceof UploadError && failure.kind === 'failed') {
-            const free = await serverFree(session, folder)
-            if (free === 0 || (free !== undefined && free < job.source.size - sent)) throw (ended = new UploadError('disk-full'))
+          const stopped = paused(signal) || session.dead
+          if (error instanceof AskError) {
+            // 덮어쓸 것이 바뀐 것은 올린 것을 둔다
+            if (error.ask.kind === 'target') temp = undefined
+            else set(undefined)
+            throw (ended = error)
           }
-          throw (ended = failure)
+          if (error instanceof Interrupted) {
+            temp = undefined
+            throw (ended = error)
+          }
+          if (stopped && partial && resumable(partial)) temp = undefined
+          // 적게 옮긴 것은 임시 파일 없이 연 때의 값만. 덮다 만 것은 그대로
+          else if (stopped && partial && !partial.replacing) set({ ...partial, temp: '', mark: 0 })
+          else if (!stopped) set(undefined)
+          // SFTP는 꽉 찬 것을 따로 알려주지 않는다. 남은 자리가 덜 보낸 것보다 적으면 그 때문이다(임시 파일을 지우기 전에 잰다)
+          if (!stopped && failure instanceof UploadError && failure.kind === 'failed') {
+            const free = await serverFree(session, folder)
+            if (free === 0 || (free !== undefined && free < job.source.size - sent)) throw new UploadError('disk-full')
+          }
+          throw failure
         } finally {
-          if (temp && !kept && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
-          // 덮어쓰기에 가지 못한 것이 마지막이어도 줄이 끝나기 전에 폴더를 치운다
-          if (job.mode === 'overwrite' && !handed) await replaced(ended)
+          if (handle) await session.closeHandle(handle).catch(() => {})
+          if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
+          // 덮어쓰기에 가지 못한 것이 마지막이어도 줄이 끝나기 전에 폴더를 치운다. 다시 할 것은 둔다
+          if (job.mode === 'overwrite' && !handed && !paused(signal) && !(ended instanceof AskError || ended instanceof Interrupted) && context.last()) await clear(!session.dead)
         }
       },
       reason: reasonOf,
@@ -472,5 +728,12 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
   /** 그 서버에 지울 것을 적어 둔 게 있다 */
   const leftOn = (serverId: string): boolean => Boolean(left.get(serverId)?.size || spent.get(serverId)?.size)
 
-  return { prepare, tidy, leftOn, closeAll: replacer.closeAll }
+  return {
+    prepare,
+    restore: (plan: UploadPlan, paths: (string | null)[]): Work => work(plan.bound, plan.root, plan.folder, plan.item, paths),
+    tidy,
+    leftOn,
+    replacer,
+    closeAll: replacer.closeAll
+  }
 }

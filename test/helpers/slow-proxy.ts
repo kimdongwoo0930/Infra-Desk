@@ -7,11 +7,15 @@ export interface Slow {
   delayMs?: number
   /** byte/s */
   rate?: number
+  /** 받는 쪽(서버 → 앱)의 byte/s */
+  downRate?: number
 }
 
-export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rate }: Slow = {}) {
+export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rate, downRate }: Slow = {}) {
   const open = new Set<Socket>()
-  const pipe = (from: Socket, to: Socket, speed?: number): void => {
+  /** 건넨 양 */
+  const moved = { up: 0, down: 0 }
+  const pipe = (from: Socket, to: Socket, way: keyof typeof moved, speed?: number): void => {
     let free = performance.now()
     let last = Promise.resolve()
     let held = 0
@@ -27,7 +31,10 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
           new Promise<void>((done) => {
             const write = (): void => {
               held -= data.length
-              if (!to.destroyed) to.write(data)
+              if (!to.destroyed) {
+                to.write(data)
+                moved[way] += data.length
+              }
               if (held <= 64 * 1024) from.resume()
               done()
             }
@@ -46,8 +53,8 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     const far = connect({ port, host: '127.0.0.1' })
     open.add(near)
     near.on('close', () => open.delete(near))
-    pipe(near, far, rate)
-    pipe(far, near)
+    pipe(near, far, 'up', rate)
+    pipe(far, near, 'down', downRate)
   })
   await new Promise<void>((resolve) => front.listen(0, '127.0.0.1', resolve))
   const cut = (): void => {
@@ -57,5 +64,5 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     cut()
     front.close()
   })
-  return { port: (front.address() as AddressInfo).port, cut, accepted: (): number => accepted }
+  return { port: (front.address() as AddressInfo).port, cut, moved, accepted: (): number => accepted }
 }

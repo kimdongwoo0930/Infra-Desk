@@ -12,6 +12,7 @@ import { boundTo, sameBound, type Bound } from '../../files/bound'
 import type { Session } from '../../files/session'
 import { S_IFREG } from '../download/scan'
 import { Warned, type Queue } from '../queue'
+import { AskError, Interrupted, paused } from '../resume/signals'
 import { stampOf, UploadError } from './file'
 
 export interface Replacing {
@@ -26,6 +27,12 @@ export interface Replacing {
   finishing(on: boolean): void
   /** 줄마다 하나. 임시 폴더가 한 번 거절되면 그 줄의 남은 덮어쓰기는 그 폴더를 다시 쓰지 않는다 */
   own: OwnFolder
+  /** 명령을 보내기 바로 앞. 여기부터는 결과를 모르면 덮던 것으로 기억한다 */
+  sending?: () => void
+  /** 끊겼다 이어 하는 줄 */
+  resumed?: boolean
+  /** 지난번에 이미 원래 파일을 비우기 시작했다. 안 되어도 임시 파일을 지우지 않는다 */
+  began?: true
 }
 
 export interface OwnFolder {
@@ -47,8 +54,12 @@ export interface ReplacerOptions {
   wait: { pollMs: number; maxMs: number }
 }
 
+export const BUSY = '앞의 덮어쓰기가 서버에서 끝나기를 기다려요'
+
+type Connection = Parameters<Parameters<Queue['useOpen']>[1]>[1]
+
 /** 결과를 못 받은 덮어쓰기. 서버에서 아직 돌 수 있다 */
-interface Unsure {
+export interface Unsure {
   /** 그 글이 일하던 임시 폴더 */
   folder: string
   target: string
@@ -64,7 +75,6 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   const queues = new Map<string, Waiting[]>()
   const running = new Set<string>()
   const closing = new AbortController()
-  /** 앱이 켜 있는 동안만 기억한다 */
   const unsure = new Map<string, Unsure[]>()
   const folderOf = (temp: string): string => temp.slice(0, temp.lastIndexOf('/')) || '/'
 
@@ -80,26 +90,49 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     return queue.splice(0, count)
   }
 
-  const refuse = (one: Waiting, error: Error): void => {
-    drop(one.item)
+  const forget = (serverId: string, one: Unsure): void => {
+    unsure.set(serverId, (unsure.get(serverId) ?? []).filter((other) => other !== one))
+  }
+
+  /** keep: 이어 할 것이라 임시 파일을 둔다 */
+  const refuse = (one: Waiting, error: Error, keep = false): void => {
+    if (!keep && !paused(one.item.signal) && !one.item.began) drop(one.item)
     one.failed(error)
+  }
+
+  /** folders에서 덮던 글이 끝났는지 한 번 묻고, 끝난 것은 잊는다 */
+  async function ask(server: Server, connection: Connection, folders: Iterable<string>): Promise<Set<string>> {
+    const running = new Set<string>()
+    for (const folder of new Set(folders)) {
+      const done = `infradesk-done-${randomBytes(12).toString('hex')}`
+      const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, runningScript(folder, { done }), { signal: closing.signal })
+      if (ran.ok && ran.stdout.includes(done)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
+      else running.add(folder)
+    }
+    return running
+  }
+
+  /** folder의 글이 끝날 때까지 기다린다. 끝내 아니면 false */
+  async function settled(server: Server, connection: Connection, folder: string, signal: AbortSignal): Promise<boolean> {
+    const until = performance.now() + wait.maxMs
+    for (;;) {
+      if (!(await ask(server, connection, [folder])).size) return true
+      if (closing.signal.aborted || signal.aborted || performance.now() >= until) return false
+      await delay(wait.pollMs, undefined, { signal: AbortSignal.any([closing.signal, signal]) }).catch(() => {})
+    }
   }
 
   /**
    * going의 파일을 덮던 앞의 글이 아직 돌면 끝날 때까지 기다린다. 두 글이 같이 쓰면 내용이 섞인다.
    * 돌려주는 것은 끝내 끝나지 않은 파일
    */
-  async function stillWriting(server: Server, connection: Parameters<Parameters<Queue['useOpen']>[1]>[1], going: Waiting[]): Promise<Set<string>> {
+  async function stillWriting(server: Server, connection: Connection, going: Waiting[]): Promise<Set<string>> {
     const wanted = new Set(going.map(({ item }) => item.target))
     const until = performance.now() + wait.maxMs
     for (;;) {
       // 끊긴 뒤 서버 정보를 고쳤어도 살핀다. 다른 서버면 그 난수 폴더가 없어서 바로 풀린다
       const earlier = (unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target))
-      for (const folder of new Set(earlier.map((one) => one.folder))) {
-        const done = `infradesk-done-${randomBytes(12).toString('hex')}`
-        const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, runningScript(folder, { done }), { signal: closing.signal })
-        if (ran.ok && ran.stdout.includes(done)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
-      }
+      await ask(server, connection, earlier.map((one) => one.folder))
       const left = new Set((unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target)).map((one) => one.target))
       const stopped = closing.signal.aborted || going.every(({ item }) => item.signal.aborted)
       if (!left.size || stopped || performance.now() >= until) return left
@@ -122,7 +155,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           const changed = !now || !sameBound(one.item.bound, boundTo(now))
           if (changed || one.item.signal.aborted || one.item.own.spoiled) {
             open.delete(one)
-            refuse(one, new UploadError(changed ? 'server-changed' : one.item.signal.aborted ? 'cancelled' : 'folder'))
+            refuse(one, new UploadError(changed ? 'server-changed' : one.item.signal.aborted ? 'cancelled' : 'folder'), paused(one.item.signal))
           } else going.push(one)
         }
         if (going.length && unsure.get(server.id)?.length) {
@@ -130,7 +163,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           going.splice(0, going.length, ...going.filter((one) => {
             if (!busy.has(one.item.target)) return true
             open.delete(one)
-            refuse(one, new UploadError(one.item.signal.aborted ? 'cancelled' : 'busy'))
+            // 이어 하는 것은 실패로 하지 않고 다시 묻는다
+            if (one.item.resumed && !one.item.signal.aborted) refuse(one, new Interrupted(true, BUSY), true)
+            else refuse(one, new UploadError(one.item.signal.aborted ? 'cancelled' : 'busy'))
             return false
           }))
         }
@@ -141,13 +176,21 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           const changed = one.item.expected && now && now.type === S_IFREG && changedSince(one.item.expected, now)
           if (!changed && !one.item.signal.aborted) return true
           open.delete(one)
-          refuse(one, new UploadError(changed ? 'changed' : 'cancelled'))
+          if (changed && !one.item.signal.aborted) refuse(one, new AskError({ kind: 'target', seen: { size: now.size, modifiedAt: now.modifiedAt } }), true)
+          else refuse(one, new UploadError('cancelled'))
           return false
         })
         going.splice(0, going.length, ...fresh)
         if (going.length) {
           const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
-          for (const one of going) one.item.finishing(true)
+          // 보내기 앞에 적는다. 도는 중에 꺼져도 다음에 알 수 있게
+          const sent = going.map((one) => {
+            one.item.finishing(true)
+            one.item.sending?.()
+            const entry: Unsure = { folder: folderOf(one.item.temp), target: one.item.target }
+            unsure.set(server.id, [...(unsure.get(server.id) ?? []), entry])
+            return entry
+          })
           const script = replaceScript(going.map(({ item }) => ({ temp: item.temp, target: item.target })), marks)
           const bytes = going.reduce((sum, { item }) => sum + item.size, 0)
           const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) })
@@ -158,7 +201,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             const line = out.find((text) => text.startsWith(`${marks.done} ${n} `))
             const exit = line === undefined ? undefined : Number(line.slice(`${marks.done} ${n} `.length))
             const { temp } = one.item
+            if (exit !== undefined || notRun) forget(server.id, sent[n]!)
             if (exit === 0) settle(one)
+            else if (one.item.began && (notRun || exit !== undefined)) settle(one, new Warned(`덮어쓰지 못했어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
             else if (notRun || (exit !== undefined && UNTOUCHED_EXITS.includes(exit))) {
               if (exit === REPLACE_EXIT.folder) one.item.own.spoiled = true
               drop(one.item)
@@ -167,17 +212,17 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             }
             // 여기부터는 임시 파일이 하나뿐인 온전한 새 내용일 수 있다. 지우지 않는다
             else if (exit === undefined) {
-              unsure.set(server.id, [...(unsure.get(server.id) ?? []), { folder: folderOf(temp), target: one.item.target }])
-              settle(one, new Warned(`덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${temp}에 있어요`))
-            }
-            else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
+              // 취소한 줄은 이어 하지 않으니 어디에 남았는지 알린다
+              if (one.item.signal.aborted && !paused(one.item.signal)) settle(one, new Warned(`덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${temp}에 있어요`))
+              else settle(one, new Interrupted())
+            } else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
           }
         }
         await tidy(server, session)
       })
     } catch {
       // 열린 연결이 없다. 시작하지 않은 것이다
-      for (const one of open) refuse(one, new UploadError('disconnected'))
+      for (const one of open) refuse(one, new UploadError('disconnected'), true)
     }
   }
 
@@ -212,6 +257,12 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
         queue.push(one)
         void pump(item.server)
       })
+    },
+    settled,
+    /** 결과를 모르는 덮어쓰기. 적어 두었다가 다시 넣는다 */
+    unsure: (): [string, Unsure[]][] => [...unsure].filter(([, list]) => list.length),
+    restore(saved: [string, Unsure[]][]): void {
+      for (const [serverId, list] of saved) unsure.set(serverId, list)
     },
     closeAll: (): void => closing.abort()
   }

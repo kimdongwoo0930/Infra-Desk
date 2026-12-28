@@ -2,6 +2,7 @@
 import { openSource, SourceError, type SourceFile } from '../../../localFiles/source'
 import { attrsOf, FileError, whole } from '../../files/list'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
+import { watermark } from '../download/file'
 import type { Share } from '../slots'
 import type { LocalNode } from './scan'
 
@@ -61,49 +62,93 @@ export interface Upload {
   chunk: number
   slots: Share
   workers: number
-  progress: (bytes: number) => void
+  /** 이어 올린다: 확인한 임시 파일의 손잡이. 여기서 닫는다. size와 modifiedAt은 처음 연 때의 것, mode는 다 올리고 되돌릴 권한 */
+  resume?: { handle: Buffer; from: number; size: number; modifiedAt: number; mode?: number }
+  /** 새 파일이 이만큼 크면 올리는 동안 나만 읽게 둔다(이어 붙이려면 남이 못 써야 한다) */
+  guardFrom?: number
+  /** 임시 파일을 새로 만들었다 */
+  created?: (made: Made) => void
+  /** bytes: 옮긴 양. mark: 앞에서부터 빈틈없이 옮긴 곳(답이 온 쓰기만) */
+  progress: (bytes: number, mark: number) => void
+}
+
+export interface Made {
+  size: number
+  modifiedAt: number
+  uid?: number
+  /** 다 올리고 되돌릴 권한 */
+  mode?: number
+  /** 이어 붙일 수 있는 파일. 0600으로 바꾸지 못하는 디스크면 아니다 */
+  resumable: boolean
 }
 
 /** 올린 크기를 돌려준다 */
 export async function uploadFile(job: Upload): Promise<number> {
   const { session, signal, temp } = job
   if (signal.aborted) throw new UploadError('cancelled')
-  const local: SourceFile = await openSource(job.source.path, { follow: job.source.follow, within: job.source.within })
-  let handle: Buffer | undefined
+  let handle: Buffer | undefined = job.resume?.handle
+  const local: SourceFile = await openSource(job.source.path, { follow: job.source.follow, within: job.source.within }).catch((error: unknown) => {
+    if (handle) void session.closeHandle(handle).catch(() => {})
+    throw error
+  })
   let over = false
   let abort = (): void => {}
   try {
-    const opened = await session.createWith(temp, job.mode)
-    if (!Buffer.isBuffer(opened)) throw new UploadError('failed')
-    handle = opened
+    const { resume } = job
+    // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
+    const { size, modifiedAt } = resume ?? local
+    if (resume && local.size < size) throw new UploadError('shrunk')
+    if (!handle) {
+      const made = await session.createWith(temp, job.mode)
+      if (!Buffer.isBuffer(made)) throw new UploadError('failed')
+      handle = made
+    }
+    const opened = handle
     const attrs = async (): Promise<Record<string, unknown>> => attrsOf(await session.fstat(opened))
-    if (job.private && (whole((await attrs())['mode'], 0xffff) & 0o077) !== 0) {
-      await session.fchmod(opened, 0o600)
-      if ((whole((await attrs())['mode'], 0xffff) & 0o077) !== 0) throw new UploadError('exposed')
+    const modeOf = async (): Promise<number> => whole((await attrs())['mode'], 0xffff) & 0o777
+    let restore = resume?.mode
+    if (!resume) {
+      let resumable = true
+      if (job.private) {
+        if (((await modeOf()) & 0o077) !== 0) {
+          await session.fchmod(opened, 0o600)
+          if (((await modeOf()) & 0o077) !== 0) throw new UploadError('exposed')
+        }
+      } else if (job.guardFrom !== undefined && size >= job.guardFrom) {
+        const made = await modeOf()
+        if ((made & 0o077) !== 0) {
+          await session.fchmod(opened, 0o600).catch(() => {})
+          if (((await modeOf()) & 0o077) === 0) restore = made
+          else resumable = false
+        }
+      }
+      const uid = (await attrs())['uid']
+      job.created?.({ size, modifiedAt, ...(typeof uid === 'number' && { uid }), ...(restore !== undefined && { mode: restore }), resumable })
     }
 
-    // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
-    const { size } = local
-    let next = 0
-    let sent = 0
+    const from = resume?.from ?? 0
+    const written = watermark(from)
+    let next = from
+    let sent = from
     const lane = async (): Promise<void> => {
       const buffer = Buffer.allocUnsafe(job.chunk)
       while (next < size && !over) {
         const release = await job.slots.take()
         try {
           if (next >= size || over) return
-          const from = next
-          const length = Math.min(job.chunk, size - from)
-          next = from + length
+          const start = next
+          const length = Math.min(job.chunk, size - start)
+          next = start + length
           for (let at = 0; at < length; ) {
-            const got = await local.read(buffer.subarray(at), length - at, from + at)
+            const got = await local.read(buffer.subarray(at), length - at, start + at)
             if (got === 0) throw new UploadError('shrunk')
             at += got
           }
           if (over) return
-          await session.write(opened, buffer, 0, length, from)
+          await session.write(opened, buffer, 0, length, start)
           sent += length
-          if (!over) job.progress(sent)
+          written.add(start, start + length)
+          if (!over) job.progress(sent, written.at)
         } finally {
           release()
         }
@@ -115,11 +160,13 @@ export async function uploadFile(job: Upload): Promise<number> {
       if (signal.aborted) abort()
       else signal.addEventListener('abort', abort, { once: true })
     })
-    await Promise.race([Promise.all(Array.from({ length: Math.min(job.workers, Math.ceil(size / job.chunk)) }, lane)), cancelled])
+    await Promise.race([Promise.all(Array.from({ length: Math.min(job.workers, Math.ceil((size - from) / job.chunk)) }, lane)), cancelled])
 
     if (whole((await attrs())['size'], Number.MAX_SAFE_INTEGER) !== size) throw new UploadError('failed')
     // 수정한 때는 안 돼도 된다
-    if (local.modifiedAt > 0) await session.ftimes(opened, Math.floor(Date.now() / 1000), Math.floor(local.modifiedAt / 1000)).catch(() => {})
+    if (modifiedAt > 0) await session.ftimes(opened, Math.floor(Date.now() / 1000), Math.floor(modifiedAt / 1000)).catch(() => {})
+    // 되돌리지 못해도 올리기는 된 것이다
+    if (restore !== undefined) await session.fchmod(opened, restore).catch(() => {})
     handle = undefined
     // 닫을 때 알려주는 실패(디스크 할당량)가 있다
     await session.closeHandle(opened)

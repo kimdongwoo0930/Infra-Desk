@@ -44,11 +44,13 @@ export interface Placing {
   /** 덮어쓰기: 같은 이름 창에서 보여 준 것 */
   expected?: Stamp
   restricted?: boolean
+  /** 번호가 붙은 이름을 주기 앞서 */
+  trying?: (name: string) => void
   /** 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
   move?: typeof rename
 }
 
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, move = rename }: Placing = {}): Promise<string> {
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, trying, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
@@ -68,6 +70,7 @@ export async function place(root: string, temp: string, folder: string, name: st
   }
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const target = join(folder, numbered(name, n, false))
+    if (n > 0) trying?.(numbered(name, n, false))
     /** 이 PC에서 새 파일이 보통 갖는 권한(umask) */
     let usual: number
     try {
