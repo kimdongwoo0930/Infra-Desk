@@ -4,7 +4,6 @@ import { revealLabel } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
-import { IconButton } from '../../components/ui/IconButton'
 import { transferListMaxPx } from '../../config/transfer'
 import { active, detailText, summaryText } from './format'
 import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
@@ -39,7 +38,8 @@ function Line({ row }: { row: Row }) {
   const stopped = row.state === 'stopped'
   const detail = detailText(row, row.speed)
   return (
-    <li className="flex flex-none flex-col gap-1">
+    // 막대가 없는 끝난 줄도 도는 줄과 높이가 같게
+    <li className="flex min-h-12.5 flex-none flex-col gap-1">
       <div className="flex items-center gap-2 text-small">
         <span className="min-w-0 flex-1 truncate" title={title}>
           {title}
@@ -68,7 +68,18 @@ function Line({ row }: { row: Row }) {
         <span className={cx('min-w-0 flex-1 tabular-nums', stopped ? 'line-clamp-2 text-danger' : 'truncate text-ink-muted')} title={detail}>
           {detail}
         </span>
-        {row.state === 'done' && <IconButton size="sm" label={revealLabel(window.api.os)} icon={<FolderSearch />} onClick={() => void reveal(row.id)} />}
+        {row.state === 'done' && (
+          // 줄이 높아지지 않게 글 높이에 맞춘 단추
+          <button
+            type="button"
+            aria-label={revealLabel(window.api.os)}
+            title={revealLabel(window.api.os)}
+            onClick={() => void reveal(row.id)}
+            className="-my-0.5 flex size-5 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
+          >
+            <FolderSearch className="size-3.5" />
+          </button>
+        )}
       </div>
     </li>
   )

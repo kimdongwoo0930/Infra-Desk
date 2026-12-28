@@ -53,8 +53,17 @@ test('모두에 적용은 할 수 있는 것에만 하고, 덮어쓰기와 합�
 
 test('합치지 않기로 한 폴더 안의 것은 묻지 않고 수에서도 뺀다', () => {
   const same = [folder, one(1, { within: 0 }), one(2, { within: 0 }), one(3)]
-  assert.equal(restOf(same, 0, new Map(), 'merge'), 3)
+  assert.equal(restOf(same, 0, new Map(), 'merge'), 0)
   assert.equal(restOf(same, 0, new Map(), 'skip'), 1)
   assert.equal(restOf(same, 0, new Map(), 'rename'), 1)
   assert.equal(reached(same[1]!, same, new Map([[0, { key: 0, do: 'skip' }]])), false)
+})
+
+test('남은 것의 수는 고른 답을 정말로 적용할 수 있는 것만', () => {
+  const inside = [folder, ...[1, 2, 3, 4, 5, 6, 7].map((key) => one(key, { within: 0 }))]
+  assert.equal(restOf(inside, 0, new Map(), 'merge'), 0)
+  assert.equal(restOf([folder, one(1, { incoming: 'dir', existing: 'dir', canMerge: true, canOverwrite: false })], 0, new Map(), 'merge'), 1)
+  const mixed = [one(0), one(1), one(2), one(3, { incoming: 'dir', existing: 'dir', canMerge: true, canOverwrite: false })]
+  assert.equal(restOf(mixed, 0, new Map(), 'overwrite'), 2)
+  assert.equal(restOf(mixed, 0, new Map(), 'skip'), 3)
 })

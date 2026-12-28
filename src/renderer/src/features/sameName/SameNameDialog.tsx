@@ -79,7 +79,7 @@ function Question({ asked, server }: { asked: Asked; server: string }) {
         enter()
       }}
     >
-      <p className="text-small break-all text-ink-muted">{server}</p>
+      <p className="text-small break-all text-ink-muted">{asked.place ?? server}</p>
       <p className="text-body break-all text-ink-secondary">
         <span className="font-mono text-small text-ink">{revealed(asked.path)}</span>
         {asked.note && ` · ${asked.note}`}
@@ -116,7 +116,9 @@ function Question({ asked, server }: { asked: Asked; server: string }) {
               </span>
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-body-strong">{option.label}</span>
-                <span className="text-small break-all text-ink-muted">{option.hint}</span>
+                <span className="text-small break-all text-ink-muted">
+                  {option.value !== 'rename' ? option.hint : choice === 'rename' ? `아래 이름으로 ${rename.verb}` : `${revealed(name.trim() || rename.suggested)}로 ${rename.verb}`}
+                </span>
               </span>
             </RadioGroup.Item>
             {option.value === 'rename' && choice === 'rename' && (

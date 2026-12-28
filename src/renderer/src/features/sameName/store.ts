@@ -11,6 +11,7 @@ export interface ItemInfo {
 export interface Option {
   value: Do
   label: string
+  /** 'rename'은 고르지 않았을 때 될 이름을 대신 적는다 */
   hint: string
   off?: boolean
 }
@@ -18,6 +19,8 @@ export interface Option {
 export interface Question {
   serverId: string
   title: string
+  /** 같은 이름이 있는 곳. 없으면 서버 이름과 주소 */
+  place?: string
   /** 같은 이름이 있는 자리 */
   path: string
   /** '붙여넣는 3개 중 2번째' */
@@ -29,6 +32,8 @@ export interface Question {
   rename: {
     suggested: string
     isFolder: boolean
+    /** '받아요', '붙여넣어요' */
+    verb: string
     /** 못 쓰면 까닭 */
     check(name: string): Promise<string | null>
   }

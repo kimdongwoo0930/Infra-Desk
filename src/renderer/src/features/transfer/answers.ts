@@ -33,9 +33,18 @@ export function reached(one: SameName, same: SameName[], answers: ReadonlyMap<nu
   return true
 }
 
-/** 지금 것에 what을 고르면 뒤에 정말 물을 것의 수 */
+/** 지금 것에 고른 what을 뒤의 것에도 적용하면 정말로 적용되는 수. 할 수 없어 다시 물을 것은 세지 않는다 */
 export function restOf(same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, what: Do, setting: OnSameName = 'ask'): number {
   const now = same[index]!
   const next = new Map(answers).set(now.key, what === 'rename' ? { key: now.key, do: 'rename', name: now.suggested } : { key: now.key, do: what })
-  return same.slice(index + 1).filter((one) => !next.has(one.key) && !bySetting(one, setting) && reached(one, same, next)).length
+  let count = 0
+  for (const one of same.slice(index + 1)) {
+    if (next.has(one.key) || !reached(one, same, next)) continue
+    const own = bySetting(one, setting)
+    const answer = own ?? applied(one, what)
+    if (!answer) continue
+    next.set(one.key, answer)
+    if (!own) count++
+  }
+  return count
 }

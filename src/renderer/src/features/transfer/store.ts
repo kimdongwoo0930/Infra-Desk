@@ -130,6 +130,8 @@ export async function download(serverId: string, paths: string[]): Promise<void>
   preparing.set(serverId, mine)
   const current = (): boolean => preparing.get(serverId) === mine
   const slow = setTimeout(() => current() && useTransfers.setState((s) => ({ looking: { ...s.looking, [serverId]: true as const } })), removeLookNoticeMs)
+  /** 받는 폴더의 글. 창과 목록에 적는다 */
+  const to = downloadDir()
   try {
     const look = await api.transfers.look(serverId, paths)
     clearTimeout(slow)
@@ -140,9 +142,8 @@ export async function download(serverId: string, paths: string[]): Promise<void>
       return
     }
     const { ticket, same, skipped } = look.value
-    const answers = await answerSame(serverId, ticket, same, current)
+    const answers = await answerSame(serverId, ticket, to, same, current)
     if (!answers) return void api.transfers.lookCancel(serverId)
-    const to = downloadDir()
     const started = await api.transfers.start(serverId, ticket, answers)
     if (!started.ok) return warn(started.message)
     for (const id of started.value) folders.set(id, to)
@@ -162,7 +163,7 @@ export async function download(serverId: string, paths: string[]): Promise<void>
 }
 
 /** 설정대로 하고 남은 것은 묻는다. 모두 취소하면 undefined */
-async function answerSame(serverId: string, ticket: number, same: SameName[], current: () => boolean): Promise<NameAnswer[] | undefined> {
+async function answerSame(serverId: string, ticket: number, to: string, same: SameName[], current: () => boolean): Promise<NameAnswer[] | undefined> {
   const answers = new Map<number, NameAnswer>()
   const setting = useData.getState().settings?.files.onSameName ?? 'ask'
   let forAll: Do | undefined
@@ -175,7 +176,7 @@ async function answerSame(serverId: string, ticket: number, same: SameName[], cu
     }
     // 창은 그 서버의 화면 위에
     selectServer(serverId)
-    const answer = await askSameName(question(serverId, ticket, same, index, answers, setting), current)
+    const answer = await askSameName(question(serverId, ticket, to, same, index, answers, setting), current)
     if (!answer || !current()) return undefined
     answers.set(one.key, answer.do === 'rename' ? { key: one.key, do: 'rename', name: answer.name } : { key: one.key, do: answer.do })
     if (answer.all) forAll = answer.do
@@ -183,7 +184,7 @@ async function answerSame(serverId: string, ticket: number, same: SameName[], cu
   return [...answers.values()]
 }
 
-function question(serverId: string, ticket: number, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName): Question {
+function question(serverId: string, ticket: number, to: string, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName): Question {
   const one = same[index]!
   const computer = computerName(window.api.os)
   const folder = one.incoming === 'dir'
@@ -193,18 +194,19 @@ function question(serverId: string, ticket: number, same: SameName[], index: num
       ? { value: 'merge', label: '합치기', hint: '없는 파일은 넣고, 같은 이름의 파일은 다시 물어봐요' }
       : { value: 'overwrite', label: '덮어쓰기', hint: one.canOverwrite ? `이 ${computer}의 파일을 받을 파일로 바꿔요` : folder || one.existing === 'dir' ? '폴더는 덮어쓰지 않아요' : '파일끼리만 덮어써요', off: !one.canOverwrite },
     { value: 'skip', label: '건너뛰기', hint: '이 항목은 받지 않아요' },
-    { value: 'rename', label: '이름 바꿔서 다운로드', hint: '아래 이름으로 받아요' }
+    { value: 'rename', label: '이름 바꿔서 다운로드', hint: '' }
   ]
   return {
     serverId,
     title: folder ? '같은 이름의 폴더가 있어요' : '같은 이름의 파일이 있어요',
+    place: `받는 폴더 · ${revealed(to)}`,
     path: one.path,
     note: same.length > 1 ? `같은 이름 ${same.length}개 중 ${index + 1}번째` : undefined,
     there: { label: `이 ${computer}에 있는 것`, what: what(one.existing, one.there.size), modifiedAt: one.there.modifiedAt },
     coming: { label: folder ? '받을 폴더' : '받을 파일', what: what(one.incoming, one.coming.size), modifiedAt: one.coming.modifiedAt },
     options,
     initial: one.canMerge ? 'merge' : 'rename',
-    rename: { suggested: one.suggested, isFolder: folder, check: (name) => api.transfers.checkName(serverId, ticket, one.key, name) },
+    rename: { suggested: one.suggested, isFolder: folder, verb: '받아요', check: (name) => api.transfers.checkName(serverId, ticket, one.key, name) },
     rest: (choice) => restOf(same, index, answers, choice, setting),
     many: same.length > 1
   }

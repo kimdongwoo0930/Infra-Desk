@@ -384,7 +384,7 @@ const decided = (look: PasteLook, choice: SameChoice | undefined): SameChoice | 
 /** 트리가 아는 그 폴더의 이름들. 마지막에는 main이 다시 본다 */
 const namesIn = (serverId: string, folder: string): Set<string> => new Set((treeOf(serverId)?.folders[folder]?.entries ?? []).map((entry) => sameNameKey(entry.name)))
 
-function question(serverId: string, folder: string, look: PasteLook, note: string | undefined, rest: number): Question {
+function question(serverId: string, folder: string, look: PasteLook, note: string | undefined, rest: PasteLook[]): Question {
   const to = look.to!
   const isFolder = look.from.kind === 'dir'
   const what = (info: PasteInfo): string => (info.kind === 'dir' ? '폴더' : info.kind === 'link' ? '링크' : sizeText(info.size))
@@ -399,19 +399,21 @@ function question(serverId: string, folder: string, look: PasteLook, note: strin
     options: [
       { value: 'overwrite', label: '덮어쓰기', hint: overwritable(look) ? '서버 파일의 권한과 소유자는 그대로 둬요' : isFolder || to.kind === 'dir' ? '폴더는 덮어쓰지 않아요' : '파일끼리만 덮어써요', off: !overwritable(look) },
       { value: 'skip', label: '건너뛰기', hint: '이 항목은 붙여넣지 않아요' },
-      { value: 'rename', label: '이름 바꿔서 붙여넣기', hint: '아래 이름으로 붙여넣어요' }
+      { value: 'rename', label: '이름 바꿔서 붙여넣기', hint: '' }
     ],
     initial: 'rename',
     rename: {
       suggested: freeName(look.name, taken, isFolder),
       isFolder,
+      verb: '붙여넣어요',
       check: async (typed) => {
         const checked = checkFileName(typed)
         if (!checked.ok) return checked.message
         return namesIn(serverId, folder).has(sameNameKey(checked.name)) ? '이미 있는 이름이에요' : null
       }
     },
-    rest: () => rest,
+    // 덮어쓰기는 파일에만 적용된다
+    rest: (choice) => (choice === 'overwrite' ? rest.filter(overwritable) : rest).length,
     many: note !== undefined
   }
 }
@@ -453,7 +455,7 @@ export async function paste(serverId: string, folder: string): Promise<void> {
         if (!choice) {
           // 창은 그 서버의 화면 위에
           selectServer(serverId)
-          const rest = looked.value.slice(index + 1).filter((one) => asks(one) && !bySetting(one)).length
+          const rest = looked.value.slice(index + 1).filter((one) => asks(one) && !bySetting(one))
           const note = total > 1 ? `붙여넣는 ${total}개 중 ${index + 1}번째` : undefined
           const answer = await askSameName(question(serverId, folder, look, note, rest), () => !stopped.has(serverId))
           if (!answer) break
