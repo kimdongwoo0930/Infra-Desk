@@ -60,6 +60,7 @@ while [ $tries -gt 0 ]; do
   if [ "$given" = "$(cat "$dir/password")" ]; then
     [ "$mode" = not-sudoer ] && { echo 'user is not in the sudoers file.' >&2; exit 1; }
     [ "$mode" = noisy ] && echo '.bashrc가 찍은 글'
+    [ -f "$dir/hook" ] && . "$dir/hook"
     exec "$@"
   fi
   echo 'Sorry, try again.' >&2
@@ -80,6 +81,9 @@ export function fakeSudo(mode: SudoMode = 'password', password = 'sudo-pass') {
     path,
     password,
     set: (next: SudoMode) => writeFileSync(join(dir, 'mode'), next),
+    /** 비밀번호가 맞은 뒤, 명령을 돌리기 전에 /bin/sh가 읽을 글. 지우려면 빈 글 */
+    hook: (text: string) => writeFileSync(join(dir, 'hook'), text),
+    dir,
     /** 불릴 때의 인자 */
     calls: () => lines('calls'),
     /** 표준 입력으로 받은 비밀번호들 */

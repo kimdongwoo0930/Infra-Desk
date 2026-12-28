@@ -78,7 +78,7 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
             action={
               // 글자가 아닌 파일은 다시 읽어도 같다
               doc.code === 'not-text' || doc.code === 'not-utf8' ? undefined : doc.code === 'need-admin' || doc.code === 'mac-protected' ? (
-                <AdminAction serverId={server.id} code={doc.code} />
+                <AdminAction serverId={server.id} path={path} code={doc.code} />
               ) : (
                 <Button size="sm" onClick={() => void loadDoc(server.id, path)}>
                   다시 시도
@@ -122,8 +122,9 @@ function Header({ serverId, path, doc, connected }: { serverId: string; path: st
       </span>
       {file?.admin && (
         <Tip text="관리자 권한으로 보고 있어요">
-          <span tabIndex={0} aria-label="관리자 권한" className="flex flex-none text-ink-muted">
-            <Lock className="size-3.5" />
+          <span tabIndex={0} className="flex flex-none items-center gap-1 text-small text-ink-muted">
+            <Lock aria-hidden="true" className="size-3.5" />
+            관리자 권한
           </span>
         </Tip>
       )}

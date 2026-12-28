@@ -8,6 +8,8 @@ export const hostMaxChars = 253
 export const userMaxChars = 64
 /** 비밀번호와 키 암호의 길이. 줄이면 긴 암호를 받지 않는다 */
 export const secretMaxChars = 1024
+/** sudo 비밀번호의 길이(글자). 넘으면 창에서 알리고 보내지 않는다 */
+export const sudoPasswordMaxChars = 1024
 /** 파일과 폴더 경로의 길이. 줄이면 깊은 곳의 키 파일과 다운로드 폴더를 받지 않는다 */
 export const pathMaxChars = 1024
 /** 화면에서 온 글과 저장 파일의 글 한 칸의 길이. 넘는 값은 거절하거나 버린다 */
@@ -64,5 +66,8 @@ export const fileDiffLimits = { lines: 8, chars: 200, edits: 500 }
 /** 맞은 sudo 비밀번호를 마지막으로 쓴 뒤 기억하는 시간 */
 export const adminIdleMs = 15 * 60_000
 
-/** 관리자 권한 저장의 창을 저장할 때마다 띄운다. false면 비밀번호를 기억하는 동안 한 번 확인한 파일은 묻지 않는다 */
+/** 계속 쓰고 있어도 비밀번호를 받은 때부터 이 시간이 지나면 지우고 다시 묻는다. 도는 저장은 끝까지 한다 */
+export const adminMaxMs = 60 * 60_000
+
+/** 관리자 권한 저장의 창을 저장할 때마다 띄운다. false면 확인한 파일은 그때부터 adminIdleMs 동안 묻지 않는다 */
 export const adminSaveAsksEachTime: boolean = true

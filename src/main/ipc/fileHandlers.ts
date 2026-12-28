@@ -9,7 +9,7 @@ import { isId } from './validate'
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
-export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock'>, data: Pick<DataService, 'servers'>) {
+export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel'>, data: Pick<DataService, 'servers'>) {
   const known = (id: unknown): id is string => isId(id) && data.servers.get(id) !== undefined
   return {
     home: (serverId: unknown) => (known(serverId) ? files.home(serverId) : invalid()),
@@ -20,7 +20,9 @@ export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'r
       known(serverId) && isCleanPath(path) && Number.isSafeInteger(ticket) && typeof text === 'string' && (asAdmin === undefined || typeof asAdmin === 'boolean')
         ? files.save(serverId, path, ticket as number, text, asAdmin === true)
         : invalid(),
-    sudoAsks: (serverId: unknown) => (known(serverId) ? files.sudoAsks(serverId) : invalid()),
+    sudoAsks: (serverId: unknown, path?: unknown) =>
+      known(serverId) && (path === undefined || isCleanPath(path)) ? files.sudoAsks(serverId, path) : invalid(),
+    unlockCancel: (serverId: unknown) => void (known(serverId) && files.unlockCancel(serverId)),
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock: (serverId: unknown, password: unknown) =>
       known(serverId) && typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password) ? files.unlock(serverId, password) : invalid(),
@@ -35,7 +37,7 @@ export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'r
 }
 
 /** ipcMain에 올리는 모양 */
-export function fileChannels(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock'>, data: Pick<DataService, 'servers'>) {
+export function fileChannels(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel'>, data: Pick<DataService, 'servers'>) {
   const h = createFileHandlers(files, data)
-  return { [INVOKE.filesHome]: h.home, [INVOKE.filesList]: h.list, [INVOKE.filesRead]: h.read, [INVOKE.filesProgress]: h.progress, [INVOKE.filesSave]: h.save, [INVOKE.filesCheck]: h.check, [INVOKE.filesSettle]: h.settle, [INVOKE.filesDrop]: h.drop, [INVOKE.filesSudoAsks]: h.sudoAsks, [INVOKE.filesUnlock]: h.unlock } satisfies Record<string, (...args: unknown[]) => unknown>
+  return { [INVOKE.filesHome]: h.home, [INVOKE.filesList]: h.list, [INVOKE.filesRead]: h.read, [INVOKE.filesProgress]: h.progress, [INVOKE.filesSave]: h.save, [INVOKE.filesCheck]: h.check, [INVOKE.filesSettle]: h.settle, [INVOKE.filesDrop]: h.drop, [INVOKE.filesSudoAsks]: h.sudoAsks, [INVOKE.filesUnlock]: h.unlock, [INVOKE.filesUnlockCancel]: h.unlockCancel } satisfies Record<string, (...args: unknown[]) => unknown>
 }

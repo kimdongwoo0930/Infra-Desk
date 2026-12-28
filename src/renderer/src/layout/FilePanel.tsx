@@ -98,7 +98,7 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           {!tree && failed ? (
             <Failure text={failed} retry={() => retryTree(server.id)} />
           ) : tree && rootError ? (
-            <Failure text={rootError} code={rootFolder?.code} serverId={server.id} retry={() => refreshTree(server.id)} />
+            <Failure text={rootError} code={rootFolder?.code} serverId={server.id} path={tree!.root} retry={() => refreshTree(server.id)} />
           ) : tree ? (
             <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} />
           ) : (
@@ -192,7 +192,7 @@ function PathInput({ serverId, root, disabled, admin }: { serverId: string; root
   )
 }
 
-function Failure({ text, retry, serverId, code }: { text: string; retry: () => void; serverId?: string; code?: string }) {
+function Failure({ text, retry, serverId, path = '/', code }: { text: string; retry: () => void; serverId?: string; path?: string; code?: string }) {
   return (
     <div role="alert" title={text === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
       <EmptyState
@@ -200,7 +200,7 @@ function Failure({ text, retry, serverId, code }: { text: string; retry: () => v
         title={text}
         action={
           serverId && (code === 'need-admin' || code === 'mac-protected') ? (
-            <AdminAction serverId={serverId} code={code} />
+            <AdminAction serverId={serverId} path={path} code={code} />
           ) : (
             <Button size="sm" onClick={retry}>
               다시 시도
@@ -395,7 +395,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           <span title={row.text} className="min-w-0 truncate text-small text-ink-muted">
             {row.text}
           </span>
-          <AdminAction serverId={serverId} code={row.code} inline />
+          <AdminAction serverId={serverId} path={row.key.slice('error:'.length)} code={row.code} inline />
         </div>
       )
     }
@@ -424,6 +424,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         key={entry.path}
         role="treeitem"
         data-row={index}
+        data-path={entry.path}
         aria-level={level}
         aria-posinset={row.position}
         aria-setsize={row.of}

@@ -59,3 +59,11 @@ export type SaveOutcome =
 
 /** 연 뒤에 서버의 파일이 어떤지. 크기와 고친 때만 본 것 */
 export type FileState = 'same' | 'changed' | 'gone'
+
+/** 관리자 권한의 창을 띄우기 전에 묻는 것 */
+export interface SudoAsks {
+  /** sudo 비밀번호를 받아야 한다 */
+  password: boolean
+  /** 이 파일의 저장을 조금 전에 확인했다 */
+  confirmed: boolean
+}

@@ -152,6 +152,29 @@ async function createTemp({ session, temps, root }: SaveJob): Promise<{ path: st
   throw new SaveError('no-temp')
 }
 
+/**
+ * 스크립트가 쓸 빈 자리(사본, 새 파일의 임시 자리)를 우리가 먼저 만든다. 이미 있으면 실패하고 0600이다.
+ * 만들지 못하면 false (서버가 안 된다고 답한 것)
+ */
+async function reserve({ session, temps }: SaveJob, path: string): Promise<boolean> {
+  temps.made(path)
+  try {
+    const handle = await session.createTemp(path)
+    if (!Buffer.isBuffer(handle)) throw new SftpError()
+    try {
+      await makePrivate(session, handle)
+    } finally {
+      await session.closeHandle(handle).catch(() => {})
+    }
+    return true
+  } catch (error) {
+    if (statusOf(error) === undefined) throw error
+    temps.gone(path)
+    if (statusOf(error) === SFTP_STATUS.permissionDenied) return false
+    throw error
+  }
+}
+
 /** 내용을 쓰기 전에 남이 읽을 수 없는지 본다. 서버가 권한을 강제하면 한 번 고쳐 본다 */
 async function makePrivate(session: Session, handle: Buffer): Promise<void> {
   const open = async (): Promise<boolean> => (modeOf(await session.fstat(handle)) & 0o077) !== 0
@@ -223,7 +246,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
   const { session, path, bytes, seen, signal, temps, root } = job
   const gone = (): Saved => ({ kind: 'gone', snapshot: { size: 0, modifiedAt: 0, mode: seen.mode, gone: true } })
   /** 지워도 되는 임시 파일 */
-  let temp: string | undefined
+  let spare: string[] = []
   try {
     // 1
     const before = await look(session, path)
@@ -233,7 +256,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (before) await writable(session, path)
     // 2
     const made = await createTemp(job)
-    temp = made.path
+    spare = [made.path]
     try {
       await makePrivate(session, made.handle)
       await upload(job, made.handle)
@@ -246,22 +269,26 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (!seen.gone && seen.cksum === undefined) return await compare(job)
     const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
     const written = await cksumInPieces(bytes)
-    // 임시 파일과 같은 폴더의 같은 모양 이름
-    const backup = made.path.replace(/[0-9a-f]{24}$/, randomBytes(12).toString('hex'))
+    const name = `infradesk-${randomBytes(12).toString('hex')}`
+    // 덮어쓰면 임시 파일 옆에 사본을, 새로 만들면 그 파일의 폴더에 임시 자리를
+    const side = seen.gone ? joinPath(path.slice(0, path.lastIndexOf('/')) || '/', `.${name}`) : made.path.replace(/[0-9a-f]{24}$/, name.slice(-24))
+    if (!(await reserve(job, side))) throw new SaveError(seen.gone ? 'no-create' : 'untouched')
+    spare.push(side)
     const script = seen.gone
-      ? createScript(made.path, path, seen.mode, written, marks, root)
-      : overwriteScript({ temp: made.path, target: path, backup, expected: seen.cksum!, next: written }, marks, root)
-    temps.keep(made.path)
-    temp = undefined
+      ? createScript({ temp: made.path, stage: side, target: path, mode: seen.mode, next: written }, marks, root)
+      : overwriteScript({ temp: made.path, target: path, backup: side, expected: seen.cksum!, next: written }, marks, root)
+    const sent = spare
+    for (const file of sent) temps.keep(file)
+    spare = []
     const ran = await job.run(script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs }).catch((error: unknown) => {
       // sudo가 시작하지 못했으면 원래 파일에 손댄 것이 없다
-      if (error instanceof SudoError) temp = made.path
+      if (error instanceof SudoError) spare = sent
       throw error
     })
     // 명령을 받지 않았거나 스크립트가 시작하지 않고 끝났으면 원래 파일에 손댄 것이 없다(답 없이 끊긴 것은 모른다)
     const notRun = ran.ok ? ran.exit !== null && !ran.stdout.includes(`${marks.start}\n`) : ran.code === 'refused'
     if (notRun) {
-      temp = made.path
+      spare = sent
       throw new SaveError(session.dead ? 'disconnected' : 'no-command')
     }
     const exit = ran.ok ? ran.exit : null
@@ -271,10 +298,10 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
       const seenNow = after?.size === bytes.length ? after : undefined
       return { kind: 'saved', uid: seenNow?.uid, snapshot: { size: bytes.length, modifiedAt: seenNow?.modifiedAt ?? 0, mode: seenNow?.mode ?? seen.mode, cksum: written } }
     }
-    if (exit === SAVE_EXIT.broken) throw new SaveError('broken', made.path, backup)
+    if (exit === SAVE_EXIT.broken) throw new SaveError('broken', made.path, side)
     // 원래 파일이 그대로인 것
     if (exit !== null && UNTOUCHED.includes(exit)) {
-      temp = made.path
+      spare = sent
       if (exit === SAVE_EXIT.unsafeFolder) throw new SaveError('unsafe-folder')
       if (exit === SAVE_EXIT.noBackup || exit === SAVE_EXIT.restored || exit === SAVE_EXIT.notWritten) throw new SaveError('untouched')
       if (exit === SAVE_EXIT.noCreate) throw new SaveError('no-create')
@@ -287,7 +314,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
       }
       return await compare(job)
     }
-    throw new SaveError('unknown', made.path, seen.gone ? undefined : backup)
+    throw new SaveError('unknown', made.path, side)
   } catch (error) {
     if (error instanceof SaveError || error instanceof SudoError) throw error
     if (statusOf(error) === SFTP_STATUS.permissionDenied) throw new SaveError('permission')
@@ -295,9 +322,9 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (error instanceof FileError && error.kind === 'permission') throw new SaveError('permission')
     throw new SaveError(session.dead ? 'disconnected' : 'upload')
   } finally {
-    if (temp) {
-      temps.made(temp)
-      if (await removeTemp(session, temp)) temps.gone(temp)
+    for (const file of spare) {
+      temps.made(file)
+      if (await removeTemp(session, file)) temps.gone(file)
     }
   }
 }

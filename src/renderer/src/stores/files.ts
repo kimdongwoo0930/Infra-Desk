@@ -89,6 +89,8 @@ function listed(tree: Tree, list: FileList): Partial<Tree> {
   return { folders, expanded }
 }
 
+const DENIED: readonly string[] = ['permission', 'need-admin', 'mac-protected', 'admin-denied', 'no-admin', 'sudo-unusable']
+
 /** 다시 읽을 때는 이전 값을 둔 채 바꾼다 */
 export async function readFolder(serverId: string, path: string): Promise<void> {
   const mine = ticket(folderKey(serverId, path))
@@ -97,7 +99,11 @@ export async function readFolder(serverId: string, path: string): Promise<void> 
   if (!mine()) return
   // 그사이 사라져서 빠진 폴더의 답은 버린다
   if (!useFiles.getState().trees[serverId]?.folders[path]) return
-  if (!result.ok) return setFolder(serverId, path, (old) => ({ ...old, error: result.message, code: result.code, loading: false }))
+  if (!result.ok) {
+    // 권한이 거절되면 앞서 본 목록과 관리자 표시를 남기지 않는다
+    const denied = DENIED.includes(result.code)
+    return setFolder(serverId, path, (old) => ({ ...(!denied && old), error: result.message, code: result.code, loading: false }))
+  }
   change(serverId, (t) => listed(t, { ...result.value, path }))
 }
 
@@ -115,7 +121,7 @@ function shownFolders(tree: Tree): string[] {
 }
 
 /** 그 폴더만의 일이 아닌 실패(끊김 등). 남은 것을 읽으면 그때마다 새로 로그인한다 */
-const isFatal = (folder?: Folder): boolean => folder?.error !== undefined && !['not-found', 'not-dir', 'permission', 'need-admin', 'mac-protected', 'admin-denied', 'no-admin', 'sudo-unusable'].includes(folder.code ?? '')
+const isFatal = (folder?: Folder): boolean => folder?.error !== undefined && !['not-found', 'not-dir', ...DENIED].includes(folder.code ?? '')
 
 /** 읽지 않고 남긴 폴더에도 같은 까닭을 적는다. 화면이 스스로 다시 읽지 않게 */
 function giveUp(serverId: string, cause: Folder): void {
@@ -330,7 +336,7 @@ async function move(serverId: string, path: string): Promise<string | null> {
   let result = await api.files.list(serverId, path)
   if (!mine()) return null
   // 사용자가 가려던 곳이라 바로 묻는다
-  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId))) {
+  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId, path))) {
     result = await api.files.list(serverId, path)
     if (!mine()) return null
   }

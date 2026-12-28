@@ -45,7 +45,7 @@ export const settleRetries = 3
 export const fileCopyMaxMs = 60_000
 
 /** 비밀번호를 기억하는 시간은 창의 도움말에도 적혀서 shared에 있다 */
-export { adminIdleMs } from '../../shared/config/limits'
+export { adminIdleMs, adminMaxMs } from '../../shared/config/limits'
 /** 관리자 통로(root의 sftp-server)를 쓰고 나서 이만큼 쉬면 닫는다. 늘리면 다시 여는 일이 줄지만 root로 도는 것이 서버에 오래 남는다 */
 export const adminChannelIdleMs = 30_000
 /** sudo의 물음이나 시작 표시를 기다리는 시간(ms). 늘리면 느린 서버를 더 기다리고, 답 없는 sudo(2단계 인증 등)를 늦게 포기한다 */
@@ -55,5 +55,4 @@ export const sudoNoiseMaxBytes = 64 * 1024
 /** 화면이 잠기거나 잠자기에 들어가면 관리자 비밀번호를 지운다 */
 export const adminForgetOnLock = true
 
-/** 화면에서 받는 sudo 비밀번호의 가장 긴 길이(글자) */
-export const sudoPasswordMaxChars = 1024
+export { sudoPasswordMaxChars } from '../../shared/config/limits'

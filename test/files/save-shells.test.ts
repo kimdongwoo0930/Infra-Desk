@@ -2,10 +2,10 @@
 // cksum의 값은 진짜 cksum과 견준다
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { adminScript } from '../../src/main/commands/files/common/admin'
+import { adminScript, probeScript, rootInput } from '../../src/main/commands/files/common/admin'
 import { createScript, overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
 import { scriptLine, stdinScriptLine } from '../../src/main/commands/run'
 import { cksum } from '../../src/main/ssh/files/cksum'
@@ -30,8 +30,15 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
     mkdirSync(folder)
     const temp = join(root, 'infradesk-temp')
     const backup = join(root, 'infradesk-backup')
+    const stage = join(folder, '.infradesk-stage')
+    /** 앱이 SFTP로 먼저 만들어 두는 빈 자리 */
+    const reserve = (file: string): void => writeFileSync(file, '', { mode: 0o600 })
+    const make = (target: string) => {
+      reserve(stage)
+      return createScript({ temp, stage, target, mode: 0o600, next: cksum(Buffer.from('new\n')) }, MARKS).script
+    }
     const over = (target: string, seen: string) => overwriteScript({ temp, target, backup, expected: cksum(Buffer.from(seen)), next: cksum(Buffer.from('new\n')) }, MARKS)
-    const run = (script: string) => spawnSync(shell, ['-c', scriptLine(script)], { cwd: root, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
+    const run = (script: string) => (reserve(backup), spawnSync(shell, ['-c', scriptLine(script)], { cwd: root, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } }))
     for (const name of names) {
       const target = join(folder, name)
       writeFileSync(target, 'old\n', { mode: 0o640 })
@@ -46,13 +53,13 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
       // 본 것과 다르면 손대지 않는다
       assert.equal(run(over(target, 'old\n').script).status, SAVE_EXIT.changed, shell)
       // 있는 것은 새로 만들지 않는다
-      assert.equal(run(createScript(temp, target, 0o600, cksum(Buffer.from('new\n')), MARKS).script).status, SAVE_EXIT.target, shell)
+      assert.equal(run(make(target)).status, SAVE_EXIT.target, shell)
       rmSync(target)
       assert.equal(run(over(target, 'new\n').script).status, SAVE_EXIT.target, shell)
       writeFileSync(temp, 'new\n')
-      const made = run(createScript(temp, target, 0o600, cksum(Buffer.from('new\n')), MARKS).script)
+      const made = run(make(target))
       assert.deepEqual([made.status, made.stdout], [0, `mark-start\nmark-done ${cksum(Buffer.from('new\n'))}\n`], shell)
-      assert.deepEqual([readFileSync(target, 'utf8'), statSync(target).mode & 0o777], ['new\n', 0o600])
+      assert.deepEqual([readFileSync(target, 'utf8'), statSync(target).mode & 0o777, existsSync(stage), existsSync(temp)], ['new\n', 0o600, false, false])
     }
     rmSync(temp, { force: true })
     assert.equal(run(over(join(folder, names[1]!), 'new\n').script).status, SAVE_EXIT.noTemp, shell)
@@ -60,15 +67,67 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
   }
 })
 
-// sudo에 보내는 글: 로그인 셸을 거쳐도 표준 입력이 sudo까지 남아야 하고, 비밀번호 뒤의 입력은 명령에 닿지 않아야 한다
-test('관리자 글은 어느 로그인 셸에서도 비밀번호를 읽고, 남은 입력은 다음 명령에 흘리지 않는다', { skip: windows }, () => {
+// sudo에 보내는 글: 로그인 셸을 거쳐도 표준 입력이 sudo까지 남아야 하고, 비밀번호 뒤의 글은 root의 셸이 읽는다
+test('관리자 글은 어느 로그인 셸에서도 비밀번호를 읽고, sudo의 인자에는 없고, 반만 오면 돌지 않는다', { skip: windows }, () => {
   for (const shell of shells) {
     const root = tempDir()
     const sudo = fakeSudo('password', `p ss"w'rd $HOME \`x\``)
     const marks = { prompt: 'ask-mark:', started: 'go-mark' }
-    const script = adminScript(sudo.path, marks, { label: '', script: `printf '[%s]' "$(cat)"\n`, requester: 'user', risk: 'read' }).script
-    const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${sudo.password}\nleft over\n`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
+    const body = `touch ran; printf '[%s]' "$(cat)"\n`
+    const script = adminScript(sudo.path, marks, { label: '', script: body, requester: 'user', risk: 'read' }).script
+    assert.ok(!script.includes('touch ran'), script)
+    const run = (input: string) => spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${sudo.password}\n${input}`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
+    const cut = run(rootInput(body).slice(0, -'\n} </dev/null\n'.length))
+    assert.notEqual(cut.status, 0, shell)
+    assert.deepEqual([cut.stdout, existsSync(join(root, 'ran'))], ['go-mark', false], shell)
+    // 안의 cat은 남은 글을 먹지 않는다
+    const ran = run(rootInput(body))
     assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, 'go-mark[]', 'ask-mark:'], `${shell}: ${ran.stderr}`)
-    assert.deepEqual(sudo.received(), [sudo.password], shell)
+    assert.deepEqual(sudo.received(), [sudo.password, sudo.password], shell)
   }
+})
+
+test('관리자 글은 아무리 길어도 sudo의 인자에 싣지 않는다', { skip: windows }, () => {
+  const root = tempDir()
+  const sudo = fakeSudo('password', 'pw')
+  const long = 'x'.repeat(2_000_000)
+  const body = `long='${long}'; printf '%s' "${'$'}{#long}"\n`
+  const script = adminScript(sudo.path, { prompt: 'ask-mark:', started: 'go-mark' }, { label: '', script: body, requester: 'user', risk: 'read' }).script
+  assert.ok(script.length < 600, String(script.length))
+  const ran = spawnSync('/bin/sh', ['-c', stdinScriptLine(script)], { cwd: root, input: `pw\n${rootInput(body)}`, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+  assert.deepEqual([ran.status, ran.stdout], [0, `go-mark${long.length}`], ran.stderr)
+})
+
+// 글을 보기만 한다. 돌리면 이 컴퓨터의 진짜 sudo가 불린다
+test('이름이 sudo면 정한 자리에서 먼저 찾고, 절대 경로를 받으면 그것만 쓴다', () => {
+  const made = (sudo: string): string[] => [probeScript(sudo).script, adminScript(sudo, { prompt: 'p', started: 's' }, { label: '', script: ':', requester: 'user', risk: 'read' }).script]
+  for (const script of made('sudo')) assert.match(script, /^for f in \/usr\/bin\/sudo \/run\/wrappers\/bin\/sudo \/usr\/local\/bin\/sudo; do$/m)
+  for (const script of made('/tmp/fake/sudo')) assert.ok(!script.includes('/usr/bin/sudo') && !script.includes('"$s"') && script.includes('/tmp/fake/sudo'), script)
+})
+
+// 남이 사본이나 임시 자리의 이름을 알고 FIFO를 먼저 만들어도 내용이 흘러가지 않는다. 열지 않고 그만둔다
+test('사본이나 임시 자리가 앱이 만든 보통 파일이 아니면 쓰지 않는다', { skip: windows }, () => {
+  const root = tempDir()
+  const [temp, target, side] = ['infradesk-temp', 'conf', 'infradesk-side'].map((name) => join(root, name)) as [string, string, string]
+  const sum = (text: string): string => cksum(Buffer.from(text))
+  const run = (script: string) => spawnSync('/bin/sh', ['-c', script], { timeout: 10_000, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+  writeFileSync(temp, 'new\n')
+  writeFileSync(target, 'old\n')
+  for (const plant of [() => execFileSync('mkfifo', [side]), () => symlinkSync(join(root, 'elsewhere'), side), () => {}]) {
+    rmSync(side, { force: true })
+    plant()
+    const over = run(overwriteScript({ temp, target, backup: side, expected: sum('old\n'), next: sum('new\n') }, MARKS).script)
+    assert.deepEqual([over.status, readFileSync(target, 'utf8')], [SAVE_EXIT.noBackup, 'old\n'])
+    const made = run(createScript({ temp, stage: side, target: join(root, 'fresh'), mode: 0o600, next: sum('new\n') }, MARKS).script)
+    assert.deepEqual([made.status, existsSync(join(root, 'fresh')), existsSync(join(root, 'elsewhere'))], [SAVE_EXIT.noCreate, false, false])
+  }
+})
+
+test('아주 긴 경로도 로그인 셸에 주는 글이 인자 상한을 넘지 않는다', () => {
+  const long = `/${"'".repeat(4095)}`
+  const sums = '4294967295 10485760'
+  const over = overwriteScript({ temp: '/tmp/infradesk-temp', target: long, backup: '/tmp/infradesk-side', expected: sums, next: sums }, MARKS, { uid: 1000 }).script
+  const made = createScript({ temp: '/tmp/infradesk-temp', stage: `${long}/.infradesk-side`, target: long, mode: 0o600, next: sums }, MARKS).script
+  // 리눅스의 인자 하나는 128KB까지
+  assert.ok(scriptLine(over).length < 128 * 1024 && scriptLine(made).length < 192 * 1024, `${scriptLine(over).length} ${scriptLine(made).length}`)
 })

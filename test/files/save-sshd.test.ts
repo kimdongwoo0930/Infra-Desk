@@ -28,7 +28,7 @@ async function practice(t: TestContext) {
   const save = (path: string, file: { ticket: number }, text: string): Promise<Result<SaveOutcome>> => files.save(saved.id, path, file.ticket, text)
   const value = async (result: Promise<Result<SaveOutcome>>) => ok(await result)
   /** 명령에 적힌 임시 파일 가운데 남은 것 */
-  const temps = (): string[] => logged.flatMap((entry) => /exec 3< '([^']+)'/.exec(entry.command)?.[1] ?? []).filter((path) => existsSync(path))
+  const temps = (): string[] => logged.flatMap((entry) => /^from='([^']+)'$/m.exec(entry.command)?.[1] ?? []).filter((path) => existsSync(path))
   return { ...made, root, at, put, open, save, value, temps }
 }
 

@@ -1,14 +1,16 @@
 // 관리자 권한으로 열기·저장의 창 (design/screens/FileSudo). 비밀번호는 칸에만 있고, 보내자마자 비운다
 import { useEffect, useRef, useState } from 'react'
-import { adminIdleMs } from '../../../../shared/config/limits'
+import { LoaderCircle } from 'lucide-react'
+import { adminIdleMs, adminMaxMs, sshDefaultPort, sudoPasswordMaxChars } from '../../../../shared/config/limits'
 import { minuteMs } from '../../../../shared/config/time'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
+import { cx } from '../../components/ui/cx'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { useData } from '../../stores/data'
-import { useSudo, type SaveTarget, type SudoAsk } from './ask'
+import { useSudo, type SudoAsk } from './ask'
 
 export function SudoDialog() {
   const asking = useSudo((s) => s.asking)
@@ -18,6 +20,7 @@ export function SudoDialog() {
   const shown = last.current
   const cancel = useRef<HTMLButtonElement>(null)
   const password = useRef<HTMLInputElement>(null)
+  const submit = useRef<HTMLButtonElement>(null)
 
   return (
     <DialogFrame
@@ -25,19 +28,29 @@ export function SudoDialog() {
       onClose={() => asking?.done(false)}
       title={shown?.save ? '관리자 권한으로 저장할까요?' : '관리자 권한으로 열까요?'}
       className="w-110"
-      // 비밀번호가 필요 없으면 실수로 Enter를 눌러도 안전하게 취소에
+      // 저장은 방금 ⌘S를 누른 사람이라 Enter가 저장이게. 말없이 취소되면 저장된 줄 안다
       onOpenAutoFocus={(event) => {
         event.preventDefault()
-        ;(password.current ?? cancel.current)?.focus()
+        ;(password.current ?? (asking?.save ? submit.current : cancel.current))?.focus()
       }}
     >
-      {shown && <Body key={shown.serverId + (shown.save?.path ?? '')} ask={shown} cancel={cancel} password={password} />}
+      {shown && <Body key={shown.serverId + (shown.save?.path ?? '')} ask={shown} cancel={cancel} password={password} confirm={submit} />}
     </DialogFrame>
   )
 }
 
-function Body({ ask, cancel, password }: { ask: SudoAsk; cancel: React.RefObject<HTMLButtonElement | null>; password: React.RefObject<HTMLInputElement | null> }) {
-  const user = useData((s) => s.servers.find((server) => server.id === ask.serverId)?.user ?? '')
+function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.RefObject<HTMLButtonElement | null>; password: React.RefObject<HTMLInputElement | null>; confirm: React.RefObject<HTMLButtonElement | null> }) {
+  const server = useData((s) => s.servers.find((one) => one.id === ask.serverId))
+  // 닫히는 동안에도 이름이 남게
+  const kept = useRef(server)
+  if (server) kept.current = server
+  const { name = '', user = '', host = '', port = sshDefaultPort } = kept.current ?? {}
+  const address = `${user}@${host.includes(':') ? `[${host}]` : host}${port === sshDefaultPort ? '' : `:${port}`}`
+  // 창이 뜬 채 서버가 지워지면 닫는다
+  const removed = !server
+  useEffect(() => {
+    if (removed && useSudo.getState().asking === ask) ask.done(false)
+  }, [removed, ask])
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -50,6 +63,7 @@ function Body({ ask, cancel, password }: { ask: SudoAsk; cancel: React.RefObject
     if (!ask.needsPassword) return ask.done(true)
     const input = password.current
     if (!input?.value) return
+    if (input.value.length > sudoPasswordMaxChars) return setError(`비밀번호가 너무 길어요. ${sudoPasswordMaxChars}자까지예요`)
     const value = input.value
     input.value = ''
     setBusy(true)
@@ -77,36 +91,50 @@ function Body({ ask, cancel, password }: { ask: SudoAsk; cancel: React.RefObject
       {ask.needsPassword && (
         <PasswordInput
           ref={password}
-          label={`${user}의 sudo 비밀번호`}
+          label={`${revealed(name)}의 sudo 비밀번호`}
           revealLabel="비밀번호 보기"
-          hint={`마지막으로 쓴 뒤 ${Math.round(adminIdleMs / minuteMs)}분 동안만 기억해요`}
+          hint={`마지막으로 쓴 뒤 ${Math.round(adminIdleMs / minuteMs)}분, 길어도 ${Math.round(adminMaxMs / (60 * minuteMs))}시간만 기억해요`}
           error={error}
           readOnly={busy}
         />
       )}
-      {ask.save && <Target target={ask.save} />}
+      <Target ask={ask} server={`${revealed(name)} · ${revealed(address)}`} />
       <div className="mt-1 flex items-center justify-end gap-2">
         <Button ref={cancel} type="button" onClick={() => ask.done(false)}>
           취소
         </Button>
-        <Button type="submit" variant="primary" disabled={busy}>
-          {ask.save ? '관리자 권한으로 저장' : '관리자 권한으로 열기'}
+        <Button ref={confirm} type="submit" variant="primary" disabled={busy}>
+          {/* 두 글을 겹쳐 두어 바뀌어도 버튼의 너비가 같다 */}
+          <span className="grid justify-items-center">
+            <span className={cx('col-start-1 row-start-1', busy && 'invisible')}>{ask.save ? '관리자 권한으로 저장' : '관리자 권한으로 열기'}</span>
+            <span role="status" className={cx('col-start-1 row-start-1 flex items-center gap-1.5', !busy && 'invisible')}>
+              <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+              확인하는 중
+            </span>
+          </span>
         </Button>
       </div>
     </form>
   )
 }
 
-function Target({ target: { path, uid, mode } }: { target: SaveTarget }) {
-  const rights = mode ? `권한 ${(mode & 0o7777).toString(8).padStart(3, '0')}` : '권한'
+/** 어느 서버의 무엇에 root로 하는 일인지 */
+function Target({ ask: { path, save }, server }: { ask: SudoAsk; server: string }) {
+  const rights = save?.mode ? `권한 ${(save.mode & 0o7777).toString(8).padStart(3, '0')}` : '권한'
   return (
     <dl className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-1 rounded-md border border-line bg-bg px-3 py-2.5 text-small">
-      <dt className="text-ink-muted">파일</dt>
+      <dt className="text-ink-muted">서버</dt>
+      <dd className="break-all">{server}</dd>
+      <dt className="text-ink-muted">{save ? '파일' : '여는 곳'}</dt>
       <dd className="font-mono break-all">{revealed(path)}</dd>
-      <dt className="text-ink-muted">유지</dt>
-      <dd>
-        {uid === 0 ? '소유자 root' : '소유자'} · {rights} 그대로
-      </dd>
+      {save && (
+        <>
+          <dt className="text-ink-muted">유지</dt>
+          <dd>
+            {save.uid === 0 ? '소유자 root' : '소유자'} · {rights} 그대로
+          </dd>
+        </>
+      )}
     </dl>
   )
 }

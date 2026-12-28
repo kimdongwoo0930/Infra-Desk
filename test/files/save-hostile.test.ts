@@ -101,18 +101,18 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
     const octal = /^printf '((?:\\[0-7]{3})+)' \| \/bin\/sh$/.exec(line)![1]!
     const script = Buffer.from(octal.split('\\').slice(1).map((n) => parseInt(n, 8))).toString('utf8')
     scripts.push(script)
-    const temp = /exec 3< '([^']+)'/.exec(script)![1]!
-    const target = /cat <&3 > '([^']+)'/.exec(script)![1]!
+    const temp = /^from='([^']+)'$/m.exec(script)![1]!
+    const target = /^to='([^']+)'$/m.exec(script)![1]!
     const expected = /\[ "\$now" = '([^']+)' \]/.exec(script)![1]!
     const content = disk.get(temp)!
     const half = (): void => void disk.set(target, content.subarray(0, content.length >> 1))
     const start = /printf '%s\\n' '([^']+)'/.exec(script)![1]!
     const done = /printf '%s %s\\n' '([^']+)'/.exec(script)![1]!
     channel.write(`.bashrc가 찍은 글\n${start}\n`)
-    const backup = /set -C; cat < '[^']+' > '([^']+)'/.exec(script)![1]!
+    const backup = /^kept='([^']+)'$/m.exec(script)![1]!
     const end = (status: number): void => {
       // 제대로 끝나면(저장, 되돌림) 스크립트가 임시 파일을 지운다
-      if (status === 0 || status === 17) disk.delete(temp)
+      if (status === 0 || status === 17) disk.delete(temp), disk.delete(backup)
       if (status === 0) channel.write(`${done} ${cksum(disk.get(target)!)}\n`)
       channel.exit(status)
       channel.end()
@@ -165,7 +165,7 @@ test('저장한다. 임시 파일은 지운다', async (t) => {
   assert.equal(ok(await s.save(await s.open())).kind, 'saved')
   assert.equal(s.content(PATH), NEW)
   assert.deepEqual(s.temps(), [])
-  assert.match(s.scripts[0]!, /exec 3< '\/tmp\/infradesk-[0-9a-f]{24}'[^]*cat <&3 > '\/srv\/app.conf' && /)
+  assert.match(s.scripts[0]!, /^from='\/tmp\/infradesk-[0-9a-f]{24}'\nto='\/srv\/app.conf'$[^]*cat <&3 > "\$to" && /m)
 })
 
 test('저장하는 동안 어느 자리에서 끊겨도 원래 파일이 온전하거나 임시 파일이 온전하다', async (t) => {
@@ -207,13 +207,15 @@ test('답이 없으면, 임시 파일을 남기고 어디 있는지 알린다', 
   const s = await fake(t, { copy: 'silent' })
   const result = await s.save(await s.open())
   assert.equal(code(result), 'unknown')
-  const [temp] = s.temps()
-  assert.equal(s.content(temp!), NEW)
+  // 새 내용의 임시 파일과, 앱이 먼저 만들어 둔 사본 자리
+  const left = s.temps()
+  assert.equal(left.length, 2)
+  const temp = left.find((path) => s.content(path) === NEW)
   assert.ok(!result.ok && result.message === `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${temp}에 있어요`)
   // 다음에 연결해도 지우지 않는다
   s.files.connected(s.saved.id)
   ok(await s.files.home(s.saved.id))
-  assert.deepEqual(s.temps(), [temp])
+  assert.deepEqual(s.temps(), left)
 })
 
 test('써지지 않아 되돌렸으면 원래 파일은 그대로고, 다음 저장은 다시 묻지 않는다', async (t) => {
@@ -250,7 +252,7 @@ test('올린 크기가 다르면 원래 파일에 손대지 않는다', async (t
 test('/tmp에 만들지 못하면 로그인 폴더에 만든다', async (t) => {
   const s = await fake(t, { noTmp: true })
   ok(await s.save(await s.open()))
-  assert.match(s.scripts[0]!, /exec 3< '\/home\/u\/\.infradesk-[0-9a-f]{24}'/)
+  assert.match(s.scripts[0]!, /^from='\/home\/u\/\.infradesk-[0-9a-f]{24}'$/m)
   assert.equal(s.content(PATH), NEW)
 })
 
@@ -262,7 +264,7 @@ test('같은 파일을 저장하는 중에는 또 저장하지 않는다', async
 })
 
 test('원래 파일이 그대로인 번호는 임시 파일을 지우고, 되돌리지 못했거나 모르는 번호는 남긴다', async (t) => {
-  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [18, 'no-create', 0], [13, 'broken', 1], [2, 'unknown', 1]] as const) {
+  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [18, 'no-create', 0], [13, 'broken', 2], [2, 'unknown', 2]] as const) {
     t.diagnostic(`exit ${exit}`)
     const s = await fake(t, { exit })
     const result = await s.save(await s.open())
@@ -281,7 +283,7 @@ test('임시 파일을 남이 읽을 수 있으면 내용을 쓰지 않는다. �
   assert.equal(fixed.content(PATH), NEW)
   const open = await fake(t, { openTmp: true })
   ok(await open.save(await open.open()))
-  assert.match(open.scripts[0]!, /exec 3< '\/home\/u\/\.infradesk-/)
+  assert.match(open.scripts[0]!, /^from='\/home\/u\/\.infradesk-/m)
 })
 
 test('끝을 모르는 저장은 다시 볼 때 새 내용과 같으면 저장된 것이고, 남긴 임시 파일을 지운다', async (t) => {
@@ -289,9 +291,9 @@ test('끝을 모르는 저장은 다시 볼 때 새 내용과 같으면 저장�
   const s = await fake(t, faults)
   const file = await s.open()
   assert.equal(code(await s.save(file)), 'unknown')
-  const [temp] = s.temps()
+  const left = s.temps()
   assert.equal(await s.files.settle(s.saved.id, PATH), null)
-  assert.deepEqual(s.temps(), [temp])
+  assert.deepEqual(s.temps(), left)
   // 서버에서는 끝까지 갔었다
   s.disk.set(PATH, Buffer.from(NEW))
   const settled = await s.files.settle(s.saved.id, PATH)

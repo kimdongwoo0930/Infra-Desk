@@ -7,14 +7,27 @@ import { MAC_SFTP_SERVERS } from '../mac/sftpServer'
 
 export const SFTP_SERVERS: readonly string[] = [...LINUX_SFTP_SERVERS, ...MAC_SFTP_SERVERS]
 
+/** root가 명령을 찾는 곳. 맥의 sudo는 사용자의 PATH를 물려줘서 정해 둔다(마지막은 NixOS) */
+const ROOT_PATH = 'PATH=/usr/bin:/bin:/usr/sbin:/sbin:/run/current-system/sw/bin; export PATH'
+
+/** sudo를 먼저 찾는 곳. 여기에 없을 때만 PATH에서 찾는다. 사용자의 PATH 앞에 둔 가짜에게 비밀번호를 주지 않는다 */
+const SUDO_PLACES = ['/usr/bin/sudo', '/run/wrappers/bin/sudo', '/usr/local/bin/sudo']
+
+/** 이름(sudo)이면 정한 곳부터 찾고, 그 밖(시험의 절대 경로)은 그대로 쓴다 */
+const sudoOf = (sudo: string): { find: string[]; program: string } =>
+  sudo === 'sudo'
+    ? { find: ['s=sudo', `for f in ${SUDO_PLACES.join(' ')}; do`, '[ -x "$f" ] && { s=$f; break; }', 'done'], program: '"$s"' }
+    : { find: [], program: shQuoted(sudo) }
+
 /** 무엇을 할 수 있는 계정인지 본다. 한 줄에 하나씩: uid N, os 이름, sudo none|nopass|password, server 번호 */
 export function probeScript(sudo: string): Script {
-  const program = shQuoted(sudo)
+  const { find, program } = sudoOf(sudo)
   return {
     label: '관리자 권한 확인',
     script: [
       `printf 'uid %s\\n' "$(id -u)"`,
       `printf 'os %s\\n' "$(uname -s)"`,
+      ...find,
       `if ! command -v ${program} >/dev/null 2>&1; then echo 'sudo none'`,
       `elif ${program} -n true </dev/null >/dev/null 2>&1; then echo 'sudo nopass'`,
       `else echo 'sudo password'; fi`,
@@ -37,11 +50,15 @@ export interface Marks {
 }
 
 /**
- * root의 /bin/sh가 시작 표시를 찍고 inner를 돈다. -S는 비밀번호를 표준 입력에서 읽게, -p는 물음을 우리 글로.
+ * sudo의 인자는 `ps`와 서버의 sudo 기록에 남는다. 그래서 root의 /bin/sh에게는 시작 표시를 찍는 짧은 글만 준다.
+ * -S는 비밀번호를 표준 입력에서 읽게, -p는 물음을 우리 글로.
  * 로그인 셸의 표준 입력이 채널로 남아야 해서 run.ts의 openStdinScript로 보낸다
  */
-const asRoot = (sudo: string, marks: Marks, inner: string): string =>
-  `exec ${shQuoted(sudo)} -S -p ${shQuoted(marks.prompt)} -- /bin/sh -c ${shQuoted(`printf '%s' ${shQuoted(marks.started)}\n${inner}`)}\n`
+const asRoot = (sudo: string, marks: Marks, then: string): string => {
+  const { find, program } = sudoOf(sudo)
+  const inner = `${ROOT_PATH}; printf '%s' ${shQuoted(marks.started)}; ${then}`
+  return [...find, `exec ${program} -S -p ${shQuoted(marks.prompt)} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
+}
 
 /** sftp-server를 root로. path는 SFTP_SERVERS의 것만 */
 export const adminSftpScript = (sudo: string, marks: Marks, path: string): Script => ({
@@ -52,13 +69,19 @@ export const adminSftpScript = (sudo: string, marks: Marks, path: string): Scrip
 })
 
 /**
- * 글을 root로. 시작하자마자 표준 입력을 버린다: sudo가 묻지 않아(NOPASSWD, 캐시) 남은 입력이
- * 다음 명령으로 흘러 파일에 적히면 안 된다
+ * 시작 표시를 본 뒤 표준 입력으로 보낼 글. 한 덩어리로 다 읽힌 뒤에 돌아서 끊겨 반만 온 글은 돌지 않고,
+ * 안의 명령이 남은 글을 표준 입력으로 먹지 않는다
  */
-export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => ({
-  label: `관리자 권한으로 ${label}`,
-  script: asRoot(sudo, marks, `exec </dev/null\n${script}`),
-  ...(logged && { logged: asRoot(sudo, marks, `exec </dev/null\n${logged}`) }),
-  requester: 'user',
-  risk
-})
+export const rootInput = (script: string): string => `{ ${ROOT_PATH}\n${script}\n} </dev/null\n`
+
+/** 글을 root로. sudo에게 주는 것은 /bin/sh뿐이고 글은 rootInput으로 보낸다. 기록에는 둘 다 남는다 */
+export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => {
+  const launcher = asRoot(sudo, marks, 'exec /bin/sh')
+  return {
+    label: `관리자 권한으로 ${label}`,
+    script: launcher,
+    logged: launcher + rootInput(logged ?? script),
+    requester: 'user',
+    risk
+  }
+}

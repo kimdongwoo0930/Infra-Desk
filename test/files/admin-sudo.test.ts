@@ -14,7 +14,7 @@ async function practice(t: TestContext, mode: SudoMode = 'password', options: Fi
   const knownHosts = `[127.0.0.1]:${server.port} ${server.host.line}\n`
   const made = await filesAt(t, server.port, { knownHosts, sudo: sudo.path, ...options }, { kind: 'key-path', path: server.key.path }, userInfo().username)
   const unlock = (password = PASSWORD) => made.files.unlock(made.saved.id, password)
-  const asks = async () => ok(await made.files.sudoAsks(made.saved.id))
+  const asks = async () => ok(await made.files.sudoAsks(made.saved.id)).password
   const remembers = () => made.files.remembersAdmin(made.saved.id)
   return { ...made, sudo, unlock, asks, remembers }
 }

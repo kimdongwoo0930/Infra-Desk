@@ -2,6 +2,7 @@
 // 그 밖에서 돈다. 진짜 root 없이 "그냥은 거절, 관리자 통로로는 됨"이 된다. sandbox-exec가 있는 맥에서만
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -12,6 +13,32 @@ import { tempDir } from '../helpers/temp'
 
 const skip = skipSshd || process.platform !== 'darwin'
 const PASSWORD = 'MARK-7f3a9c-sudo-pass'
+
+/** sshd 앞에 서서 연결을 끊을 수 있게 한다 */
+async function proxy(t: TestContext, port: number) {
+  const open = new Set<Socket>()
+  const listener = createServer((near) => {
+    const far = connect(port, '127.0.0.1')
+    for (const [from, to] of [[near, far], [far, near]] as const) {
+      open.add(from)
+      from.on('error', () => {}).on('close', () => to.destroy())
+      from.pipe(to)
+    }
+  })
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
+  const cut = (): void => {
+    for (const socket of open) socket.destroy()
+    open.clear()
+  }
+  t.after(() => (cut(), listener.close()))
+  return { port: (listener.address() as AddressInfo).port, cut }
+}
+
+const sleep = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(done: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 500 && !done(); i++) await sleep(20)
+  assert.ok(done(), what)
+}
 
 async function practice(t: TestContext, { mode = 'password' as SudoMode, linux = true, ...options }: FilesOptions & { mode?: SudoMode; linux?: boolean } = {}) {
   const root = realpathSync(tempDir())
@@ -30,10 +57,11 @@ async function practice(t: TestContext, { mode = 'password' as SudoMode, linux =
     subsystem: () => `/usr/bin/sandbox-exec -f ${profile} /usr/libexec/sftp-server`,
     path: () => `${linux ? `${bin}:` : ''}/usr/bin:/bin:/usr/sbin:/sbin`
   })
-  const knownHosts = `[127.0.0.1]:${server.port} ${server.host.line}\n`
-  const made = await filesAt(t, server.port, { knownHosts, sudo: sudo.path, ...options }, { kind: 'key-path', path: server.key.path }, userInfo().username)
+  const front = await proxy(t, server.port)
+  const knownHosts = `[127.0.0.1]:${front.port} ${server.host.line}\n`
+  const made = await filesAt(t, front.port, { knownHosts, sudo: sudo.path, ...options }, { kind: 'key-path', path: server.key.path }, userInfo().username)
   const id = made.saved.id
-  return { ...made, id, root, vault, path, sudo, server, unlock: () => made.files.unlock(id, PASSWORD) }
+  return { ...made, id, root, vault, path, sudo, server, cut: front.cut, unlock: () => made.files.unlock(id, PASSWORD) }
 }
 
 /** dir 아래의 모든 파일 내용 */
@@ -48,7 +76,7 @@ test('거절되면 권한이 필요하다고 하고, 비밀번호를 받은 뒤�
   const denied = await s.files.list(s.id, s.vault)
   assert.deepEqual([code(denied), !denied.ok && denied.message], ['need-admin', '권한이 필요해요'])
   assert.equal(code(await s.files.read(s.id, s.path)), 'need-admin')
-  assert.equal(ok(await s.files.sudoAsks(s.id)), true)
+  assert.equal(ok(await s.files.sudoAsks(s.id)).password, true)
   ok(await s.unlock())
   assert.equal(ok(await s.files.list(s.id, s.vault)).admin, true)
   const file = ok(await s.files.read(s.id, s.path))
@@ -134,4 +162,116 @@ test('그냥 저장이 권한 없음이면 관리자 권한을 권한다', { ski
   const file = ok(await s.files.read(s.id, open))
   assert.equal(code(await s.files.save(s.id, open, file.ticket, 'b\n')), 'need-admin')
   assert.equal(statSync(open).mode & 0o777, 0o400)
+})
+
+/** /tmp의 임시 파일 가운데 이 내용이 든 것. 다른 시험도 /tmp를 같이 쓴다 */
+const leftIn = (content: string): string[] =>
+  readdirSync('/tmp').filter((name) => {
+    if (!name.startsWith('infradesk-')) return false
+    try {
+      return readFileSync(`/tmp/${name}`, 'utf8') === content
+    } catch {
+      return false
+    }
+  })
+
+async function opened(t: TestContext, options: Parameters<typeof practice>[1] = {}) {
+  const s = await practice(t, options)
+  ok(await s.unlock())
+  const file = ok(await s.files.read(s.id, s.path))
+  return { ...s, file, content: () => readFileSync(s.path, 'utf8') }
+}
+
+test('저장하는데 비밀번호가 바뀌어 있으면 한 번만 보내고 잊는다. 파일은 그대로다', { skip }, async (t) => {
+  const s = await opened(t)
+  writeFileSync(join(s.sudo.dir, 'password'), 'changed\n')
+  assert.equal(code(await s.files.save(s.id, s.path, s.file.ticket, 'port=81\n', true)), 'need-admin')
+  assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received().length, s.content()], [false, 2, 'port=80\n'])
+  assert.equal(ok(await s.files.sudoAsks(s.id)).password, true)
+})
+
+test('시작 표시 전에 끊기면 저장 글을 보내지 않아 파일이 그대로다. 남은 임시 파일은 통로가 열릴 때 지운다', { skip }, async (t) => {
+  const s = await opened(t)
+  const content = `cut-early ${s.root}\n`
+  s.sudo.hook(`touch "$dir/reached"; sleep 1\n`)
+  const saving = s.files.save(s.id, s.path, s.file.ticket, content, true)
+  await until(() => existsSync(join(s.sudo.dir, 'reached')), '명령이 가지 않았어요')
+  s.cut()
+  const result = await saving
+  assert.equal(code(result), 'disconnected', JSON.stringify(result))
+  await sleep(1500)
+  assert.equal(s.content(), 'port=80\n')
+  assert.ok(leftIn(content).length > 0)
+  s.sudo.hook('')
+  ok(await s.files.list(s.id, s.vault))
+  assert.deepEqual(leftIn(content), [])
+})
+
+test('저장 글을 보낸 뒤에 끊기면 모른다고 하고, 다시 볼 때 저장된 것으로 안다', { skip }, async (t) => {
+  const s = await opened(t)
+  const content = `cut-late ${s.root}\n`
+  // 시작 표시(45바이트)만 넘기고 그 뒤의 말은 붙잡는다
+  s.sudo.hook(`"$@" | { dd bs=1 count=45 2>/dev/null; sleep 2; cat; }; exit\n`)
+  const saving = s.files.save(s.id, s.path, s.file.ticket, content, true)
+  await until(() => s.content() === content, '저장 글이 돌지 않았어요')
+  s.cut()
+  const result = await saving
+  assert.equal(code(result), 'unknown', JSON.stringify(result))
+  s.sudo.hook('')
+  assert.equal((await s.files.settle(s.id, s.path))?.kind, 'saved')
+  // sudo의 인자(ps, sudo 기록)에는 경로와 내용의 합계가 없다
+  const calls = s.sudo.calls().join('\n')
+  assert.ok(!calls.includes(s.path) && !calls.includes('cksum') && !calls.includes('infradesk-0'), calls)
+})
+
+test('답이 늦어 시간이 지나도 모른다고 한다', { skip }, async (t) => {
+  const s = await opened(t, { copyMs: 800 })
+  s.sudo.hook(`"$@" | { dd bs=1 count=45 2>/dev/null; sleep 2; cat; }; exit\n`)
+  assert.equal(code(await s.files.save(s.id, s.path, s.file.ticket, 'port=82\n', true)), 'unknown')
+  assert.equal(s.content(), 'port=82\n')
+})
+
+test('확인하는 중에 그만두면 맞는 비밀번호여도 기억하지 않는다', { skip }, async (t) => {
+  const s = await practice(t)
+  s.sudo.hook(`touch "$dir/reached"; sleep 1\n`)
+  const asking = s.unlock()
+  await until(() => existsSync(join(s.sudo.dir, 'reached')), 'sudo가 불리지 않았어요')
+  s.files.unlockCancel(s.id)
+  assert.equal(code(await asking), 'cancelled')
+  assert.equal(s.files.remembersAdmin(s.id), false)
+})
+
+test('확인과 다시 보기는 쓴 때를 미루지 않는다', { skip }, async (t) => {
+  const s = await opened(t, { adminIdleMs: 1200 })
+  for (let i = 0; i < 9; i++) {
+    await sleep(200)
+    await s.files.check(s.id, s.path)
+  }
+  assert.equal(s.files.remembersAdmin(s.id), false)
+})
+
+test('계속 써도 비밀번호를 받은 때부터 최대 시간이 지나면 잊는다', { skip }, async (t) => {
+  const s = await practice(t, { adminMaxMs: 1500 })
+  ok(await s.unlock())
+  const began = Date.now()
+  while (s.files.remembersAdmin(s.id) && Date.now() - began < 6000) {
+    await s.files.list(s.id, s.vault)
+    await sleep(100)
+  }
+  assert.ok(Date.now() - began >= 1300 && Date.now() - began < 4000, String(Date.now() - began))
+  assert.equal(code(await s.files.list(s.id, s.vault)), 'need-admin')
+})
+
+test('저장을 확인한 파일은 확인한 때부터 정한 시간만 기억하고, 잠그면 잊는다', { skip }, async (t) => {
+  const s = await opened(t, { mode: 'nopasswd', adminIdleMs: 1000 })
+  const asks = async () => ok(await s.files.sudoAsks(s.id, s.path))
+  assert.deepEqual(await asks(), { password: false, confirmed: false })
+  ok(await s.files.save(s.id, s.path, s.file.ticket, 'port=81\n', true))
+  assert.equal((await asks()).confirmed, true)
+  await sleep(1100)
+  assert.equal((await asks()).confirmed, false)
+  const again = ok(await s.files.read(s.id, s.path))
+  ok(await s.files.save(s.id, s.path, again.ticket, 'port=82\n', true))
+  s.files.forgetAdmin()
+  assert.equal((await asks()).confirmed, false)
 })

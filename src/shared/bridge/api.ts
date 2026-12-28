@@ -6,6 +6,7 @@ import type {
   DeepPartial,
   FileList,
   OpenedFile,
+  SudoAsks,
   SaveOutcome,
   FileState,
   KeyInput,
@@ -109,10 +110,12 @@ export interface InfraDeskApi {
      * path는 읽은 것 그대로여야 한다
      */
     save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
-    /** 관리자 권한으로 하려면 sudo 비밀번호를 받아야 하는지 */
-    sudoAsks(serverId: string): Promise<Result<boolean>>
+    /** 관리자 권한으로 하려면 sudo 비밀번호를 받아야 하는지. path를 주면 그 파일의 저장을 확인했는지도 */
+    sudoAsks(serverId: string, path?: string): Promise<Result<SudoAsks>>
     /** sudo 비밀번호가 지나는 길은 이것 하나다. 맞으면 main이 잠시 기억한다. 돌려받는 값에는 없다 */
     unlock(serverId: string, password: string): Promise<Result<true>>
+    /** 확인하는 중에 창을 닫았다. 맞았어도 기억하지 않는다 */
+    unlockCancel(serverId: string): Promise<void>
     /** 끝을 모르고 끝난 저장을 다시 본다. 서버의 내용이 새 내용과 같으면 saved, 아니거나 모르면 null */
     settle(serverId: string, path: string): Promise<SaveOutcome | null>
     /** 읽은 뒤에 서버에서 바뀌었는지 크기와 고친 때만 본다. 알 수 없으면 null */

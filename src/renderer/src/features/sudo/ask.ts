@@ -12,6 +12,8 @@ export interface SaveTarget {
 
 export type SudoAsk = {
   serverId: string
+  /** 무엇을 여는지. 여럿이 함께 부르면 처음 것 */
+  path: string
   needsPassword: boolean
   /** 저장이면 있다. 없으면 열기 */
   save?: SaveTarget
@@ -24,22 +26,18 @@ const unlocked = new Set<(serverId: string) => void>()
 /** 비밀번호가 맞아서 관리자 권한을 쓸 수 있게 됐을 때. 거절됐던 것을 다시 읽는다 */
 export const onUnlocked = (listener: (serverId: string) => void): void => void unlocked.add(listener)
 
-/** 저장을 한 번 확인한 파일. 묻지 않기를 켠 때만 쓴다 */
-const confirmed = new Set<string>()
-
 let line: Promise<unknown> = Promise.resolve()
 
-function queued(serverId: string, save?: SaveTarget): Promise<boolean> {
+function queued(serverId: string, path: string, save?: SaveTarget): Promise<boolean> {
   const mine = line.then(async () => {
-    const asks = await api.files.sudoAsks(serverId)
+    const asks = await api.files.sudoAsks(serverId, save?.path)
     if (!asks.ok) {
       notify({ tag: `sudo:${serverId}`, tone: 'warning', title: asks.message })
       return false
     }
-    const key = `${serverId}\0${save?.path}`
-    if (asks.value) confirmed.clear()
+    const { password, confirmed } = asks.value
     // 열기는 비밀번호가 필요 없으면(앞의 창에서 받았다) 그대로 간다
-    if (!asks.value && (!save || (!adminSaveAsksEachTime && confirmed.has(key)))) {
+    if (!password && (!save || (!adminSaveAsksEachTime && confirmed))) {
       if (!save) for (const listener of unlocked) listener(serverId)
       return true
     }
@@ -47,11 +45,13 @@ function queued(serverId: string, save?: SaveTarget): Promise<boolean> {
       useSudo.setState({
         asking: {
           serverId,
-          needsPassword: asks.value,
+          path,
+          needsPassword: password,
           save,
           done: (ok) => {
             useSudo.setState({ asking: null })
-            if (ok && save) confirmed.add(key)
+            // 확인하는 중에 닫았으면 맞았어도 기억하지 않는다
+            if (!ok) void api.files.unlockCancel(serverId).catch(() => {})
             if (ok) for (const listener of unlocked) listener(serverId)
             resolve(ok)
           }
@@ -66,13 +66,13 @@ function queued(serverId: string, save?: SaveTarget): Promise<boolean> {
 const opening = new Map<string, Promise<boolean>>()
 
 /** [관리자 권한으로 열기]. 여러 곳에서 함께 불러도 창은 하나 */
-export function askOpen(serverId: string): Promise<boolean> {
+export function askOpen(serverId: string, path: string): Promise<boolean> {
   let waiting = opening.get(serverId)
   if (!waiting) {
-    waiting = queued(serverId).finally(() => opening.delete(serverId))
+    waiting = queued(serverId, path).finally(() => opening.delete(serverId))
     opening.set(serverId, waiting)
   }
   return waiting
 }
 
-export const askSave = (serverId: string, target: SaveTarget): Promise<boolean> => queued(serverId, target)
+export const askSave = (serverId: string, target: SaveTarget): Promise<boolean> => queued(serverId, target.path, target)

@@ -1,7 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
-import type { FileList, FileState, OpenedFile, SaveOutcome } from '../models/files'
+import type { FileList, FileState, OpenedFile, SaveOutcome, SudoAsks } from '../models/files'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
@@ -94,6 +94,7 @@ export const INVOKE = {
   filesDrop: 'files:drop',
   filesSudoAsks: 'files:sudoAsks',
   filesUnlock: 'files:unlock',
+  filesUnlockCancel: 'files:unlockCancel',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
@@ -208,8 +209,9 @@ export interface FilesBridge {
   list(serverId: string, path: string): Promise<Result<FileList>>
   read(serverId: string, path: string): Promise<Result<OpenedFile>>
   save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
-  sudoAsks(serverId: string): Promise<Result<boolean>>
+  sudoAsks(serverId: string, path?: string): Promise<Result<SudoAsks>>
   unlock(serverId: string, password: string): Promise<Result<true>>
+  unlockCancel(serverId: string): Promise<void>
   settle(serverId: string, path: string): Promise<SaveOutcome | null>
   check(serverId: string, path: string): Promise<FileState | null>
   progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>

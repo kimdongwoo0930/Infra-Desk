@@ -1,6 +1,6 @@
 // 명령을 돌리지 않는 계정(ForceCommand)과, 저절로 하는 확인. 진짜 sshd로
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -30,7 +30,7 @@ test('sftp만 되는 계정에서는 저장했다고 하지 않는다. 원래 �
     assert.deepEqual([code(result), !result.ok && result.message], ['no-command', '이 서버에서는 저장할 수 없어요'])
   }
   assert.equal(readFileSync(path, 'utf8'), 'port=80\n')
-  const made = logged.flatMap((entry) => /exec 3< '\/tmp\/(infradesk-[0-9a-f]{24})'/.exec(entry.command)?.[1] ?? [])
+  const made = logged.flatMap((entry) => /^from='\/tmp\/(infradesk-[0-9a-f]{24})'$/m.exec(entry.command)?.[1] ?? [])
   assert.deepEqual(temps().filter((name) => made.includes(name) && !before.includes(name)), [])
   assert.equal(made.length, 3)
 })
@@ -69,9 +69,20 @@ test('쓸 수 없는 폴더에 없어진 파일을 새로 만들려 하면 그�
   const gone = ok(await files.save(saved.id, path, file.ticket, 'port=81\n'))
   assert.ok(gone.kind === 'gone')
   chmodSync(root, 0o500)
+  const before = new Set(readdirSync('/tmp'))
   const result = await files.save(saved.id, path, gone.ticket, 'port=81\n')
   chmodSync(root, 0o700)
   assert.deepEqual([code(result), !result.ok && result.message], ['no-create', '이 폴더에 쓸 권한이 없어요'])
-  const temps = logged.flatMap((entry) => /exec 3< '(\/tmp\/infradesk-[0-9a-f]{24})'|\[ -r '(\/tmp\/infradesk-[0-9a-f]{24})' \]/.exec(entry.command)?.slice(1).filter(Boolean) ?? [])
-  assert.ok(temps.length > 0 && temps.every((temp) => !existsSync(temp!)), temps.join())
+  // 임시 자리를 만들 수 없어서 명령은 보내지 않는다. 새 내용의 임시 파일도 지웠다
+  assert.ok(!logged.some((entry) => entry.command.includes('infradesk-')))
+  // 다른 시험도 /tmp를 같이 써서, 새로 생긴 것 가운데 이 내용이 든 것만 본다
+  const left = readdirSync('/tmp').filter((name) => {
+    if (!name.startsWith('infradesk-') || before.has(name)) return false
+    try {
+      return readFileSync(`/tmp/${name}`, 'utf8') === 'port=81\n'
+    } catch {
+      return false
+    }
+  })
+  assert.deepEqual(left, [])
 })

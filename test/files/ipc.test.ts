@@ -21,7 +21,7 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   const asked: string[] = []
   const answer = async (value: string): Promise<Result<never>> => (asked.push(value), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`), sudoAsks: (id) => answer(id) , unlock: (_id, password) => answer(password) },
+    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`), sudoAsks: (id) => answer(id) , unlock: (_id, password) => answer(password), unlockCancel: () => {} },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => {
@@ -57,7 +57,7 @@ test('sudo 비밀번호는 줄바꿈과 NUL이 없는 1024자 이하의 글만 �
   const got: unknown[] = []
   const answer = async (...values: unknown[]): Promise<Result<never>> => (got.push(...values), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: answer, read: answer, progress: () => null, save: (_id, _path, _ticket, _text, asAdmin) => answer(asAdmin), check: async () => null, settle: async () => null, drop: () => {}, sudoAsks: answer, unlock: (_id, password) => answer(password) },
+    { home: answer, list: answer, read: answer, progress: () => null, save: (_id, _path, _ticket, _text, asAdmin) => answer(asAdmin), check: async () => null, settle: async () => null, drop: () => {}, sudoAsks: answer, unlock: (_id, password) => answer(password), unlockCancel: () => {} },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => ((await value) as { code: string }).code

@@ -1,10 +1,11 @@
 // 서버마다 하나인 관리자 통로(sudo로 띄운 sftp-server)와 sudo 비밀번호의 기억.
 // 비밀번호는 main의 메모리에만 Buffer로 있고, 맞는 것이 확인된 것(sudo가 묻고 시작한 것)만 기억한다.
-// 비밀번호는 마지막으로 쓴 뒤 idleMs가 지나면(시계로 재서 잠자기 시간도 센다) 지운다. 통로는 channelIdleMs만 쉬어도 닫는다.
+// 비밀번호는 마지막으로 쓴 뒤 idleMs, 받은 때부터 maxMs가 지나면(시계로 재서 잠자기 시간도 센다) 지운다. 통로는 channelIdleMs만 쉬어도 닫는다.
+// 저절로 하는 확인(passive)은 쓴 것으로 세지 않는다.
 // 지울 때 쓰는 중이면 통로는 그 일이 끝난 뒤에 닫는다
 import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
-import { adminScript, adminSftpScript, probeScript, SFTP_SERVERS } from '../../commands/files/common/admin'
+import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS } from '../../commands/files/common/admin'
 import { runScript, type CommandResult, type Script, type Target } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
@@ -25,6 +26,7 @@ export interface AdminOptions {
   sudo: string
   log: Recorder
   idleMs: number
+  maxMs: number
   channelIdleMs: number
   waitMs: number
   noiseMaxBytes: number
@@ -43,6 +45,10 @@ interface Grant {
   password?: Buffer
   /** 마지막으로 쓴 때 (Date.now) */
   used: number
+  /** 비밀번호를 받은 때 */
+  unlocked?: number
+  /** 통로를 마지막으로 쓴 때 */
+  idleSince: number
   timer?: NodeJS.Timeout
   /** 이 통로로 하고 있는 일의 수 */
   active: number
@@ -53,7 +59,7 @@ interface Grant {
 
 const targetOf = (server: Server, connection: VerifiedConnection, log: Recorder): Target => ({ connection, server: { id: server.id, name: server.name }, log })
 
-export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMaxBytes, requestMs }: AdminOptions) {
+export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, noiseMaxBytes, requestMs }: AdminOptions) {
   // 빈 이름으로 켜지 않는다. 시험이 빠뜨리면 이 컴퓨터의 sudo가 불릴 수 있다
   if (!sudo) throw new TypeError('sudo의 이름이 필요해요')
   const grants = new Map<string, Grant>()
@@ -95,8 +101,17 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
     )
   }
 
-  /** 비밀번호를 지우고 통로를 닫는다. 쓰는 중인 통로는 그 일이 끝나면서 닫힌다 */
+  /** 서버마다, 저장을 확인한 파일과 그때 */
+  const confirmed = new Map<string, Map<string, number>>()
+
+  const isConfirmed = (serverId: string, path: string): boolean => {
+    const at = confirmed.get(serverId)?.get(path)
+    return at !== undefined && Date.now() - at < idleMs
+  }
+
+  /** 비밀번호와 확인한 것을 지우고 통로를 닫는다. 쓰는 중인 통로는 그 일이 끝나면서 닫힌다 */
   function forget(serverId: string): void {
+    confirmed.delete(serverId)
     const grant = grants.get(serverId)
     if (!grant) return
     grants.delete(serverId)
@@ -106,7 +121,11 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
     if (grant.active === 0) close(grant)
   }
 
-  const expired = (grant: Grant): boolean => grant.active === 0 && Date.now() - grant.used >= idleMs
+  /** 끝나는 때. 쓰는 중에는 쉬는 시간을 세지 않지만 최대 시간은 센다 */
+  const endsAt = (grant: Grant): number =>
+    Math.min(grant.active === 0 ? grant.used + idleMs : Number.POSITIVE_INFINITY, grant.unlocked === undefined ? Number.POSITIVE_INFINITY : grant.unlocked + maxMs)
+
+  const expired = (grant: Grant): boolean => Date.now() >= endsAt(grant)
 
   function watch(serverId: string, grant: Grant): void {
     clearTimeout(grant.timer)
@@ -114,7 +133,7 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
       if (grants.get(serverId) !== grant) return
       if (expired(grant)) forget(serverId)
       else watch(serverId, grant)
-    }, Math.max(1, grant.used + idleMs - Date.now()))
+    }, Math.max(1, Math.min(endsAt(grant), Date.now() + idleMs) - Date.now()))
     grant.timer.unref?.()
   }
 
@@ -127,7 +146,7 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
       grant = undefined
     }
     if (!grant) {
-      grants.set(server.id, (grant = { bound: now, used: Date.now(), active: 0 }))
+      grants.set(server.id, (grant = { bound: now, used: Date.now(), idleSince: Date.now(), active: 0 }))
       watch(server.id, grant)
     }
     return grant
@@ -183,15 +202,19 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
     clearTimeout(grant.rest)
   }
 
-  function end(serverId: string, grant: Grant): void {
-    grant.used = Date.now()
+  function end(serverId: string, grant: Grant, passive = false): void {
+    if (!passive) grant.used = grant.idleSince = Date.now()
     if (--grant.active > 0) return
     if (grants.get(serverId) !== grant) return close(grant)
-    grant.rest = setTimeout(() => close(grant), channelIdleMs)
+    if (expired(grant)) return forget(serverId)
+    watch(serverId, grant)
+    grant.rest = setTimeout(() => close(grant), Math.max(0, grant.idleSince + channelIdleMs - Date.now()))
     grant.rest.unref?.()
   }
 
   function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult> {
+    // 시작 표시를 본 뒤에만 보낸다
+    const input = rootInput(script.script)
     return launch(
       { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, script) },
       (channel: ClientChannel, rest: Buffer) =>
@@ -214,13 +237,20 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
             .on('close', finish)
             // 끝의 표시만 보면 되니 뒤의 것을 남긴다
             .on('data', (data: Buffer) => (out = Buffer.concat([out, data]).subarray(-noiseMaxBytes)))
-          channel.end()
+          channel.end(input)
         })
     ).then(({ value }) => value)
   }
 
   return {
     probe,
+    isConfirmed,
+    /** 사용자가 창에서 이 파일의 저장을 확인했다. 처음 확인한 때부터 센다 */
+    confirm(serverId: string, path: string): void {
+      if (!grants.has(serverId) || isConfirmed(serverId, path)) return
+      const files = confirmed.get(serverId) ?? new Map<string, number>()
+      confirmed.set(serverId, files.set(path, Date.now()))
+    },
     /** 이 연결에 통로가 열려 있다 */
     isOpen(server: Server, connection: VerifiedConnection): boolean {
       const grant = grants.get(server.id)
@@ -232,23 +262,34 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
       return Boolean(grant && !expired(grant) && sameBound(grant.bound, boundTo(server)) && (grant.password || grant.channel?.connection === connection))
     },
     /**
-     * 관리자 통로로 work를 돌린다. 도는 동안에는 지워져도 통로와 비밀번호(사본)가 남아 끝까지 한다.
+     * 관리자 통로로 work를 돌린다. passive는 저절로 하는 확인이라 쓴 때를 미루지 않는다. 도는 동안에는 지워져도 통로와 비밀번호(사본)가 남아 끝까지 한다.
      * 열지 못하면 SudoError
      */
-    async use<T>(server: Server, connection: VerifiedConnection, work: (admin: AdminWork) => Promise<T>): Promise<T> {
+    async use<T>(server: Server, connection: VerifiedConnection, work: (admin: AdminWork) => Promise<T>, { passive = false } = {}): Promise<T> {
       const grant = grantOf(server)
       const password = grant.password && Buffer.from(grant.password)
       begin(grant)
       try {
         const session = await channelOf(server, grant, connection, password)
-        return await work({ session, run: (script, limits) => run(server, connection, password, script, limits) })
+        return await work({
+          session,
+          run: (script, limits) =>
+            run(server, connection, password, script, limits).catch((error: unknown) => {
+              // 서버에서 비밀번호를 바꿨으면 여기서 처음 안다. 다시 보내지 않게 지운다
+              if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
+              throw error
+            })
+        })
       } finally {
         password?.fill(0)
-        end(server.id, grant)
+        end(server.id, grant, passive)
       }
     },
-    /** 받은 비밀번호가 맞는지 sudo로 해 보고, 맞으면 기억한다. password는 부른 쪽이 지운다 */
-    async unlock(server: Server, connection: VerifiedConnection, password: Buffer): Promise<void> {
+    /**
+     * 받은 비밀번호가 맞는지 sudo로 해 보고, 맞으면 기억한다. password는 부른 쪽이 지운다.
+     * 해 보는 사이에 그만뒀으면(wanted가 false) 맞아도 기억하지 않는다
+     */
+    async unlock(server: Server, connection: VerifiedConnection, password: Buffer, wanted: () => boolean = () => true): Promise<void> {
       forget(server.id)
       const grant = grantOf(server)
       begin(grant)
@@ -256,7 +297,12 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
         const made = await start(server, connection, password)
         grant.channel = { connection, opening: Promise.resolve(made.session) }
         // 묻지 않았으면(NOPASSWD, 캐시) 맞는지 모르는 것이라 기억하지 않는다
-        if (made.asked && grants.get(server.id) === grant) grant.password = Buffer.from(password)
+        if (!wanted()) {
+          if (grants.get(server.id) === grant) forget(server.id)
+        } else if (made.asked && grants.get(server.id) === grant) {
+          grant.password = Buffer.from(password)
+          grant.unlocked = Date.now()
+        }
       } finally {
         end(server.id, grant)
       }

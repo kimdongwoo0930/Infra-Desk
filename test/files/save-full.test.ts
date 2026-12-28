@@ -20,8 +20,9 @@ function files(target: string, spare: string) {
   writeFileSync(paths.temp, NEW)
   return paths
 }
-const save = (paths: { target: string; temp: string; backup: string }, path = '/usr/bin:/bin') =>
-  spawnSync('/bin/sh', ['-c', scriptLine(overwriteScript({ ...paths, expected: cksum(Buffer.from(OLD)), next: cksum(Buffer.from(NEW)) }, MARKS).script)], { encoding: 'utf8', env: { PATH: path } })
+/** 사본의 빈 자리는 앱이 SFTP로 먼저 만든다 */
+const save = (paths: { target: string; temp: string; backup: string }, path = '/usr/bin:/bin', reserve = true) =>
+  (reserve && writeFileSync(paths.backup, ''), spawnSync('/bin/sh', ['-c', scriptLine(overwriteScript({ ...paths, expected: cksum(Buffer.from(OLD)), next: cksum(Buffer.from(NEW)) }, MARKS).script)], { encoding: 'utf8', env: { PATH: path } }))
 const read = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, 'utf8') : undefined)
 
 /** 2MB 디스크 이미지를 붙이고, fill()을 부르면 남은 자리를 다 채운다 */
@@ -54,8 +55,9 @@ test('원래 파일의 디스크만 꽉 차면 되돌리고 임시 파일 둘을
 test('사본을 둘 곳까지 꽉 차면 원래 파일에 손대지 않는다', { skip: !mac }, (t) => {
   const disk = smallDisk(t)
   const paths = files(join(disk.volume, 'app.conf'), disk.volume)
+  writeFileSync(paths.backup, '')
   disk.fill()
-  const ran = save(paths)
+  const ran = save(paths, undefined, false)
   assert.equal(ran.status, SAVE_EXIT.noBackup, ran.stderr)
   assert.deepEqual([read(paths.target), read(paths.temp), read(paths.backup)], [OLD, NEW, undefined])
 })

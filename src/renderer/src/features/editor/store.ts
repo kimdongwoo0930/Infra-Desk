@@ -76,7 +76,7 @@ export async function reloadDoc(serverId: string, path: string): Promise<void> {
   let result = await api.files.read(serverId, path)
   if (latest.get(key) !== mine) return
   // 사용자가 다시 읽겠다고 한 것이라 바로 묻는다
-  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId))) {
+  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId, path))) {
     if (latest.get(key) !== mine) return
     result = await api.files.read(serverId, path)
     if (latest.get(key) !== mine) return
