@@ -120,6 +120,8 @@ jobs:
         env:
           SERVER_PORT: '2222'
           SERVER_KEY: ${{ runner.temp }}/key
+          # 훑는 글을 1분 동안 여러 번(stop-repeat.test.ts)
+          STOP_REPEAT: '60'
         run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=300000 test/sudo-distro/*.test.ts
       - if: failure()
         run: sudo tail -50 /private/var/idr-sshd/sshd.log

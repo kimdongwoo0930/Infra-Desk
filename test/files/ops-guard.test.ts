@@ -1,17 +1,17 @@
 // 지우는 글이 스스로 막는지. rm은 글에서 echo로 바꿔서 돌려 잘못돼도 아무것도 지우지 않는다
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { rootInput } from '../../src/main/commands/files/common/admin'
-import { stoppable } from '../../src/main/commands/files/common/stoppable'
 import { accessScript, batches, discardScript, OP_EXIT, placeScript, removeScript, sumsScript } from '../../src/main/commands/files/common/ops'
 import { isProtected, protectedLines } from '../../src/main/commands/files/common/protected'
 import { onlyMine } from '../../src/main/commands/files/common/private'
 import { overwriteScript, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
+import { stoppable } from '../../src/main/commands/files/common/stoppable'
 import { stdinScriptLine } from '../../src/main/commands/run'
+import { stopShell } from '../helpers/stop-shell'
 
 const marks = { start: 'start', done: 'done' }
 const run = (script: string): number | null => spawnSync('/bin/sh', ['-s'], { input: script.replace(/\brm -rf\b/g, 'echo'), env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' } }).status
@@ -63,27 +63,7 @@ test('폴더 삭제의 글은 앱이 몰라도 root면(uid를 몰라도) 지우�
 })
 
 test('관리자 통로의 훑는 글도 입력이 닫히면 자식까지 멈춘다', { skip: process.platform === 'win32' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'idr-stop-'))
-  const file = join(dir, 'pid')
-  const body = stoppable([`sh -c 'echo $$ > "${file}"; exec sleep 60'`], true).join('\n')
-  const child = spawn('/bin/sh', [], { stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } })
-  const ended = new Promise((resolve) => child.once('exit', resolve))
-  child.stdin.write(rootInput('', body, true).slice(1))
-  for (let i = 0; i < 500 && !(existsSync(file) && readFileSync(file, 'utf8').endsWith('\n')); i++) await new Promise((resolve) => setTimeout(resolve, 10))
-  const sleeping = Number(readFileSync(file, 'utf8'))
-  child.stdin.end()
-  await ended
-  // 끝난 자식을 시스템이 거두기까지 잠깐 남아 보인다
-  const alive = (): boolean => {
-    try {
-      return process.kill(sleeping, 0)
-    } catch {
-      return false
-    }
-  }
-  for (let i = 0; i < 200 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.equal(alive(), false)
-  rmSync(dir, { recursive: true })
+  await stopShell(5000)
 })
 
 const boxed = !existsSync('/usr/bin/sandbox-exec')
