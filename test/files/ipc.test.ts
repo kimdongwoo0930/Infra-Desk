@@ -21,7 +21,7 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   const asked: string[] = []
   const answer = async (value: string): Promise<Result<never>> => (asked.push(value), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`) },
+    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`), sudoAsks: (id) => answer(id) , unlock: (_id, password) => answer(password) },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => {
@@ -51,6 +51,25 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   await handlers.list('s1', '//etc/../var//log/')
   await handlers.list('s1', `/${'a'.repeat(4095)}`)
   assert.deepEqual([asked[0], asked[1]?.length], ['/var/log', 4096])
+})
+
+test('sudo 비밀번호는 줄바꿈과 NUL이 없는 1024자 이하의 글만 넘긴다. asAdmin은 참일 때만 참이다', async () => {
+  const got: unknown[] = []
+  const answer = async (...values: unknown[]): Promise<Result<never>> => (got.push(...values), { ok: false, code: 'x', message: '' })
+  const handlers = createFileHandlers(
+    { home: answer, list: answer, read: answer, progress: () => null, save: (_id, _path, _ticket, _text, asAdmin) => answer(asAdmin), check: async () => null, settle: async () => null, drop: () => {}, sudoAsks: answer, unlock: (_id, password) => answer(password) },
+    { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
+  )
+  const code = async (value: unknown): Promise<string> => ((await value) as { code: string }).code
+  for (const password of ['', 'a\nb', 'a\rb', 'a\0b', 'a'.repeat(1025), 1, undefined, ['a']]) assert.equal(await code(handlers.unlock('s1', password)), 'invalid-request', String(password).slice(0, 10))
+  assert.equal(await code(handlers.unlock('other', 'a')), 'invalid-request')
+  assert.equal(await code(handlers.sudoAsks('other')), 'invalid-request')
+  for (const asAdmin of ['true', 1, {}]) assert.equal(await code(handlers.save('s1', '/a', 1, 't', asAdmin)), 'invalid-request')
+  assert.equal(got.length, 0)
+  await handlers.unlock('s1', ` 'p" $x ${'a'.repeat(1000)}`)
+  await handlers.save('s1', '/a', 1, 't')
+  await handlers.save('s1', '/a', 1, 't', true)
+  assert.deepEqual([(got[0] as string).slice(0, 7), got[1], got[2]], [` 'p" $x`, false, true])
 })
 
 test('이름의 제어 글자와 방향을 뒤집는 글자는 보이게 바꾼다', () => {

@@ -42,11 +42,12 @@ const count = (text: Buffer, mark: string): number => {
 
 /**
  * started는 시작 표시를 본 그 자리에서(다음 글을 받기 전에) 불린다. 채널의 'data'를 거기서 붙인다.
+ * rest는 표시와 한 덩어리로 온 뒤의 글이다. 글을 돌리면 그 출력이고, 말을 걸어야 답하는 것(sftp)에는 없어야 한다
  * asked는 sudo가 물어서 비밀번호를 보냈는지. 물었는데 시작했으면 그 비밀번호가 맞는 것이다
  */
 export async function launch<T>(
   { target, sudo, script, password, waitMs, noiseMaxBytes }: Launch,
-  started: (channel: ClientChannel) => T
+  started: (channel: ClientChannel, rest: Buffer) => T
 ): Promise<{ value: T; asked: boolean }> {
   const marks = newMarks()
   const channel = await openStdinScript(target, script(sudo, marks), waitMs)
@@ -95,11 +96,9 @@ export async function launch<T>(
       out = Buffer.concat([out, data])
       const at = out.indexOf(marks.started)
       if (at < 0) return void (out.length > noiseMaxBytes && fail('failed'))
-      // 표시 뒤에는 우리가 말을 걸기 전이라 아무것도 없어야 한다
-      if (at + marks.started.length !== out.length) return fail('failed')
       stop()
       try {
-        resolve({ value: started(channel), asked: sent })
+        resolve({ value: started(channel, out.subarray(at + marks.started.length)), asked: sent })
       } catch {
         channel.close()
         reject(new SudoError('failed'))

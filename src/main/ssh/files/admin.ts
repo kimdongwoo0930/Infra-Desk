@@ -138,7 +138,11 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
     if (!sftpServer) throw new SudoError('failed')
     const { value, asked } = await launch(
       { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminSftpScript(program, marks, sftpServer) },
-      (channel) => connection.sftpOver(channel)
+      (channel, rest) => {
+        // 우리가 말을 걸기 전이라 아무것도 없어야 한다
+        if (rest.length) throw new SudoError('failed')
+        return connection.sftpOver(channel)
+      }
     )
     let timer: NodeJS.Timeout | undefined
     try {
@@ -190,10 +194,10 @@ export function createAdmin({ sudo, log, idleMs, channelIdleMs, waitMs, noiseMax
   function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult> {
     return launch(
       { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, script) },
-      (channel: ClientChannel) =>
+      (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           let exit: number | null = null
-          let out = Buffer.alloc(0)
+          let out = Buffer.from(rest)
           const finish = (code?: number | null): void => {
             clearTimeout(timer)
             signal.removeEventListener('abort', onAbort)

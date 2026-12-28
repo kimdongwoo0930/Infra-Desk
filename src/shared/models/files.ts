@@ -21,6 +21,8 @@ export interface FileList {
   entries: FileEntry[]
   /** 너무 많아서 앞의 것만 담았다 */
   truncated: boolean
+  /** 관리자 권한으로 읽었다 */
+  admin?: true
 }
 
 export type LineEnding = 'lf' | 'crlf' | 'mixed'
@@ -37,6 +39,8 @@ export interface OpenedFile {
   uid?: number
   /** 링크를 거치면 저장되는 진짜 경로. 같으면 없다 */
   realPath?: string
+  /** 관리자 권한으로 읽었다 */
+  admin?: true
   bom: boolean
   eol: LineEnding
   content:

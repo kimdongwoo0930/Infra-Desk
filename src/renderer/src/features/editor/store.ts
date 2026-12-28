@@ -6,6 +6,7 @@ import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { loginOf } from '../../stores/files'
 import { notify } from '../../stores/notices'
+import { askOpen, onUnlocked } from '../sudo/ask'
 import { buffers, dropBuffer } from './buffers'
 
 export interface Doc {
@@ -72,8 +73,14 @@ export async function reloadDoc(serverId: string, path: string): Promise<void> {
   const mine = ++asked
   latest.set(key, mine)
   patchDoc(key, { reloading: true })
-  const result = await api.files.read(serverId, path)
+  let result = await api.files.read(serverId, path)
   if (latest.get(key) !== mine) return
+  // 사용자가 다시 읽겠다고 한 것이라 바로 묻는다
+  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId))) {
+    if (latest.get(key) !== mine) return
+    result = await api.files.read(serverId, path)
+    if (latest.get(key) !== mine) return
+  }
   if (result.ok) {
     patchDoc(key, { reloading: false, file: result.value, revision: (doc.revision ?? 0) + 1, dirty: false, stale: undefined, unsure: undefined })
   } else if (result.code === 'not-found') {
@@ -137,6 +144,12 @@ export function dropDoc(serverId: string, path: string): void {
   })
   void api.files.drop(serverId, path).catch(() => {})
 }
+
+onUnlocked((serverId) => {
+  for (const [key, doc] of Object.entries(useDocs.getState().docs)) {
+    if (doc.code === 'need-admin' && key.startsWith(`${serverId}\0`)) void loadDoc(serverId, key.slice(serverId.length + 1))
+  }
+})
 
 // 로그인에 쓰는 것이 바뀌면 다른 곳의 파일일 수 있다. 버리고 볼 때 다시 읽는다
 useData.subscribe((data, before) => {

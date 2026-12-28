@@ -60,3 +60,9 @@ export const fileCheckEveryMs = 3000
 
 /** 다툼 창에 보이는 바뀐 곳: 줄 수, 한 줄의 글자 수, 줄을 맞춰 보는 차이의 상한 */
 export const fileDiffLimits = { lines: 8, chars: 200, edits: 500 }
+
+/** 맞은 sudo 비밀번호를 마지막으로 쓴 뒤 기억하는 시간 */
+export const adminIdleMs = 15 * 60_000
+
+/** 관리자 권한 저장의 창을 저장할 때마다 띄운다. false면 비밀번호를 기억하는 동안 한 번 확인한 파일은 묻지 않는다 */
+export const adminSaveAsksEachTime: boolean = true

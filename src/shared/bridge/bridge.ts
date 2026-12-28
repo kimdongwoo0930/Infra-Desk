@@ -92,6 +92,8 @@ export const INVOKE = {
   filesSettle: 'files:settle',
   filesProgress: 'files:progress',
   filesDrop: 'files:drop',
+  filesSudoAsks: 'files:sudoAsks',
+  filesUnlock: 'files:unlock',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
@@ -205,7 +207,9 @@ export interface FilesBridge {
   home(serverId: string): Promise<Result<string>>
   list(serverId: string, path: string): Promise<Result<FileList>>
   read(serverId: string, path: string): Promise<Result<OpenedFile>>
-  save(serverId: string, path: string, ticket: number, text: string): Promise<Result<SaveOutcome>>
+  save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
+  sudoAsks(serverId: string): Promise<Result<boolean>>
+  unlock(serverId: string, password: string): Promise<Result<true>>
   settle(serverId: string, path: string): Promise<SaveOutcome | null>
   check(serverId: string, path: string): Promise<FileState | null>
   progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>

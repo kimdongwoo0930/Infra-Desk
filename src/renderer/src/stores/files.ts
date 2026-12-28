@@ -7,6 +7,7 @@ import { treeExpandedMax } from '../../../shared/config/limits'
 import { joinPath, normalizePath } from '../../../shared/rules/path'
 import { api } from '../api'
 import { treeRestoreParallel } from '../config/layout'
+import { askOpen, onUnlocked } from '../features/sudo/ask'
 import { useData } from './data'
 
 export interface Folder {
@@ -16,6 +17,8 @@ export interface Folder {
   /** 실패의 종류 */
   code?: string
   loading: boolean
+  /** 관리자 권한으로 읽었다 */
+  admin?: true
 }
 
 export interface Tree {
@@ -70,7 +73,7 @@ const openable = (entry: FileEntry): boolean => !entry.unopenable && (entry.kind
 
 /** 다시 읽은 목록에서 사라진 폴더는 펼침과 읽어 둔 것에서 뺀다 */
 function listed(tree: Tree, list: FileList): Partial<Tree> {
-  const folders = { ...tree.folders, [list.path]: { entries: list.entries, truncated: list.truncated, loading: false } }
+  const folders = { ...tree.folders, [list.path]: { entries: list.entries, truncated: list.truncated, loading: false, ...(list.admin && { admin: true as const }) } }
   // 다 담지 못한 목록에 없다고 사라진 것은 아니다
   if (list.truncated) return { folders }
   const still = new Set(list.entries.filter(openable).map((e) => e.path))
@@ -112,7 +115,7 @@ function shownFolders(tree: Tree): string[] {
 }
 
 /** 그 폴더만의 일이 아닌 실패(끊김 등). 남은 것을 읽으면 그때마다 새로 로그인한다 */
-const isFatal = (folder?: Folder): boolean => folder?.error !== undefined && !['not-found', 'not-dir', 'permission'].includes(folder.code ?? '')
+const isFatal = (folder?: Folder): boolean => folder?.error !== undefined && !['not-found', 'not-dir', 'permission', 'need-admin', 'mac-protected', 'admin-denied', 'no-admin', 'sudo-unusable'].includes(folder.code ?? '')
 
 /** 읽지 않고 남긴 폴더에도 같은 까닭을 적는다. 화면이 스스로 다시 읽지 않게 */
 function giveUp(serverId: string, cause: Folder): void {
@@ -324,8 +327,13 @@ function go(serverId: string, path: string): Promise<string | null> {
 
 async function move(serverId: string, path: string): Promise<string | null> {
   const mine = ticket(`${serverId}\0go`)
-  const result = await api.files.list(serverId, path)
+  let result = await api.files.list(serverId, path)
   if (!mine()) return null
+  // 사용자가 가려던 곳이라 바로 묻는다
+  if (!result.ok && result.code === 'need-admin' && (await askOpen(serverId))) {
+    result = await api.files.list(serverId, path)
+    if (!mine()) return null
+  }
   if (!result.ok) return result.message
   // 겹친 /와 . ..은 main이 정리해서 돌려준다
   const root = result.value.path
@@ -333,6 +341,14 @@ async function move(serverId: string, path: string): Promise<string | null> {
   change(serverId, (t) => ({ ...listed({ ...t, root }, result.value), root }))
   return null
 }
+
+// 거절됐던 폴더를 다시 읽고, 그 아래 펼쳐 둔 것도 마저 읽는다
+onUnlocked((serverId) => {
+  const tree = useFiles.getState().trees[serverId]
+  if (!tree) return
+  const denied = Object.keys(tree.folders).filter((path) => tree.folders[path]?.code === 'need-admin')
+  if (denied.length) void readMany(serverId, denied).then(() => openTree(serverId))
+})
 
 /** 로그인에 쓰는 것. 바뀌면 다른 곳일 수 있어 처음부터 읽는다 */
 export const loginOf = ({ host, port, user, auth }: Server): string => JSON.stringify([host, port, user, { ...auth, saved: undefined }])

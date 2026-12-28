@@ -11,7 +11,9 @@ import { inputClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
+import { Tip } from '../components/ui/Tip'
 import { spinDelayMs, spinMinMs, treeOverscanRows, treeRowPx } from '../config/layout'
+import { AdminAction } from '../features/sudo/AdminAction'
 import { useReturnFocus } from '../lib/focus'
 import { useHeld } from '../lib/held'
 import { statusOf } from '../lib/status'
@@ -92,11 +94,11 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
         </div>
       ) : (
         <>
-          <PathInput key={`path:${server.id}`} serverId={server.id} root={tree?.root ?? ''} disabled={!connected || !tree} />
+          <PathInput key={`path:${server.id}`} serverId={server.id} root={tree?.root ?? ''} disabled={!connected || !tree} admin={rootFolder?.admin} />
           {!tree && failed ? (
             <Failure text={failed} retry={() => retryTree(server.id)} />
           ) : tree && rootError ? (
-            <Failure text={rootError} retry={() => refreshTree(server.id)} />
+            <Failure text={rootError} code={rootFolder?.code} serverId={server.id} retry={() => refreshTree(server.id)} />
           ) : tree ? (
             <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} />
           ) : (
@@ -113,7 +115,7 @@ const showTail = (input: HTMLInputElement | null): void => {
   if (input && input !== document.activeElement) input.scrollLeft = input.scrollWidth
 }
 
-function PathInput({ serverId, root, disabled }: { serverId: string; root: string; disabled: boolean }) {
+function PathInput({ serverId, root, disabled, admin }: { serverId: string; root: string; disabled: boolean; admin?: boolean }) {
   const [value, setValue] = useState(root)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
@@ -173,6 +175,13 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
           }}
           className={cx(inputClass, 'min-w-0 flex-1 text-code')}
         />
+        {admin && (
+          <Tip text="관리자 권한으로 보고 있어요" side="left">
+            <span tabIndex={0} aria-label="관리자 권한" className="flex flex-none text-ink-muted">
+              <Lock className="size-3.5" />
+            </span>
+          </Tip>
+        )}
       </div>
       {error && (
         <p id={id} role="alert" className="mt-1.5 text-small text-danger">
@@ -183,16 +192,20 @@ function PathInput({ serverId, root, disabled }: { serverId: string; root: strin
   )
 }
 
-function Failure({ text, retry }: { text: string; retry: () => void }) {
+function Failure({ text, retry, serverId, code }: { text: string; retry: () => void; serverId?: string; code?: string }) {
   return (
     <div role="alert" title={text === NOISY_SHELL.message ? NOISY_SHELL.hint : undefined} className="flex flex-1 items-center justify-center">
       <EmptyState
         icon={<FolderOpen />}
         title={text}
         action={
-          <Button size="sm" onClick={retry}>
-            다시 시도
-          </Button>
+          serverId && (code === 'need-admin' || code === 'mac-protected') ? (
+            <AdminAction serverId={serverId} code={code} />
+          ) : (
+            <Button size="sm" onClick={retry}>
+              다시 시도
+            </Button>
+          )
         }
       />
     </div>
@@ -201,7 +214,7 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
 
 type Row =
   | { type: 'entry'; entry: FileEntry; level: number; open: boolean; parent: string; position: number; of: number }
-  | { type: 'loading' | 'note' | 'error'; key: string; level: number; text?: string }
+  | { type: 'loading' | 'note' | 'error'; key: string; level: number; text?: string; code?: string }
 
 /** 펼칠 수 있는 것. 폴더와 폴더를 가리키는 링크 */
 const isFolder = (entry: FileEntry): boolean => entry.kind === 'dir' || entry.linkTo === 'dir'
@@ -226,7 +239,7 @@ function sorted(entries: FileEntry[]): FileEntry[] {
 /** 보이는 줄을 위에서부터 rows에 담는다 */
 function flatten(tree: Tree, showHidden: boolean, rows: Row[] = [], path = tree.root, level = 1): Row[] {
   const folder = tree.folders[path]
-  if (folder?.error) rows.push({ type: 'error', key: `error:${path}`, level, text: folder.error })
+  if (folder?.error) rows.push({ type: 'error', key: `error:${path}`, level, text: folder.error, code: folder.code })
   if (!folder?.entries) {
     if (!folder?.error) rows.push({ type: 'loading', key: `loading:${path}`, level })
     return rows
@@ -376,6 +389,16 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         </div>
       )
     }
+    if (row.type === 'error' && (row.code === 'need-admin' || row.code === 'mac-protected')) {
+      return (
+        <div key={row.key} style={{ ...at, paddingLeft: indent(row.level) + 20 }} className="flex items-center gap-1.5 pr-2">
+          <span title={row.text} className="min-w-0 truncate text-small text-ink-muted">
+            {row.text}
+          </span>
+          <AdminAction serverId={serverId} code={row.code} inline />
+        </div>
+      )
+    }
     if (row.type !== 'entry') {
       return (
         <p
@@ -448,6 +471,12 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           {icon}
         </span>
         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{name}</span>
+        {folders[entry.path]?.admin && (
+          <span title="관리자 권한으로 보고 있어요" className="flex flex-none text-ink-muted">
+            <Lock aria-hidden="true" className="size-3" />
+            <span className="sr-only">, 관리자 권한으로 보고 있어요</span>
+          </span>
+        )}
         {note && <span className="sr-only">, {note}</span>}
         {hint && <span className="sr-only">, {hint}</span>}
         {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">{edited.has(entry.path) ? '편집 중' : '열림'}</span>}

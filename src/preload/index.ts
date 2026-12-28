@@ -95,7 +95,9 @@ const files: FilesBridge = {
   check: call(INVOKE.filesCheck),
   settle: call(INVOKE.filesSettle),
   progress: call(INVOKE.filesProgress),
-  drop: call(INVOKE.filesDrop)
+  drop: call(INVOKE.filesDrop),
+  sudoAsks: call(INVOKE.filesSudoAsks),
+  unlock: call(INVOKE.filesUnlock)
 }
 
 const terminal: TerminalBridge = {

@@ -108,7 +108,11 @@ export interface InfraDeskApi {
      * 읽은 때의 번호(ticket)가 맞으면 text를 저장한다. 그사이 서버에서 바뀌었으면 저장하지 않고 다툼을 돌려준다.
      * path는 읽은 것 그대로여야 한다
      */
-    save(serverId: string, path: string, ticket: number, text: string): Promise<Result<SaveOutcome>>
+    save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
+    /** 관리자 권한으로 하려면 sudo 비밀번호를 받아야 하는지 */
+    sudoAsks(serverId: string): Promise<Result<boolean>>
+    /** sudo 비밀번호가 지나는 길은 이것 하나다. 맞으면 main이 잠시 기억한다. 돌려받는 값에는 없다 */
+    unlock(serverId: string, password: string): Promise<Result<true>>
     /** 끝을 모르고 끝난 저장을 다시 본다. 서버의 내용이 새 내용과 같으면 saved, 아니거나 모르면 null */
     settle(serverId: string, path: string): Promise<SaveOutcome | null>
     /** 읽은 뒤에 서버에서 바뀌었는지 크기와 고친 때만 본다. 알 수 없으면 null */

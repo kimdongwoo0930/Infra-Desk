@@ -106,6 +106,12 @@ export const files: InfraDeskApi['files'] = {
     return null
   },
   async drop() {},
+  async sudoAsks() {
+    return ok(true)
+  },
+  async unlock() {
+    return fail('sudo-unusable', '예시 데이터는 관리자 권한을 쓰지 않아요')
+  },
 
   async home(serverId) {
     await delay()

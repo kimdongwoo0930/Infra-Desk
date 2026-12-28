@@ -1,5 +1,5 @@
 // 파일 탭 하나: 위에 경로와 저장, 가운데 편집기, 아래에 파일의 정보. 큰 파일은 읽기만
-import { FileX, Info, RefreshCw } from 'lucide-react'
+import { FileX, Info, Lock, RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { OpenedFile, Server } from '../../../../shared/models'
 import { fileProgressAfterMs, fileProgressEveryMs } from '../../../../shared/config/limits'
@@ -9,6 +9,8 @@ import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
 import { EmptyState } from '../../components/ui/EmptyState'
+import { Tip } from '../../components/ui/Tip'
+import { AdminAction } from '../sudo/AdminAction'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { keyText } from '../../lib/osText'
 import { statusOf } from '../../lib/status'
@@ -75,7 +77,9 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
             title={doc.error}
             action={
               // 글자가 아닌 파일은 다시 읽어도 같다
-              doc.code === 'not-text' || doc.code === 'not-utf8' ? undefined : (
+              doc.code === 'not-text' || doc.code === 'not-utf8' ? undefined : doc.code === 'need-admin' || doc.code === 'mac-protected' ? (
+                <AdminAction serverId={server.id} code={doc.code} />
+              ) : (
                 <Button size="sm" onClick={() => void loadDoc(server.id, path)}>
                   다시 시도
                 </Button>
@@ -116,6 +120,13 @@ function Header({ serverId, path, doc, connected }: { serverId: string; path: st
       <span title={revealed(path)} className="min-w-0 overflow-hidden font-mono text-small text-ellipsis whitespace-pre text-ink-secondary">
         {revealed(path)}
       </span>
+      {file?.admin && (
+        <Tip text="관리자 권한으로 보고 있어요">
+          <span tabIndex={0} aria-label="관리자 권한" className="flex flex-none text-ink-muted">
+            <Lock className="size-3.5" />
+          </span>
+        </Tip>
+      )}
       {file?.realPath && (
         <span title={revealed(file.realPath)} className="min-w-0 overflow-hidden font-mono text-small text-ellipsis whitespace-pre text-ink-muted">
           → {revealed(file.realPath)}

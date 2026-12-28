@@ -6,6 +6,7 @@ import { api } from '../../api'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { closeNotices, notify } from '../../stores/notices'
+import { askSave } from '../sudo/ask'
 import { CANCEL, choose } from './ask'
 import { buffers } from './buffers'
 import { diffLines } from './diff'
@@ -74,12 +75,19 @@ async function once(serverId: string, path: string): Promise<boolean> {
   const version = buffer.version()
   const base = file.content.text
   let ticket = file.ticket
+  let asAdmin = false
   patchDoc(key, { saving: true })
   closeNotices(noticeTag(key))
   for (;;) {
-    const result = await api.files.save(serverId, path, ticket, text)
+    const result = await api.files.save(serverId, path, ticket, text, ...(asAdmin ? [true] : []))
     if (!docOf(key)) return false
     if (!result.ok) {
+      // 관리자 권한이 필요하다. 기억이 그사이 지워졌어도 다시 묻는다
+      if (result.code === 'need-admin') {
+        if (!(await askSave(serverId, { path: file.realPath ?? path, uid: file.uid, mode: file.mode })) || !docOf(key)) return false
+        asAdmin = true
+        continue
+      }
       if (result.code === 'unknown') patchDoc(key, { unsure: { text, version } })
       // 여러 파일이 실패해도 어느 것인지 알 수 있게
       notify({ tag: noticeTag(key), tone: 'warning', title: `${nameOf(path)}: ${result.message}` })
