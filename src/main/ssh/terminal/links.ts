@@ -3,7 +3,7 @@
 import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
 import type { ServerStatus } from '../../../shared/models/status'
-import { sameLogin } from '../check/draft'
+import { distrusted, sameLogin } from '../check/draft'
 import type { VerifiedConnection } from '../connection/client'
 import type { Connected } from '../pool/userConnect'
 
@@ -60,7 +60,7 @@ export function createLinks({ connect, lost }: {
     const { signal } = group.cancel
     for (;;) {
       if (signal.aborted) return { ok: false, reason: 'cancelled' }
-      let link = group.links.find((l) => !l.full && sameLogin(l.server, server))
+      let link = group.links.find((l) => !l.full && sameLogin(l.server, server) && !distrusted(l.connection, server))
       if (!link) {
         if (group.failed && turn <= group.failed.upTo) return group.failed.result
         const made = await connect(server, signal)
@@ -129,6 +129,14 @@ export function createLinks({ connect, lost }: {
       const result = group.queue.then(() => open(group, turn, server, shell))
       group.queue = result.catch(() => undefined)
       return result
+    },
+    /** 새 지문을 믿었다. 옛 지문의 서버에 맺은 연결은 셸까지 끊긴 것으로 한다 */
+    distrust(server: Server): void {
+      const group = groups.get(server.id)
+      for (const link of group?.links.filter((l) => distrusted(l.connection, server)) ?? []) {
+        drop(group!, link)
+        lost(link)
+      }
     },
     /** 살아 있는지 바로 본다. 답이 없으면 끊긴 것으로 알린다 */
     probe(timeoutMs: number): void {

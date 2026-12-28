@@ -4,7 +4,7 @@
 import type { HostKey, Server } from '../../../shared/models/server'
 import type { ServerInfo, ServerStatus } from '../../../shared/models/status'
 import { isTailscaleName } from '../../../shared/rules/serverRules'
-import { sameLogin } from '../check/draft'
+import { distrusted, sameLogin } from '../check/draft'
 import { CHANGED_WHILE_CONNECTED, DROPPED, DROPPED_TWICE, OFFLINE, RECONNECTED } from '../check/reasons'
 import type { CheckStepOptions } from '../check/steps'
 import { agentIdentity, checkAgentSocket } from '../connection/agentSocket'
@@ -215,7 +215,10 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
 
   function hostKeyPassed(id: string, hostKey: HostKey, at: Server): void {
     void data.servers.setHostKey(id, hostKey, at).then((result) => {
-      if (result.ok && result.value) dataChanged()
+      if (!result.ok || !result.value) return
+      dataChanged()
+      // 지문이 바뀌었으면 옛 지문의 서버에 맺은 연결(조회, 파일, 전송, 터미널)을 닫는다
+      api.serversChanged()
     })
   }
 
@@ -755,7 +758,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
       for (const [id, state] of states) {
         const now = servers.get(id)
         if (!now) remove(id, state)
-        else if (!sameLogin(state.server, now)) {
+        else if (!sameLogin(state.server, now) || (state.connection && distrusted(state.connection, now))) {
           reset(id, state, now)
           connect(id)
         } else state.server = now

@@ -2,7 +2,7 @@
 // 한동안 쓰지 않으면 닫는다. 실패해도 스스로 다시 하지 않는다. 다음 요청이 있어야 다시 맺는다.
 // SFTP가 망가지거나 답이 끊기면 채널만이 아니라 연결을 끊는다. 채널만 닫으면 서버가 계속 보내는 것이 메모리에 쌓인다
 import type { Server } from '../../../shared/models/server'
-import { sameLogin } from '../check/draft'
+import { distrusted, sameLogin } from '../check/draft'
 import { SFTP_NOISE, type SftpChannel, type VerifiedConnection } from '../connection/client'
 import type { Connected } from '../pool/userConnect'
 import { FileError } from './list'
@@ -34,6 +34,9 @@ interface Link {
 
 /** 서버가 SFTP를 주지 않는다고 ssh2가 만드는 글 */
 const NO_SFTP = /Unable to start subsystem|establishing SFTP session|SFTP session termination/
+
+/** 이 연결을 server에 그대로 쓸 수 있는지 */
+const fits = (link: Link, server: Server): boolean => sameLogin(link.server, server) && !(link.connection && distrusted(link.connection, server))
 
 export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }: FileLinksOptions) {
   const links = new Map<string, Link>()
@@ -113,12 +116,12 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
     /** 새로 맺지 않고 쓸 수 있는 연결이 있다 */
     isOpen(server: Server): boolean {
       const link = links.get(server.id)
-      return Boolean(link?.session && !link.session.dead && sameLogin(link.server, server))
+      return Boolean(link?.session && !link.session.dead && fits(link, server))
     },
     /** connection은 work가 도는 동안의 그 연결이다. 저장의 명령이 파일과 같은 연결로 가게 넘긴다 */
     async use<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
       let link = links.get(server.id)
-      if (link && !sameLogin(link.server, server)) {
+      if (link && !fits(link, server)) {
         close(link)
         link = undefined
       }
@@ -143,11 +146,11 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
         if (--mine.active === 0 && links.get(server.id) === mine) mine.idle = setTimeout(() => close(mine), idleMs())
       }
     },
-    /** 지워졌거나 로그인에 쓰는 것이 바뀐 서버의 연결은 닫는다 */
+    /** 지워졌거나 로그인에 쓰는 것이나 믿는 지문이 바뀐 서버의 연결은 닫는다 */
     serversChanged(current: (serverId: string) => Server | undefined): void {
       for (const link of [...links.values()]) {
         const now = current(link.server.id)
-        if (!now || !sameLogin(link.server, now)) close(link)
+        if (!now || !fits(link, now)) close(link)
       }
     },
     probe(): void {

@@ -529,8 +529,9 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       for (const terminal of [...terminals.values()]) if (terminal.owner === owner) destroy(terminal)
     },
 
-    /** 서버 목록이 바뀐 뒤. 지운 서버의 터미널은 끝낸다. 편집한 서버의 셸은 그대로 둔다 */
+    /** 서버 목록이 바뀐 뒤. 지운 서버의 터미널은 끝낸다. 편집한 서버의 셸은 그대로 두고, 믿는 지문이 바뀐 것만 끊는다 */
     serversChanged(): void {
+      for (const server of data.servers.list()) links.distrust(server)
       for (const terminal of [...terminals.values()]) {
         if (data.servers.get(terminal.serverId)) continue
         send(terminal.owner, { id: terminal.id, type: 'end', reason: 'removed', at: Date.now() })

@@ -8,7 +8,7 @@ import ssh2, { type ClientChannel } from 'ssh2'
 import ssh2Constants from 'ssh2/lib/protocol/constants.js'
 import { isTimeout } from './abort'
 import { mountSftp } from './execSftp'
-import type { HostKeyAlgorithm } from '../trust/hostKey'
+import { fingerprintOf, type HostKeyAlgorithm } from '../trust/hostKey'
 import { runLogin, type LoginPlan, type LoginResult, type Reply, type Wire } from './login'
 import { channelPacketMinBytes, greetingPeekMaxChars, kexAlgorithms, sshCompression, unsentMaxBytes } from '../../config/ssh'
 
@@ -91,6 +91,8 @@ export interface VerifiedConnection {
   sftpOver(channel: ClientChannel): Promise<SftpChannel>
   /** 연결한 뒤 서버가 다른 호스트 키를 내밀어 끊었다 */
   keyChanged(): boolean
+  /** 이 연결이 확인한 서버의 지문(SHA256:…). 저장한 지문이 바뀌었는지 볼 때 쓴다 */
+  fingerprint(): string
   /** 살피는 신호에 답이 없어서 끊었다 */
   wentSilent(): boolean
   /** 연결이 끊기면(우리가 닫아도) 한 번 부른다. 이미 끊겼으면 곧 부른다 */
@@ -228,6 +230,7 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           mountSftp(client, channel).then(resolve, reject)
         })
       },
+      fingerprint: () => (accepted ? fingerprintOf(accepted) : ''),
       keyChanged: () => rejected,
       wentSilent: () => silent,
       onClose(listener) {
