@@ -11,6 +11,7 @@ import { resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderPara
 import { entriesIn, freeBytes, infoOf, LocalError, localError, openFolder, type LocalFailure } from '../../../localFiles/downloadFolder'
 import { createPart, makeFolder, place, removePart } from '../../../localFiles/partFile'
 import { headHash } from '../../../localFiles/hash'
+import { openSource } from '../../../localFiles/source'
 import { expandPath } from '../../../system/paths'
 import { platform } from '../../../system/platform'
 import type { DataService } from '../../../store/dataService'
@@ -115,6 +116,17 @@ export async function removeKeptPart(root: string, path: string): Promise<void> 
   if (parent !== undefined && (parent === root || parent.startsWith(root.endsWith(sep) ? root : root + sep))) await unlink(path).catch(() => {})
 }
 
+/** 이 PC의 파일 앞 length만큼의 해시. 링크는 따라가지 않는다. 못 읽으면 undefined */
+async function fileHash(path: string, length: number, signal: AbortSignal): Promise<string | undefined> {
+  const file = await openSource(path, { follow: false }).catch(() => undefined)
+  if (!file) return undefined
+  try {
+    return await headHash((buffer, size, position) => file.read(buffer, size, position), length, signal)
+  } finally {
+    await file.close()
+  }
+}
+
 const stampAt = async (path: string): Promise<(Stamp & { file: boolean }) | undefined> => {
   const found = await lstat(path).catch(() => undefined)
   return found && { file: found.isFile(), size: found.size, modifiedAt: Math.floor(found.mtimeMs) }
@@ -182,7 +194,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
         }
       },
       async file(index, context) {
-        const { session, signal, progress, grow, pending, named, slots, interrupted, accepted } = context
+        const { server, session, signal, progress, grow, pending, named, slots, interrupted, accepted } = context
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         const expected = accepted?.target ?? job.replaces
@@ -201,18 +213,23 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
             named(basename(final))
           }
         }
-        /** 끊겼다 이어 하는 줄: 받는 쪽의 그 이름이 우리가 넣은 것이면 그 경로 */
-        const arrived = async (sent: Stamp): Promise<string | undefined> => {
+        /**
+         * 끊겼다 이어 하는 줄: 받는 쪽의 그 이름이 우리가 넣은 것이면 그 경로. 크기와 때에 더해 내용까지 본다.
+         * sentHash: 우리가 받은(받았을) 내용의 해시. 못 재면 우리 것이 아니다
+         */
+        const arrived = async (sent: Stamp, sentHash: () => Promise<string | undefined>): Promise<string | undefined> => {
           if (!interrupted) return undefined
           const path = join(folder, context.tried ?? job.name)
           const there = await stampAt(path)
           const ours = there?.file && looksSent(there, sent) && (job.mode !== 'overwrite' || !expected || changedSince(expected, there))
-          return ours ? path : undefined
+          if (!ours) return undefined
+          const [found, mine] = await Promise.all([fileHash(path, sent.size, signal), sentHash()])
+          return found !== undefined && found === mine ? path : undefined
         }
         try {
           // 이름을 주고 적기 전에 꺼졌다
           if (partial && !(partial.temp && (await lstat(partial.temp).catch(() => undefined)))) {
-            const final = await arrived(partial)
+            const final = await arrived(partial, () => remoteHash({ connection: context.connection, server, log, signal }, job.source.path, partial!.size))
             if (final) {
               progress(partial.size)
               return finished(final)
@@ -274,7 +291,7 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
           const restricted = partial?.restricted === true || opened?.restricted === true
           const sent: Stamp = partial ?? opened!
           if (partial) set({ ...partial, mark: partial.size })
-          const done = await arrived(sent)
+          const done = await arrived(sent, () => fileHash(temp!, sent.size, signal))
           if (done) return finished(done)
           try {
             finished(await place(root, temp, folder, job.name, job.mode, { expected, restricted, trying: context.trying }))

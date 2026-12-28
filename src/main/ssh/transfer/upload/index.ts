@@ -477,12 +477,18 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         /** 이어 올리려고 확인해 둔 것. uploadFile에 넘기면 비운다 */
         let kept: { handle: Buffer; local: SourceFile } | undefined
         let sent = 0
-        /** 끊겼다 이어 하는 줄: 그 이름이 우리가 넣은 것이면 그 이름 */
+        /** 끊겼다 이어 하는 줄: 그 이름이 우리가 넣은 것이면 그 이름. 크기와 때에 더해 내용까지 본다 */
         const arrived = async (ours: Stamp): Promise<string | undefined> => {
           if (!interrupted) return undefined
           const name = context.tried ?? job.name
           const there = await stampAt(session, joinPath(folder, name))
-          return there?.type === S_IFREG && looksSent(there, ours) && (job.mode !== 'overwrite' || !expected || changedSince(expected, there)) ? name : undefined
+          if (there?.type !== S_IFREG || !looksSent(there, ours) || (job.mode === 'overwrite' && expected && !changedSince(expected, there))) return undefined
+          const path = joinPath(folder, name)
+          const [theirs, mine] = await Promise.all([remoteHash({ connection: context.connection, server, log, signal }, path, ours.size), localHash(job.source, ours.size, signal).catch(() => undefined)])
+          if (signal.aborted) return undefined
+          if (theirs !== undefined) return theirs === mine ? name : undefined
+          // 해시를 못 재는 계정(SFTP만)은 올릴 때 적어 둔 주인과 같을 때만
+          return partial?.uid !== undefined && attrsOf(await session.lstat(path))['uid'] === partial.uid ? name : undefined
         }
         const finished = (name: string): void => {
           if (!job.folder) named(name)

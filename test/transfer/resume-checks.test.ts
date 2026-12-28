@@ -196,7 +196,7 @@ test('이름을 주고 답만 잃었으면 다시 옮기지 않고 끝난 것으
   copyFileSync(up.local, join(up.dest, 'big'))
   utimesSync(join(up.dest, 'big'), 1_700_000_000, 1_700_000_000)
   const sent = await again(up.s)
-  assert.deepEqual([line(up.s).state, all(up.dest)], ['done', ['big']])
+  assert.deepEqual([line(up.s).state, line(up.s).message, all(up.dest)], ['done', undefined, ['big']])
   assert.ok(sent.up < MB, `${sent.up}`)
 
   const down = await halfDownload(t)
@@ -235,7 +235,7 @@ test('덮어쓰기의 답만 잃었으면, 글이 끝나기를 기다려 내용�
   assert.ok(moved.up < 100_000, `${moved.up}`)
 })
 
-test('비운 뒤에 끝난 덮어쓰기는, 견주지 않고 올려 둔 것으로 다시 덮는다', { skip }, async (t) => {
+test('비운 뒤에 끝난 덮어쓰기는, 우리가 쓰다 만 그대로면 묻지 않고 올려 둔 것으로 다시 덮는다', { skip }, async (t) => {
   const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
   await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   assert.equal(statSync(s.at('conf')).size, 1000)
@@ -412,4 +412,39 @@ test('덮어쓸 파일이 없어져 새 파일이 된 것은 0600으로 남기�
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
   assert.equal(sha(join(dest, 'big')), sha(local))
   assert.equal(statSync(join(dest, 'big')).mode & 0o777, (statSync(local).mode & 0o755) | 0o600)
+})
+
+/** 끊긴 사이 그 이름에 크기와 때만 같은 남의 파일이 놓이고, 우리 임시 파일은 없어진다 */
+function impostor(path: string): void {
+  writeFileSync(path, randomBytes(SIZE))
+  utimesSync(path, 1_700_000_000, 1_700_000_000)
+}
+
+test('크기와 때만 같은 남의 파일은 우리가 옮긴 것으로 보지 않는다', { skip }, async (t) => {
+  const up = await halfUpload(t)
+  impostor(join(up.dest, 'big'))
+  rmSync(up.temp())
+  await again(up.s)
+  // 그사이 생긴 이름이라 덮지 않고 말한다
+  assert.notEqual(line(up.s).state, 'done')
+  assert.notEqual(sha(join(up.dest, 'big')), sha(up.local))
+
+  const down = await halfDownload(t)
+  impostor(down.s.local('big'))
+  rmSync(down.part())
+  const other = sha(down.s.local('big'))
+  await again(down.s)
+  // 남의 것은 그대로 두고, 그사이 생긴 이름이라고 말한다
+  assert.notEqual(line(down.s).state, 'done')
+  assert.equal(sha(down.s.local('big')), other)
+})
+
+test('셸이 없는 서버의 올리기는 답만 잃은 것을 올릴 때 적어 둔 주인으로 본다', { skip: process.platform !== 'darwin' }, async (t) => {
+  const up = await halfUpload(t, false, { restricted: true })
+  rmSync(up.temp())
+  copyFileSync(up.local, join(up.dest, 'big'))
+  utimesSync(join(up.dest, 'big'), 1_700_000_000, 1_700_000_000)
+  const sent = await again(up.s)
+  assert.deepEqual([line(up.s).state, all(up.dest)], ['done', ['big']])
+  assert.ok(sent.up < MB, `${sent.up}`)
 })
