@@ -1,10 +1,13 @@
 // 업로드의 덮어쓰기 글을 배포판의 /bin/sh(dash, busybox ash, bash)로. 컨테이너에서만 돈다. sudo는 쓰지 않는다
 import assert from 'node:assert/strict'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { replaceScript, runningScript } from '../../src/main/commands/files/common/replace'
 import { ok } from '../helpers/files'
+import { until } from '../helpers/pool'
+import { slowProxy } from '../helpers/slow-proxy'
 import { tempDir } from '../helpers/temp'
 import { transfersAt } from '../transfer/setup'
 import { CI, linux, put, quote, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT } from './at'
@@ -101,4 +104,35 @@ test('한 글이 폴더 여럿을 덮을 때 뒤의 폴더도 처음부터 도�
   root('sleep 7')
   assert.equal(root(`sh -c ${quote(runningScript(two!, { done: 'D' }).script)}`), 'D\n')
   assert.equal(root(`cat /srv/two/a /srv/two/b; echo; ls -A ${one} ${two}; cat /srv/two/out`), `newnew\n${one}:\n\n${two}:\nS\nD 0 0\nD 1 0\n`)
+})
+
+test('덮어쓰다 끊긴 것과 받다 끊긴 것을 이어서 한다(배포판의 head와 sha256sum)', { skip, timeout: 60_000 }, async (t) => {
+  const size = 12 * 1024 * 1024
+  root('rm -rf /srv/resume && mkdir -p /srv/resume && printf old > /srv/resume/big && chown -R idplain /srv/resume')
+  const proxy = await slowProxy(t, Number(SERVER_PORT), { rate: size, downRate: size })
+  const s = await transfersAt(t, proxy.port, `[127.0.0.1]:${proxy.port} ${SERVER_HOSTKEY}\n`, { kind: 'key-path', path: SERVER_KEY! }, { resumeMin: 1024 * 1024 }, 'idplain')
+  const pc = join(realpathSync(tempDir()), 'big')
+  writeFileSync(pc, randomBytes(size))
+  const line = () => s.transfers.list().at(-1)!
+  /** 반에서 끊고 눌러서 이어 한다. 이어 한 뒤에 건넌 양 */
+  const cutAndResume = async (way: 'up' | 'down'): Promise<number> => {
+    await until(() => line().bytesDone >= size / 2, '반쯤', 20_000)
+    proxy.cut()
+    await until(() => line().state === 'paused', '멈춤')
+    const before = proxy.moved[way]
+    s.transfers.resume(line().id)
+    await until(() => !['waiting', 'running', 'paused'].includes(line().state), '끝남', 20_000)
+    assert.deepEqual([line().state, line().message], ['done', undefined])
+    return proxy.moved[way] - before
+  }
+  const look = ok(await s.transfers.lookUpload(s.id, '/srv/resume', [pc]))
+  ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+  assert.ok((await cutAndResume('up')) < size * 0.8)
+  const sum = createHash('sha256').update(readFileSync(pc)).digest('hex')
+  assert.equal(root('sha256sum < /srv/resume/big; ls -A /srv/resume'), `${sum}  -\nbig\n`)
+
+  const down = ok(await s.transfers.look(s.id, ['/srv/resume/big']))
+  ok(await s.transfers.start(s.id, down.ticket, []))
+  assert.ok((await cutAndResume('down')) < size * 0.8)
+  assert.equal(createHash('sha256').update(readFileSync(join(s.into, 'big'))).digest('hex'), sum)
 })
