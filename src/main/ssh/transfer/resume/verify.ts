@@ -21,7 +21,7 @@ export const sameStamp = (a: Stamp, b: Stamp): boolean => a.size === b.size && a
 export async function verify({ partial, source, min, temp, prefix }: Check): Promise<Verdict> {
   const same = sameStamp(partial, source)
   const worth = partial.temp !== '' && partial.mark > 0 && (partial.mark >= min || partial.mark === partial.size)
-  // 달라졌어도 줄지 않았고 앞부분이 같으면 뒤에 쌓인 것이다(로그). 처음 연 때의 크기까지 이어 간다
+  // 달라졌어도 줄지 않았고 앞부분이 같으면 이어 간다. 결과는 부르는 쪽이 지금 연 파일의 크기까지 옮긴 것(로그는 그때까지)
   if (worth && source.size >= partial.size && (await temp()) && (await prefix())) return { do: 'resume' }
   return same ? { do: 'restart' } : { do: 'ask', ask: { kind: 'source', seen: { size: source.size, modifiedAt: source.modifiedAt } } }
 }

@@ -140,22 +140,41 @@ test('올리던 원본이 같은 크기로 바뀌었으면 묻는다. 답한 뒤
   assert.equal(sha(join(dest, 'big')), sha(local))
 })
 
-test('뒤에 쌓이기만 한 로그는 묻지 않고 처음 연 때의 크기까지 이어 간다', { skip }, async (t) => {
+test('뒤에 쌓이기만 한 로그는 묻지 않고 이어 한 때의 파일 전체를 받는다', { skip }, async (t) => {
   const { s } = await halfDownload(t)
-  const first = sha(s.at('big'))
   appendFileSync(s.at('big'), 'more\n')
   const moved = await again(s)
-  assert.deepEqual([line(s).state, statSync(s.local('big')).size, sha(s.local('big'))], ['done', SIZE, first])
+  assert.deepEqual([line(s).state, line(s).bytes, line(s).bytesDone, sha(s.local('big'))], ['done', SIZE + 5, SIZE + 5, sha(s.at('big'))])
   assert.ok(moved.down < HALF + 3 * MB, `${moved.down}`)
 })
 
-test('올리던 로그가 뒤에 쌓여도 묻지 않고 이어 올린다', { skip }, async (t) => {
+test('올리던 로그가 뒤에 쌓여도 묻지 않고 이어 한 때의 파일 전체를 올린다', { skip }, async (t) => {
   const { s, local, dest } = await halfUpload(t)
-  const first = sha(local)
   appendFileSync(local, 'more\n')
   const moved = await again(s)
-  assert.deepEqual([line(s).state, sha(join(dest, 'big'))], ['done', first])
+  assert.deepEqual([line(s).state, line(s).bytes, line(s).bytesDone, sha(join(dest, 'big'))], ['done', SIZE + 5, SIZE + 5, sha(local)])
   assert.ok(moved.up < HALF + 3 * MB, `${moved.up}`)
+})
+
+/** 앞 9MiB는 두고 그 뒤를 바꾸며 1MiB 키운다(zip을 다시 묶은 것처럼) */
+function regrow(path: string): void {
+  const file = openSync(path, 'r+')
+  writeSync(file, randomBytes(SIZE - 9 * MB + MB), 0, SIZE - 9 * MB + MB, 9 * MB)
+  closeSync(file)
+}
+
+test('앞은 그대로이고 뒤가 바뀌며 커진 원본은 지금 것 전체를 받고 올린다', { skip }, async (t) => {
+  const down = await halfDownload(t)
+  regrow(down.s.at('big'))
+  const got = await again(down.s)
+  assert.deepEqual([line(down.s).state, sha(down.s.local('big'))], ['done', sha(down.s.at('big'))])
+  assert.ok(got.down < SIZE, `${got.down}`)
+
+  const up = await halfUpload(t)
+  regrow(up.local)
+  const sent = await again(up.s)
+  assert.deepEqual([line(up.s).state, sha(join(up.dest, 'big'))], ['done', sha(up.local)])
+  assert.ok(sent.up < SIZE, `${sent.up}`)
 })
 
 test('올리던 사이에 덮을 파일이 바뀌었으면 묻고, 답하면 올려 둔 것으로 덮는다', { skip }, async (t) => {

@@ -10,7 +10,7 @@ import { isServerPath, joinPath } from '../../../../shared/rules/path'
 import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
 import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, replaceWaitMaxMs, replaceWaitPollMs, resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
 import { headHash } from '../../../localFiles/hash'
-import { localAttrs, openSource, SourceError, type SourceFailure } from '../../../localFiles/source'
+import { localAttrs, openSource, SourceError, type SourceFailure, type SourceFile } from '../../../localFiles/source'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
 import { platform } from '../../../system/platform'
@@ -268,12 +268,15 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
    * 지난번의 임시 파일을 확인한다. 이어 올리면 확인한 손잡이를 돌려주고, 처음부터면 지우고 undefined,
    * 물어야 하면 던진다
    */
-  async function again(context: FileContext, source: LocalNode, partial: Kept, guarded: boolean): Promise<Buffer | undefined> {
+  async function again(context: FileContext, source: LocalNode, partial: Kept, guarded: boolean): Promise<{ handle: Buffer; local: SourceFile } | undefined> {
     const { server, session, connection, signal, checking } = context
     let handle: Buffer | undefined
+    let local: SourceFile | undefined
     let used = false
     try {
-      const now = await localAttrs(source.path, source.follow === true)
+      // 확인도 올리기도 이 손잡이로 한다. 크기와 때는 지금 연 것
+      const now = await openSource(source.path, { follow: source.follow, within: source.within })
+      local = now
       const verdict = await verify({
         partial,
         source: now,
@@ -297,27 +300,22 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
           checking(true)
           const length = Math.min(resumeTail, partial.mark)
           const [theirs, mine] = [Buffer.alloc(length), Buffer.alloc(length)]
-          const local = await openSource(source.path, { follow: source.follow, within: source.within })
-          try {
-            for (let at = 0; at < length; ) {
-              const got = await local.read(mine.subarray(at), length - at, partial.mark - length + at)
-              if (!got) return false
-              at += got
-            }
-          } finally {
-            await local.close()
+          for (let at = 0; at < length; ) {
+            const got = await now.read(mine.subarray(at), length - at, partial.mark - length + at)
+            if (!got) return false
+            at += got
           }
           return (await readFully(session, opened, theirs, length, partial.mark - length)) === length && mine.equals(theirs)
         },
         async prefix() {
-          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, partial.temp, partial.mark), localHash(source, partial.mark, signal)])
+          const [theirs, mine] = await Promise.all([remoteHash({ connection, server, log, signal }, partial.temp, partial.mark), headHash((buffer, size, position) => now.read(buffer, size, position), partial.mark, signal)])
           return theirs !== undefined && theirs === mine
         }
       })
       if (signal.aborted) throw new UploadError('cancelled')
       if (verdict.do === 'resume') {
         used = true
-        return handle
+        return { handle: handle!, local: now }
       }
       // 확인하다 끊긴 것은 다음에 다시 본다
       await session.stat(parentOf(partial.temp) || '/').catch((error: unknown) => {
@@ -331,7 +329,10 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
       return undefined
     } finally {
       checking(false)
-      if (handle && !used) await session.closeHandle(handle).catch(() => {})
+      if (!used) {
+        if (handle) await session.closeHandle(handle).catch(() => {})
+        await local?.close()
+      }
     }
   }
 
@@ -433,7 +434,8 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         const set = (next: Kept | undefined): void => context.keep((partial = next))
         /** 덜 올렸거나 지울 임시 파일 */
         let temp: string | undefined
-        let handle: Buffer | undefined
+        /** 이어 올리려고 확인해 둔 것. uploadFile에 넘기면 비운다 */
+        let kept: { handle: Buffer; local: SourceFile } | undefined
         let sent = 0
         /** 끊겼다 이어 하는 줄: 그 이름이 우리가 넣은 것이면 그 이름 */
         const arrived = async (ours: Stamp): Promise<string | undefined> => {
@@ -504,8 +506,13 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             // 덮어쓰기의 임시 파일인지는 놓인 곳이 말한다
             const guarded = isTempPath(parentOf(partial.temp))
             if (guarded) mine.add(parentOf(partial.temp))
-            handle = await again(context, job.source, partial, guarded)
-            if (!handle) {
+            kept = await again(context, job.source, partial, guarded)
+            if (kept) {
+              // 앞부분이 같으니 지금 파일 전체를 올린다
+              const { size, modifiedAt } = kept.local
+              set({ ...partial, size, modifiedAt })
+              context.grow(Math.max(0, size - job.source.size))
+            } else {
               temp = undefined
               partial = undefined
             }
@@ -513,9 +520,9 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             const now = await localAttrs(job.source.path, job.source.follow === true)
             if (!sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
           }
-          if (!handle) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
-          const resume = handle && partial ? { handle, from: partial.mark, size: partial.size, modifiedAt: partial.modifiedAt, ...(partial.mode !== undefined && { mode: partial.mode }) } : undefined
-          handle = undefined
+          if (!kept) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
+          const resume = kept && partial ? { ...kept, from: partial.mark, ...(partial.mode !== undefined && { mode: partial.mode }) } : undefined
+          kept = undefined
           const size = await uploadFile({
             session,
             source: job.source,
@@ -570,7 +577,10 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
           }
           throw failure
         } finally {
-          if (handle) await session.closeHandle(handle).catch(() => {})
+          if (kept) {
+            await session.closeHandle(kept.handle).catch(() => {})
+            await kept.local.close()
+          }
           if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
         }
       },

@@ -248,7 +248,10 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
               const now = { size: found.size, modifiedAt: found.modifiedAt }
               if (partial) {
                 const begun = await again(context, root, job.source.path, found, partial)
-                if (begun) return begun
+                if (begun) {
+                  set({ ...partial, size: begun.size, modifiedAt: begun.modifiedAt })
+                  return begun
+                }
               } else if (accepted?.source && !sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: now })
               const fresh = await createPart(root, folder)
               temps.set(fresh.path, { root, keeps: () => partial !== undefined && resumable(partial) })
@@ -339,7 +342,8 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
         await file!.truncate(partial.mark)
         temps.set(partial.temp, { root, keeps: () => resumable(partial) })
         used = true
-        return { path: partial.temp, file: file!, from: partial.mark, size: partial.size, modifiedAt: partial.modifiedAt }
+        // 앞부분이 같으니 지금 파일 전체를 받는다(remote는 지금 연 것)
+        return { path: partial.temp, file: file!, from: partial.mark, size: remote.size, modifiedAt: remote.modifiedAt }
       }
       // 확인하다 끊긴 것은 다음에 다시 본다
       await context.session.realpath('.').catch(() => {})

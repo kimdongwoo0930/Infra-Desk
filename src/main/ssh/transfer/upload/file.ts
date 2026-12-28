@@ -62,8 +62,11 @@ export interface Upload {
   chunk: number
   slots: Share
   workers: number
-  /** 이어 올린다: 확인한 임시 파일의 손잡이. 여기서 닫는다. size와 modifiedAt은 처음 연 때의 것, mode는 다 올리고 되돌릴 권한 */
-  resume?: { handle: Buffer; from: number; size: number; modifiedAt: number; mode?: number }
+  /**
+   * 이어 올린다: 확인한 임시 파일의 손잡이와, 확인에 쓴 올릴 파일(다시 열지 않는다). 둘 다 여기서 닫는다.
+   * mode는 다 올리고 되돌릴 권한
+   */
+  resume?: { handle: Buffer; local: SourceFile; from: number; mode?: number }
   /** 새 파일이 이만큼 크면 올리는 동안 나만 읽게 둔다(이어 붙이려면 남이 못 써야 한다) */
   guardFrom?: number
   /** 임시 파일을 새로 만들었다 */
@@ -85,19 +88,19 @@ export interface Made {
 /** 올린 크기를 돌려준다 */
 export async function uploadFile(job: Upload): Promise<number> {
   const { session, signal, temp } = job
-  if (signal.aborted) throw new UploadError('cancelled')
   let handle: Buffer | undefined = job.resume?.handle
-  const local: SourceFile = await openSource(job.source.path, { follow: job.source.follow, within: job.source.within }).catch((error: unknown) => {
+  if (signal.aborted) {
     if (handle) void session.closeHandle(handle).catch(() => {})
-    throw error
-  })
+    void job.resume?.local.close()
+    throw new UploadError('cancelled')
+  }
+  const local = job.resume?.local ?? (await openSource(job.source.path, { follow: job.source.follow, within: job.source.within }))
   let over = false
   let abort = (): void => {}
   try {
     const { resume } = job
     // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
-    const { size, modifiedAt } = resume ?? local
-    if (resume && local.size < size) throw new UploadError('shrunk')
+    const { size, modifiedAt } = local
     if (!handle) {
       const made = await session.createWith(temp, job.mode)
       if (!Buffer.isBuffer(made)) throw new UploadError('failed')
@@ -107,6 +110,8 @@ export async function uploadFile(job: Upload): Promise<number> {
     const attrs = async (): Promise<Record<string, unknown>> => attrsOf(await session.fstat(opened))
     const modeOf = async (): Promise<number> => whole((await attrs())['mode'], 0xffff) & 0o777
     let restore = resume?.mode
+    // 다 올려 권한을 되돌린 것에 더 올린다(그사이 커졌다). 올리는 동안은 다시 나만
+    if (restore !== undefined && resume!.from < size) await session.fchmod(opened, 0o600).catch(() => {})
     if (!resume) {
       let resumable = true
       if (job.private) {
