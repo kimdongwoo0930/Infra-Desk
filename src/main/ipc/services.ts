@@ -92,6 +92,7 @@ export function createServices(onSettings: () => void) {
     connected: (serverId, connection) => {
       void leftovers.connected(serverId, connection).catch(() => {})
       files.connected(serverId)
+      transfers.connected(serverId)
     }
   })
 
@@ -124,6 +125,9 @@ export function createServices(onSettings: () => void) {
     log: commandLog,
     home: homeDir,
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal),
+    // 끊긴 전송을 스스로 다시 하는 것은 조회 연결이 살아 있을 때만
+    quietConnect: (server, signal) => pool.quietConnect(server, signal),
+    online: (serverId) => pool.connection(serverId) !== undefined,
     holdAwake: () => {
       const id = powerSaveBlocker.start('prevent-app-suspension')
       return () => powerSaveBlocker.stop(id)

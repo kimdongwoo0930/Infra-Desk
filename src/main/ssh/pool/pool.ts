@@ -16,6 +16,7 @@ import { autoConnect, type AutoConnect } from './autoConnect'
 import { createBoard, type BoardOptions } from './board'
 import { hold, type Held } from './holder'
 import { retryDelayMs } from './retry'
+import type { Connected } from './userConnect'
 import {
   autoConnectMax,
   graceRetryMs,
@@ -679,6 +680,33 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     statuses: board.statuses,
     infos: board.infos,
     hostKeyPassed,
+
+    /**
+     * 누르지 않았는데 다시 맺는 조회 밖의 연결(끊긴 전송). 저절로 하는 연결이라 agent의 차례와 횟수를 지난다.
+     * 그 연결은 받는 쪽이 쥐고 닫는다
+     */
+    async quietConnect(server: Server, signal: AbortSignal): Promise<Connected> {
+      if (server.auth.kind === 'agent' && gate.exhausted(server.id)) return { ok: false }
+      const turn = gate.turn(server.id, { parked: () => {}, resumed: () => {} })
+      let passed: { connection: VerifiedConnection; info?: ServerInfo } | undefined
+      const attempt = autoConnect({
+        server,
+        data,
+        stepOptions,
+        asking: turn.ask,
+        hostKeyPassed: (hostKey) => hostKeyPassed(server.id, hostKey, server),
+        handOver: (connection, info) => {
+          if (signal.aborted) return false
+          passed = { connection, info }
+          return true
+        }
+      })
+      signal.addEventListener('abort', attempt.cancel, { once: true })
+      const status = await attempt.done.catch(() => undefined)
+      signal.removeEventListener('abort', attempt.cancel)
+      turn.end(status === undefined && !passed)
+      return passed ? { ok: true, ...passed } : { ok: false, status }
+    },
 
     /** 사용자의 연결 확인이 시작됐다. 자동 연결은 그만둔다 */
     checkStarted(id: string): void {

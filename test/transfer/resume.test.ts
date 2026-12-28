@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
+import { makeKey } from '../helpers/ssh-practice'
 import { tempDir } from '../helpers/temp'
 import { boxed } from './setup'
 
@@ -79,4 +80,42 @@ test('받다 끊기면 이어 받고, 받은 것을 다시 받지 않는다', { 
   assert.equal(sha(s.local('big')), sha(s.at('big')))
   assert.deepEqual(s.files(), ['big'])
   assert.ok(s.proxy!.moved.down - before < SIZE / 2 + 4 * MB, `다시 받은 양 ${s.proxy!.moved.down - before}`)
+})
+
+test('전송 연결만 끊기면 누르지 않아도 잠시 뒤에 이어서 한다. 다섯 번 거듭 끊겨도', { skip, timeout: 60_000 }, async (t) => {
+  const s = await boxed(t, { ...options, online: () => true, retryMs: [50, 100, 200], retryResetBytes: 2 * MB }, { slow })
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const look = ok(await s.transfers.look(s.id, [s.at('big')]))
+  const before = s.proxy!.moved.down
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  for (let n = 1; n <= 5; n++) {
+    await until(() => line(s).state === 'running' && line(s).bytesDone >= n * 3 * MB, `${n}번째 끊기 전`)
+    const done = line(s).bytesDone
+    s.proxy!.cut()
+    await until(() => line(s).state !== 'running', '끊김')
+    // 막대는 뒤로 가지 않는다(답이 오던 것만큼은 다시 받는다)
+    assert.ok(line(s).bytesDone > done - 4 * MB, `${n}: ${done} → ${line(s).bytesDone}`)
+  }
+  await until(() => line(s).state === 'done', '다 받음', 20_000)
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
+  assert.ok(s.proxy!.moved.down - before < SIZE + 16 * MB, `받은 양 ${s.proxy!.moved.down - before}`)
+})
+
+test('스스로 다시 하다 로그인이 거절되면 정한 횟수만 해 보고 멈춰서 기다린다', { skip }, async (t) => {
+  const s = await boxed(t, { ...options, online: () => true, retryMs: [50, 100, 200] }, { slow })
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const look = ok(await s.transfers.look(s.id, [s.at('big')]))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await until(() => line(s).bytesDone >= 2 * MB, '옮기는 중')
+  const good = readFileSync(s.server.key.path)
+  writeFileSync(s.server.key.path, makeKey().private)
+  const before = s.proxy!.accepted()
+  s.proxy!.cut()
+  await new Promise((done) => setTimeout(done, 2500))
+  assert.deepEqual([line(s).state, line(s).auto, s.proxy!.accepted() - before, s.awake.held], ['paused', true, 3, 0])
+  // 조회 연결이 다시 연결됐다
+  writeFileSync(s.server.key.path, good)
+  s.transfers.connected(s.id)
+  await until(() => line(s).state === 'done', '다 받음', 20_000)
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
 })
