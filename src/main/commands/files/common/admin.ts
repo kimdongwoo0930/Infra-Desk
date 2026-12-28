@@ -29,7 +29,7 @@ export function probeScript(sudo: string): Script {
       `printf 'os %s\\n' "$(uname -s)"`,
       ...find,
       `if ! command -v ${program} >/dev/null 2>&1; then echo 'sudo none'`,
-      `elif ${program} -n true </dev/null >/dev/null 2>&1; then echo 'sudo nopass'`,
+      `elif ${program} -k -n true </dev/null >/dev/null 2>&1; then echo 'sudo nopass'`,
       `else echo 'sudo password'; fi`,
       'n=0',
       `for f in ${SFTP_SERVERS.map(shQuoted).join(' ')}; do`,
@@ -51,6 +51,7 @@ export interface Marks {
 
 /**
  * sudo의 인자는 `ps`와 서버의 sudo 기록에 남는다. 그래서 root의 /bin/sh에게는 시작 표시를 찍는 짧은 글만 준다.
+ * -k는 앞서 통과한 기억(캐시)을 쓰지 않게: 캐시는 연결마다 달라서, 쓰면 한 연결에서는 맞는지 모르고 다른 연결에서는 묻는다.
  * -S는 비밀번호를 표준 입력에서 읽게, -p는 물음을 우리 글로.
  * 로그인 셸의 표준 입력이 채널로 남아야 해서 run.ts의 openStdinScript로 보낸다
  */
@@ -61,7 +62,7 @@ const asRoot = (sudo: string, marks: Marks, then: string): string => {
   // 보내게 돼서, 물음은 둘로 나눠 적고 sudo를 부르기 전에 끈다
   const half = marks.prompt.length >> 1
   const prompt = `${shQuoted(marks.prompt.slice(0, half))}${shQuoted(marks.prompt.slice(half))}`
-  return ['set +x', ...find, `exec ${program} -S -p ${prompt} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
+  return ['set +x', ...find, `exec ${program} -k -S -p ${prompt} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
 }
 
 /** sftp-server를 root로. path는 SFTP_SERVERS의 것만 */

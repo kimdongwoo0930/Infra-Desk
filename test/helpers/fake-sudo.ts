@@ -8,8 +8,10 @@ import { fakeCommand } from './fake-command'
 export type SudoMode =
   /** 비밀번호를 묻는다. 3번까지 */
   | 'password'
-  /** 묻지 않는다(NOPASSWD, 앞서 통과한 캐시) */
+  /** 묻지 않는다(NOPASSWD) */
   | 'nopasswd'
+  /** 앞서 통과한 캐시가 있다. -k를 주지 않으면 묻지 않는다 */
+  | 'cached'
   /** 물어보고 맞아도 권한이 없는 계정 */
   | 'not-sudoer'
   /** 한 번만 묻는 서버 */
@@ -29,11 +31,13 @@ const SCRIPT = `dir=\${0%/*}
 mode=$(cat "$dir/mode")
 printf '%s\\n' "$*" >> "$dir/calls"
 n=
+k=
 prompt='Password: '
 while [ $# -gt 0 ]; do
   case $1 in
     -S) ;;
     -n) n=1 ;;
+    -k) k=1 ;;
     -p) prompt=$2; shift ;;
     --) shift; break ;;
     -*) exit 2 ;;
@@ -44,6 +48,7 @@ done
 case $mode in
   requiretty) echo 'sudo: sorry, you must have a tty to run sudo' >&2; exit 1 ;;
   nopasswd) exec "$@" ;;
+  cached) [ -n "$k" ] || exec "$@" ;;
 esac
 if [ -n "$n" ]; then echo 'sudo: a password is required' >&2; exit 1; fi
 case $mode in

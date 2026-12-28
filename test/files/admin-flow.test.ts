@@ -150,7 +150,7 @@ test('맥에서 내 것이고 권한이 있는데 거절되면 맥의 보호다.
   const s = await practice(t, { linux: false })
   const result = await s.files.list(s.id, s.vault)
   assert.deepEqual([code(result), !result.ok && result.message], ['mac-protected', '맥이 이 폴더를 보호하고 있어요'])
-  assert.ok(s.sudo.calls().every((call) => call.startsWith('-n ')))
+  assert.ok(s.sudo.calls().every((call) => call.startsWith('-k -n ')))
 })
 
 test('sudo가 없으면 권한 없음이다', { skip }, async (t) => {
