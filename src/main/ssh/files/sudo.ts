@@ -106,7 +106,8 @@ export async function launch<T>(
     }
     // 종료 코드 없이 닫힌 것은 연결이 끊긴 것
     const onClose = (code?: number | null): void => fail(typeof code === 'number' ? 'wrong' : 'failed')
-    const timer = setTimeout(() => fail('unusable'), waitMs)
+    // 비밀번호를 보낸 뒤에 늦는 것은 느린 서버다. 보내기 전이면 다른 것을 묻는 sudo와 가를 수 없다
+    const timer = setTimeout(() => fail(sent ? 'failed' : 'unusable'), waitMs)
     channel.on('error', () => {})
     channel.stderr.on('error', () => {})
     channel.stderr.on('data', onErr)

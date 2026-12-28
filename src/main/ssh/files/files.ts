@@ -90,6 +90,8 @@ export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   copyMs?: number
   /** 시험에서 작은 값을 쓴다: 지울 것을 살펴보고 세는 시간 */
   countMs?: number
+  /** 시험에서 작은 값을 쓴다: 복사를 멈춘 뒤 기다리는 시간 */
+  stopMs?: number
   /** 시험에서 작은 값을 쓴다 */
   settleEveryMs?: number
   /** 시험에서 작은 값을 쓴다 */
@@ -123,7 +125,7 @@ interface Unsure {
   admin?: true
 }
 
-export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminMaxMs: longestMs = adminMaxMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminMaxMs: longestMs = adminMaxMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, stopMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
   const admin = createAdmin({ sudo, log, idleMs: rememberMs, maxMs: longestMs, channelIdleMs: channelMs, waitMs, noiseMaxBytes: sudoNoiseMaxBytes, requestMs })
@@ -449,6 +451,7 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
   const work = createFileWork({
     use: links.use,
     countMs,
+    stopMs,
     admin: {
       route: (server, session, connection, path) => adminRoute(server, session, connection, path, true),
       run: (server, connection, job) =>
@@ -536,7 +539,8 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
             if (rootLeftover.get(serverId)?.size && admin.isOpen(server, connection)) await asRoot(server, connection, async () => {}).catch(() => {})
             return true
           },
-          { ...FILE_MESSAGES, disconnected: '연결이 끊겼어요' }
+          // 비밀번호 창에 뜨는 말이라 파일을 읽는 말을 쓰지 않는다
+          { ...FILE_MESSAGES, disconnected: '연결이 끊겼어요', failed: '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요' }
         )
       } finally {
         bytes.fill(0)

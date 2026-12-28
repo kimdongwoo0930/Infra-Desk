@@ -109,7 +109,7 @@ for (const user of ['idplain', 'root']) {
     const s = await ready(t, user)
     // PATH의 앞에 끝나지 않는 cp를 둔다
     root(`printf '#!/bin/sh\\nexec sleep 6173\\n' > /usr/local/bin/cp; chmod 755 /usr/local/bin/cp`)
-    const running = (): boolean => root(`for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < "$f" 2>/dev/null; echo; done | grep -c '^sleep 6173' || true`).trim() !== '0'
+    const running = (): boolean => root(`for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < "$f" 2>/dev/null; echo; done | grep -cE '^(coreutils --coreutils-prog-shebang=sleep [^ ]*)?sleep 6173|^coreutils --coreutils-prog-shebang=sleep [^ ]+ 6173' || true`).trim() !== '0'
     const until = async (want: boolean): Promise<void> => {
       for (let i = 0; i < 100 && running() !== want; i++) await new Promise((done) => setTimeout(done, 100))
       if (running() !== want) assert.fail(`${want ? 'cp가 시작하지 않았어요' : 'cp가 남아 있어요'}\n${stuckReport()}`)

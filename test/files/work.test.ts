@@ -383,6 +383,28 @@ test('복사를 취소하면 서버의 cp가 멈추고 임시 이름이 지워�
   await s.cleaned()
 })
 
+test('입력을 닫아도 cp가 끝나지 않으면 기다리다 스스로 끝내고, 남았을 수 있다고 말한다', { skip }, async (t) => {
+  const s = await practice(t, { bin: true }, { stopMs: 300 })
+  mkdirSync(join(s.box, 'bin'))
+  const pid = join(s.box, 'cp.pid')
+  // TERM을 무시하는 cp
+  writeFileSync(join(s.box, 'bin', 'cp'), `#!/bin/sh\ntrap '' TERM\necho $$ > '${pid}'\nexec sleep 30\n`, { mode: 0o755 })
+  mkdirSync(s.at('big'))
+  mkdirSync(s.at('dest'))
+  const running = s.work.paste(s.id, s.at('big'), s.at('dest'), 'new')
+  for (let i = 0; i < 500 && !(existsSync(pid) && readFileSync(pid, 'utf8').endsWith('\n')); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  const child = Number(readFileSync(pid, 'utf8'))
+  try {
+    const began = Date.now()
+    s.work.pasteCancel(s.id)
+    const result = await running
+    assert.deepEqual([code(result), !result.ok && /남았을 수 있어요/.test(result.message), s.work.copies()], ['unknown', true, 0])
+    assert.ok(Date.now() - began < 3000)
+  } finally {
+    process.kill(child, 'SIGKILL')
+  }
+})
+
 test('복사 중에 연결이 끊겨도 cp가 멈추고 치워진다', { skip }, async (t) => {
   const s = await slowCopy(t)
   s.files.closeAll()

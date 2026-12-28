@@ -48,12 +48,20 @@ test('권한 없는 계정, 한 번만 묻는 서버, requiretty는 틀린 것�
 })
 
 test('다른 것을 묻거나 답이 없으면 비밀번호를 보내지 않고 쓸 수 없다고 한다', { skip: skipSshd }, async (t) => {
-  const s = await practice(t, 'otp', { sudoWaitMs: 700 })
+  // 답이 없는 것은 시간을 넘겨야 안다. 그 앞의 확인도 같은 시간을 쓰니 바쁜 컴퓨터에서도 넘지 않게 넉넉히
+  const s = await practice(t, 'otp', { sudoWaitMs: 4000 })
   for (const mode of ['otp', 'silent'] as const) {
     s.sudo.set(mode)
     const result = await s.unlock()
     assert.deepEqual([code(result), !result.ok && result.message], ['sudo-unusable', '이 서버의 sudo는 앱에서 쓸 수 없어요'], mode)
   }
+  assert.deepEqual([s.sudo.received(), s.remembers()], [[], false])
+})
+
+test('서버가 제때 답하지 않으면 그렇게 말한다', { skip: skipSshd }, async (t) => {
+  const s = await practice(t, 'password', { sudoWaitMs: 1 })
+  const result = await s.unlock()
+  assert.deepEqual([code(result), !result.ok && result.message], ['failed', '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요'])
   assert.deepEqual([s.sudo.received(), s.remembers()], [[], false])
 })
 

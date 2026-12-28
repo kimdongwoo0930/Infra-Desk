@@ -265,7 +265,7 @@ export async function confirmRemove(): Promise<void> {
   if (!result.ok) {
     warn(result.message)
     // 끊겨도 서버는 끝까지 지웠을 수 있다. 다시 연결되면 읽는다
-    rereadOnReconnect(serverId, items.map(({ path }) => parentOf(path)))
+    if (result.code === 'disconnected' || result.code === 'unknown') rereadOnReconnect(serverId, items.map(({ path }) => parentOf(path)))
   } else {
     afterRemove(serverId, result.value.removed)
     const [first] = result.value.failed
@@ -282,7 +282,9 @@ export async function confirmRemove(): Promise<void> {
 function rereadOnReconnect(serverId: string, folders: string[]): void {
   const connected = (): boolean => statusOf(useData.getState().statuses, serverId) === 'connected'
   let lost = !connected()
-  const stop = useData.subscribe(() => {
+  const stop = useData.subscribe((data) => {
+    // 목록에서 지운 서버는 다시 연결되지 않는다
+    if (!data.servers.some((one) => one.id === serverId)) return stop()
     if (!connected()) return void (lost = true)
     if (!lost) return
     stop()

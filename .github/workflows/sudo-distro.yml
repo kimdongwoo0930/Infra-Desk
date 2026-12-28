@@ -15,6 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'rockylinux:9', 'fedora:latest', 'alpine:latest']
+        # 시험 파일마다 job과 컨테이너를 따로. 나란히 돌아서 빨리 끝난다
+        suite: [fifo, real, files, files-admin]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -48,7 +50,7 @@ jobs:
           SERVER_KEY: ${{ runner.temp }}/key
           CONTAINER: server
           EXPECT_SUDO_RS: ${{ matrix.image == 'ubuntu:26.04' && '1' || '' }}
-        run: node --import ./test/helpers/register.mjs --test --test-concurrency=1 --test-timeout=300000 test/sudo-distro/*.test.ts
+        run: node --import ./test/helpers/register.mjs --test --test-timeout=300000 test/sudo-distro/${{ matrix.suite }}.test.ts
       - if: failure()
         run: docker exec server tail -50 /var/log/sshd.log
 

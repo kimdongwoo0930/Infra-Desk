@@ -42,6 +42,8 @@ export interface FileWorkOptions {
   countMs?: number
   removeMs?: number
   copyMs?: number
+  /** 복사를 멈추라고 한 뒤 서버를 기다리는 시간. 두 번 이만큼 지나면 스스로 끝낸다 */
+  stopMs?: number
 }
 
 type WorkFailure = 'need-admin' | 'unsafe-folder' | 'invalid-name' | 'exists' | 'permission' | 'not-found' | 'busy' | 'protected' | 'changed' | 'stale' | 'no-command' | 'disconnected' | 'cancelled' | 'folder-over' | 'same-file' | 'unknown' | 'broken' | 'failed'
@@ -157,7 +159,7 @@ const outermost = (paths: string[]): string[] => {
   return all.filter((path) => !all.some((other) => other !== path && inside(path, other)))
 }
 
-export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs }: FileWorkOptions) {
+export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs, stopMs = sftpOpenTimeoutMs }: FileWorkOptions) {
   /** 서버마다 지우려고 물어 둔 것 하나 */
   const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string }; looked: Looked[] }>()
   /** 지우는 중인 것의 수 */
@@ -556,21 +558,29 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     if (!channel) throw noCommand()
     let stopped = false
     let cut: NodeJS.Timeout | undefined
+    let giveUp: (() => void) | undefined
+    // OpenSSH는 자식이 살아 있으면 닫으라는 말에도 답하지 않는다. 기다리다 스스로 끝낸다
+    const close = (): void => {
+      channel.close()
+      clearTimeout(cut)
+      cut = setTimeout(() => giveUp?.(), stopMs)
+    }
     const stop = (): void => {
       if (stopped) return
       stopped = true
       // 입력을 닫으면 서버가 치우고 끝낸다. 답이 없으면 채널을 닫는다
       channel.end()
-      cut = setTimeout(() => channel.close(), sftpOpenTimeoutMs)
+      cut = setTimeout(close, stopMs)
     }
     const running = copying.get(serverId) ?? new Set()
     copying.set(serverId, running.add(stop))
     const timer = setTimeout(stop, copyMs)
     let out = ''
     // SFTP만 주는 계정은 무엇을 보내도 입력을 기다리며 아무 말이 없다
-    const silent = setTimeout(() => !out.includes(marks.start) && channel.close(), sftpOpenTimeoutMs)
+    const silent = setTimeout(() => !out.includes(marks.start) && close(), sftpOpenTimeoutMs)
     const exit = await new Promise<number | null>((resolve) => {
       let code: number | null = null
+      giveUp = () => resolve(code)
       channel
         .on('data', (data: Buffer) => (out = `${out}${data.toString('utf8')}`.slice(-4096)))
         .on('exit', (given: number | null) => (code = given))
@@ -589,6 +599,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   /** 복사의 글이 어떻게 끝났는지 */
   function finished(exit: number | null, out: string, marks: OpMarks, stopped: boolean): void {
     if (exit === 0 && out.includes(`${marks.done}\n`)) return
+    // 멈추라고 했는데 서버가 끝났다는 말이 없다. 치웠는지 모른다
+    if (stopped && exit === null) throw new WorkError('unknown', '복사를 멈췄는데 서버가 답하지 않아요. 붙일 폴더에 임시 폴더(.infradesk-…)가 남았을 수 있어요')
     if (stopped) throw new WorkError('cancelled', '복사를 멈췄어요')
     if (!out.includes(`${marks.start}\n`)) throw noCommand()
     if (exit === null) throw new WorkError('disconnected', '연결이 끊겨서 복사하지 못했어요')
