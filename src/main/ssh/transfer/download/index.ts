@@ -48,6 +48,7 @@ export interface DownloadOptions {
   spaceCheck?: number
   scanLimits?: Partial<ScanLimits>
   free?: (folder: string) => Promise<number>
+  makePart?: typeof createPart
 }
 
 const FOLDER_MESSAGES: Record<'folder-missing' | 'folder-denied', string> = {
@@ -144,7 +145,7 @@ async function openKept(partial: Kept): Promise<FileHandle | undefined> {
   return undefined
 }
 
-export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes }: DownloadOptions) {
+export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
   const temps = new Map<string, { root: string; keeps: () => boolean }>()
@@ -270,8 +271,12 @@ export function createDownloads({ data, use, log, resumeMin = resumeMinBytes, re
                   return begun
                 }
               } else if (accepted?.source && !sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: now })
-              const fresh = await createPart(root, folder)
-              temps.set(fresh.path, { root, keeps: () => partial !== undefined && resumable(partial) })
+              // 버린 지난 것의 값으로 새 임시 파일을 남기지 않는다
+              if (partial) set(undefined)
+              const fresh = await makePart(root, folder, (path) => {
+                temps.set(path, { root, keeps: () => partial !== undefined && resumable(partial) })
+                return () => void temps.delete(path)
+              })
               temp = fresh.path
               if (found.size > 0) set({ temp: fresh.path, mark: 0, ...now, uid: (await fresh.file.stat()).uid, ...(found.restricted && { restricted: true }) })
               else set(undefined)

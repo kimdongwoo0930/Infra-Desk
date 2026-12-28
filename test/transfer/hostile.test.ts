@@ -2,6 +2,7 @@
 import { computerName } from '../../src/shared/config/os'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createPart } from '../../src/main/localFiles/partFile'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { platform } from '../../src/main/system/platform'
@@ -88,6 +89,24 @@ test('앱이 꺼지면 받던 임시 파일을 바로 지운다', async (t) => {
   await until(() => parts(s.files()).length === 1, '받기 시작')
   s.transfers.closeAll()
   assert.deepEqual([s.files(), s.awake.held], [[], 0])
+})
+
+test('임시 파일을 만든 바로 뒤에 앱이 꺼져도 남기지 않는다', async (t) => {
+  let made = false
+  const s = await hostile(t, { files: { '/srv/big': { data } }, read: () => true }, {
+    // 만든 뒤 돌려받기까지의 틈을 벌린다
+    async makePart(...args) {
+      const part = await createPart(...args)
+      made = true
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return part
+    }
+  })
+  const look = ok(await s.transfers.look(s.id, ['/srv/big']))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await until(() => made, '만듦')
+  s.transfers.closeAll()
+  assert.deepEqual(s.files(), [])
 })
 
 test('훑는 중에 취소한다', async (t) => {

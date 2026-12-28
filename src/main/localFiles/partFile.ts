@@ -1,5 +1,6 @@
 // 받는 동안의 임시 파일과, 다 받은 뒤 진짜 이름 주기. 이미 있는 것은 덮어쓰기로 답한 것만 바뀐다
 import { randomBytes } from 'node:crypto'
+import { closeSync, constants, openSync } from 'node:fs'
 import { chmod, lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../store/jsonDoc'
@@ -12,13 +13,20 @@ import { codeOf, inside, LocalError, localError } from './downloadFolder'
 export type Taken = 'fail' | 'next'
 const NUMBERS_MAX = 1000
 
-export async function createPart(root: string, folder: string): Promise<{ path: string; file: FileHandle }> {
+/** naming: 만들기 앞서 이름을 적는다. 돌려주는 것은 만들지 못했을 때 빼는 것 */
+export async function createPart(root: string, folder: string, naming: (path: string) => () => void = () => () => {}): Promise<{ path: string; file: FileHandle }> {
   await inside(root, folder)
   const path = join(folder, `.infradesk-${randomBytes(12).toString('hex')}.part`)
+  const forget = naming(path)
   try {
+    // 적는 것과 만드는 것 사이에 다른 일이 끼지 않는다. 끼면 끌 때 지운 뒤에 만들어져 남는다
     // wx: 있는 것도 링크도 열지 않는다. 받는 동안은 나만 읽는다
-    return { path, file: await open(path, 'wx', 0o600) }
+    closeSync(openSync(path, 'wx', 0o600))
+    // 'r+'는 만들지 않는다. 그사이 지웠으면 여기서 그만둔다
+    return { path, file: await open(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0)) }
   } catch (error) {
+    await removePart(path)
+    forget()
     throw localError(error)
   }
 }
