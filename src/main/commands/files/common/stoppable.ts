@@ -37,8 +37,7 @@ export const stoppable = (lines: string[], root: boolean): string[] => [
   'job=$!',
   '{ cat <&3; stop_tree "$job"; } >/dev/null 2>&1 &',
   'watch=$!',
-  // 맥의 /bin/sh(bash 3.2)는 표준 입력으로 읽는 글에서 3을 닫으면 죽는다
-  ...(root ? [] : ['exec 3<&-']),
+  'exec 3<&-',
   'wait "$job" 2>/dev/null; r=$?',
   'stop_tree "$watch" >/dev/null 2>&1',
   'exit "$r"'

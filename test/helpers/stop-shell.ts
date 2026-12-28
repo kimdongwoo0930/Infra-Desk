@@ -1,11 +1,16 @@
-// 관리자 통로처럼 /bin/sh에 멈출 수 있는 글을 주고, 자식이 뜨는지와 입력을 닫으면 함께 끝나는지 본다.
+// 관리자 통로와 같은 길(로그인 셸 → sudo → root의 /bin/sh)로 멈출 수 있는 글을 주고, 자식이 뜨는지와 입력을 닫으면 함께 끝나는지 본다.
 // 안 되면 어디서 멈췄는지 가를 것을 실패 글에 남긴다: 셸의 끝값이나 신호, set -x가 찍은 줄(stderr), 남은 프로세스
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { rootInput } from '../../src/main/commands/files/common/admin'
+import { adminScript, rootInput } from '../../src/main/commands/files/common/admin'
 import { stoppable } from '../../src/main/commands/files/common/stoppable'
+import { stdinScriptLine } from '../../src/main/commands/run'
+import { fakeSudo } from './fake-sudo'
+
+/** 묻지 않는 가짜 sudo. 한 번 만들어 같이 쓴다 */
+let sudo: string | undefined
 
 const sleep = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -40,7 +45,10 @@ export async function stopShell(startMs: number): Promise<number> {
   const file = join(dir, 'pid')
   const body = ['set -x', ...stoppable([`sh -c 'echo $$ > "${file}"; exec sleep 60'`], true)].join('\n')
   const from = performance.now()
-  const child = spawn('/bin/sh', [], { detached: true, stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } })
+  sudo ??= fakeSudo('nopasswd').path
+  const marks = { prompt: 'ask-mark:', started: 'go-mark' }
+  const { script } = adminScript(sudo, marks, { label: '', script: body, requester: 'user', risk: 'read' })
+  const child = spawn('/bin/sh', ['-c', stdinScriptLine(script)], { detached: true, stdio: ['pipe', 'ignore', 'pipe'], env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } })
   let said = ''
   let ended: string | undefined
   child.stderr.on('data', (data: Buffer) => (said = `${said}${data.toString('utf8')}`.slice(-4000)))
@@ -52,7 +60,7 @@ export async function stopShell(startMs: number): Promise<number> {
       [`${what} (${Math.round(performance.now() - from)}ms 기다림)`, `셸 ${child.pid}: ${ended ?? '아직 도는 중'}`, `--- stderr\n${said}`, `--- ps\n${left(child.pid ?? -1)}`].join('\n')
     )
   try {
-    child.stdin.write(rootInput('', body, true).slice(1))
+    child.stdin.write(rootInput(marks.started, body, true))
     const up = (): boolean => existsSync(file) && readFileSync(file, 'utf8').endsWith('\n')
     // 셸이 먼저 끝났으면 더 기다리지 않는다. 자식은 따로 돌 수 있어 잠깐은 더 본다
     await within(startMs, () => up() || ended !== undefined)

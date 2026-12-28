@@ -77,13 +77,34 @@ export const adminSftpScript = (sudo: string, marks: Marks, path: string): Scrip
  * 안의 명령이 남은 글을 표준 입력으로 먹지 않는다
  */
 export const rootInput = (started: string, script: string, open = false): string =>
-  // open: 글 뒤에도 입력을 열어 두고 3으로 넘긴다. 닫히는 것으로 그만두라는 것을 안다(복사). 셸이 입력을 더 기다리지 않게 exit
-  `${started}\n{ ${ROOT_PATH}\n${script}\n} ${open ? '3<&0 ' : ''}</dev/null${open ? '; exit' : ''}\n`
+  // open: 글 뒤에도 입력을 열어 두고 3으로 넘긴다. 닫히는 것으로 그만두라는 것을 안다(복사)
+  `${started}\n{ ${ROOT_PATH}\n${script}\n} ${open ? '3<&0 ' : ''}</dev/null\n${endOf(started)}\n`
+
+/** 글의 끝 줄. 부를 때마다 새 난수에서 나와서 글 안의 이름과 겹치지 않는다 */
+const endOf = (started: string): string => `${started}-end`
+
+/**
+ * root의 /bin/sh가 rootInput을 받는 짧은 글. 시작 줄까지는 버리고(묻지 않은 sudo에 비밀번호가 갔어도 명령으로 돌지 않는다),
+ * 끝 줄까지 모은 뒤에 eval한다. 끝 줄이 안 오면 아무것도 돌지 않는다.
+ * 셸이 표준 입력에서 글을 읽어 돌면 안 된다. 맥의 /bin/sh(bash 3.2)는 그때 그 입력의 버퍼를 3<&0과 나눠 가져서 3을 닫을 때 죽는다.
+ * set +x +a: 서버가 켜 둔 xtrace는 모으는 글을 줄마다 다시 찍고, allexport는 모은 글을 환경에 싣는다
+ */
+const collect = (started: string): string =>
+  [
+    'set +x +a; idr_on=; idr_ok=; idr_s=',
+    'while IFS= read -r idr_l; do',
+    `if [ -z "$idr_on" ]; then [ "$idr_l" = ${shQuoted(started)} ] && idr_on=1`,
+    `elif [ "$idr_l" = ${shQuoted(endOf(started))} ]; then idr_ok=1; break`,
+    'else idr_s="$idr_s$idr_l',
+    '"; fi',
+    'done',
+    '[ -n "$idr_ok" ] || exit 2',
+    'eval "$idr_s"'
+  ].join('\n')
 
 /** 글을 root로. sudo에게 주는 것은 /bin/sh뿐이고 글은 rootInput으로 보낸다. 기록에는 둘 다 남는다 */
 export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => {
-  // 정한 줄이 올 때까지는 버린다. 묻지 않은 sudo에 비밀번호가 갔어도 명령으로 돌지 않는다
-  const launcher = asRoot(sudo, marks, `while IFS= read -r l; do [ "$l" = ${shQuoted(marks.started)} ] && exec /bin/sh; done`)
+  const launcher = asRoot(sudo, marks, collect(marks.started))
   return {
     label: `관리자 권한으로 ${label}`,
     script: launcher,

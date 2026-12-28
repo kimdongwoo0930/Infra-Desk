@@ -246,8 +246,7 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     'cp=$!',
     '{ cat <&3; kill "$cp"; } >/dev/null 2>&1 &',
     'watch=$!',
-    // root의 글은 표준 입력에서 읽히는데, 맥의 /bin/sh(bash 3.2)는 거기서 3을 닫으면 죽는다
-    ...(root ? [] : ['exec 3<&-']),
+    'exec 3<&-',
     'wait "$cp"; r=$?',
     'kill "$watch" 2>/dev/null',
     'if [ "$r" != 0 ]; then',

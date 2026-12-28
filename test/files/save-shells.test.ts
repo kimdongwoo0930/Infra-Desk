@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, wri
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { adminScript, probeScript, rootInput } from '../../src/main/commands/files/common/admin'
+import { shQuoted } from '../../src/main/commands/quote'
 import { guardScript, overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common/save'
 import { scriptLine, stdinScriptLine } from '../../src/main/commands/run'
 import { cksum } from '../../src/main/ssh/files/cksum'
@@ -69,7 +70,7 @@ test('관리자 글은 어느 로그인 셸에서도 비밀번호를 읽고, sud
     const script = adminScript(sudo.path, marks, { label: '', script: body, requester: 'user', risk: 'read' }).script
     assert.ok(!script.includes('touch ran'), script)
     const run = (input: string) => spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${sudo.password}\n${input}`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin' } })
-    const cut = run(rootInput(marks.started, body).slice(0, -'\n} </dev/null\n'.length))
+    const cut = run(rootInput(marks.started, body).slice(0, -`${marks.started}-end\n`.length))
     assert.notEqual(cut.status, 0, shell)
     assert.deepEqual([cut.stdout, existsSync(join(root, 'ran'))], ['go-mark', false], shell)
     // 안의 cat은 남은 글을 먹지 않는다
@@ -90,6 +91,21 @@ test('xtrace를 켠 서버에서도 물음이 stderr에 찍히지 않고, 묻지
     const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `touch leaked\n${rootInput(marks.started, body)}`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin', SHELLOPTS: 'xtrace' } })
     assert.deepEqual([ran.status, ran.stdout, existsSync(join(root, 'leaked'))], [0, 'go-markdone', false], `${shell}: ${ran.stderr}`)
     assert.ok(!ran.stderr.includes(marks.prompt), `${shell}: ${ran.stderr}`)
+  }
+})
+
+// 셸이 글을 표준 입력에서 읽어 돌면 끝 줄 뒤의 줄도 돈다. 맥의 bash 3.2는 그때 3을 닫으면 죽는다
+test('root의 글을 도는 셸의 표준 입력은 글이 아니다. 끝 줄 뒤의 것은 돌지 않고, 이름의 특이한 글자는 그대로다', { skip: windows }, () => {
+  for (const shell of shells) {
+    for (const open of [false, true]) {
+      const root = tempDir()
+      const sudo = fakeSudo('nopasswd', 'pw')
+      const odd = 'a\x01b\x7fc\\d  e\t\r\n"q" $(touch leaked) 한글 go-mark '
+      const body = `${open ? 'exec 3<&-\n' : ''}printf '%s' ${shQuoted(odd)}\n`
+      const script = adminScript(sudo.path, { prompt: 'ask-mark:', started: 'go-mark' }, { label: '', script: body, requester: 'user', risk: 'read' }).script
+      const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { cwd: root, input: `${rootInput('go-mark', body, open)}touch leaked\n`, encoding: 'utf8', env: { HOME: root, PATH: '/usr/bin:/bin', SHELLOPTS: 'allexport' } })
+      assert.deepEqual([ran.status, ran.stdout, existsSync(join(root, 'leaked'))], [0, `go-mark${odd}`, false], `${shell} ${open}: ${ran.stderr}`)
+    }
   }
 })
 
