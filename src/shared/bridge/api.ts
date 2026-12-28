@@ -117,7 +117,7 @@ export interface InfraDeskApi {
      */
     save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
     /** 관리자 권한으로 하려면 sudo 비밀번호를 받아야 하는지. path를 주면 그 파일의 저장을 확인했는지도 */
-    sudoAsks(serverId: string, path?: string): Promise<Result<SudoAsks>>
+    sudoAsks(serverId: string, path?: string, folder?: boolean): Promise<Result<SudoAsks>>
     /** sudo 비밀번호가 지나는 길은 이것 하나다. 맞으면 main이 잠시 기억한다. 돌려받는 값에는 없다 */
     unlock(serverId: string, password: string): Promise<Result<true>>
     /** 확인하는 중에 창을 닫았다. 맞았어도 기억하지 않는다 */
@@ -131,18 +131,18 @@ export interface InfraDeskApi {
     /** 탭을 닫았다. 읽던 것을 그만두고 기억한 것을 버린다 */
     drop(serverId: string, path: string): Promise<void>
     /** folder에 새 파일이나 폴더를 만들고 그 경로를 돌려준다. 같은 이름이 있으면 만들지 않는다 */
-    create(serverId: string, folder: string, name: string, kind: 'file' | 'dir'): Promise<Result<string>>
+    create(serverId: string, folder: string, name: string, kind: 'file' | 'dir', asAdmin?: boolean): Promise<Result<string>>
     /** 같은 폴더 안에서 이름만 바꾼다. 있는 이름을 덮지 않는다 */
-    rename(serverId: string, path: string, name: string): Promise<Result<Renamed>>
+    rename(serverId: string, path: string, name: string, asAdmin?: boolean): Promise<Result<Renamed>>
     /** 지우기 전에 본다. 지우는 길은 여기서 받은 번호뿐이다 */
-    removeLook(serverId: string, paths: string[]): Promise<Result<RemoveLook>>
+    removeLook(serverId: string, paths: string[], asAdmin?: boolean): Promise<Result<RemoveLook>>
     removeCount(serverId: string, ticket: number): Promise<Result<RemoveCount>>
     /** 삭제 창을 닫았다. 번호를 버린다 */
     removeDrop(serverId: string): Promise<void>
     remove(serverId: string, ticket: number): Promise<Result<Removed>>
     /** 붙여넣기 전에 같은 이름이 있는지 본다 */
-    pasteLook(serverId: string, sources: string[], folder: string): Promise<Result<PasteLook[]>>
-    paste(serverId: string, source: string, folder: string, mode: PasteMode): Promise<Result<string>>
+    pasteLook(serverId: string, sources: string[], folder: string, asAdmin?: boolean): Promise<Result<PasteLook[]>>
+    paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean): Promise<Result<string>>
     pasteCancel(serverId: string): Promise<void>
   }
   settings: {

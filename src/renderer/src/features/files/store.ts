@@ -8,6 +8,7 @@ import { moveTree, readFolder, showPaths, toggleFolder, useFiles } from '../../s
 import { notify, shortName } from '../../stores/notices'
 import { moveFileTabs, openFile, removeTab, tabsOf, useUi } from '../../stores/ui'
 import { docKey, moveDocs, patchDoc, useDocs } from '../editor/store'
+import { askWork, type WorkVerb } from '../sudo/ask'
 import { baseName, folderFor, inside, parentOf } from './entries'
 
 export interface Edit {
@@ -26,6 +27,8 @@ export interface Deleting {
   items: RemoveItem[]
   /** 다 세기 전에는 없다 */
   count?: RemoveCount
+  /** 관리자 권한으로 지운다 */
+  admin?: true
 }
 
 export type SameChoice = 'overwrite' | 'skip' | 'rename'
@@ -72,6 +75,15 @@ function unfold(serverId: string, folder: string): void {
   if (tree && folder !== tree.root && !tree.expanded[folder]) toggleFolder(serverId, folder)
 }
 
+/**
+ * 일반 권한으로 해 보고, 권한이 없다고 하면 창을 띄워 관리자 권한으로 한 번 더. 창에서 그만두면 null
+ */
+async function elevating<T extends { ok: boolean; code?: string }>(serverId: string, verb: WorkVerb, at: string, call: (asAdmin: boolean) => Promise<T>): Promise<T | null> {
+  const first = await call(false)
+  if (first.ok || first.code !== 'need-admin') return first
+  return (await askWork(serverId, verb, at)) ? call(true) : null
+}
+
 // ── 새로 만들기와 이름 바꾸기 ──
 
 export function startNew(serverId: string, kind: 'file' | 'dir', at?: string | null): void {
@@ -100,7 +112,8 @@ export async function submitEdit(typed: string): Promise<string | undefined> {
   }
 
   if (edit.kind === 'rename') {
-    const result = await api.files.rename(serverId, path!, typed)
+    const result = await elevating(serverId, 'rename', folder, (asAdmin) => api.files.rename(serverId, path!, typed, asAdmin))
+    if (!result) return void cancelEdit()
     if (!result.ok) return void failed(result.message)
     follow(serverId, result.value)
     if (mine()) cancelEdit()
@@ -110,7 +123,9 @@ export async function submitEdit(typed: string): Promise<string | undefined> {
     return result.value.to
   }
 
-  const result = await api.files.create(serverId, folder, typed, edit.kind)
+  const kind = edit.kind
+  const result = await elevating(serverId, 'create', folder, (asAdmin) => api.files.create(serverId, folder, typed, kind, asAdmin))
+  if (!result) return void cancelEdit()
   if (!result.ok) return void failed(result.message)
   if (mine()) cancelEdit()
   await reread(serverId, folder)
@@ -152,15 +167,16 @@ export async function askRemove(serverId: string, paths: string[]): Promise<void
   if (!paths.length) return
   if (paths.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 삭제할 수 있어요`)
   if (useWork.getState().removing[serverId] !== undefined) return warn('삭제하는 중이에요')
-  const look = await api.files.removeLook(serverId, paths)
+  const look = await elevating(serverId, 'delete', parentOf(paths[0]!), (asAdmin) => api.files.removeLook(serverId, paths, asAdmin))
+  if (!look) return
   if (!look.ok) {
     warn(look.message)
     // 없어졌으면 트리가 옛것이다
     if (look.code === 'not-found') for (const folder of new Set(paths.map(parentOf))) void reread(serverId, folder)
     return
   }
-  const { ticket, items } = look.value
-  useWork.setState({ deleting: { serverId, ticket, items } })
+  const { ticket, items, admin } = look.value
+  useWork.setState({ deleting: { serverId, ticket, items, admin } })
   const counted = await api.files.removeCount(serverId, ticket)
   const now = useWork.getState().deleting
   if (now?.ticket !== ticket || now.serverId !== serverId) return
@@ -250,7 +266,10 @@ export async function paste(serverId: string, folder: string): Promise<void> {
   say(revealed(baseName(clip.paths[0]!)))
   const made: string[] = []
   try {
-    const looked = await api.files.pasteLook(serverId, clip.paths, folder)
+    // 한 번 관리자 권한으로 하기로 했으면 남은 것도
+    let asAdmin = false
+    const looked = await elevating(serverId, 'paste', folder, (admin) => api.files.pasteLook(serverId, clip.paths, folder, (asAdmin = admin)))
+    if (!looked) return
     if (!looked.ok) return warn(looked.message)
     unfold(serverId, folder)
     const asks = (look: PasteLook): boolean => !look.same && look.to !== undefined
@@ -273,7 +292,12 @@ export async function paste(serverId: string, folder: string): Promise<void> {
         mode = choice
       }
       say(revealed(look.name))
-      const result = await api.files.paste(serverId, look.source, folder, mode)
+      let result = await api.files.paste(serverId, look.source, folder, mode, asAdmin)
+      if (!result.ok && result.code === 'need-admin') {
+        if (!(await askWork(serverId, 'paste', folder)) || stopped.has(serverId)) break
+        asAdmin = true
+        result = await api.files.paste(serverId, look.source, folder, mode, true)
+      }
       if (result.ok) {
         made.push(result.value)
         await reread(serverId, folder)

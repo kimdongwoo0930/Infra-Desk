@@ -145,6 +145,7 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
  * root로 새 파일을 만들기 전과 이름을 붙이기 전에 본다: 위의 폴더를 남이 바꿀 수 없다.
  * 내용은 스크립트가 쓰지 않는다. SFTP로 만든 핸들에 바로 올린다
  */
-export function guardScript(target: string, marks: SaveMarks, root: AsRoot): Script {
-  return command([`printf '%s\\n' ${shQuoted(marks.start)}`, ...names({ to: target }), ...folderGuard(root.uid), `printf '%s\\n' ${shQuoted(marks.done)}`])
+export function guardScript(target: string, marks: SaveMarks, root: AsRoot, label?: string): Script {
+  const script = command([`printf '%s\\n' ${shQuoted(marks.start)}`, ...names({ to: target }), ...folderGuard(root.uid), `printf '%s\\n' ${shQuoted(marks.done)}`])
+  return label === undefined ? script : { ...script, label }
 }

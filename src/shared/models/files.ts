@@ -87,6 +87,8 @@ export interface RemoveItem {
 export interface RemoveLook {
   ticket: number
   items: RemoveItem[]
+  /** 관리자 권한으로 지운다 */
+  admin?: true
 }
 
 /** 고른 폴더들 안의 합. 다 세지 못했으면 over(더 있다) 또는 unknown */

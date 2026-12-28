@@ -446,6 +446,15 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
 
   const work = createFileWork({
     use: links.use,
+    admin: {
+      route: (server, session, connection, path) => adminRoute(server, session, connection, path, true),
+      run: (server, connection, job) =>
+        asRoot(server, connection, job).catch((error: unknown) => {
+          throw error instanceof SudoError ? sudoFailure(error) : error
+        }),
+      // 파일의 저장을 확인한 것(경로)과 섞이지 않는 이름
+      confirm: (serverId, folder) => admin.confirm(serverId, `dir:${folder}`)
+    },
     server: (serverId) => data.servers.get(serverId),
     log,
     limits,
@@ -489,13 +498,13 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
         return { ...value, ...(root && { admin: true as const }) }
       }),
     /** 관리자 권한으로 하려면 비밀번호를 받아야 하는지, 이 파일의 저장을 이미 확인했는지 */
-    sudoAsks: async (serverId: string, path?: string): Promise<Result<SudoAsks>> =>
+    sudoAsks: async (serverId: string, path?: string, folder?: boolean): Promise<Result<SudoAsks>> =>
       ask(serverId, async (_session, connection) => {
         const server = data.servers.get(serverId)
         if (!server) throw new FileError('failed')
         const probe = await admin.probe(server, connection)
         const password = probe.sudo !== 'nopass' && !admin.ready(server, connection)
-        return { password, confirmed: !password && path !== undefined && admin.isConfirmed(serverId, path) }
+        return { password, confirmed: !password && path !== undefined && admin.isConfirmed(serverId, folder ? `dir:${path}` : path) }
       }),
     /** 비밀번호가 맞으면 기억하고 관리자 통로를 연다. 비밀번호가 지나는 길은 여기 하나다 */
     async unlock(serverId: string, password: string): Promise<Result<true>> {

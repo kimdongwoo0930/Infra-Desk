@@ -10,13 +10,17 @@ export interface SaveTarget {
   mode: number
 }
 
+/** 열기와 저장이 아닌 파일 일 */
+export type WorkVerb = 'create' | 'rename' | 'paste' | 'delete'
+
 export type SudoAsk = {
   serverId: string
   /** 무엇을 여는지. 여럿이 함께 부르면 처음 것 */
   path: string
   needsPassword: boolean
-  /** 저장이면 있다. 없으면 열기 */
+  /** 저장이면 있다. 둘 다 없으면 열기 */
   save?: SaveTarget
+  work?: WorkVerb
   done: (ok: boolean) => void
 }
 
@@ -28,17 +32,20 @@ export const onUnlocked = (listener: (serverId: string) => void): void => void u
 
 let line: Promise<unknown> = Promise.resolve()
 
-function queued(serverId: string, path: string, save?: SaveTarget): Promise<boolean> {
+function queued(serverId: string, path: string, save?: SaveTarget, work?: WorkVerb): Promise<boolean> {
   const mine = line.then(async () => {
-    const asks = await api.files.sudoAsks(serverId, save?.path)
+    // 만들기·이름·붙여넣기의 확인은 폴더마다, 저장은 파일마다. 삭제는 따로 창이 있어 비밀번호만 받는다
+    const asks = await api.files.sudoAsks(serverId, work && work !== 'delete' ? path : save?.path, Boolean(work))
     if (!asks.ok) {
       notify({ tag: `sudo:${serverId}`, tone: 'warning', title: asks.message })
       return false
     }
     const { password, confirmed } = asks.value
     // 열기는 비밀번호가 필요 없으면(앞의 창에서 받았다) 그대로 간다
-    if (!password && (!save || (!adminSaveAsksEachTime && confirmed))) {
-      if (!save) for (const listener of unlocked) listener(serverId)
+    const open = !save && !work
+    const asked = work === 'delete' || (save !== undefined && !adminSaveAsksEachTime && confirmed) || (work !== undefined && confirmed)
+    if (!password && (open || asked)) {
+      if (open) for (const listener of unlocked) listener(serverId)
       return true
     }
     return new Promise<boolean>((resolve) => {
@@ -48,6 +55,7 @@ function queued(serverId: string, path: string, save?: SaveTarget): Promise<bool
           path,
           needsPassword: password,
           save,
+          work,
           done: (ok) => {
             useSudo.setState({ asking: null })
             // 확인하는 중에 닫았으면 맞았어도 기억하지 않는다
@@ -76,3 +84,6 @@ export function askOpen(serverId: string, path: string): Promise<boolean> {
 }
 
 export const askSave = (serverId: string, target: SaveTarget): Promise<boolean> => queued(serverId, target.path, target)
+
+/** 관리자 권한으로 만들기·이름 바꾸기·붙여넣기·삭제. at은 하는 폴더 */
+export const askWork = (serverId: string, work: WorkVerb, at: string): Promise<boolean> => queued(serverId, at, undefined, work)

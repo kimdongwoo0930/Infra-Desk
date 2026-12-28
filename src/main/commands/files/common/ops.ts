@@ -4,6 +4,7 @@ import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
 import { LINUX_NO_MOUNT } from '../linux/mounts'
 import { MAC_NO_MOUNT } from '../mac/mounts'
+import { protectedLines } from './protected'
 
 export interface OpMarks {
   start: string
@@ -36,11 +37,35 @@ const assign = (values: Record<string, string>): string[] => Object.entries(valu
 
 const script = (label: string, risk: Script['risk'], lines: string[]): Script => ({ label, script: `${lines.join('\n')}\n`, requester: 'user', risk })
 
-/** 폴더 하나를 통째로. parent/name을 지운다. 지우기 전에 서버에서도 지우지 않는 곳인지 본다 */
-export const removeScript = (parent: string, name: string, marks: OpMarks): Script =>
+/**
+ * 지금 폴더를 비운다(아래의 폴더까지). root로 지울 때 쓴다: rm -rf는 종류(busybox)에 따라 폴더를 경로로 다시 열어서,
+ * 지우는 동안 남이 안의 폴더를 링크로 바꾸면 따라간다. 여기서는 한 칸씩 cd -P로 들어가고, 들어간 곳이 들어가려던 곳인지
+ * 본 뒤에 그 안의 이름만 지운다. 지금 폴더는 누가 바꿔치기해도 달라지지 않는다
+ */
+const WALK = [
+  'walk() {',
+  'find . ! -name . -prune ! -type d -exec rm -f -- {} +',
+  'for e in ./* ./.[!.]* ./..?*; do',
+  '[ -d "$e" ] && [ ! -L "$e" ] || continue',
+  'enter "${e#./}"',
+  'done',
+  '}',
+  'enter() {',
+  'w=$(pwd -P; printf x); w=${w%??}; w=${w%/}/$1',
+  '( cd -P -- "./$1" 2>/dev/null || exit 1; h=$(pwd -P; printf x); [ "${h%??}" = "$w" ] || exit 1; walk )',
+  'rmdir -- "./$1" 2>/dev/null',
+  '}'
+]
+
+/**
+ * 폴더 하나를 통째로. parent/name을 지운다. 지우기 전에 서버에서도 지우지 않는 곳인지 본다.
+ * asRoot(관리자 권한이거나 root 로그인)면 지우지 않는 곳이 더 많고, rm -rf 대신 한 칸씩 들어가며 지운다.
+ * home은 로그인한 사용자의 로그인 폴더(sudo 아래의 $HOME은 믿지 않는다)
+ */
+export const removeScript = (parent: string, name: string, marks: OpMarks, root?: { home: string }): Script =>
   script('폴더 삭제', 'danger', [
     say(marks.start),
-    ...assign({ p: parent, n: name }),
+    ...assign({ p: parent, n: name, ...(root && { u: root.home }) }),
     // 여기로 잘못된 이름이 오면 rm이 폴더 전체로 간다. 앞에서 무엇을 보냈든 글이 스스로 막는다
     `case $n in ''|.|..|*/*) exit ${OP_EXIT.protected};; esac`,
     `cd -P -- "$p" 2>/dev/null || exit ${OP_EXIT.noFolder}`,
@@ -48,17 +73,50 @@ export const removeScript = (parent: string, name: string, marks: OpMarks): Scri
     // 이름 끝의 줄바꿈이 $( )에서 잘리지 않게 x를 붙였다 뗀다
     'r=$(pwd -P; printf x); r=${r%??}',
     'r=${r%/}/$n',
-    'h=$(cd -P -- "$HOME" 2>/dev/null && pwd -P)',
+    `h=$(cd -P -- ${root ? '"$u"' : '"$HOME"'} 2>/dev/null && pwd -P)`,
     `case "$h/" in ("$r/"*) exit ${OP_EXIT.protected};; esac`,
     `case $r in /*/*) ;; *) exit ${OP_EXIT.protected};; esac`,
+    ...(root ? protectedLines(OP_EXIT.protected) : []),
     // 연결된 디스크가 없다고 확인될 때만 지운다
     'if [ -r /proc/self/mountinfo ]; then',
     `${LINUX_NO_MOUNT}\n[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
     'else',
     `${MAC_NO_MOUNT}\n[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
     'fi',
-    'rm -rf -- "./$n"',
+    ...(root ? [...WALK, 'enter "$n"'] : ['rm -rf -- "./$n"']),
     `if [ -e "./$n" ] || [ -L "./$n" ]; then exit ${OP_EXIT.partial}; fi`,
+    say(marks.done)
+  ])
+
+/**
+ * 로그인한 계정의 uid를 찍고, 일반 권한으로 다 지울 수 없으면 blocked를 찍는다: 지울 것이 든 폴더에 쓸 수 없거나,
+ * 안의 폴더를 다 보고 쓸 수 없다
+ */
+export const accessScript = (paths: string[], marks: OpMarks): Script =>
+  script('삭제 권한 보기', 'read', [
+    say(marks.start),
+    `printf 'uid %s\\n' "$(id -u)"`,
+    `set -- ${paths.map(shQuoted).join(' ')}`,
+    'for f do',
+    'd=${f%/*}; [ -n "$d" ] || d=/',
+    '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
+    // sticky 폴더에서는 내 것이 아니면 못 지운다
+    'if [ -k "$d" ] && [ ! -O "$d" ] && [ ! -O "$f" ]; then echo blocked; fi',
+    'if [ -d "$f" ] && [ ! -L "$f" ]; then',
+    `find "$f" -type d -exec sh -c 'for x do [ -r "$x" ] && [ -w "$x" ] && [ -x "$x" ] || echo blocked; done' _ {} + 2>/dev/null | head -n 1`,
+    'fi',
+    'done',
+    say(marks.done)
+  ])
+
+/** 붙여넣기가 실패했을 때 권한 때문인지: 붙일 폴더(덮어쓰면 그 파일도)에 쓸 수 있고 원본을 다 읽을 수 있어야 한다 */
+export const readableScript = (source: string, folder: string, over: string | undefined, marks: OpMarks): Script =>
+  script('복사 권한 보기', 'read', [
+    say(marks.start),
+    ...assign({ s: source, d: folder, ...(over !== undefined && { o: over }) }),
+    '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
+    ...(over === undefined ? [] : ['[ -w "$o" ] || echo blocked']),
+    `if [ ! -L "$s" ]; then find "$s" \\( -type f -o -type d \\) -exec sh -c 'for x do [ -r "$x" ] || echo blocked; [ ! -d "$x" ] || [ -x "$x" ] || echo blocked; done' _ {} + 2>/dev/null | head -n 1; fi`,
     say(marks.done)
   ])
 
@@ -77,7 +135,7 @@ export const countScript = (path: string, max: number, marks: OpMarks): Script =
  * 바꿔치기한 곳에 쓰지 않는다. 링크는 링크로, 권한과 시각은 그대로. 표준 입력이 닫히면(취소, 끊김) cp를 멈추고 지운다.
  * openStdinScript로 보낸다
  */
-export const copyScript = (from: string, temp: string, item: string, marks: OpMarks): Script =>
+export const copyScript = (from: string, temp: string, item: string, marks: OpMarks, root = false): Script =>
   script('복사', 'change', [
     // 끊긴 뒤에 글을 찍다가 죽으면 치우지 못한다
     "trap '' PIPE",
@@ -86,13 +144,14 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     `[ -e "$s" ] || [ -L "$s" ] || exit ${OP_EXIT.noSource}`,
     `mkdir -m 700 -- "$t" || exit ${OP_EXIT.taken}`,
     `cd -P -- "$t" && [ -O . ] || exit ${OP_EXIT.taken}`,
-    // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다
-    'exec 3<&0',
+    // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다. root로는 이미 3에 있다
+    ...(root ? [] : ['exec 3<&0']),
     'cp -RPp -- "$s" "./$i" </dev/null 3<&- &',
     'cp=$!',
     '{ cat <&3; kill "$cp"; } >/dev/null 2>&1 &',
     'watch=$!',
-    'exec 3<&-',
+    // root의 글은 표준 입력에서 읽히는데, 맥의 /bin/sh(bash 3.2)는 거기서 3을 닫으면 죽는다
+    ...(root ? [] : ['exec 3<&-']),
     'wait "$cp"; r=$?',
     'kill "$watch" 2>/dev/null',
     'if [ "$r" != 0 ]; then',

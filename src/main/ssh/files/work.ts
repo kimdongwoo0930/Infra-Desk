@@ -1,4 +1,4 @@
-// 파일 작업: 새로 만들기, 이름 바꾸기, 삭제, 복사. 모두 로그인한 사용자의 권한으로 한다.
+// 파일 작업: 새로 만들기, 이름 바꾸기, 삭제, 복사. 로그인한 사용자의 권한으로 하고, 안 되면 사용자가 그러라고 한 때만 관리자 권한으로.
 // 화면이 준 종류는 믿지 않고 그때그때 lstat으로 본다. 삭제는 세어 본 번호로만, 한 번만 한다
 import { randomBytes } from 'node:crypto'
 import type { ClientChannel } from 'ssh2'
@@ -9,12 +9,14 @@ import { checkFileName, freeName, sameNameKey } from '../../../shared/rules/file
 import { joinPath } from '../../../shared/rules/path'
 import { fail } from '../../../shared/rules/serverRules'
 import { removeCountMax } from '../../../shared/config/limits'
-import { copyScript, countScript, discardScript, OP_EXIT, removeScript, sumsScript, type OpMarks } from '../../commands/files/common/ops'
-import { overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
-import { openStdinScript, runScript, type Script, type Target } from '../../commands/run'
+import { accessScript, copyScript, countScript, discardScript, OP_EXIT, readableScript, removeScript, sumsScript, type OpMarks } from '../../commands/files/common/ops'
+import { isProtected } from '../../commands/files/common/protected'
+import { guardScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
+import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
 import { copyTreeMaxMs, removeCountMs, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
+import type { AdminWork } from './admin'
 import { attrsOf, FileError, listFolder, loginFolder, whole, type ListLimits } from './list'
 import { SFTP_STATUS, SftpError, type Session } from './session'
 
@@ -28,13 +30,21 @@ export interface FileWorkOptions {
   busy(serverId: string, path: string): boolean
   /** 이름이 바뀌었다. 읽어 둔 것을 새 경로로 옮긴다 */
   moved(serverId: string, renamed: Renamed): void
+  admin: {
+    /** 권한이 없다는 답을 받은 뒤에 관리자 권한으로 할 수 있는지. 안 되면 FileError */
+    route(server: Server, session: Session, connection: VerifiedConnection, path: string): Promise<{ uid?: number }>
+    /** 관리자 통로에서. 비밀번호가 필요하면 FileError need-admin */
+    run<T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>): Promise<T>
+    /** 사용자가 이 폴더의 일을 창에서 확인했다 */
+    confirm(serverId: string, folder: string): void
+  }
   /** 시험에서 작은 값을 쓴다 */
   countMs?: number
   removeMs?: number
   copyMs?: number
 }
 
-type WorkFailure = 'invalid-name' | 'exists' | 'permission' | 'not-found' | 'busy' | 'protected' | 'changed' | 'stale' | 'no-command' | 'disconnected' | 'cancelled' | 'folder-over' | 'same-file' | 'unknown' | 'broken' | 'failed'
+type WorkFailure = 'need-admin' | 'unsafe-folder' | 'invalid-name' | 'exists' | 'permission' | 'not-found' | 'busy' | 'protected' | 'changed' | 'stale' | 'no-command' | 'disconnected' | 'cancelled' | 'folder-over' | 'same-file' | 'unknown' | 'broken' | 'failed'
 
 class WorkError extends Error {
   readonly kind: WorkFailure
@@ -42,6 +52,15 @@ class WorkError extends Error {
     super(message)
     this.kind = kind
   }
+}
+
+/** adminRoute와 관리자 통로가 던지는 것의 말 */
+const ADMIN_MESSAGES: Partial<Record<string, string>> = {
+  'need-admin': '관리자 권한이 필요해요',
+  'mac-protected': '맥이 이 폴더를 보호하고 있어요',
+  'admin-denied': '관리자 권한으로도 할 수 없어요',
+  'no-admin': '이 서버에서는 관리자 권한을 쓸 수 없어요',
+  'sudo-unusable': '이 서버의 sudo는 앱에서 쓸 수 없어요'
 }
 
 const gone = (): WorkError => new WorkError('not-found', '없어졌어요')
@@ -60,8 +79,24 @@ const parentOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const inside = (path: string, folder: string): boolean => path === folder || path.startsWith(folder === '/' ? '/' : `${folder}/`)
 const statusOf = (error: unknown): number | undefined => (error instanceof SftpError ? error.status : undefined)
+const denied = (error: unknown): boolean =>
+  statusOf(error) === SFTP_STATUS.permissionDenied || ((error instanceof FileError || error instanceof WorkError) && error.kind === 'permission')
 const tempName = (): string => `.infradesk-${randomBytes(12).toString('hex')}`
 const newMarks = (): OpMarks => ({ start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` })
+
+/** 글을 돌리고 SFTP를 쓰는 손: 로그인한 사용자의 것이거나 root의 것 */
+interface Hands {
+  session: Session
+  run(script: Script, limits: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult>
+  /** from을 새 임시 폴더 temp 안의 item으로 베낀다. 그만두면 서버의 cp를 멈추고 임시 폴더를 지운다 */
+  copy(from: string, temp: string, item: string): Promise<void>
+}
+
+interface Context {
+  session: Session
+  connection: VerifiedConnection
+  server: Server
+}
 
 interface Seen extends PasteInfo {
   uid: number
@@ -110,9 +145,11 @@ const outermost = (paths: string[]): string[] => {
   return all.filter((path) => !all.some((other) => other !== path && inside(path, other)))
 }
 
-export function createFileWork({ use, server: serverOf, log, limits, busy, moved, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs }: FileWorkOptions) {
+export function createFileWork({ use, server: serverOf, log, limits, busy, moved, admin, countMs = removeCountMs, removeMs = removeMaxMs, copyMs = copyTreeMaxMs }: FileWorkOptions) {
   /** 서버마다 지우려고 물어 둔 것 하나 */
-  const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController }>()
+  const asked = new Map<string, { ticket: number; server: Server; items: RemoveItem[]; cancel: AbortController; admin: boolean; root?: { home: string } }>()
+  /** 권한이 없어서 일부만 지운 것. 다시 지우면 관리자 권한으로 */
+  const partial = new Set<string>()
   /** 서버마다 도는 복사의 멈춤 */
   const copying = new Map<string, Set<() => void>>()
   let tickets = 0
@@ -127,7 +164,9 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       return { ok: true, value: await use(server, (opened, connection) => work((session = opened), connection, server)) }
     } catch (error) {
       if (error instanceof WorkError) return fail(error.kind, error.message)
-      if (statusOf(error) === SFTP_STATUS.permissionDenied || (error instanceof FileError && error.kind === 'permission')) return fail('permission', '권한이 없어요')
+      if (denied(error)) return fail('permission', '권한이 없어요')
+      const said = error instanceof FileError ? ADMIN_MESSAGES[error.kind] : undefined
+      if (said) return fail((error as FileError).kind, said)
       if (session?.dead || (error instanceof FileError && error.kind === 'disconnected')) return fail('disconnected', '연결이 끊겼어요')
       if (statusOf(error) === SFTP_STATUS.noSuchFile || (error instanceof FileError && error.kind === 'not-found')) return fail('not-found', '없어졌어요')
       return fail('failed', '하지 못했어요')
@@ -135,8 +174,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   }
 
   /** 글 하나를 돌리고 start를 본 출력을 돌려준다. 돌지 않았으면 no-command, 끝을 모르면 exit가 null */
-  async function said(target: Target, script: Script, marks: OpMarks, timeoutMs: number, signal = new AbortController().signal): Promise<{ exit: number | null; out: string; done: boolean }> {
-    const ran = await runScript(target, script, { signal, timeoutMs })
+  async function said(hands: Pick<Hands, 'run'>, script: Script, marks: OpMarks, timeoutMs: number, signal = new AbortController().signal): Promise<{ exit: number | null; out: string; done: boolean }> {
+    const ran = await hands.run(script, { signal, timeoutMs })
     if (!ran.ok) {
       if (ran.code === 'refused') throw noCommand()
       return { exit: null, out: '', done: false }
@@ -145,33 +184,83 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     return { exit: ran.exit, out: ran.stdout, done: ran.exit === 0 && ran.stdout.includes(`${marks.done}\n`) }
   }
 
+  const userHands = (serverId: string, { session, connection, server }: Context): Hands => {
+    const target = targetOf(server, connection)
+    return {
+      session,
+      run: (script, options) => runScript(target, script, options),
+      copy: (from, temp, item) => copy(serverId, target, from, temp, item)
+    }
+  }
+  const rootHands = (serverId: string, root: AdminWork): Hands => ({
+    session: root.session,
+    run: (script, options) => root.run(script, options),
+    copy: (from, temp, item) => rootCopy(serverId, root, from, temp, item)
+  })
+
+  /**
+   * 로그인한 사용자의 권한으로 해 보고, 권한이 없을 때만 need-admin. asAdmin은 사용자가 창에서 그러라고 한 것이다.
+   * at은 하려던 자리
+   */
+  async function elevated<T>(serverId: string, asAdmin: boolean, context: Context, at: string, work: (hands: Hands, uid?: number) => Promise<T>): Promise<T> {
+    const { server, session, connection } = context
+    if (!asAdmin) {
+      try {
+        return await work(userHands(serverId, context))
+      } catch (error) {
+        if (!denied(error)) throw error
+        await admin.route(server, session, connection, at)
+        throw new WorkError('need-admin', '관리자 권한이 필요해요')
+      }
+    }
+    const { uid } = await admin.route(server, session, connection, at)
+    return admin.run(server, connection, (root) => work(rootHands(serverId, root), uid ?? 0))
+  }
+
+  /** root로 손대기 전에: 위의 폴더를 남이 바꿀 수 없다 */
+  async function guardRoot(hands: Hands, uid: number, paths: string[]): Promise<void> {
+    for (const path of paths) {
+      const marks = newMarks()
+      const ran = await said(hands, guardScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인'), marks, removeMs)
+      if (ran.exit === SAVE_EXIT.unsafeFolder) throw new WorkError('unsafe-folder', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
+      if (!ran.done) throw new WorkError('failed', '하지 못했어요')
+    }
+  }
+
   // ── 새로 만들기 ──
 
-  const create = (serverId: string, folder: string, typed: string, kind: 'file' | 'dir'): Promise<Result<string>> =>
-    run(serverId, async (session) => {
+  const create = (serverId: string, folder: string, typed: string, kind: 'file' | 'dir', asAdmin = false): Promise<Result<string>> =>
+    run(serverId, async (session, connection, server) => {
       const checked = checkFileName(typed)
       if (!checked.ok) throw new WorkError('invalid-name', checked.message)
-      // 바이트는 달라도 눈에 같은 이름이 있으면 만들지 않는다. 목록을 못 읽는 폴더는 서버의 답에 맡긴다
-      const there = await namesIn(session, folder, limits).catch(() => undefined)
-      if (there?.keys.has(sameNameKey(checked.name))) throw exists()
       const path = joinPath(folder, checked.name)
-      try {
-        if (kind === 'dir') await session.mkdir(path)
-        else {
-          const handle = await session.createNew(path)
-          if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
+      return elevated(serverId, asAdmin, { session, connection, server }, path, async (hands, uid) => {
+        const using = hands.session
+        if (uid !== undefined) {
+          await guardRoot(hands, uid, [path])
+          admin.confirm(serverId, folder)
         }
-      } catch (error) {
-        if (statusOf(error) === SFTP_STATUS.failure && (await lstat(session, path))) throw exists()
-        throw error
-      }
-      return path
+        // 바이트는 달라도 눈에 같은 이름이 있으면 만들지 않는다. 목록을 못 읽는 폴더는 서버의 답에 맡긴다
+        const there = await namesIn(using, folder, limits).catch(() => undefined)
+        if (there?.keys.has(sameNameKey(checked.name))) throw exists()
+        try {
+          if (kind === 'dir') await using.mkdir(path)
+          else {
+            const handle = await using.createNew(path)
+            if (Buffer.isBuffer(handle)) await using.closeHandle(handle)
+          }
+        } catch (error) {
+          if (statusOf(error) === SFTP_STATUS.failure && (await lstat(using, path))) throw exists()
+          throw error
+        }
+        return path
+      })
     })
 
   // ── 이름 바꾸기 ──
 
-  const rename = (serverId: string, path: string, typed: string): Promise<Result<Renamed>> =>
-    run(serverId, async (session) => {
+  const rename = (serverId: string, path: string, typed: string, asAdmin = false): Promise<Result<Renamed>> =>
+    run(serverId, async (session, connection, server) => {
       const folder = parentOf(path)
       const old = baseName(path)
       const same = { from: path, to: path, realFrom: path, realTo: path }
@@ -181,61 +270,102 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       const name = checked.name
       if (name === old) return same
       if (busy(serverId, path)) throw busyNow()
-      const source = await need(session, path)
       const to = joinPath(folder, name)
-      const there = await namesIn(session, folder, limits).catch(() => undefined)
-      if (there?.names.some((other) => other !== old && sameNameKey(other) === sameNameKey(name))) throw exists()
-      const realFrom = await realOf(session, path)
-      const renamed: Renamed = { from: path, to, realFrom, realTo: joinPath(parentOf(realFrom), name) }
-      try {
-        await session.rename(path, to)
-      } catch (error) {
-        if (statusOf(error) !== SFTP_STATUS.failure) throw error
-        const taken = await lstat(session, to)
-        if (!taken) throw error
-        // 맥처럼 대소문자나 NFC/NFD를 같게 보는 곳에서는 새 이름이 자기 자신이다. 따로 있는 것이 없을 때만 덮어쓰는 이름 바꾸기를 쓴다
-        const itself =
-          sameNameKey(name).toLowerCase() === sameNameKey(old).toLowerCase() &&
-          there !== undefined &&
-          !there.truncated &&
-          !there.names.includes(name) &&
-          taken.kind === source.kind &&
-          taken.size === source.size &&
-          taken.modifiedAt === source.modifiedAt &&
-          taken.uid === source.uid
-        if (!itself) throw exists()
-        await session.posixRename(path, to)
-      }
-      moved(serverId, renamed)
-      return renamed
+      return elevated(serverId, asAdmin, { session, connection, server }, path, async (hands, uid) => {
+        const using = hands.session
+        if (uid !== undefined) {
+          await guardRoot(hands, uid, [path])
+          admin.confirm(serverId, folder)
+        }
+        const source = await need(using, path)
+        const there = await namesIn(using, folder, limits).catch(() => undefined)
+        if (there?.names.some((other) => other !== old && sameNameKey(other) === sameNameKey(name))) throw exists()
+        const realFrom = await realOf(using, path)
+        const renamed: Renamed = { from: path, to, realFrom, realTo: joinPath(parentOf(realFrom), name) }
+        try {
+          await using.rename(path, to)
+        } catch (error) {
+          if (statusOf(error) !== SFTP_STATUS.failure) throw error
+          const taken = await lstat(using, to)
+          if (!taken) throw error
+          // 맥처럼 대소문자나 NFC/NFD를 같게 보는 곳에서는 새 이름이 자기 자신이다. 따로 있는 것이 없을 때만 덮어쓰는 이름 바꾸기를 쓴다
+          const itself =
+            sameNameKey(name).toLowerCase() === sameNameKey(old).toLowerCase() &&
+            there !== undefined &&
+            !there.truncated &&
+            !there.names.includes(name) &&
+            taken.kind === source.kind &&
+            taken.size === source.size &&
+            taken.modifiedAt === source.modifiedAt &&
+            taken.uid === source.uid
+          if (!itself) throw exists()
+          await using.posixRename(path, to)
+        }
+        moved(serverId, renamed)
+        return renamed
+      })
     })
 
   // ── 삭제 ──
 
-  /** 앱에서 지우지 않는 곳. 마지막 링크는 따라가지 않는다(링크는 링크만 지운다) */
-  async function guard(session: Session, path: string, kind: ItemKind): Promise<void> {
-    const real = await realOf(session, path)
-    for (const at of [path, real]) if (at === '/' || parentOf(at) === '/') throw protect(WHY.top)
-    if (kind !== 'dir') return
+  /** 로그인한 사용자의 로그인 폴더. 관리자 통로가 아니라 평소의 세션에 묻는다 */
+  async function homeOf(session: Session): Promise<{ home: string; real: string }> {
     const home = await loginFolder(session)
-    const realHome = await session.realpath(home)
-    for (const at of [home, typeof realHome === 'string' ? realHome : home]) if (inside(at, real)) throw protect(WHY.home)
+    const real = await session.realpath(home)
+    return { home, real: typeof real === 'string' ? real : home }
   }
 
-  const removeLook = (serverId: string, paths: string[]): Promise<Result<RemoveLook>> =>
-    run(serverId, async (session, _connection, server) => {
-      const items: RemoveItem[] = []
-      for (const path of outermost(paths)) {
-        const seen = await lstat(session, path)
-        if (!seen) continue
-        await guard(session, path, seen.kind)
-        items.push({ path, kind: seen.kind })
+  /**
+   * 앱에서 지우지 않는 곳. 마지막 링크는 따라가지 않는다(링크는 링크만 지운다). asRoot면 더 많다.
+   * login은 평소의 세션
+   */
+  async function guard(session: Session, login: Session, path: string, kind: ItemKind, asRoot: boolean): Promise<void> {
+    const real = await realOf(session, path)
+    for (const at of [path, real]) if (at === '/' || parentOf(at) === '/') throw protect(WHY.top)
+    if (asRoot && isProtected(real)) throw new WorkError('protected', '서버가 켜지지 않거나 다시 들어갈 수 없게 될 수 있어서 앱에서는 지우지 않아요')
+    if (kind !== 'dir') return
+    const home = await homeOf(login)
+    for (const at of [home.home, home.real]) if (inside(at, real)) throw protect(WHY.home)
+  }
+
+  const removeLook = (serverId: string, paths: string[], asAdmin = false): Promise<Result<RemoveLook>> =>
+    run(serverId, async (session, connection, server) => {
+      const all = outermost(paths)
+      let byRoot = asAdmin
+      const look = async (hands: Hands): Promise<RemoveItem[]> => {
+        // 일반 계정인지 root인지, 다 지울 수 있는지. 명령을 막은 계정은 모른 채로 간다
+        if (!asAdmin) {
+          const marks = newMarks()
+          const access = await said(hands, accessScript(all, marks), marks, countMs).catch(() => undefined)
+          byRoot = /^uid 0$/m.test(access?.out ?? '')
+          if (!byRoot && (/^blocked$/m.test(access?.out ?? '') || all.some((path) => partial.has(`${serverId}\0${path}`)))) {
+            // 관리자 권한을 쓸 수 없는 계정이면 지울 수 있는 만큼만
+            const admins = await admin.route(server, session, connection, parentOf(all[0]!)).then(
+              () => true,
+              () => false
+            )
+            if (admins) throw new WorkError('need-admin', '관리자 권한이 필요해요')
+          }
+        }
+        const items: RemoveItem[] = []
+        for (const path of all) {
+          const seen = await lstat(hands.session, path)
+          if (!seen) continue
+          await guard(hands.session, session, path, seen.kind, byRoot)
+          items.push({ path, kind: seen.kind })
+        }
+        return items
       }
+      const items = await elevated(serverId, asAdmin, { session, connection, server }, parentOf(all[0]!), async (hands, uid) => {
+        const found = await look(hands)
+        if (uid !== undefined) await guardRoot(hands, uid, found.map((item) => item.path))
+        return found
+      })
       if (!items.length) throw gone()
       removeDrop(serverId)
       const ticket = ++tickets
-      asked.set(serverId, { ticket, server, items, cancel: new AbortController() })
-      return { ticket, items }
+      asked.set(serverId, { ticket, server, items, cancel: new AbortController(), admin: asAdmin, ...(byRoot && { root: { home: (await homeOf(session)).real } }) })
+      return { ticket, items, ...(asAdmin && { admin: true as const }) }
     })
 
   /** 창을 닫았다. 세는 것도 그만둔다 */
@@ -248,39 +378,44 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     run(serverId, async (session, connection, server) => {
       const mine = asked.get(serverId)
       if (mine?.ticket !== ticket) throw new WorkError('stale', '다시 골라 주세요')
-      const total: RemoveCount = { files: 0, bytes: 0 }
-      for (const { path, kind } of mine.items) {
-        if (mine.cancel.signal.aborted) throw new WorkError('cancelled', '그만뒀어요')
-        if (kind !== 'dir') {
-          total.files++
-          total.bytes += (await lstat(session, path))?.size ?? 0
-          continue
+      const count = async (hands: Hands): Promise<RemoveCount> => {
+        const total: RemoveCount = { files: 0, bytes: 0 }
+        for (const { path, kind } of mine.items) {
+          if (mine.cancel.signal.aborted) throw new WorkError('cancelled', '그만뒀어요')
+          if (kind !== 'dir') {
+            total.files++
+            total.bytes += (await lstat(hands.session, path))?.size ?? 0
+            continue
+          }
+          const marks = newMarks()
+          const counted = await said(hands, countScript(path, removeCountMax, marks), marks, countMs, mine.cancel.signal).catch(() => undefined)
+          const files = /^files +(\d+)$/m.exec(counted?.out ?? '')?.[1]
+          const kb = /^kb (\d+)$/m.exec(counted?.out ?? '')?.[1]
+          if (!counted?.done || files === undefined) total.unknown = true
+          total.files += Number(files ?? 0)
+          total.bytes += Number(kb ?? 0) * 1024
         }
-        const marks = newMarks()
-        const counted = await said(targetOf(server, connection), countScript(path, removeCountMax, marks), marks, countMs, mine.cancel.signal).catch(() => undefined)
-        const files = /^files +(\d+)$/m.exec(counted?.out ?? '')?.[1]
-        const kb = /^kb (\d+)$/m.exec(counted?.out ?? '')?.[1]
-        if (!counted?.done || files === undefined) total.unknown = true
-        total.files += Number(files ?? 0)
-        total.bytes += Number(kb ?? 0) * 1024
+        if (total.files > removeCountMax) total.over = true
+        return total
       }
-      if (total.files > removeCountMax) total.over = true
-      return total
+      return mine.admin ? admin.run(server, connection, (root) => count(rootHands(serverId, root))) : count(userHands(serverId, { session, connection, server }))
     })
 
-  async function removeOne(session: Session, target: Target, { path, kind }: RemoveItem): Promise<void> {
-    const now = await need(session, path)
+  async function removeOne(hands: Hands, login: Session, { path, kind }: RemoveItem, root: { home: string } | undefined, uid?: number): Promise<void> {
+    const using = hands.session
+    const now = await need(using, path)
     if (now.kind !== kind) throw new WorkError('changed', '그사이 다른 것으로 바뀌었어요')
-    await guard(session, path, kind)
-    if (kind !== 'dir') return session.unlink(path)
+    await guard(using, login, path, kind, root !== undefined)
+    if (uid !== undefined) await guardRoot(hands, uid, [path])
+    if (kind !== 'dir') return using.unlink(path)
     // 빈 폴더는 이것으로 끝난다. 연결된 디스크의 자리(빈 폴더)는 서버가 거절한다
     try {
-      return await session.rmdir(path)
+      return await using.rmdir(path)
     } catch (error) {
       if (statusOf(error) !== SFTP_STATUS.failure) throw error
     }
     const marks = newMarks()
-    const ran = await said(target, removeScript(parentOf(path), baseName(path), marks), marks, removeMs)
+    const ran = await said(hands, removeScript(parentOf(path), baseName(path), marks, root), marks, removeMs)
     if (ran.done) return
     if (ran.exit === OP_EXIT.protected) throw protect(WHY.home)
     if (ran.exit === OP_EXIT.mounted) throw protect(WHY.mounted)
@@ -298,25 +433,32 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       removeDrop(serverId)
       if (mine.server.host !== server.host || mine.server.port !== server.port || mine.server.user !== server.user) throw new WorkError('stale', '서버 정보가 바뀌었어요')
       if (mine.items.some(({ path }) => busy(serverId, path))) throw busyNow()
-      const result: Removed = { removed: [], failed: [] }
-      for (const item of mine.items) {
-        try {
-          await removeOne(session, targetOf(server, connection), item)
-          result.removed.push(item.path)
-        } catch (error) {
-          // 끊겼거나 끝을 모르면 더 하지 않는다
-          if (session.dead || (error instanceof WorkError && error.kind === 'unknown')) throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
-          const message = error instanceof WorkError ? error.message : statusOf(error) === SFTP_STATUS.permissionDenied ? '권한이 없어요' : '지우지 못했어요'
-          result.failed.push({ path: item.path, message })
+      const all = async (hands: Hands, uid?: number): Promise<Removed> => {
+        const result: Removed = { removed: [], failed: [] }
+        for (const item of mine.items) {
+          try {
+            await removeOne(hands, session, item, mine.root, uid)
+            result.removed.push(item.path)
+            partial.delete(`${serverId}\0${item.path}`)
+          } catch (error) {
+            // 끊겼거나 끝을 모르면 더 하지 않는다
+            if (hands.session.dead || (error instanceof WorkError && error.kind === 'unknown')) throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
+            if (denied(error) && !mine.admin) partial.add(`${serverId}\0${item.path}`)
+            const message = error instanceof WorkError ? error.message : statusOf(error) === SFTP_STATUS.permissionDenied ? '권한이 없어요' : '지우지 못했어요'
+            result.failed.push({ path: item.path, message })
+          }
         }
+        return result
       }
-      return result
+      if (!mine.admin) return all(userHands(serverId, { session, connection, server }))
+      const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
+      return admin.run(server, connection, (root) => all(rootHands(serverId, root), uid ?? 0))
     })
 
   // ── 복사 ──
 
-  const pasteLook = (serverId: string, sources: string[], folder: string): Promise<Result<PasteLook[]>> =>
-    run(serverId, async (session) => {
+  const pasteLook = (serverId: string, sources: string[], folder: string, asAdmin = false): Promise<Result<PasteLook[]>> =>
+    run(serverId, (login, connection, server) => elevated(serverId, asAdmin, { session: login, connection, server }, folder, async ({ session }) => {
       const into = await session.realpath(folder)
       const found: PasteLook[] = []
       for (const source of outermost(sources)) {
@@ -329,7 +471,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         found.push({ source, name, from, same, ...(dest && { to: { kind: dest.kind, size: dest.size, modifiedAt: dest.modifiedAt } }) })
       }
       return found
-    })
+    }))
 
   /** from을 새 임시 폴더 temp 안의 item으로 베낀다. 그만두면 서버의 cp를 멈추고 임시 폴더를 지운다 */
   async function copy(serverId: string, target: Target, from: string, temp: string, item: string): Promise<void> {
@@ -365,6 +507,11 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     clearTimeout(cut)
     running.delete(stop)
     if (!running.size) copying.delete(serverId)
+    finished(exit, out, marks, stopped)
+  }
+
+  /** 복사의 글이 어떻게 끝났는지 */
+  function finished(exit: number | null, out: string, marks: OpMarks, stopped: boolean): void {
     if (exit === 0 && out.includes(`${marks.done}\n`)) return
     if (stopped) throw new WorkError('cancelled', '복사를 멈췄어요')
     if (!out.includes(`${marks.start}\n`)) throw noCommand()
@@ -373,13 +520,33 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     throw new WorkError('failed', '복사하지 못했어요. 권한이 없거나 디스크가 꽉 찼을 수 있어요')
   }
 
-  const discard = async (target: Target, path: string): Promise<void> => {
+  /** root로 베낀다. 그만두면 입력을 닫아 copyScript가 cp를 멈추게 한다 */
+  async function rootCopy(serverId: string, root: AdminWork, from: string, temp: string, item: string): Promise<void> {
     const marks = newMarks()
-    await said(target, discardScript(path, marks), marks, removeMs).catch(() => {})
+    const stopper = new AbortController()
+    const stop = (): void => stopper.abort()
+    const running = copying.get(serverId) ?? new Set()
+    copying.set(serverId, running.add(stop))
+    const timer = setTimeout(stop, copyMs)
+    try {
+      const ran = await root.run(copyScript(from, temp, item, marks, true), { signal: new AbortController().signal, timeoutMs: copyMs + sftpOpenTimeoutMs, stop: stopper.signal })
+      const out = ran.ok ? ran.stdout : ''
+      finished(ran.ok ? ran.exit : null, out, marks, stopper.signal.aborted)
+    } finally {
+      clearTimeout(timer)
+      running.delete(stop)
+      if (!running.size) copying.delete(serverId)
+    }
+  }
+
+  const discard = async (hands: Hands, path: string): Promise<void> => {
+    const marks = newMarks()
+    await said(hands, discardScript(path, marks), marks, removeMs).catch(() => {})
   }
 
   /** 파일 위에 파일. 저장과 같은 글로 덮어써서 있던 파일의 inode, 소유자, 권한이 남는다 */
-  async function overwrite(serverId: string, session: Session, target: Target, source: string, dest: string): Promise<void> {
+  async function overwrite(serverId: string, hands: Hands, source: string, dest: string, uid?: number): Promise<void> {
+    const { session } = hands
     if (busy(serverId, dest)) throw busyNow()
     // 임시 파일과 사본은 붙일 폴더 안의 나만 들어가는 폴더에. /tmp는 큰 파일이면 작을 수 있다
     const temp = joinPath(parentOf(dest), tempName())
@@ -387,17 +554,17 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     const [fresh, backup] = [joinPath(temp, item), joinPath(temp, spare)]
     let keep = false
     try {
-      await copy(serverId, target, source, temp, item)
+      await hands.copy(source, temp, item)
       const marks = newMarks()
-      const sums = await said(target, sumsScript(source, fresh, dest, marks), marks, removeMs)
+      const sums = await said(hands, sumsScript(source, fresh, dest, marks), marks, removeMs)
       if (sums.exit === OP_EXIT.sameFile) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')
       const next = /^new (\d+ \d+)$/m.exec(sums.out)?.[1]
       const expected = /^old (\d+ \d+)$/m.exec(sums.out)?.[1]
       if (!sums.done || !next || !expected) throw new WorkError('failed', '덮어쓰지 못했어요. 파일은 그대로예요')
       const handle = await session.createTemp(backup)
       if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
-      const script = overwriteScript({ temp: `./${item}`, target: dest, backup: `./${spare}`, within: temp, expected, next }, marks)
-      const ran = await runScript(target, script, { signal: new AbortController().signal, timeoutMs: removeMs })
+      const script = overwriteScript({ temp: `./${item}`, target: dest, backup: `./${spare}`, within: temp, expected, next }, marks, uid === undefined ? undefined : { uid })
+      const ran = await hands.run(script, { signal: new AbortController().signal, timeoutMs: removeMs })
       if (ran.ok && ran.exit === 0 && ran.stdout.includes(`${marks.done} ${next}\n`)) return
       if (ran.ok && ran.exit === SAVE_EXIT.broken) {
         keep = true
@@ -417,40 +584,58 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     }
   }
 
-  const paste = (serverId: string, source: string, folder: string, mode: PasteMode): Promise<Result<string>> =>
-    run(serverId, async (session, connection, server) => {
-      const target = targetOf(server, connection)
-      const from = await need(session, source)
-      const realSource = await realOf(session, source)
-      const into = await session.realpath(folder)
-      if (from.kind === 'dir' && typeof into === 'string' && inside(into, realSource)) throw new WorkError('same-file', '폴더를 자기 안에는 붙여넣을 수 없어요')
-      let name = baseName(source)
-      if (mode === 'overwrite') {
-        const dest = joinPath(folder, name)
-        const to = await need(session, dest)
-        if (from.kind !== 'file' || to.kind !== 'file') throw new WorkError('folder-over', '폴더는 덮어쓰지 않아요')
-        if (typeof into === 'string' && joinPath(into, name) === realSource) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')
-        await overwrite(serverId, session, target, source, dest)
-        return dest
-      }
-      const there = await namesIn(session, folder, limits)
-      if (mode === 'rename') name = freeName(name, there.keys, from.kind === 'dir')
-      else if (there.keys.has(sameNameKey(name))) throw exists()
-      const temp = joinPath(folder, tempName())
-      const item = tempName()
-      await copy(serverId, target, source, temp, item)
-      const path = joinPath(folder, name)
-      try {
-        // 있으면 실패한다. 반쯤 된 것이 제 이름으로 보이는 일이 없다
-        await session.rename(joinPath(temp, item), path)
-      } catch (error) {
-        const taken = statusOf(error) === SFTP_STATUS.failure && (await lstat(session, path))
-        await discard(target, temp)
-        throw taken ? exists() : error
-      }
-      await session.rmdir(temp).catch(() => {})
-      return path
-    })
+  async function pasteWith(serverId: string, hands: Hands, source: string, folder: string, mode: PasteMode, uid?: number): Promise<string> {
+    const { session } = hands
+    const from = await need(session, source)
+    const realSource = await realOf(session, source)
+    const into = await session.realpath(folder)
+    if (from.kind === 'dir' && typeof into === 'string' && inside(into, realSource)) throw new WorkError('same-file', '폴더를 자기 안에는 붙여넣을 수 없어요')
+    let name = baseName(source)
+    if (uid !== undefined) await guardRoot(hands, uid, [source, joinPath(folder, name)])
+    if (mode === 'overwrite') {
+      const dest = joinPath(folder, name)
+      const to = await need(session, dest)
+      if (from.kind !== 'file' || to.kind !== 'file') throw new WorkError('folder-over', '폴더는 덮어쓰지 않아요')
+      if (typeof into === 'string' && joinPath(into, name) === realSource) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')
+      await overwrite(serverId, hands, source, dest, uid)
+      return dest
+    }
+    const there = await namesIn(session, folder, limits)
+    if (mode === 'rename') name = freeName(name, there.keys, from.kind === 'dir')
+    else if (there.keys.has(sameNameKey(name))) throw exists()
+    const temp = joinPath(folder, tempName())
+    const item = tempName()
+    await hands.copy(source, temp, item)
+    const path = joinPath(folder, name)
+    try {
+      // 있으면 실패한다. 반쯤 된 것이 제 이름으로 보이는 일이 없다
+      await session.rename(joinPath(temp, item), path)
+    } catch (error) {
+      const taken = statusOf(error) === SFTP_STATUS.failure && (await lstat(session, path))
+      await discard(hands, temp)
+      throw taken ? exists() : error
+    }
+    await session.rmdir(temp).catch(() => {})
+    return path
+  }
+
+  const paste = (serverId: string, source: string, folder: string, mode: PasteMode, asAdmin = false): Promise<Result<string>> =>
+    run(serverId, (session, connection, server) =>
+      elevated(serverId, asAdmin, { session, connection, server }, folder, async (hands, uid) => {
+        if (uid !== undefined) admin.confirm(serverId, folder)
+        try {
+          return await pasteWith(serverId, hands, source, folder, mode, uid)
+        } catch (error) {
+          if (uid !== undefined || !(error instanceof WorkError && error.kind === 'failed')) throw error
+          // cp의 실패는 까닭을 모른다. 권한 때문이면 관리자 길로
+          const marks = newMarks()
+          const over = mode === 'overwrite' ? joinPath(folder, baseName(source)) : undefined
+          const seen = await said(hands, readableScript(source, folder, over, marks), marks, countMs).catch(() => undefined)
+          if (/^blocked$/m.test(seen?.out ?? '')) throw new WorkError('permission', '권한이 없어요')
+          throw error
+        }
+      })
+    )
 
   return {
     create,

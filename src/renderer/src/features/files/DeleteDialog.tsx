@@ -5,6 +5,7 @@ import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { DialogFrame } from '../../components/ui/DialogFrame'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { useData } from '../../stores/data'
 import { useFiles } from '../../stores/files'
 import { docKey, useDocs } from '../editor/store'
 import { sizeText } from '../editor/describe'
@@ -26,6 +27,7 @@ export function DeleteDialog() {
     const prefix = docKey(deleting.serverId, '')
     return Object.entries(s.docs).filter(([key, doc]) => doc.dirty && key.startsWith(prefix) && deleting.items.some((item) => inside(key.slice(prefix.length), item.path))).length
   })
+  const server = useData((s) => s.servers.find((one) => one.id === deleting?.serverId)?.name ?? '')
   const cancel = useRef<HTMLButtonElement>(null)
   if (!deleting) return null
   const { items, count } = deleting
@@ -50,6 +52,7 @@ export function DeleteDialog() {
       }}
     >
       <p className="text-body text-ink-secondary">서버에는 휴지통이 없어서 되돌릴 수 없어요.</p>
+      {deleting.admin && <p className="text-body text-warning">{revealed(server)}에서 관리자 권한으로 지워요</p>}
       <ul className="max-h-40 flex-none overflow-y-auto rounded-md border border-line bg-bg px-3 py-2 font-mono text-small leading-[22px]">
         {items.map((item) => (
           <li key={item.path} className="break-all">

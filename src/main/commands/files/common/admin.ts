@@ -76,7 +76,9 @@ export const adminSftpScript = (sudo: string, marks: Marks, path: string): Scrip
  * 시작 표시를 본 뒤 표준 입력으로 보낼 글. 한 덩어리로 다 읽힌 뒤에 돌아서 끊겨 반만 온 글은 돌지 않고,
  * 안의 명령이 남은 글을 표준 입력으로 먹지 않는다
  */
-export const rootInput = (started: string, script: string): string => `${started}\n{ ${ROOT_PATH}\n${script}\n} </dev/null\n`
+export const rootInput = (started: string, script: string, open = false): string =>
+  // open: 글 뒤에도 입력을 열어 두고 3으로 넘긴다. 닫히는 것으로 그만두라는 것을 안다(복사). 셸이 입력을 더 기다리지 않게 exit
+  `${started}\n{ ${ROOT_PATH}\n${script}\n} ${open ? '3<&0 ' : ''}</dev/null${open ? '; exit' : ''}\n`
 
 /** 글을 root로. sudo에게 주는 것은 /bin/sh뿐이고 글은 rootInput으로 보낸다. 기록에는 둘 다 남는다 */
 export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => {

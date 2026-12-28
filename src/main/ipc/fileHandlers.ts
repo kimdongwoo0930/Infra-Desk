@@ -16,6 +16,8 @@ const isItem = (path: unknown): path is string => isCleanPath(path) && path !== 
 const isItems = (paths: unknown): paths is string[] => Array.isArray(paths) && paths.length > 0 && paths.length <= fileSelectionMax && paths.every(isItem)
 // 이름의 규칙은 files.work가 본다. 여기서는 터무니없이 긴 것만 막는다
 const isName = (name: unknown): name is string => typeof name === 'string' && name.length <= 1024
+/** 없거나 참·거짓 */
+const isFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === 'boolean'
 const PASTE_MODES: readonly PasteMode[] = ['new', 'rename', 'overwrite']
 
 type HandledFiles = Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel' | 'work'>
@@ -31,8 +33,8 @@ export function createFileHandlers(files: HandledFiles, data: Pick<DataService, 
       known(serverId) && isCleanPath(path) && Number.isSafeInteger(ticket) && typeof text === 'string' && (asAdmin === undefined || typeof asAdmin === 'boolean')
         ? files.save(serverId, path, ticket as number, text, asAdmin === true)
         : invalid(),
-    sudoAsks: (serverId: unknown, path?: unknown) =>
-      known(serverId) && (path === undefined || isCleanPath(path)) ? files.sudoAsks(serverId, path) : invalid(),
+    sudoAsks: (serverId: unknown, path?: unknown, folder?: unknown) =>
+      known(serverId) && (path === undefined || isCleanPath(path)) && isFlag(folder) ? files.sudoAsks(serverId, path, folder === true) : invalid(),
     unlockCancel: (serverId: unknown) => void (known(serverId) && files.unlockCancel(serverId)),
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock: (serverId: unknown, password: unknown) =>
@@ -44,17 +46,18 @@ export function createFileHandlers(files: HandledFiles, data: Pick<DataService, 
     drop: (serverId: unknown, path: unknown) => {
       if (isId(serverId) && isServerPath(path)) files.drop(serverId, normalizePath(path))
     },
-    create: (serverId: unknown, folder: unknown, name: unknown, kind: unknown) =>
-      known(serverId) && isCleanPath(folder) && isName(name) && (kind === 'file' || kind === 'dir') ? files.work.create(serverId, folder, name, kind) : invalid(),
-    rename: (serverId: unknown, path: unknown, name: unknown) => (known(serverId) && isItem(path) && isName(name) ? files.work.rename(serverId, path, name) : invalid()),
-    removeLook: (serverId: unknown, paths: unknown) => (known(serverId) && isItems(paths) ? files.work.removeLook(serverId, paths) : invalid()),
+    create: (serverId: unknown, folder: unknown, name: unknown, kind: unknown, asAdmin?: unknown) =>
+      known(serverId) && isCleanPath(folder) && isName(name) && (kind === 'file' || kind === 'dir') && isFlag(asAdmin) ? files.work.create(serverId, folder, name, kind, asAdmin === true) : invalid(),
+    rename: (serverId: unknown, path: unknown, name: unknown, asAdmin?: unknown) =>
+      known(serverId) && isItem(path) && isName(name) && isFlag(asAdmin) ? files.work.rename(serverId, path, name, asAdmin === true) : invalid(),
+    removeLook: (serverId: unknown, paths: unknown, asAdmin?: unknown) => (known(serverId) && isItems(paths) && isFlag(asAdmin) ? files.work.removeLook(serverId, paths, asAdmin === true) : invalid()),
     removeCount: (serverId: unknown, ticket: unknown) => (known(serverId) && Number.isSafeInteger(ticket) ? files.work.removeCount(serverId, ticket as number) : invalid()),
     removeDrop: (serverId: unknown) => void (isId(serverId) && files.work.removeDrop(serverId)),
     remove: (serverId: unknown, ticket: unknown) => (known(serverId) && Number.isSafeInteger(ticket) ? files.work.remove(serverId, ticket as number) : invalid()),
-    pasteLook: (serverId: unknown, sources: unknown, folder: unknown) =>
-      known(serverId) && isItems(sources) && isCleanPath(folder) ? files.work.pasteLook(serverId, sources, folder) : invalid(),
-    paste: (serverId: unknown, source: unknown, folder: unknown, mode: unknown) =>
-      known(serverId) && isItem(source) && isCleanPath(folder) && PASTE_MODES.includes(mode as PasteMode) ? files.work.paste(serverId, source, folder, mode as PasteMode) : invalid(),
+    pasteLook: (serverId: unknown, sources: unknown, folder: unknown, asAdmin?: unknown) =>
+      known(serverId) && isItems(sources) && isCleanPath(folder) && isFlag(asAdmin) ? files.work.pasteLook(serverId, sources, folder, asAdmin === true) : invalid(),
+    paste: (serverId: unknown, source: unknown, folder: unknown, mode: unknown, asAdmin?: unknown) =>
+      known(serverId) && isItem(source) && isCleanPath(folder) && PASTE_MODES.includes(mode as PasteMode) && isFlag(asAdmin) ? files.work.paste(serverId, source, folder, mode as PasteMode, asAdmin === true) : invalid(),
     pasteCancel: (serverId: unknown) => void (isId(serverId) && files.work.pasteCancel(serverId))
   }
 }

@@ -218,7 +218,7 @@ export interface FilesBridge {
   list(serverId: string, path: string): Promise<Result<FileList>>
   read(serverId: string, path: string): Promise<Result<OpenedFile>>
   save(serverId: string, path: string, ticket: number, text: string, asAdmin?: boolean): Promise<Result<SaveOutcome>>
-  sudoAsks(serverId: string, path?: string): Promise<Result<SudoAsks>>
+  sudoAsks(serverId: string, path?: string, folder?: boolean): Promise<Result<SudoAsks>>
   unlock(serverId: string, password: string): Promise<Result<true>>
   unlockCancel(serverId: string): Promise<void>
   settle(serverId: string, path: string): Promise<SaveOutcome | null>
@@ -226,16 +226,16 @@ export interface FilesBridge {
   progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
   drop(serverId: string, path: string): Promise<void>
   /** 만든 것의 경로를 돌려준다 */
-  create(serverId: string, folder: string, name: string, kind: 'file' | 'dir'): Promise<Result<string>>
-  rename(serverId: string, path: string, name: string): Promise<Result<Renamed>>
+  create(serverId: string, folder: string, name: string, kind: 'file' | 'dir', asAdmin?: boolean): Promise<Result<string>>
+  rename(serverId: string, path: string, name: string, asAdmin?: boolean): Promise<Result<Renamed>>
   /** 지우기 전에 본다. 지우는 길은 여기서 받은 번호뿐이다 */
-  removeLook(serverId: string, paths: string[]): Promise<Result<RemoveLook>>
+  removeLook(serverId: string, paths: string[], asAdmin?: boolean): Promise<Result<RemoveLook>>
   removeCount(serverId: string, ticket: number): Promise<Result<RemoveCount>>
   removeDrop(serverId: string): Promise<void>
   remove(serverId: string, ticket: number): Promise<Result<Removed>>
-  pasteLook(serverId: string, sources: string[], folder: string): Promise<Result<PasteLook[]>>
+  pasteLook(serverId: string, sources: string[], folder: string, asAdmin?: boolean): Promise<Result<PasteLook[]>>
   /** 하나를 붙여넣고 그 경로를 돌려준다 */
-  paste(serverId: string, source: string, folder: string, mode: PasteMode): Promise<Result<string>>
+  paste(serverId: string, source: string, folder: string, mode: PasteMode, asAdmin?: boolean): Promise<Result<string>>
   pasteCancel(serverId: string): Promise<void>
 }
 

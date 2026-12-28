@@ -33,11 +33,18 @@ export interface AdminOptions {
   requestMs: number
 }
 
+export interface RootLimits {
+  signal: AbortSignal
+  timeoutMs: number
+  /** 그만두면 입력만 닫고 글이 치우고 끝나기를 기다린다 */
+  stop?: AbortSignal
+}
+
 /** 관리자 권한으로 하는 일 하나 동안 쓰는 것 */
 export interface AdminWork {
   session: Session
   /** 글 하나를 root로 돌린다. exit가 null이면 끝을 모른다. 시작하지 못했으면 SudoError */
-  run(script: Script, limits: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult>
+  run(script: Script, limits: RootLimits): Promise<CommandResult>
 }
 
 interface Grant {
@@ -212,7 +219,7 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
     grant.rest.unref?.()
   }
 
-  function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs }: { signal: AbortSignal; timeoutMs: number }): Promise<CommandResult> {
+  function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs, stop }: RootLimits): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     return launch(
@@ -221,8 +228,15 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
         new Promise<CommandResult>((resolve) => {
           let exit: number | null = null
           let out = Buffer.from(rest)
+          let cut: NodeJS.Timeout | undefined
+          const onStop = (): void => {
+            channel.end()
+            cut = setTimeout(onAbort, waitMs)
+          }
           const finish = (code?: number | null): void => {
             clearTimeout(timer)
+            clearTimeout(cut)
+            stop?.removeEventListener('abort', onStop)
             signal.removeEventListener('abort', onAbort)
             resolve({ ok: true, stdout: out.toString('utf8'), exit: typeof code === 'number' ? code : exit })
           }
@@ -233,11 +247,18 @@ export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, n
           const timer = setTimeout(onAbort, timeoutMs)
           signal.addEventListener('abort', onAbort, { once: true })
           channel
-            .on('exit', (code: number | null) => (exit = code))
+            .on('exit', (code: number | null) => {
+              exit = code
+              // 입력을 기다리던 것(cat)이 남지 않게
+              if (stop) channel.end()
+            })
             .on('close', finish)
             // 끝의 표시만 보면 되니 뒤의 것을 남긴다
             .on('data', (data: Buffer) => (out = Buffer.concat([out, data]).subarray(-noiseMaxBytes)))
-          channel.end(rootInput(started, script.script))
+          if (!stop) return void channel.end(rootInput(started, script.script))
+          channel.write(rootInput(started, script.script, true))
+          if (stop.aborted) onStop()
+          else stop.addEventListener('abort', onStop, { once: true })
         })
     ).then(({ value }) => value)
   }

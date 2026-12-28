@@ -69,8 +69,7 @@ done
 exit 1
 `
 
-export function fakeSudo(mode: SudoMode = 'password', password = 'sudo-pass') {
-  const dir = tempDir()
+export function fakeSudo(mode: SudoMode = 'password', password = 'sudo-pass', dir = tempDir()) {
   const path = join(dir, 'sudo')
   writeFileSync(path, SCRIPT)
   chmodSync(path, 0o755)
