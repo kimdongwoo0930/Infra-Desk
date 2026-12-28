@@ -1,4 +1,5 @@
 // 훑은 것과 받는 쪽 폴더를 견줘 같은 이름을 찾고, 답을 받아 만들 폴더와 파일의 차례로 바꾼다. 다운로드와 업로드가 같이 쓴다
+import type { Stamp } from '../../../shared/rules/changed'
 import type { NameAnswer, SameName, Skipped } from '../../../shared/models/transfer'
 import { freeLocalName } from '../../../shared/rules/localName'
 import type { Taken } from '../../localFiles/partFile'
@@ -45,8 +46,8 @@ export interface Planned<N> {
   numbered: boolean
   /** 받는 폴더에 이미 있는 것 */
   there?: Existing
-  /** 물어야 하는 것의 지금 크기 */
-  thereSize?: number
+  /** 같은 이름 창에 보이는, 받는 쪽 것의 크기와 때 */
+  seen?: Stamp
   /** 물어야 하면 그 번호 */
   key?: number
   /** 물어야 할 때 그 이름이 있는 받는 쪽의 폴더 */
@@ -134,7 +135,7 @@ export async function planNames<N extends Node<N>>(root: string, roots: N[], pla
         if (!both || top) {
           const ask = same.length
           const info = await place.info(folder!, existing.name)
-          planned.thereSize = info.size
+          planned.seen = info
           planned.key = ask
           planned.folder = folder!
           same.push({
@@ -195,8 +196,8 @@ export interface FileJob<N> {
   folder?: FolderJob<N>
   name: string
   mode: Taken | 'overwrite'
-  /** 덮어쓰는 파일의 지금 크기 */
-  replaces?: number
+  /** 덮어쓰기로 답한 파일의, 답할 때의 크기와 때. 덮기 직전에 다르면 덮지 않는다 */
+  replaces?: Stamp
 }
 
 export interface Item<N> {
@@ -251,7 +252,7 @@ export function resolveAnswers<N extends Node<N>>(planned: Planned<N>[], answers
       }
     }
     if (node.source.kind === 'file') {
-      item.files.push({ source: node.source, folder: parent, name, mode: mode as FileJob<N>['mode'], ...(mode === 'overwrite' && { replaces: node.thereSize ?? 0 }) })
+      item.files.push({ source: node.source, folder: parent, name, mode: mode as FileJob<N>['mode'], ...(mode === 'overwrite' && { replaces: node.seen }) })
       return
     }
     const folder: FolderJob<N> = { source: node.source, parent, name, mode: mode as FolderJob<N>['mode'] }

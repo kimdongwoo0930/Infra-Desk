@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { code, ok } from '../helpers/files'
 import { tempDir } from '../helpers/temp'
-import { boxed } from './setup'
+import { until } from '../helpers/pool'
+import { STATUS } from '../helpers/files'
+import { boxed, hostile } from './setup'
 
 const skip = skipBoxed
 
@@ -256,4 +258,31 @@ test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있�
     ['secret', 'script', 'folder/key', 'shared', 'open', 'kept', 'tool'].map((name) => mode(s.local(name))),
     [0o600, 0o600, 0o600, usual, usual, 0o660, 0o750]
   )
+})
+
+test('덮어쓰기를 고른 뒤 이 PC의 파일이 바뀌면 덮지 않는다: 창이 떠 있는 동안, 받는 중. 나머지는 계속', async (t) => {
+  // 큰 것의 뒷부분은 go()까지 붙잡는다
+  const big = Buffer.alloc(100_000, 1)
+  let go = false
+  const s = await hostile(t, {
+    files: { '/srv/d/': {}, '/srv/d/asked': { data: Buffer.from('new asked') }, '/srv/d/getting': { data: big }, '/srv/d/other': { data: Buffer.from('new other') } },
+    read: (sftp, id, offset, length) => {
+      if (go || offset === 0) return false
+      const timer = setInterval(() => go && (clearInterval(timer), offset >= big.length ? sftp.status(id, STATUS.EOF) : sftp.data(id, big.subarray(offset, offset + length))), 10)
+      t.after(() => clearInterval(timer))
+      return true
+    }
+  })
+  mkdirSync(join(s.into, 'd'))
+  for (const name of ['asked', 'getting', 'other']) writeFileSync(join(s.into, 'd', name), 'old\n')
+  const look = ok(await s.transfers.look(s.id, ['/srv/d']))
+  appendFileSync(join(s.into, 'd', 'asked'), 'mine\n')
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' }))))
+  await until(() => s.files().some((name) => name.endsWith('.part')) && s.transfers.list()[0]!.bytesDone > 10_000, '큰 것을 받는 중')
+  appendFileSync(join(s.into, 'd', 'getting'), 'mine\n')
+  go = true
+  const [line] = await s.settled()
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', '파일 2개를 받지 못했어요. 그사이 파일이 바뀌어서 덮어쓰지 않았어요', 1])
+  assert.deepEqual(['asked', 'getting', 'other'].map((name) => readFileSync(join(s.into, 'd', name), 'utf8')), ['old\nmine\n', 'old\nmine\n', 'new other'])
+  assert.deepEqual(s.files().filter((name) => name.includes('.part')), [])
 })

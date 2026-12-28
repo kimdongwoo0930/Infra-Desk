@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import type { Server } from '../../../../shared/models/server'
 import { fail } from '../../../../shared/rules/serverRules'
 import { checkFileName } from '../../../../shared/rules/fileName'
+import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { numbered } from '../../../../shared/rules/localName'
 import { isServerPath, joinPath } from '../../../../shared/rules/path'
 import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
@@ -20,7 +21,7 @@ import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
 import { limited } from '../limit'
 import { checkRename, planNames, resolveAnswers, type Existing, type FolderJob, type Item, type Place } from '../names'
 import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
-import { uploadError, UploadError, uploadFile, type UploadFailure } from './file'
+import { stampOf, uploadError, UploadError, uploadFile, type UploadFailure } from './file'
 import { createReplacer } from './overwrite'
 import { BadName, scanLocal, type LocalNode } from './scan'
 
@@ -88,6 +89,16 @@ const typeOf = (attrs: unknown): number => whole(attrsOf(attrs)['mode'], 0xffff)
 async function at(session: Session, path: string): Promise<number | undefined> {
   try {
     return typeOf(await session.lstat(path))
+  } catch (error) {
+    if (statusOf(error) === SFTP_STATUS.noSuchFile) return undefined
+    throw error
+  }
+}
+
+/** 종류와 크기, 수정한 때. 없으면 undefined */
+async function stampAt(session: Session, path: string): Promise<(Stamp & { type: number }) | undefined> {
+  try {
+    return stampOf(await session.lstat(path))
   } catch (error) {
     if (statusOf(error) === SFTP_STATUS.noSuchFile) return undefined
     throw error
@@ -259,9 +270,10 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
         try {
           let mode = job.mode
           if (mode === 'overwrite') {
-            const there = await at(session, target)
+            const there = await stampAt(session, target)
             if (there === undefined) mode = 'fail'
-            else if (there !== S_IFREG && there !== 0) throw new UploadError('not-file')
+            else if (there.type !== S_IFREG && there.type !== 0) throw new UploadError('not-file')
+            else if (job.replaces && changedSince(job.replaces, there)) throw new UploadError('changed')
           }
           const overwrite = mode === 'overwrite'
           if (overwrite) {
@@ -283,7 +295,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
           })
           if (mode === 'overwrite') {
             kept = true
-            const later = replacer.add({ server, bound, temp, target, size, signal, finishing }).then(
+            const later = replacer.add({ server, bound, temp, target, expected: job.replaces, size, signal, finishing }).then(
               () => replaced(),
               async (error: unknown) => {
                 await replaced(error)
@@ -408,7 +420,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
             resolve(answers) {
               const resolved = resolveAnswers(planned, answers, there)
               if (!resolved.ok) return resolved
-              growth = resolved.items.flatMap((item) => item.files).reduce((sum, file) => sum + (file.mode === 'overwrite' ? Math.max(0, file.source.size - (file.replaces ?? 0)) : 0), 0)
+              growth = resolved.items.flatMap((item) => item.files).reduce((sum, file) => sum + (file.mode === 'overwrite' ? Math.max(0, file.source.size - (file.replaces?.size ?? 0)) : 0), 0)
               return { ok: true, works: resolved.items.map((item) => work(bound, real, folder, item)) }
             },
             async room(works, pending) {

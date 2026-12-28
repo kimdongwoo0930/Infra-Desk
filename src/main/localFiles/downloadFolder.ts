@@ -14,6 +14,8 @@ export type LocalFailure =
   | 'exists'
   /** 덮어쓸 것이 보통 파일이 아니다 */
   | 'not-file'
+  /** 덮어쓰기로 답한 뒤에 바뀌었다 */
+  | 'changed'
   | 'disk-full'
   | 'failed'
 

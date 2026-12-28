@@ -2,20 +2,24 @@
 // 모았다가 다음에 한꺼번에 한다. 명령에 들어간 것은 취소해도 끝까지 한다
 import { randomBytes } from 'node:crypto'
 import type { Server } from '../../../../shared/models/server'
+import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { REPLACE_EXIT, replaceScript, UNTOUCHED_EXITS } from '../../../commands/files/common/replace'
 import { runScript } from '../../../commands/run'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
 import { boundTo, sameBound, type Bound } from '../../files/bound'
 import type { Session } from '../../files/session'
+import { S_IFREG } from '../download/scan'
 import { Warned, type Queue } from '../queue'
-import { UploadError } from './file'
+import { stampOf, UploadError } from './file'
 
 export interface Replacing {
   server: Server
   bound: Bound
   temp: string
   target: string
+  /** 덮어쓰기로 답할 때의 target */
+  expected?: Stamp
   size: number
   signal: AbortSignal
   finishing(on: boolean): void
@@ -80,6 +84,17 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             refuse(one, new UploadError(changed ? 'server-changed' : 'cancelled'))
           } else going.push(one)
         }
+        // 모아 두는 동안 바뀌었을 수 있다. 명령을 보내기 바로 앞에서 다시 본다
+        const stamps = await Promise.all(going.map(({ item }) => session.lstat(item.target).then(stampOf, () => undefined)))
+        const fresh = going.filter((one, n) => {
+          const now = stamps[n]
+          const changed = one.item.expected && now && now.type === S_IFREG && changedSince(one.item.expected, now)
+          if (!changed && !one.item.signal.aborted) return true
+          open.delete(one)
+          refuse(one, new UploadError(changed ? 'changed' : 'cancelled'))
+          return false
+        })
+        going.splice(0, going.length, ...fresh)
         if (going.length) {
           const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
           for (const one of going) one.item.finishing(true)

@@ -40,6 +40,12 @@ export const uploadError = (session: Session, error: unknown): Error => {
   return new UploadError('failed')
 }
 
+/** SFTP의 속성에서 종류와, 견줄 크기와 때 */
+export const stampOf = (raw: unknown): { type: number; size: number; modifiedAt: number } => {
+  const attrs = attrsOf(raw)
+  return { type: whole(attrs['mode'], 0xffff) & 0o170000, size: whole(attrs['size'], Number.MAX_SAFE_INTEGER), modifiedAt: whole(attrs['mtime'], 0xffffffff) * 1000 }
+}
+
 export interface Upload {
   session: Session
   source: LocalNode

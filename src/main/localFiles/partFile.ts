@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../store/jsonDoc'
+import { changedSince, type Stamp } from '../../shared/rules/changed'
 import { numbered } from '../../shared/rules/localName'
 import { platform } from '../system/platform'
 import { codeOf, inside, LocalError, localError } from './downloadFolder'
@@ -39,8 +40,15 @@ const permit = async (temp: string, mode: number): Promise<void> => {
  * 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로.
  * 권한: 덮어쓰면 있던 파일의 것(실행 비트도 그대로), 새 파일은 보통의 것이고 restricted(서버에서 주인만 읽던 것)면 나만
  */
-/** move는 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', move: typeof rename = rename, restricted = false): Promise<string> {
+export interface Placing {
+  /** 덮어쓰기: 같은 이름 창에서 보여 준 것 */
+  expected?: Stamp
+  restricted?: boolean
+  /** 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
+  move?: typeof rename
+}
+
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
@@ -48,6 +56,9 @@ export async function place(root: string, temp: string, folder: string, name: st
     if (there) {
       if (!there.isFile()) throw new LocalError('not-file')
       await permit(temp, there.mode & 0o777)
+      // 바꿔 넣기 바로 앞에서 본다
+      const now = expected && (await kindAt(target))
+      if (expected && now && changedSince(expected, { size: now.size, modifiedAt: Math.floor(now.mtimeMs) })) throw new LocalError('changed')
       await replaceFile(temp, target, move).catch((error: unknown) => {
         throw localError(error)
       })

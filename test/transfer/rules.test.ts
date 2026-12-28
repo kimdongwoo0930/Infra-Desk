@@ -93,6 +93,6 @@ test('Windows에서 이름을 주는 것이 잠깐 잡혀 있으면 다시 해 �
       await rename(from, to)
     }
     const name = mode === 'overwrite' ? 'taken' : 'new'
-    assert.equal(readFileSync(await place(root, temp, root, name, mode, busy), 'utf8'), mode)
+    assert.equal(readFileSync(await place(root, temp, root, name, mode, { move: busy }), 'utf8'), mode)
   }
 })

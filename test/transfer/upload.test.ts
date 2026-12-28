@@ -1,7 +1,7 @@
 // 업로드를 진짜 sshd로. 서버는 상자(임시 폴더) 밖에 쓰지 못한다. 올릴 것(이 PC)도 상자 안의 임시 폴더에 둔다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { DownloadLook, NameAnswer, Transfer } from '../../src/shared/models/transfer'
@@ -378,4 +378,42 @@ test('덮어쓸 것을 올리다 취소하면 임시 파일과 폴더를 치운�
   await s.up([s.write(join(s.pc, 'small'), 'x')])
   await until(() => temps(s.there()).length === 0, '남긴 것이 지워짐')
   assert.deepEqual([s.there(), read(join(s.srv, 'big'))], [['big', 'small'], 'old'])
+})
+
+const CHANGED = '그사이 파일이 바뀌어서 덮어쓰지 않았어요'
+
+test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다: 창이 떠 있는 동안, 올리는 중, 덮어쓰기 명령 바로 앞. 나머지는 계속', { skip }, async (t) => {
+  const s = await ready(t, {}, { bin: true, slow: { rate: 1_000_000 } })
+  const cat = fakeCat(s.server.box)
+  mkdirSync(join(s.pc, 'd'))
+  mkdirSync(join(s.srv, 'd'))
+  for (const name of ['asked', 'sending', 'other']) {
+    s.write(join(s.srv, 'd', name), 'old\n')
+    s.write(join(s.pc, 'd', name), name === 'sending' ? Buffer.alloc(3_000_000, 1) : `new ${name}`)
+  }
+  // 합치는 폴더 안의 것도 같다
+  const look = await s.look([join(s.pc, 'd')])
+  appendFileSync(join(s.srv, 'd', 'asked'), 'one more\n')
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' }))))
+  await until(() => s.there().some((name) => /\/infradesk-[0-9a-f]{24}$/.test(name) && statSync(join(s.srv, name)).size > 100_000), '큰 것을 올리는 중')
+  appendFileSync(join(s.srv, 'd', 'sending'), 'one more\n')
+  const [line] = await s.settled()
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `파일 2개를 올리지 못했어요. ${CHANGED}`, 1])
+  assert.deepEqual(['asked', 'sending', 'other'].map((name) => read(join(s.srv, 'd', name))), ['old\none more\n', 'old\none more\n', 'new other'])
+  assert.deepEqual(temps(s.there()), [])
+
+  // 앞의 덮어쓰기 명령이 도는 동안 다 올라와 기다리는 것
+  s.write(join(s.srv, 'slow'), 'old')
+  s.write(join(s.srv, 'queued'), 'old')
+  const first = await s.look([s.write(join(s.pc, 'slow'), 'WAIT new')])
+  ok(await s.transfers.start(s.id, first.ticket, overwriteAll(first)))
+  await until(() => s.transfers.list().at(-1)!.finishing === true, '덮어쓰기에 들어감')
+  const second = await s.look([s.write(join(s.pc, 'queued'), 'new')])
+  ok(await s.transfers.start(s.id, second.ticket, overwriteAll(second)))
+  await until(() => temps(s.there()).some((name) => /\/infradesk-/.test(name) && statSync(join(s.srv, name), { throwIfNoEntry: false })?.size === 3), '둘째가 다 올라옴')
+  appendFileSync(join(s.srv, 'queued'), '!')
+  cat.go()
+  const lines = await s.settled()
+  assert.deepEqual(states(lines.slice(-2)), [['slow', 'done', undefined], ['queued', 'stopped', CHANGED]])
+  assert.deepEqual([read(join(s.srv, 'queued')), temps(s.there())], ['old!', []])
 })

@@ -57,6 +57,7 @@ const REASONS: Record<DownloadFailure | LocalFailure, string> = {
   unsafe: '받는 폴더 밖을 가리키는 링크가 있어서 받지 않았어요',
   exists: '그사이 같은 이름이 생겨서 받지 않았어요',
   'not-file': '링크나 폴더라서 덮어쓰지 않았어요',
+  changed: '그사이 파일이 바뀌어서 덮어쓰지 않았어요',
   'disk-full': '이 PC의 디스크가 꽉 찼어요'
 }
 
@@ -144,7 +145,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             progress
           })
           if (signal.aborted) return
-          const final = await place(root, temp, folder, job.name, job.mode, undefined, restricted)
+          const final = await place(root, temp, folder, job.name, job.mode, { expected: job.replaces, restricted })
           if (!job.folder) {
             made.path = final
             named(basename(final))
