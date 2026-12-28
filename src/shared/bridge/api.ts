@@ -5,6 +5,7 @@ import type {
   DataUsage,
   DeepPartial,
   FileList,
+  OpenedFile,
   KeyInput,
   KeyInspection,
   KeyRemoveResult,
@@ -99,6 +100,10 @@ export interface InfraDeskApi {
     /** 로그인 폴더 */
     home(serverId: string): Promise<Result<string>>
     list(serverId: string, path: string): Promise<Result<FileList>>
+    /** path의 파일을 읽는다. 같은 파일을 읽던 것은 그만둔다 */
+    read(serverId: string, path: string): Promise<Result<OpenedFile>>
+    /** 탭을 닫았다. 읽던 것을 그만두고 기억한 것을 버린다 */
+    drop(serverId: string, path: string): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

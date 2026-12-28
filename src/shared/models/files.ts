@@ -21,3 +21,23 @@ export interface FileList {
   /** 너무 많아서 앞의 것만 담았다 */
   truncated: boolean
 }
+
+export type LineEnding = 'lf' | 'crlf' | 'mixed'
+
+/** 읽은 파일. 큰 파일은 앞뒤만 담는다 */
+export interface OpenedFile {
+  /** main이 기억하는 읽은 때의 번호 */
+  ticket: number
+  /** 서버의 파일 크기(byte) */
+  size: number
+  /** 종류와 권한 비트. 서버가 주지 않았으면 0 */
+  mode: number
+  /** 서버가 주지 않았으면 없다 */
+  uid?: number
+  bom: boolean
+  eol: LineEnding
+  content:
+    | { kind: 'whole'; text: string }
+    /** skipped: 가운데에서 불러오지 않은 byte 수. 0이면 뒤가 없다(크기를 알 수 없는 파일의 앞부분) */
+    | { kind: 'ends'; head: string; tail: string; skipped: number }
+}

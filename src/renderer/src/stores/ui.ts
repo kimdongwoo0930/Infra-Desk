@@ -1,7 +1,10 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
 import type { LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
-import { api, terminalSupport } from '../api'
+import { fileTabsMax } from '../../../shared/config/limits'
+import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
+import { api, features, terminalSupport } from '../api'
+import { dropDoc } from '../features/editor/store'
 import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
@@ -115,6 +118,19 @@ export function openTab(serverId: string, kind: NewTabKind, leftover?: string): 
   useUi.setState({ view: { kind: 'server', serverId } })
 }
 
+/** 서버마다 파일 하나에 탭 하나. 더 열 수 없으면 false */
+export function openFile(serverId: string, path: string): boolean {
+  const id = fileTabId(path)
+  if (!features.editor || fileTabPath(id) === undefined) return true
+  const current = tabsOf(useUi.getState().tabs, serverId)
+  if (!current.tabs.some((t) => t.id === id)) {
+    if (current.tabs.filter((t) => t.kind === 'file').length >= fileTabsMax) return false
+    setTabs(serverId, (t) => ({ ...t, tabs: [...t.tabs, { id, kind: 'file', path, dirty: false }] }))
+  }
+  selectServer(serverId, id)
+  return true
+}
+
 export function setTerminalState(serverId: string, tabId: string, state: TerminalState, tmux: boolean): void {
   if (!useUi.getState().tabs[serverId]?.tabs.some((t) => t.id === tabId && t.kind === 'terminal' && (t.state !== state || Boolean(t.tmux) !== tmux))) return
   setTabs(serverId, (t) => ({
@@ -149,6 +165,8 @@ export const tabNoOf = (tabId: string): number => Number(tabId.slice('terminal-'
 /** 지금 탭을 닫으면 오른쪽 탭, 없으면 왼쪽 탭으로 간다 */
 export function removeTab(serverId: string, tabId: string): void {
   closeChannel(serverId, tabId)
+  const path = fileTabPath(tabId)
+  if (path !== undefined) dropDoc(serverId, path)
   // 채널이 없던 탭(되살린 뒤 연결하지 않은 것)의 세션도 끝낸다
   if (tabId.startsWith('terminal-')) terminalSupport?.forget(serverId, tabNoOf(tabId))
   setTabs(serverId, (t) => {
@@ -218,7 +236,13 @@ export function toggleGroup(id: string): void {
 export function pruneServers(ids: Set<string>): void {
   const keep = <T>(record: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(record).filter(([id]) => ids.has(id)))
-  for (const [id, { tabs }] of Object.entries(useUi.getState().tabs)) if (!ids.has(id)) for (const tab of tabs) closeChannel(id, tab.id)
+  for (const [id, { tabs }] of Object.entries(useUi.getState().tabs)) {
+    if (ids.has(id)) continue
+    for (const tab of tabs) {
+      closeChannel(id, tab.id)
+      if (tab.kind === 'file') dropDoc(id, tab.path)
+    }
+  }
   const alive = (view: View): View =>
     view.kind === 'server' && !ids.has(view.serverId) ? { kind: 'home' } : view
   useUi.setState((s) => ({
@@ -279,9 +303,12 @@ function applyScreen({ view, servers, terminals, after }: RestoredScreen): void 
   if (now.view.kind !== 'home' || Object.keys(now.tabs).length > 0) return
   const tabs: Record<string, ServerTabs> = {}
   for (const [serverId, layout] of Object.entries(servers)) {
-    const restored = layout.tabs.map((id): ServerTab => {
-      if (id === 'edit') return { id, kind: 'edit' }
-      return { id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }
+    const restored = layout.tabs.flatMap((id): ServerTab[] => {
+      if (id === 'edit') return [{ id, kind: 'edit' }]
+      const path = fileTabPath(id)
+      if (path !== undefined) return features.editor ? [{ id, kind: 'file', path, dirty: false }] : []
+      if (!id.startsWith('terminal-')) return []
+      return [{ id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }]
     })
     tabs[serverId] = { serverId, tabs: [...freshTabs(serverId).tabs, ...restored], activeId: layout.active }
   }
@@ -307,7 +334,7 @@ function layoutOf({ view, beforeAdd, beforeSettings, tabs }: UiState): ScreenLay
   return {
     view: shown.kind === 'server' ? shown.serverId : null,
     servers: Object.fromEntries(
-      Object.entries(tabs).map(([id, t]) => [id, { tabs: t.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit').map((tab) => tab.id), active: t.activeId }])
+      Object.entries(tabs).map(([id, t]) => [id, { tabs: t.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file').map((tab) => tab.id), active: t.activeId }])
     )
   }
 }

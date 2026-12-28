@@ -47,6 +47,9 @@ export interface SftpChannel {
   stat(path: string, done: SftpCallback): void
   opendir(path: string, done: SftpCallback): void
   readdir(handle: Buffer, options: { full: true }, done: SftpCallback): void
+  open(path: string, flags: 'r', done: SftpCallback): void
+  fstat(handle: Buffer, done: SftpCallback): void
+  read(handle: Buffer, buffer: Buffer, offset: number, length: number, position: number, done: SftpCallback<number>): void
   close(handle: Buffer, done: SftpCallback<void>): void
   end(): void
   on(event: 'error' | 'end' | 'close', listener: () => void): unknown

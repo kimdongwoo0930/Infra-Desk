@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { Server } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/bridge/menu'
 import { api, features, terminalSupport } from '../api'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
@@ -7,6 +8,7 @@ import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
 import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
+import { FileTab } from '../features/editor/FileTab'
 import { Home } from '../features/home/Home'
 import { Overview } from '../features/overview/Overview'
 import { changeFontSize, terminalFocused } from '../features/terminal/fontSize'
@@ -23,7 +25,7 @@ import { FilePanel } from './FilePanel'
 import { Resizer } from './Resizer'
 import { Sidebar } from './Sidebar'
 import { StatusBar } from './StatusBar'
-import { tabLook } from './tabLook'
+import { fileNames, tabLook } from './tabLook'
 import { AddServerTabStrip, ServerTabStrip } from './TabStrip'
 import { ConnectionBand } from './NetworkBand'
 import { TopBar } from './TopBar'
@@ -220,6 +222,7 @@ export function AppShell() {
             {inSettings && <SettingsBody onDone={succeeded} />}
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
             {server && tabsOf(tabs, server.id).activeId === 'edit' && <EditServer key={server.id} server={server} />}
+            {server && <ActiveFile key={`file:${server.id}`} server={server} />}
             {server && <NotYet serverId={server.id} />}
             {terminalSupport && <Terminals support={terminalSupport} />}
           </main>
@@ -315,6 +318,16 @@ function EndLeftoverDialog() {
 /** 숫자로 끝나는 이름에 '을/를' */
 const objectOfNumber = (name: string): string => `${name}${/[2459]$/.test(name) ? '를' : '을'}`
 
+/** 고른 탭이 파일이면 */
+function ActiveFile({ server }: { server: Server }) {
+  const path = useUi((s) => {
+    const { tabs, activeId } = tabsOf(s.tabs, server.id)
+    const tab = tabs.find((t) => t.id === activeId)
+    return tab?.kind === 'file' ? tab.path : undefined
+  })
+  return path === undefined ? null : <FileTab key={path} server={server} path={path} />
+}
+
 /** 아직 만들지 않은 탭 */
 function NotYet({ serverId }: { serverId: string }) {
   const kind = useUi((s) => {
@@ -364,7 +377,7 @@ function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; 
       title={`${server?.name ?? ''} 서버를 목록에서 삭제할까요?`}
       description="InfraDesk의 서버 목록에서만 지워요."
       items={[
-        ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t).title).join(', ')})를 닫아요`] : []),
+        ...(open.length > 0 ? [`열린 탭 ${open.length}개(${open.map((t) => tabLook(t, fileNames(open)).title).join(', ')})를 닫아요`] : []),
         ...(ends ? ['터미널에서 돌던 명령도 끝나요'] : []),
         ...(stays ? ['끊긴 터미널에서 돌던 명령은 서버에 남아요'] : []),
         ...(features.metrics ? [`이 서버의 모니터링 기록(${keepDays}일)을 지워요`] : []),

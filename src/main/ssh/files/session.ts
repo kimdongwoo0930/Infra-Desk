@@ -74,6 +74,11 @@ export function createSession(channel: SftpChannel, { timeoutMs, stalled }: { ti
     opendir: (path: string) => request<unknown>((done) => channel.opendir(path, done)),
     /** full: ssh2의 . .. 거르기는 목록이 아닌 답이 오면 던진다. 거르기는 우리가 한다 */
     readdir: (handle: Buffer) => request<unknown>((done) => channel.readdir(handle, { full: true }, done)),
+    openRead: (path: string) => request<unknown>((done) => channel.open(path, 'r', done)),
+    fstat: (handle: Buffer) => request<unknown>((done) => channel.fstat(handle, done)),
+    /** buffer의 at부터 length만큼 청한다. 돌려주는 것은 받은 byte 수. 0이면 파일 끝 */
+    read: (handle: Buffer, buffer: Buffer, at: number, length: number, position: number) =>
+      request<number>((done) => channel.read(handle, buffer, at, length, position, done)),
     closeHandle: (handle: Buffer) => request<void>((done) => channel.close(handle, done))
   }
 }

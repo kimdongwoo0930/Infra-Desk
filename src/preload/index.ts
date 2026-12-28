@@ -89,7 +89,9 @@ ipcRenderer.on(IPC.fullScreen, (_event, value: unknown) => fullScreen.set(value)
 
 const files: FilesBridge = {
   home: call(INVOKE.filesHome),
-  list: call(INVOKE.filesList)
+  list: call(INVOKE.filesList),
+  read: call(INVOKE.filesRead),
+  drop: call(INVOKE.filesDrop)
 }
 
 const terminal: TerminalBridge = {

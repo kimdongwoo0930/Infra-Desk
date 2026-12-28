@@ -132,7 +132,9 @@ export const api: InfraDeskApi = {
   },
   files: {
     home: (serverId) => later(async () => window.api.files.home(serverId)),
-    list: (serverId, path) => later(async () => window.api.files.list(serverId, path))
+    list: (serverId, path) => later(async () => window.api.files.list(serverId, path)),
+    read: (serverId, path) => later(async () => window.api.files.read(serverId, path)),
+    drop: async (serverId, path) => window.api.files.drop(serverId, path)
   },
   settings: {
     async get() {

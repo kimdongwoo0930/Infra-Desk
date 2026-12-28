@@ -1,5 +1,5 @@
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import type { FileEntry } from '../../../shared/models'
+import type { FileEntry, OpenedFile } from '../../../shared/models'
 import { joinPath, normalizePath } from '../../../shared/rules/path'
 import { delay, fail, ok, state } from './store'
 import { DAY } from './timing'
@@ -8,7 +8,7 @@ import { DAY } from './timing'
 const trees: Record<string, Record<string, string[]>> = {
   'discord-bot': {
     '/home/ubuntu': ['app/', 'backups/', 'private/', 'many/', 'current>dir', 'notes>file', 'old-logs>broken', '.env', 'README.md'],
-    '/home/ubuntu/app': ['logs/', 'bot.py', 'config.py', 'docker-compose.yml'],
+    '/home/ubuntu/app': ['logs/', 'bot.py', 'config.py', 'docker-compose.yml', 'logo.png', 'secret.key'],
     '/home/ubuntu/app/logs': ['bot.log', 'error.log'],
     '/home/ubuntu/current': ['logs/', 'bot.py'],
     '/home/ubuntu/backups': ['redis-dump.rdb'],
@@ -54,7 +54,47 @@ function entryOf(folder: string, raw: string): FileEntry {
   }
 }
 
+const COMPOSE = `services:
+  discord-bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      - redis
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"   # 웹
+      - "443:443"
+  redis:
+    image: redis:7-alpine
+`
+
+const logLines = (day: string, count: number): string =>
+  Array.from({ length: count }, (_, i) => `${day} 09:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')} INFO  boot: shard ${i % 4} ready\n`).join('')
+
+const opened = (size: number, content: OpenedFile['content']): OpenedFile => ({ ticket: 1, size, mode: 0o100644, uid: 1000, bom: false, eol: 'lf', content })
+
+/** 예시 내용: 큰 로그, 글자가 아닌 파일, 권한 없는 파일, 그 밖의 것 */
+function contentOf(path: string): OpenedFile | [code: string, message: string] {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  if (name === 'bot.log') return opened(48.2 * 1024 * 1024, { kind: 'ends', head: logLines('2026-11-12', 80), tail: logLines('2026-11-26', 80), skipped: 46.2 * 1024 * 1024 })
+  if (name === 'logo.png' || name.endsWith('.rdb')) return ['not-text', '글자 파일이 아니라서 열 수 없어요']
+  if (name === 'secret.key') return ['permission', '권한이 없어서 열 수 없어요']
+  const text = name.endsWith('.yml') ? COMPOSE : `# ${name}\n# 예시 파일이에요\n`
+  return opened(new TextEncoder().encode(text).length, { kind: 'whole', text })
+}
+
 export const files: InfraDeskApi['files'] = {
+  async read(serverId, path) {
+    await delay()
+    if (state.statuses[serverId]?.kind !== 'connected') return fail('failed', '파일을 읽지 못했어요')
+    const content = contentOf(path)
+    return Array.isArray(content) ? fail(...content) : ok(content)
+  },
+
+  async drop() {},
+
   async home(serverId) {
     await delay()
     if (state.statuses[serverId]?.kind !== 'connected') return fail('failed', '폴더를 읽지 못했어요')

@@ -176,7 +176,7 @@ export async function goToPath(serverId: string, input: string): Promise<string 
 }
 
 /** 로그인에 쓰는 것. 바뀌면 다른 곳일 수 있어 처음부터 읽는다 */
-const loginOf = ({ host, port, user, auth }: Server): string => JSON.stringify([host, port, user, { ...auth, saved: undefined }])
+export const loginOf = ({ host, port, user, auth }: Server): string => JSON.stringify([host, port, user, { ...auth, saved: undefined }])
 
 useData.subscribe((data, before) => {
   if (!data.loaded || data.servers === before.servers) return

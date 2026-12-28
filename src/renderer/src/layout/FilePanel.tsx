@@ -13,7 +13,10 @@ import { Skeleton } from '../components/ui/Skeleton'
 import { treeOverscanRows, treeRowPx } from '../config/layout'
 import { useReturnFocus } from '../lib/focus'
 import { statusOf } from '../lib/status'
+import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
+import { notify } from '../stores/notices'
+import { openFile, tabsOf, useUi } from '../stores/ui'
 import { goToPath, openTree, refreshTree, retryTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
 
 const blocked = {
@@ -214,6 +217,14 @@ function lookOf(entry: FileEntry, open: boolean): { icon: ReactNode; folder: boo
 function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   const showHidden = useData((s) => s.settings?.files.showHidden ?? true)
   const { root, folders, expanded } = tree
+  /** 탭으로 열어 둔 파일 */
+  const openPaths = useUi((s) => tabsOf(s.tabs, serverId).tabs.map((t) => (t.kind === 'file' ? t.path : '')).join('\0'))
+  const opened = useMemo(() => new Set(openPaths.split('\0')), [openPaths])
+  const viewing = useUi((s) => {
+    const { tabs, activeId } = tabsOf(s.tabs, serverId)
+    const tab = tabs.find((t) => t.id === activeId)
+    return tab?.kind === 'file' ? tab.path : undefined
+  })
   const rows = useMemo(() => flatten(tree, showHidden), [root, folders, expanded, showHidden])
   const entries = useMemo(() => rows.flatMap((row, index) => (row.type === 'entry' ? [{ row, index }] : [])), [rows])
   const [focused, setFocused] = useState<string | null>(null)
@@ -263,6 +274,12 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     if (entry.unopenable) return
     selectPath(serverId, entry.path)
     if (isFolder(entry)) toggleFolder(serverId, entry.path)
+  }
+
+  /** 더블클릭이나 Enter. 끊긴 링크도 열어 보면 까닭이 나온다 */
+  const openEntry = (entry: FileEntry): void => {
+    if (entry.unopenable || isFolder(entry)) return
+    if (!openFile(serverId, entry.path)) notify({ tone: 'warning', title: `파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요` })
   }
 
   const first = Math.max(0, Math.floor(view.top / treeRowPx) - treeOverscanRows)
@@ -315,6 +332,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         tabIndex={current?.index === index ? 0 : -1}
         onFocus={() => setFocused(entry.path)}
         onClick={() => activate(entry)}
+        onDoubleClick={() => openEntry(entry)}
         onKeyDown={(event) => {
           const keys: Record<string, () => void> = {
             ArrowDown: () => focus(entries[order + 1]),
@@ -329,7 +347,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
               if (expandable && open) toggleFolder(serverId, entry.path)
               else focus(entries.find((e) => e.row.entry.path === parent))
             },
-            Enter: () => activate(entry),
+            Enter: () => (isFolder(entry) ? activate(entry) : (selectPath(serverId, entry.path), openEntry(entry))),
             ' ': () => activate(entry)
           }
           const action = keys[event.key]
@@ -341,7 +359,8 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         title={entry.unopenable ? `${name} · 이름이 UTF-8이 아니라 열 수 없어요` : note ? `${name} · ${note}` : name}
         className={cx(
           'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
-          (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted'
+          (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted',
+          viewing === entry.path && 'bg-accent-soft shadow-[inset_0_0_0_1px_var(--id-accent)]'
         )}
       >
         <span className="flex w-3 flex-none text-ink-muted [&_svg]:size-3">{expandable && (open ? <ChevronDown /> : <ChevronRight />)}</span>
@@ -350,6 +369,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         </span>
         <span className="min-w-0 truncate">{name}</span>
         {note && <span className="sr-only">, {note}</span>}
+        {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">열림</span>}
       </div>
     )
   }

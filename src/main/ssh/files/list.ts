@@ -5,7 +5,7 @@ import { serverPathMaxBytes } from '../../../shared/config/limits'
 import { fileNameMaxBytes, folderMaxEntries, folderReadMaxMs, linkLookupMax, linkLookupParallel } from '../../config/serverFiles'
 import { SFTP_STATUS, SftpError, type Session } from './session'
 
-export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'no-sftp' | 'failed'
+export type FileFailure = 'permission' | 'not-found' | 'not-dir' | 'not-file' | 'not-text' | 'cancelled' | 'no-sftp' | 'failed'
 
 export class FileError extends Error {
   readonly kind: FileFailure
@@ -26,9 +26,9 @@ const S_IFMT = 0o170000
 const S_IFDIR = 0o040000
 const S_IFLNK = 0o120000
 
-const whole = (value: unknown, max: number): number => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : 0)
+export const whole = (value: unknown, max: number): number => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max ? (value as number) : 0)
 
-const attrsOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {})
+export const attrsOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {})
 
 /** 다른 경로를 가리킬 수 있는 이름은 버린다 */
 const usable = (name: unknown): name is string =>

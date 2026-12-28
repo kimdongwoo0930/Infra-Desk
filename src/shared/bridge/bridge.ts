@@ -1,7 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
-import type { FileList } from '../models/files'
+import type { FileList, OpenedFile } from '../models/files'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
@@ -80,6 +80,8 @@ export const INVOKE = {
   terminalForget: 'terminal:forget',
   filesHome: 'files:home',
   filesList: 'files:list',
+  filesRead: 'files:read',
+  filesDrop: 'files:drop',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   leftoversList: 'terminal:leftovers',
@@ -191,6 +193,8 @@ export interface DataBridge {
 export interface FilesBridge {
   home(serverId: string): Promise<Result<string>>
   list(serverId: string, path: string): Promise<Result<FileList>>
+  read(serverId: string, path: string): Promise<Result<OpenedFile>>
+  drop(serverId: string, path: string): Promise<void>
 }
 
 /** 셸에서 오간 글은 화면과 main 사이를 지나가기만 한다. 번호는 main이 만든다 */

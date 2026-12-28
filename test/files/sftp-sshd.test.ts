@@ -1,50 +1,15 @@
 // 진짜 sshd의 SFTP로 폴더 읽기. 임시 설정·키·폴더, 127.0.0.1, 사용자 권한. sshd가 없으면 건너뛴다
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { connect } from 'node:net'
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { filesAt, code, ok } from '../helpers/files'
-import { closedPort } from '../helpers/net'
 import { until } from '../helpers/pool'
-import { NO_PENALTIES, SSHD } from '../helpers/sshd'
-import { makeKey } from '../helpers/ssh-practice'
+import { practiceSshd, skipSshd } from '../helpers/sftp-sshd'
 import { tempDir } from '../helpers/temp'
 
-const skip = process.platform === 'win32' || !existsSync(SSHD)
-
-async function sshd(t: TestContext) {
-  const host = makeKey()
-  const key = makeKey()
-  const dir = tempDir()
-  const port = await closedPort()
-  const config = join(dir, 'sshd_config')
-  writeFileSync(join(dir, 'authorized_keys'), `${key.line}\n`, { mode: 0o600 })
-  writeFileSync(
-    config,
-    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, 'Subsystem sftp internal-sftp', ...NO_PENALTIES].join('\n') + '\n'
-  )
-  const child = spawn(SSHD, ['-D', '-f', config, '-E', join(dir, 'log')], { stdio: 'ignore' })
-  const exited = new Promise((resolve) => child.once('exit', resolve))
-  t.after(async () => {
-    child.kill()
-    await exited
-  })
-  let up = false
-  for (let i = 0; i < 200 && !up; i++) {
-    up = await new Promise<boolean>((resolve) => {
-      const probe = connect(port, '127.0.0.1')
-      probe.once('connect', () => resolve(Boolean(probe.destroy()))).once('error', () => resolve(false))
-    })
-    if (!up) await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  assert.ok(up, 'sshd가 뜨지 않았어요')
-  return { port, host, key }
-}
-
-test('진짜 sshd: 로그인 폴더, 이름, 링크, 권한 없음, 폴더 아님, 많은 항목', { skip }, async (t) => {
+test('진짜 sshd: 로그인 폴더, 이름, 링크, 권한 없음, 폴더 아님, 많은 항목', { skip: skipSshd }, async (t) => {
   const root = realpathSync(tempDir())
   const at = (name: string): string => join(root, name)
   for (const dir of ['sub', 'empty', 'locked', 'many']) mkdirSync(at(dir))
@@ -58,7 +23,7 @@ test('진짜 sshd: 로그인 폴더, 이름, 링크, 권한 없음, 폴더 아�
   chmodSync(at('locked'), 0)
   for (let i = 0; i < 3000; i++) writeFileSync(at(`many/f${i}`), '')
 
-  const server = await sshd(t)
+  const server = await practiceSshd(t)
   const knownHosts = `[127.0.0.1]:${server.port} ${server.host.line}\n`
   const { files, saved } = await filesAt(t, server.port, { knownHosts }, { kind: 'key-path', path: server.key.path }, userInfo().username)
 

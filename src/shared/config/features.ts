@@ -12,8 +12,10 @@ export interface Features {
   tailscale: boolean
   /** 서버의 파일 보기 */
   files: boolean
-  /** 서버의 파일을 편집기로 열고 저장하는 것 */
+  /** 서버의 파일을 편집기로 여는 것 */
   editor: boolean
+  /** 편집기에서 고쳐 저장하는 것 */
+  editorSave: boolean
   /** 업로드·다운로드, 붙여넣기 */
   transfer: boolean
   /** 터미널 */
@@ -33,7 +35,8 @@ export const REAL_FEATURES: Features = {
   sshConfig: true,
   tailscale: true,
   files: true,
-  editor: false,
+  editor: true,
+  editorSave: false,
   transfer: false,
   terminal: true,
   tmux: true,
@@ -49,6 +52,7 @@ export const ALL_FEATURES: Features = {
   tailscale: true,
   files: true,
   editor: true,
+  editorSave: true,
   transfer: true,
   terminal: true,
   tmux: true,

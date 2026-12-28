@@ -24,3 +24,6 @@ export const idMaxChars = 128
 export const sshDefaultPort = 22
 /** 화면이 보내는 서버 파일 경로의 길이(byte, 리눅스의 PATH_MAX). 줄이면 깊은 곳의 폴더를 열 수 없다 */
 export const serverPathMaxBytes = 4096
+
+/** 서버 하나에 열어 두는 파일 탭 수. 늘리면 화면이 붙들고 있는 파일 내용이 그만큼 늘 수 있다 */
+export const fileTabsMax = 20

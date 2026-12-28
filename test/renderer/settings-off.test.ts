@@ -11,7 +11,8 @@ test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () =
   for (const id of ['monitoring', 'containers']) assert.ok(isOff({ section: id }, REAL_FEATURES), id)
   // 파일 트리는 켜졌고, 편집기와 업로드·다운로드의 설정만 꺼져 있다
   assert.ok(!isOff({ section: 'files' }, REAL_FEATURES))
-  assert.equal(offNote([{ section: 'files', needs: 'editor' }], REAL_FEATURES), '아직 할 수 없어요. 편집기가 생기면 쓸 수 있어요')
+  assert.equal(offNote([{ section: 'confirm', needs: 'editorSave' }], REAL_FEATURES), '아직 할 수 없어요. 에디터의 저장이 생기면 쓸 수 있어요')
+  assert.equal(offNote([{ section: 'files', needs: 'editor' }], REAL_FEATURES), undefined)
   assert.equal(offNote([{ section: 'files', needs: 'transfer' }], REAL_FEATURES), '아직 할 수 없어요. 업로드·다운로드가 생기면 쓸 수 있어요')
   // 터미널 분류와 tmux, 설치 권하기까지 풀렸다
   assert.ok(!isOff({ section: 'terminal' }, REAL_FEATURES))

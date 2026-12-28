@@ -14,3 +14,14 @@ export const sftpRequestTimeoutMs = 15_000
 export const sftpOpenTimeoutMs = 10_000
 /** 폴더 하나를 다 읽는 데 쓰는 시간(ms). 넘으면 읽은 데까지만 보인다. 늘리면 느린 큰 폴더가 더 보인다 */
 export const folderReadMaxMs = 30_000
+
+/** 큰 파일에서 앞과 뒤를 각각 이만큼(byte) 보여준다. 늘리면 더 보이지만 여는 것이 느려진다 */
+export const fileEndsBytes = 256 * 1024
+/** 파일을 읽을 때 한 번에 청하는 크기(byte). 패킷 하나(32KiB)에 머리말까지 담기게 조금 작게 둔다. 늘리면 그만큼 못 담는 서버에서 요청이 두 배가 된다 */
+export const fileChunkBytes = 31 * 1024
+/** 동시에 청하는 조각 수. 늘리면 먼 서버에서 빨리 열리지만 느린 회선에서는 요청이 시간을 넘길 수 있다 */
+export const fileReadParallel = 16
+/** 파일 하나를 읽는 데 쓰는 시간(ms). 늘리면 느린 서버의 큰 파일을 더 기다린다 */
+export const fileReadMaxMs = 120_000
+/** 읽은 때의 모습을 기억하는 파일 수 */
+export const fileSnapshotsMax = 200

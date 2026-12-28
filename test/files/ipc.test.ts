@@ -20,7 +20,7 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   const asked: string[] = []
   const answer = async (value: string): Promise<Result<never>> => (asked.push(value), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: (_id, path) => answer(path) },
+    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), drop: (_id, path) => void asked.push(`drop ${path}`) },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => {
@@ -39,6 +39,12 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
     ['s1', ['/a']]
   ] as const) assert.equal(await code(handlers.list(id, path)), 'invalid-request', String(path).slice(0, 20))
   assert.equal(await code(handlers.home('other')), 'invalid-request')
+  assert.equal(asked.length, 0)
+
+  assert.equal(await code(handlers.read('other', '/a')), 'invalid-request')
+  assert.equal(await code(handlers.read('s1', 'a')), 'invalid-request')
+  handlers.drop('s1', 'a')
+  handlers.drop(1, '/a')
   assert.equal(asked.length, 0)
 
   await handlers.list('s1', '//etc/../var//log/')

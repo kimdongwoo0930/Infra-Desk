@@ -10,7 +10,7 @@ import { keyText } from '../lib/osText'
 import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from '../stores/data'
 import { closeAddServer, closeTab, openTab, selectServer, tabsOf, useUi } from '../stores/ui'
-import { tabLook } from './tabLook'
+import { fileNames, tabLook } from './tabLook'
 
 /** 고른 서버의 탭 묶음 */
 export function ServerTabStrip({ serverId }: { serverId: string }) {
@@ -29,12 +29,14 @@ export function ServerTabStrip({ serverId }: { serverId: string }) {
     { type: 'item', label: '탭 나눠 보기', icon: <LayoutGrid />, shortcut: keyText('splitTabs'), disabled: true, note: NOT_YET, onSelect: () => {} }
   ]
 
+  const names = fileNames(current.tabs)
+
   return (
     <Strip
       activeId={`${serverId}:${current.activeId}`}
       tabs={current.tabs.map((tab) => ({
         key: `${serverId}:${tab.id}`,
-        ...tabLook(tab),
+        ...tabLook(tab, names),
         onSelect: () => selectServer(serverId, tab.id),
         onClose: tab.kind === 'overview' ? undefined : () => closeTab(serverId, tab.id)
       }))}
@@ -55,6 +57,8 @@ export function AddServerTabStrip() {
 interface StripTab {
   key: string
   title: string
+  /** 말풍선. 없으면 title */
+  tip?: string
   icon: ReactNode
   note?: ReactNode
   onSelect: () => void
@@ -123,7 +127,7 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
                 className="flex h-control-sm cursor-pointer items-center gap-2 rounded-sm px-2.5 -outline-offset-2"
               >
                 <span className="flex flex-none [&_svg]:size-3.5">{tab.icon}</span>
-                <span title={tab.title} className="max-w-40 truncate">
+                <span title={tab.tip ?? tab.title} className="max-w-40 truncate">
                   {tab.title}
                 </span>
                 {tab.note && <span className="flex-none text-small text-ink-muted">{tab.note}</span>}

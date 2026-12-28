@@ -43,7 +43,7 @@ import {
   useUi
 } from '../stores/ui'
 import { GroupNameInput } from './GroupNameInput'
-import { tabLook } from './tabLook'
+import { fileNames, tabLook } from './tabLook'
 import { useServerDrag, type Drag } from './useServerDrag'
 
 /** 그 자리에서 이름을 입력하는 중 */
@@ -282,6 +282,7 @@ function ServerRow({
   const selected = view.kind === 'server' && view.serverId === server.id
   const fresh = useUi((s) => server.id in s.fresh)
   const open = serverTabs?.tabs.filter((t) => t.kind !== 'overview') ?? []
+  const names = fileNames(open)
   const row = useRef<HTMLButtonElement>(null)
   const tabList = useRef<HTMLUListElement>(null)
   const activeId = selected ? serverTabs?.activeId : undefined
@@ -385,7 +386,7 @@ function ServerRow({
           data-drop-group-id={server.groupId}
           className="mt-0.5 mb-1 ml-4.5 space-y-0.5 border-l border-line-pop pl-2">
           {open.map((tab) => {
-            const look = tabLook(tab)
+            const look = tabLook(tab, names)
             const current = selected && serverTabs?.activeId === tab.id
             return (
               <li
@@ -403,7 +404,7 @@ function ServerRow({
                   className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-2 text-left -outline-offset-2"
                 >
                   <span className={cx('flex flex-none [&_svg]:size-3.5', current && 'text-accent')}>{look.icon}</span>
-                  <span title={look.title} className="min-w-0 flex-1 truncate">
+                  <span title={look.tip ?? look.title} className="min-w-0 flex-1 truncate">
                     {look.title}
                   </span>
                   {look.note && <span className="flex-none text-small font-normal text-ink-muted">{look.note}</span>}

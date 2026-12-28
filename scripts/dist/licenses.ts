@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
 
-/** 모듈로는 보이지 않지만 결과물에 들어가는 것: Tailwind의 기본 CSS와 Electron 자체 */
-const ALWAYS = ['tailwindcss', 'electron']
+/** 모듈로는 보이지 않지만 결과물에 들어가는 것: Tailwind의 기본 CSS, Electron 자체 */
+// dompurify는 Monaco가 제 안에 베껴 담고 있다
+const ALWAYS = ['tailwindcss', 'electron', 'dompurify']
 /** electron-builder.yml에서 빼는 네이티브 빌드용 */
 const NOT_SHIPPED = ['cpu-features', 'nan', 'buildcheck']
 
@@ -36,7 +37,7 @@ function runtime(dependencies: Record<string, string> = {}): void {
 
 function section(dir: string): string {
   const { name, version, license } = manifest(dir)
-  const files = readdirSync(dir).filter((file) => /^(licen[cs]e|copying|notice|ofl)/i.test(file)).sort()
+  const files = readdirSync(dir).filter((file) => /^(licen[cs]e|copying|notice|thirdpartynotices|ofl)/i.test(file)).sort()
   if (files.length === 0 && !license) throw new Error(`라이선스를 알 수 없어요: ${name}`)
   const texts = files.map((file) => readFileSync(join(dir, file), 'utf8').trim())
   return [`${'='.repeat(72)}\n${name} ${version}${license ? ` (${license})` : ''}\n${'='.repeat(72)}`, ...texts].join('\n\n')
