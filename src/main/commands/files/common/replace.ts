@@ -44,6 +44,8 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     `[ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return ${REPLACE_EXIT.noTemp}`,
     `command -v cmp >/dev/null 2>&1 || command -v cksum >/dev/null 2>&1 || return ${REPLACE_EXIT.noCompare}`,
     `[ -f "$2" ] && [ ! -L "$2" ] || return ${REPLACE_EXIT.target}`,
+    // 옮겨 담은 것을 견줄 수 있어야 한다. 읽을 수 없는 파일은 아래의 exec가 sh를 끝내 버린다
+    `[ -r "$2" ] || return ${REPLACE_EXIT.notWritable}`,
     // 비우지 않고 열어 본다
     `( : >> "$2" ) 2>/dev/null || return ${REPLACE_EXIT.notWritable}`,
     `exec 4<> "$2" || return ${REPLACE_EXIT.notWritable}`,

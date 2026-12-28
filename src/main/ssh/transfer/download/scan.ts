@@ -4,6 +4,7 @@ import { isServerPath } from '../../../../shared/rules/path'
 import { folderReadMaxMs } from '../../../config/serverFiles'
 import { attrsOf, FileError, listFolder, whole } from '../../files/list'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
+import { limited } from '../limit'
 
 export interface RemoteNode {
   /** 서버의 이름 */
@@ -28,6 +29,8 @@ export interface Scanned {
 export interface ScanLimits {
   entries: number
   depth: number
+  /** 한꺼번에 읽는 폴더 수 */
+  parallel: number
 }
 
 export class TooMany extends Error {}
@@ -46,32 +49,46 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
   const skipped: Skipped = { links: 0, special: 0, badName: 0, denied: 0 }
   let count = 0
 
+  const reading = limited(limits.parallel)
+  /** 한 곳이 실패하면 남은 폴더는 읽지 않는다 */
+  let failed = false
+
   async function folder(node: RemoteNode, depth: number): Promise<void> {
-    if (signal.aborted) throw new FileError('cancelled')
     if (depth > limits.depth) throw new TooMany()
-    const list = await listFolder(session, node.path, { entries: limits.entries - count, ms: folderReadMaxMs, links: 0 })
+    const list = await reading(async () => {
+      if (signal.aborted || failed) throw new FileError('cancelled')
+      return listFolder(session, node.path, { entries: limits.entries - count, ms: folderReadMaxMs, links: 0 })
+    })
     // 일부만 받고 다 받은 것처럼 보이지 않게
     if (list.truncated) throw new TooMany()
     count += list.entries.length
     if (count > limits.entries) throw new TooMany()
+    const inner: Promise<RemoteNode | undefined>[] = []
     for (const entry of list.entries) {
       if (entry.kind === 'link') skipped.links++
       else if (entry.kind === 'other') skipped.special++
       else if (entry.unopenable || !isServerPath(entry.path)) skipped.badName++
       else {
         const child: RemoteNode = { name: entry.name, path: entry.path, kind: entry.kind, size: entry.kind === 'file' ? entry.size : 0, modifiedAt: entry.modifiedAt, children: [] }
-        if (child.kind === 'dir') {
-          try {
-            await folder(child, depth + 1)
-          } catch (error) {
-            if (!(error instanceof FileError && error.kind === 'permission')) throw error
-            skipped.denied++
-            continue
-          }
-        }
-        node.children.push(child)
+        inner.push(
+          child.kind !== 'dir'
+            ? Promise.resolve(child)
+            : folder(child, depth + 1).then(
+                () => child,
+                (error: unknown) => {
+                  if (error instanceof FileError && error.kind === 'permission') {
+                    skipped.denied++
+                    return undefined
+                  }
+                  failed = true
+                  throw error
+                }
+              )
+        )
       }
     }
+    // 읽은 차례 그대로
+    node.children = (await Promise.all(inner)).filter((child) => child !== undefined)
   }
 
   const roots: RemoteNode[] = []

@@ -6,7 +6,7 @@ import { checkFileName } from '../../../../shared/rules/fileName'
 import { numbered } from '../../../../shared/rules/localName'
 import { isServerPath, joinPath } from '../../../../shared/rules/path'
 import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
-import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, transferChunkBytes, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
+import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
 import { SourceError, type SourceFailure } from '../../../localFiles/source'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
@@ -17,7 +17,8 @@ import { renameNew } from '../../files/rename'
 import { removeTemp } from '../../files/save'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
-import { checkRename, planNames, resolveAnswers, type Existing, type Item, type Place } from '../names'
+import { limited } from '../limit'
+import { checkRename, planNames, resolveAnswers, type Existing, type FolderJob, type Item, type Place } from '../names'
 import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
 import { uploadError, UploadError, uploadFile, type UploadFailure } from './file'
 import { createReplacer } from './overwrite'
@@ -33,6 +34,8 @@ export interface UploadOptions {
   scanLimits?: Partial<ScanLimits>
   listEntries?: number
   replaceMax?: number
+  /** 서버의 남은 자리 */
+  serverFree?: typeof freeOn
 }
 
 const NUMBERS_MAX = 1000
@@ -109,6 +112,18 @@ async function makeFolder(session: Session, parent: string, name: string, mode: 
   throw new UploadError('exists')
 }
 
+function byDepth<N>(folders: FolderJob<N>[]): FolderJob<N>[][] {
+  const levels: FolderJob<N>[][] = []
+  const depth = new Map<FolderJob<N>, number>()
+  // 부모가 앞에 온다
+  for (const folder of folders) {
+    const at = folder.parent ? depth.get(folder.parent)! + 1 : 0
+    depth.set(folder, at)
+    ;(levels[at] ??= []).push(folder)
+  }
+  return levels
+}
+
 /** 새 파일의 임시 파일에 이름을 준다. 돌려주는 것은 생긴 이름 */
 async function place(session: Session, temp: string, folder: string, name: string, mode: 'fail' | 'next'): Promise<string> {
   for (let n = 0; n < NUMBERS_MAX; n++) {
@@ -125,8 +140,8 @@ async function place(session: Session, temp: string, folder: string, name: strin
   throw new UploadError('exists')
 }
 
-export function createUploads({ data, use, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax }: UploadOptions) {
-  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, ...scanLimits }
+export function createUploads({ data, use, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, serverFree = freeOn }: UploadOptions) {
+  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 지우지 못한 우리 임시 파일. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
   const remember = (serverId: string, path: string, bound: Bound): void => {
@@ -161,12 +176,25 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
       sizes: item.files.map((file) => file.source.size),
       slots: { per: 'server', count: uploadParallel, chunk },
       async folders(session, signal, named) {
-        for (const folder of item.folders) {
+        const making = limited(limits.parallel)
+        let failed = false
+        // 같은 깊이끼리 나란히. 위의 것이 있어야 아래를 만든다
+        for (const level of byDepth(item.folders)) {
+          await Promise.all(
+            level.map((folder) =>
+              making(async () => {
+                if (signal.aborted || failed) return
+                // scp처럼 이 PC의 권한으로 만들고 서버의 umask가 깎는다
+                const mode = windows ? 0o777 : (folder.source.mode & 0o777) | 0o700
+                folder.path = await makeFolder(session, folder.parent?.path ?? root, folder.name, folder.mode, mode).catch((error: unknown) => {
+                  failed = true
+                  throw error
+                })
+                if (!folder.parent) named(baseName(folder.path))
+              })
+            )
+          )
           if (signal.aborted) return
-          // scp처럼 이 PC의 권한으로 만들고 서버의 umask가 깎는다
-          const mode = windows ? 0o777 : (folder.source.mode & 0o777) | 0o700
-          folder.path = await makeFolder(session, folder.parent?.path ?? root, folder.name, folder.mode, mode)
-          if (!folder.parent) named(baseName(folder.path))
         }
       },
       async file(index, { server, session, signal, progress, named, slots, finishing }) {
@@ -294,7 +322,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
         const scanned = await scanLocal(paths, limits, signal)
         const { real, fold } = await probe(server, folder)
         const there = serverPlace(server, fold)
-        const { planned, same } = await planNames(real, scanned.roots, there)
+        const { planned, same } = await planNames(real, scanned.roots, there, { parallel: limits.parallel, signal })
         let files = 0
         let bytes = 0
         const count = (node: (typeof planned)[number]): void => {
@@ -306,8 +334,8 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
         }
         planned.forEach(count)
         const bound = boundTo(server)
-        /** 덮어쓰는 것 가운데 가장 큰 것. 옮겨 담는 동안 원래 파일과 임시 파일이 같이 있다 */
-        let largest = 0
+        /** 덮어써서 커지는 양. 옮겨 담을 때 원래 파일을 먼저 비우니 그만큼은 돌아온다 */
+        let growth = 0
         return {
           ok: true,
           value: {
@@ -316,12 +344,12 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
             resolve(answers) {
               const resolved = resolveAnswers(planned, answers, there)
               if (!resolved.ok) return resolved
-              largest = Math.max(0, ...resolved.items.flatMap((item) => item.files.filter((file) => file.mode === 'overwrite').map((file) => file.source.size)))
+              growth = resolved.items.flatMap((item) => item.files).reduce((sum, file) => sum + (file.mode === 'overwrite' ? Math.max(0, file.source.size - (file.replaces ?? 0)) : 0), 0)
               return { ok: true, works: resolved.items.map((item) => work(bound, real, item)) }
             },
             async room(works, pending) {
-              const need = works.reduce((sum, one) => sum + one.sizes.reduce((all, size) => all + size, 0), 0) + largest + pending
-              const space = await use(server, (session) => freeOn(session, real)).catch(() => undefined)
+              const need = works.reduce((sum, one) => sum + one.sizes.reduce((all, size) => all + size, 0), 0) + growth + pending
+              const space = await use(server, (session) => serverFree(session, real)).catch(() => undefined)
               if (space !== undefined && need > space) return fail('no-space', `서버의 공간이 ${gigabytes(need - space)} 모자라요`)
               return { ok: true, value: undefined }
             }

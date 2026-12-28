@@ -295,3 +295,58 @@ test('올릴 것을 훑은 뒤 사이의 폴더가 링크로 바뀌면 밖의 �
   assert.deepEqual([line!.state, line!.message], ['stopped', '파일 1개를 올리지 못했어요. 고른 폴더 밖을 가리키는 링크가 있어서 올리지 않았어요'])
   assert.deepEqual(s.there(), ['d', 'd/in'])
 })
+
+test('남은 공간은 새 크기 합에 덮어써서 커지는 만큼만 더해 본다', { skip }, async (t) => {
+  let space = 0
+  const s = await ready(t, { serverFree: async () => space })
+  s.write(join(s.srv, 'big'), Buffer.alloc(3000))
+  s.write(join(s.srv, 'shrink'), Buffer.alloc(9000))
+  const paths = [s.write(join(s.pc, 'big'), Buffer.alloc(3100)), s.write(join(s.pc, 'shrink'), Buffer.alloc(10))]
+  // 3100 + 10 + 커지는 100
+  space = 3209
+  const look = await s.look(paths)
+  const refused = await s.transfers.start(s.id, look.ticket, overwriteAll(look))
+  assert.ok(!refused.ok && refused.code === 'no-space')
+  space = 3210
+  ok(await s.transfers.start(s.id, look.ticket, overwriteAll(look)))
+  assert.deepEqual((await s.settled()).map((line) => line.state), ['done', 'done'])
+})
+
+test('폴더를 나란히 읽고 만들어도 같은 이름의 번호와 차례, 결과가 하나씩 할 때와 같다', { skip }, async (t) => {
+  const answers: unknown[] = []
+  for (const parallel of [1, 8]) {
+    const s = await ready(t, { scanLimits: { parallel } })
+    const top = join(s.pc, 'top')
+    for (let n = 0; n < 30; n++) {
+      mkdirSync(join(top, `d${n}`, 'in', 'deep'), { recursive: true })
+      s.write(join(top, `d${n}`, 'in', 'f'), `${n}`)
+      // 반은 서버에 이미 있다
+      if (n % 2) {
+        mkdirSync(join(s.srv, 'top', `d${n}`, 'in'), { recursive: true })
+        s.write(join(s.srv, 'top', `d${n}`, 'in', 'f'), 'old')
+      }
+    }
+    const look = await s.look([top])
+    answers.push(look.same.map(({ key, path, within }) => [key, path, within]))
+    ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' }))))
+    assert.deepEqual(states(await s.settled()), [['top', 'done', undefined]])
+    answers.push(s.there(), read(join(s.srv, 'top', 'd29', 'in', 'f')))
+    // 내려받기의 훑기도 같다
+    const down = ok(await s.transfers.look(s.id, [join(s.srv, 'top')]))
+    answers.push([down.files, down.bytes])
+  }
+  assert.deepEqual(answers.slice(0, 4), answers.slice(4))
+})
+
+test('폴더를 만들지 못하면 거기서 멈춘다', { skip }, async (t) => {
+  const s = await ready(t)
+  const top = join(s.pc, 'top')
+  for (let n = 0; n < 20; n++) mkdirSync(join(top, `d${n}`, 'deep'), { recursive: true })
+  s.write(join(top, 'd0', 'deep', 'f'), 'x')
+  const look = await s.look([top])
+  // 훑은 뒤에 같은 이름의 파일이 생겼다
+  s.write(join(s.srv, 'top'), 'file')
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  assert.deepEqual(states(await s.settled()), [['top', 'stopped', '그사이 같은 이름이 생겨서 올리지 않았어요']])
+  assert.deepEqual(s.there(), ['top'])
+})

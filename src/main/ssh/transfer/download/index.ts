@@ -6,7 +6,7 @@ import { fail } from '../../../../shared/rules/serverRules'
 import { localKey, localName } from '../../../../shared/rules/localName'
 import { computerName, type Os } from '../../../../shared/config/os'
 import { checkFileName } from '../../../../shared/rules/fileName'
-import { transferChunkBytes, transferMaxDepth, transferMaxEntries, transferReadParallel, transferUnknownMaxBytes } from '../../../config/transfer'
+import { transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferReadParallel, transferUnknownMaxBytes } from '../../../config/transfer'
 import { entriesIn, freeBytes, infoOf, LocalError, localError, openFolder, type LocalFailure } from '../../../localFiles/downloadFolder'
 import { makeFolder, place, removePart } from '../../../localFiles/partFile'
 import { expandPath } from '../../../system/paths'
@@ -78,7 +78,7 @@ function localPlace(os: Os): Place<RemoteNode> {
 }
 
 export function createDownloads({ data, use, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, scanLimits, free = freeBytes }: DownloadOptions) {
-  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, ...scanLimits }
+  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 받고 있는 임시 파일. 앱이 꺼질 때 지운다 */
   const temps = new Set<string>()
 

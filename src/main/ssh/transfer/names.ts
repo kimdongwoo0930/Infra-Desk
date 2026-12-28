@@ -2,6 +2,8 @@
 import type { NameAnswer, SameName, Skipped } from '../../../shared/models/transfer'
 import { numbered as numberedName } from '../../../shared/rules/localName'
 import type { Taken } from '../../localFiles/partFile'
+import { FileError } from '../files/list'
+import { limited } from './limit'
 
 /** 옮길 것 하나. 폴더는 그 안까지 */
 export interface Node<N> {
@@ -42,6 +44,8 @@ export interface Planned<N> {
   numbered: boolean
   /** 받는 폴더에 이미 있는 것 */
   there?: Existing
+  /** 물어야 하는 것의 지금 크기 */
+  thereSize?: number
   /** 물어야 하면 그 번호 */
   key?: number
   /** 물어야 할 때 그 이름이 있는 받는 쪽의 폴더 */
@@ -57,13 +61,38 @@ function free(name: string, taken: ReadonlySet<string>, isFolder: boolean, key: 
   }
 }
 
-export async function planNames<N extends Node<N>>(root: string, roots: N[], place: Place<N>): Promise<{ planned: Planned<N>[]; same: SameName[] }> {
+/** ahead: 먼 쪽(서버)이면 합칠 폴더들을 먼저 나란히 읽어 둔다. 답의 번호와 차례는 아래에서 하나씩 정한다 */
+export async function planNames<N extends Node<N>>(root: string, roots: N[], place: Place<N>, ahead?: { parallel: number; signal: AbortSignal }): Promise<{ planned: Planned<N>[]; same: SameName[] }> {
   const same: SameName[] = []
+  const listed = new Map<string, Map<string, Existing>>()
+
+  if (ahead) {
+    const reading = limited(ahead.parallel)
+    let failed = false
+    const walk = async (nodes: N[], folder: string): Promise<void> => {
+      const names = nodes.map((node) => place.name(node))
+      const there = await reading(async () => {
+        if (ahead.signal.aborted || failed) throw new FileError('cancelled')
+        return place.entries(folder, names).catch((error: unknown) => {
+          failed = true
+          throw error
+        })
+      })
+      listed.set(folder, there)
+      await Promise.all(
+        nodes.map((node, index) => {
+          const existing = node.kind === 'dir' ? there.get(place.key(names[index]!)) : undefined
+          return existing?.kind === 'dir' ? walk(node.children, place.join(folder, existing.name)) : undefined
+        })
+      )
+    }
+    await walk(roots, root)
+  }
 
   /** folder: 겹칠 수 있는 이미 있는 폴더 */
   async function level(nodes: N[], folder: string | undefined, path: string, within: number | undefined, top: boolean): Promise<Planned<N>[]> {
     const names = nodes.map((node) => place.name(node))
-    const there = folder === undefined ? new Map<string, Existing>() : await place.entries(folder, names)
+    const there = folder === undefined ? new Map<string, Existing>() : (listed.get(folder) ?? (await place.entries(folder, names)))
     // 번호를 붙인 이름이 뒤의 것의 원래 이름을 가로채지 않게 먼저 모두 적어 둔다
     const taken = new Set([...there.keys(), ...names.map(place.key)])
     const used = new Set<string>()
@@ -83,6 +112,8 @@ export async function planNames<N extends Node<N>>(root: string, roots: N[], pla
         // 합치는 폴더 안의 폴더끼리는 묻지 않고 합친다
         if (!both || top) {
           const key = same.length
+          const info = await place.info(folder!, existing.name)
+          planned.thereSize = info.size
           planned.key = key
           planned.folder = folder!
           same.push({
@@ -95,7 +126,7 @@ export async function planNames<N extends Node<N>>(root: string, roots: N[], pla
             canOverwrite: source.kind === 'file' && existing.kind === 'file',
             ...(within !== undefined && { within }),
             suggested: free(name, taken, source.kind === 'dir', place.key),
-            there: await place.info(folder!, existing.name),
+            there: info,
             coming: { size: source.size, modifiedAt: source.modifiedAt }
           })
           if (both) under = key
@@ -143,6 +174,8 @@ export interface FileJob<N> {
   folder?: FolderJob<N>
   name: string
   mode: Taken | 'overwrite'
+  /** 덮어쓰는 파일의 지금 크기 */
+  replaces?: number
 }
 
 export interface Item<N> {
@@ -197,7 +230,7 @@ export function resolveAnswers<N extends Node<N>>(planned: Planned<N>[], answers
       }
     }
     if (node.source.kind === 'file') {
-      item.files.push({ source: node.source, folder: parent, name, mode: mode as FileJob<N>['mode'] })
+      item.files.push({ source: node.source, folder: parent, name, mode: mode as FileJob<N>['mode'], ...(mode === 'overwrite' && { replaces: node.thereSize ?? 0 }) })
       return
     }
     const folder: FolderJob<N> = { source: node.source, parent, name, mode: mode as FolderJob<N>['mode'] }

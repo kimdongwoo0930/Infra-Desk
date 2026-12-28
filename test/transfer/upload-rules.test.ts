@@ -85,12 +85,15 @@ test('덮어쓰기 글: 옮겨 담은 것, 비우기 전 실패, 비운 뒤 실�
     chmodSync(locked.target, 0o400)
     const noTemp = { temp: at('missing'), target: file('kept', 'old') }
     const broken = { temp: file('t6', 'BROKEN'), target: file('half', 'old') }
+    // 쓰기만 된다: 비우기 전에 멈춘다
+    const writeOnly = { temp: file('t7', 'n'), target: file('wo', 'old') }
+    chmodSync(writeOnly.target, 0o200)
     mkdirSync(at('bin'))
     writeFileSync(at('bin/cat'), '#!/bin/sh\nd=$(/bin/cat)\ncase $d in BROKEN*) printf x; exit 1;; esac\nprintf \'%s\' "$d"\n', { mode: 0o755 })
     const mode = statSync(ok.target).mode
-    const script = replaceScript([ok, gone, link, locked, noTemp, broken], { start: 'S', done: 'D' })
+    const script = replaceScript([ok, gone, link, locked, noTemp, broken, writeOnly], { start: 'S', done: 'D' })
     const out = execFileSync(shell, ['-c', script.script], { env: { PATH: `${at('bin')}:/usr/bin:/bin` }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    assert.deepEqual(out.split('\n'), ['S', 'D 0 0', 'D 1 11', 'D 2 11', `D 3 ${unixModes && process.getuid!() !== 0 ? 12 : 0}`, 'D 4 10', 'D 5 13', ''], shell)
+    assert.deepEqual(out.split('\n'), ['S', 'D 0 0', 'D 1 11', 'D 2 11', `D 3 ${unixModes && process.getuid!() !== 0 ? 12 : 0}`, 'D 4 10', 'D 5 13', `D 6 ${unixModes && process.getuid!() !== 0 ? 12 : 0}`, ''], shell)
     assert.deepEqual([readFileSync(ok.target, 'utf8'), existsSync(ok.temp), statSync(ok.target).mode], ['new one', false, mode], shell)
     assert.deepEqual([readFileSync(at('victim'), 'utf8'), readFileSync(broken.temp, 'utf8'), readFileSync(broken.target, 'utf8')], ['victim', 'BROKEN', 'x'], shell)
   }

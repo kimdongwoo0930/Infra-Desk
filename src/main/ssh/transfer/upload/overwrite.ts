@@ -100,7 +100,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
               settle(one, new UploadError(session.dead ? 'disconnected' : kind))
             }
             // 여기부터는 임시 파일이 하나뿐인 온전한 새 내용일 수 있다. 지우지 않는다
-            else if (exit === undefined) settle(one, new Warned(`덮어쓰다가 연결이 끊겨서 결과를 몰라요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${temp}에 있어요`))
+            else if (exit === undefined) settle(one, new Warned(`덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${temp}에 있어요`))
             else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
           }
         }
