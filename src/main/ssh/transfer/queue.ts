@@ -285,8 +285,12 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   }
 
   function resumeAuto(serverId: string): void {
-    quiet.add(serverId)
-    for (const line of lines.values()) if (line.server.id === serverId && line.shown.state === 'paused' && line.shown.auto) restart(line)
+    for (const line of lines.values()) {
+      if (line.server.id !== serverId || line.shown.state !== 'paused' || !line.shown.auto) continue
+      // 저절로 이어 할 줄이 있을 때만. restart가 연결을 시작하기 전에
+      quiet.add(serverId)
+      restart(line)
+    }
   }
 
   /** 파일이 하나 끝날 때마다. 남은 것이 없으면 줄의 끝을 정한다 */
@@ -609,6 +613,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     looking.set(serverId, stopper)
     looks.delete(serverId)
     const cancelled = fail('cancelled', '그만뒀어요')
+    // 사용자가 누른 것이다
+    quiet.delete(serverId)
     try {
       const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener('abort', () => reject(new FileError('cancelled')), { once: true }))
       const prepared = await Promise.race([prepare(server, stopper.signal), aborted])

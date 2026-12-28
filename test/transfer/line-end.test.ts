@@ -1,4 +1,4 @@
-// 줄의 끝을 정하는 차례. 파일마다의 일은 꾸민 것이고 연결만 진짜(상자 sshd)다
+// 목록(queue.ts)이 정하는 것: 줄의 끝, 저절로 하는 로그인. 파일마다의 일은 꾸민 것이고 연결만 진짜(상자 sshd)다
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { createQueue, type Work } from '../../src/main/ssh/transfer/queue'
@@ -75,4 +75,25 @@ test('멈춘 줄을 덮어쓰는 중에 취소하면, 덮지 못했으면 취소
   // 다시 연결돼도 살아나지 않는다
   s.queue.connected(s.line().serverId)
   assert.equal(s.line().state, 'cancelled')
+})
+
+test('이어 할 것이 없거나 사용자가 누른 것은 저절로 하는 로그인으로 가지 않는다', { skip: skipBoxed }, async (t) => {
+  const s = await boxed(t)
+  const used: string[] = []
+  const queue = createQueue({
+    data: s.data,
+    connect: (server, signal) => (used.push('user'), s.connect(server, signal)),
+    quietConnect: (server, signal) => (used.push('quiet'), s.connect(server, signal)),
+    holdAwake: () => () => {},
+    reveal: () => {},
+    changed: () => {}
+  })
+  t.after(() => queue.closeAll())
+  // 조회 연결이 붙었다. 이어 할 줄은 없다
+  queue.connected(s.id)
+  await queue.look(s.id, async (server) => {
+    await queue.use(server, async () => {})
+    return { ok: false, code: 'failed', message: '' }
+  })
+  assert.deepEqual(used, ['user'])
 })
