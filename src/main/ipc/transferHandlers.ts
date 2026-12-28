@@ -5,7 +5,7 @@ import { fail } from '../../shared/rules/serverRules'
 import { fileSelectionMax } from '../../shared/config/limits'
 import { isCleanPath } from '../../shared/rules/path'
 import { transferMaxEntries } from '../config/transfer'
-import type { Transfers } from '../ssh/transfer/queue'
+import type { Transfers } from '../ssh/transfer/transfers'
 import type { DataService } from '../store/dataService'
 import { isId } from './validate'
 

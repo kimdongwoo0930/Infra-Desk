@@ -1,9 +1,9 @@
 // 서버에서 받을 것을 훑는다. 폴더 안의 링크와 특수 파일은 따라가지 않고 센다. 직접 고른 링크만 한 번 따라간다
-import type { Skipped } from '../../../shared/models/transfer'
-import { isServerPath } from '../../../shared/rules/path'
-import { folderReadMaxMs } from '../../config/serverFiles'
-import { attrsOf, FileError, listFolder, whole } from '../files/list'
-import { SFTP_STATUS, SftpError, type Session } from '../files/session'
+import type { Skipped } from '../../../../shared/models/transfer'
+import { isServerPath } from '../../../../shared/rules/path'
+import { folderReadMaxMs } from '../../../config/serverFiles'
+import { attrsOf, FileError, listFolder, whole } from '../../files/list'
+import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 
 export interface RemoteNode {
   /** 서버의 이름 */

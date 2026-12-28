@@ -1,10 +1,10 @@
 // 파일 하나를 임시 파일로 받는다. 조각 여럿을 한꺼번에 청해 온 순서대로 제자리에 쓴다.
 // 다 받으면 임시 파일의 경로를 돌려주고, 실패하거나 취소하면 지운다
 import type { FileHandle } from 'node:fs/promises'
-import { localError } from '../../localFiles/downloadFolder'
-import { createPart, removePart } from '../../localFiles/partFile'
-import { attrsOf, FileError, whole } from '../files/list'
-import { SFTP_STATUS, SftpError, type Session } from '../files/session'
+import { localError } from '../../../localFiles/downloadFolder'
+import { createPart, removePart } from '../../../localFiles/partFile'
+import { attrsOf, FileError, whole } from '../../files/list'
+import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
 import { S_IFREG } from './scan'
 
 export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'cancelled' | 'disconnected' | 'failed'
