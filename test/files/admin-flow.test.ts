@@ -10,6 +10,7 @@ import { fakeSudo, type SudoMode } from '../helpers/fake-sudo'
 import { code, filesAt, ok, type FilesOptions } from '../helpers/files'
 import { practiceSshd, skipSshd } from '../helpers/sftp-sshd'
 import { tempDir } from '../helpers/temp'
+import { fakeCommand } from '../helpers/fake-command'
 
 const skip = skipSshd || process.platform !== 'darwin'
 const PASSWORD = 'MARK-7f3a9c-sudo-pass'
@@ -52,7 +53,7 @@ async function practice(t: TestContext, { mode = 'password' as SudoMode, linux =
   // 맥의 보호로 보지 않게 리눅스인 척한다
   const bin = join(root, 'bin')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 })
+  fakeCommand(join(bin, 'uname'), 'echo Linux\n')
   const server = await practiceSshd(t, {
     subsystem: () => `/usr/bin/sandbox-exec -f ${profile} /usr/libexec/sftp-server`,
     path: () => `${linux ? `${bin}:` : ''}/usr/bin:/bin:/usr/sbin:/sbin`

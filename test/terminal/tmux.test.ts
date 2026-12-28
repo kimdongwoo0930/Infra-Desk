@@ -6,6 +6,7 @@ import { SESSION_NAME } from '../../src/main/commands/terminal/tmux'
 import { OWNER } from '../helpers/terminal'
 import { draw, tmuxPath, tmuxVersion, until } from '../helpers/tmux'
 import { skip, start } from '../helpers/tmux-screen'
+import { fakeCommand } from '../helpers/fake-command'
 
 const old = /^tmux (2\.|3\.[01])/.test(tmuxVersion)
 
@@ -110,11 +111,10 @@ for (const [name, broken] of [
   ['판이 낮아짐', '[ "$1" = -V ] && { echo tmux 2.7; exit; }; exit 1']
 ] as const) {
   test(`세션이 있는 탭은 다시 붙지 못해도 일반 셸로 열지 않고, 또 해 볼 수 있다. ${name}`, skip, async (t) => {
-    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
     const dir = mkdtempSync('/tmp/idt-swap-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    writeFileSync(`${dir}/tmux`, `#!/bin/sh\nif [ -e ${dir}/broken ]; then ${broken}; fi\nexec ${tmuxPath} "$@"\n`)
-    chmodSync(`${dir}/tmux`, 0o755)
+    fakeCommand(`${dir}/tmux`, `if [ -e ${dir}/broken ]; then ${broken}; fi\nexec ${tmuxPath} "$@"\n`)
     const { ssh, s, run, tab, cut, again } = await start(t, {}, { path: `${dir}:/usr/bin:/bin` })
     const { id } = await tab()
     await run(id, 'echo kept')

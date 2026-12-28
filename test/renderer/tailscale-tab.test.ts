@@ -1,6 +1,6 @@
 // Tailscale 탭: 다시 읽어도 고친 것이 남는 것, 보는 동안에만 읽는 것. 가짜 실행 파일만 쓴다
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -9,6 +9,7 @@ import { createPoller } from '../../src/renderer/src/features/add-server/poller'
 import { afterRead, deviceRows, type TailscaleInputs } from '../../src/renderer/src/features/add-server/tailscaleRows'
 import type { TailscaleImportDevice, TailscaleList } from '../../src/shared/models/importFrom'
 import { tempDir } from '../helpers/temp'
+import { fakeCommand } from '../helpers/fake-command'
 
 const device = (name: string, ip: string, more: Partial<TailscaleImportDevice> = {}): TailscaleImportDevice => ({
   name,
@@ -120,8 +121,7 @@ test('보이는 동안에만 읽고, 그만두면 프로그램을 더 부르지 
   const file = join(dir, 'tailscale')
   const answer = join(dir, 'answer')
   writeFileSync(answer, '{"BackendState":"Stopped"}')
-  writeFileSync(file, `#!/bin/sh\necho x >> '${dir}/calls'\ncat '${answer}'\n`)
-  chmodSync(file, 0o755)
+  fakeCommand(file, `echo x >> '${dir}/calls'\ncat '${answer}'\n`)
   const calls = (): number => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').length : 0)
   const reader = createTailscaleReader({ paths: [file], env: {}, localUser: 'me' })
   const until = async (what: () => boolean): Promise<void> => {

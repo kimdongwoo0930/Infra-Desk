@@ -1,7 +1,7 @@
 // [tmux 설치]: 무엇을 권하는지(가짜 조회 글), 그리고 가짜 apt-get·sudo로 처음부터 끝까지. 진짜 sudo와 brew는 돌리지 않는다
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,7 @@ import { installKeys, parseProbe } from '../../src/main/commands/terminal/tmux'
 import { tempDir } from '../helpers/temp'
 import { OWNER, screen } from '../helpers/terminal'
 import { noTmux, tmuxPath, tmuxServer, tmuxVersion, until } from '../helpers/tmux'
+import { fakeCommand } from '../helpers/fake-command'
 
 const planFor = (lines: string[]) => {
   const found = parseProbe(['@@infradesk:begin', ...lines, '@@infradesk:end', ''].join('\n'))
@@ -73,10 +74,7 @@ function systemPath(dir: string): string {
 /** 서버에 tmux가 없는 척: 가짜 apt-get·sudo·uname만 앞에 두고 brew의 자리는 뺀다 */
 function fakeDistro(installed = tmuxPath!) {
   const dir = mkdtempSync('/tmp/idt-pkg-')
-  const file = (name: string, text: string): void => {
-    writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${text}\n`)
-    chmodSync(`${dir}/${name}`, 0o755)
-  }
+  const file = (name: string, text: string): void => void fakeCommand(`${dir}/${name}`, `${text}\n`)
   file('uname', 'echo Linux')
   file('sudo', `printf '[sudo] password: '; stty -echo; IFS= read -r pw; stty echo; echo; [ "$pw" = hunter2 ] || exit 1; exec "$@"`)
   file('apt-get', `echo "FAKE apt-get $*"; if [ "$1" = install ]; then ln -sf '${installed}' '${dir}/tmux'; fi`)
@@ -146,8 +144,7 @@ test(`가짜 apt-get·sudo로 끝까지: 입력하고, 비밀번호를 치고, �
 
 test('설치한 것이 3.0보다 낮으면 old, 설치하지 않았으면 때가 지난 뒤 그만 본다', { skip: noTmux, timeout: 60_000 }, async (t) => {
   const old = mkdtempSync('/tmp/idt-old-')
-  writeFileSync(`${old}/tmux`, '#!/bin/sh\necho tmux 2.7\n')
-  chmodSync(`${old}/tmux`, 0o755)
+  fakeCommand(`${old}/tmux`, 'echo tmux 2.7\n')
   const fake = fakeDistro(`${old}/tmux`)
   t.after(() => [fake.dir, old].forEach((dir) => rmSync(dir, { recursive: true, force: true })))
   const ssh = await tmuxServer(t, { path: fake.path, rewrite: fake.rewrite })
@@ -208,7 +205,7 @@ for (const [shell, viMode] of [
   test(`vi 모드에서 치다 만 줄이 남아도 아무것도 실행되지 않는다: ${shell}`, { skip: process.platform === 'win32' || !existsSync(shell), timeout: 30_000 }, async (t) => {
     const dir = tempDir()
     // 가짜만 부를 수 있는 PATH. 불리면 자국이 남는다
-    for (const name of ['sudo', 'apt-get']) writeFileSync(`${dir}/${name}`, `#!/bin/sh\n: > '${dir}/RAN-${name}'\n`, { mode: 0o755 })
+    for (const name of ['sudo', 'apt-get']) fakeCommand(`${dir}/${name}`, `: > '${dir}/RAN-${name}'\n`)
     const bridge = fileURLToPath(new URL('../helpers/pty-bridge.py', import.meta.url))
     const child = spawn('python3', ['-I', bridge, '80', '24', dir, 'en_US.UTF-8', '1', shell, dir], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
     t.after(() => child.kill())

@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import { boxedSshd, skipBoxed } from '../helpers/boxed-sshd'
 import { fakeSudo } from '../helpers/fake-sudo'
 import { code, filesAt, ok } from '../helpers/files'
+import { fakeCommand } from '../helpers/fake-command'
 
 const skip = skipBoxed || process.platform !== 'darwin'
 const PASSWORD = 'MARK-work-sudo-pass'
@@ -17,7 +18,7 @@ async function practice(t: TestContext) {
   const server = await boxedSshd(t, { bin: true })
   // 맥의 보호로 보지 않게 리눅스인 척한다
   mkdirSync(join(server.box, 'bin'))
-  writeFileSync(join(server.box, 'bin', 'uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 })
+  fakeCommand(join(server.box, 'bin', 'uname'), 'echo Linux\n')
   // 가짜가 불린 것을 적어야 해서 상자 안에 둔다
   mkdirSync(join(server.box, 'sudo'))
   const sudo = fakeSudo('password', PASSWORD, join(server.box, 'sudo'))

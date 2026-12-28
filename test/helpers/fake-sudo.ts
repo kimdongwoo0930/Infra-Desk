@@ -1,8 +1,9 @@
 // 시험용 가짜 sudo. 진짜처럼 굴지만 권한은 올리지 않고 받은 명령을 그대로 돌린다. 이 컴퓨터의 sudo는 부르지 않는다.
 // 늘 절대 경로(path)를 앱에 넘긴다(PATH를 바꿔 끼우는 것은 로그인 셸이 차례를 바꾸면 진짜가 불린다)
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from './temp'
+import { fakeCommand } from './fake-command'
 
 export type SudoMode =
   /** 비밀번호를 묻는다. 3번까지 */
@@ -24,8 +25,7 @@ export type SudoMode =
   /** 묻는 도중에 죽는다 */
   | 'dies'
 
-const SCRIPT = `#!/bin/sh
-dir=\${0%/*}
+const SCRIPT = `dir=\${0%/*}
 mode=$(cat "$dir/mode")
 printf '%s\\n' "$*" >> "$dir/calls"
 n=
@@ -71,8 +71,7 @@ exit 1
 
 export function fakeSudo(mode: SudoMode = 'password', password = 'sudo-pass', dir = tempDir()) {
   const path = join(dir, 'sudo')
-  writeFileSync(path, SCRIPT)
-  chmodSync(path, 0o755)
+  fakeCommand(path, SCRIPT)
   writeFileSync(join(dir, 'mode'), mode)
   writeFileSync(join(dir, 'password'), `${password}\n`)
   const lines = (name: string): string[] => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').split('\n').slice(0, -1) : [])

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fakeCommand } from '../helpers/fake-command'
 import { handles } from '../helpers/net'
 import { quiet } from '../helpers/pool'
 import { OWNER } from '../helpers/terminal'
@@ -221,11 +222,10 @@ test('탭 12개: 연결 하나에 10채널까지 열고, 넘으면 연결을 하
 })
 
 test('tmux가 3.0보다 낮으면 일반 셸로 열고 까닭을 준다', { skip: noTmux }, async (t) => {
-  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+  const { mkdtempSync, rmSync } = await import('node:fs')
   const dir = mkdtempSync('/tmp/idt-old-')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  writeFileSync(`${dir}/tmux`, '#!/bin/sh\necho tmux 2.7\n')
-  chmodSync(`${dir}/tmux`, 0o755)
+  fakeCommand(`${dir}/tmux`, 'echo tmux 2.7\n')
   const { s, saved } = await start(t, {}, { path: `${dir}:/usr/bin:/bin` })
   const info = s.terminals.create(OWNER, saved.id, 80, 24)!
   assert.deepEqual(await s.terminals.start(OWNER, info.id), { ok: true, mode: { kind: 'shell', why: 'old' } })
@@ -276,11 +276,10 @@ for (const [name, said, tries] of [
   ['다른 까닭이면 한 번만', 'open terminal failed', 1]
 ] as const) {
   test(`tmux가 열리지 않으면 같은 탭에서 일반 셸로 연다. ${name}`, { skip: noTmux }, async (t) => {
-    const { mkdtempSync, readFileSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
     const dir = mkdtempSync('/tmp/idt-bad-')
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    writeFileSync(`${dir}/tmux`, `#!/bin/sh\nif [ "$1" = -V ]; then echo tmux 3.8; exit; fi\ncase "$*" in *new-session*) echo x >> ${dir}/tries; echo "${said}" >&2;; esac\nexit 1\n`)
-    chmodSync(`${dir}/tmux`, 0o755)
+    fakeCommand(`${dir}/tmux`, `if [ "$1" = -V ]; then echo tmux 3.8; exit; fi\ncase "$*" in *new-session*) echo x >> ${dir}/tries; echo "${said}" >&2;; esac\nexit 1\n`)
     const { s, saved } = await start(t, { tmuxLimits: {} }, { path: `${dir}:/usr/bin:/bin` })
     const info = s.terminals.create(OWNER, saved.id, 80, 24)!
     assert.deepEqual(await s.terminals.start(OWNER, info.id), { ok: true, mode: { kind: 'shell', why: 'failed' } })

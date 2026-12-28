@@ -7,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { code, ok } from '../helpers/files'
 import { practice } from '../helpers/work'
+import { fakeCommand } from '../helpers/fake-command'
 
 const skip = skipBoxed
 
@@ -69,7 +70,7 @@ async function slowCopy(t: TestContext) {
   const s = await practice(t, { bin: true })
   mkdirSync(join(s.box, 'bin'))
   const pid = join(s.box, 'cp.pid')
-  writeFileSync(join(s.box, 'bin', 'cp'), `#!/bin/sh\nfor last; do :; done\nmkdir "$last"; echo part > "$last/part"\necho $$ > '${pid}'\nexec sleep 60\n`, { mode: 0o755 })
+  fakeCommand(join(s.box, 'bin', 'cp'), `for last; do :; done\nmkdir "$last"; echo part > "$last/part"\necho $$ > '${pid}'\nexec sleep 60\n`)
   mkdirSync(s.at('big'))
   mkdirSync(s.at('dest'))
   const running = s.work.paste(s.id, s.at('big'), s.at('dest'), 'new')
@@ -103,7 +104,7 @@ test('입력을 닫아도 cp가 끝나지 않으면 기다리다 스스로 끝�
   mkdirSync(join(s.box, 'bin'))
   const pid = join(s.box, 'cp.pid')
   // TERM을 무시하는 cp
-  writeFileSync(join(s.box, 'bin', 'cp'), `#!/bin/sh\ntrap '' TERM\necho $$ > '${pid}'\nexec sleep 30\n`, { mode: 0o755 })
+  fakeCommand(join(s.box, 'bin', 'cp'), `trap '' TERM\necho $$ > '${pid}'\nexec sleep 30\n`)
   mkdirSync(s.at('big'))
   mkdirSync(s.at('dest'))
   const running = s.work.paste(s.id, s.at('big'), s.at('dest'), 'new')
@@ -161,7 +162,7 @@ test('덮어쓰기는 원래 파일에 쓰기 전에는 멈춘다', { skip }, as
   mkdirSync(join(s.box, 'bin'))
   const seen = join(s.box, 'summing')
   // cksum에서 잠깐 선다: 베낀 뒤, 덮어쓰기 앞
-  writeFileSync(join(s.box, 'bin', 'cksum'), `#!/bin/sh\n: > '${seen}'\nsleep 1\nexec /usr/bin/cksum "$@"\n`, { mode: 0o755 })
+  fakeCommand(join(s.box, 'bin', 'cksum'), `: > '${seen}'\nsleep 1\nexec /usr/bin/cksum "$@"\n`)
   s.write('new', 'new\n')
   mkdirSync(s.at('dest'))
   s.write('dest/new', 'old\n')

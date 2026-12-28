@@ -12,6 +12,7 @@ import { overwriteScript, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../s
 import { stoppable } from '../../src/main/commands/files/common/stoppable'
 import { stdinScriptLine } from '../../src/main/commands/run'
 import { stopShell } from '../helpers/stop-shell'
+import { fakeCommand } from '../helpers/fake-command'
 
 const marks = { start: 'start', done: 'done' }
 const run = (script: string): number | null => spawnSync('/bin/sh', ['-s'], { input: script.replace(/\brm -rf\b/g, 'echo'), env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' } }).status
@@ -51,7 +52,7 @@ test('폴더 삭제의 글은 앱이 몰라도 root면(uid를 몰라도) 지우�
   const bin = mkdtempSync(join(tmpdir(), 'idr-id-'))
   const script = removeScript('/usr', 'share', marks).script.replace(/\brm -rf\b/g, 'echo')
   const status = (id: string): number | null => {
-    writeFileSync(join(bin, 'id'), `#!/bin/sh\n${id}\n`, { mode: 0o755 })
+    fakeCommand(join(bin, 'id'), `${id}\n`)
     return spawnSync('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null"))', '/bin/sh', '-c', script], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: '/nonexistent' } }).status
   }
   try {
@@ -113,7 +114,7 @@ test('root로 일하기 전에 링크를 풀어 진짜 경로를 찾는다. 남�
   symlinkSync(join(dir, 'real'), join(dir, 'open', 'hop'))
   symlinkSync(join(dir, 'open', 'hop'), join(dir, 'through'))
   // theirs만 남의 것으로 보이게
-  writeFileSync(join(bin, 'ls'), `#!/bin/sh\nfor last; do :; done\nif [ "$last" = '${join(dir, 'theirs')}' ]; then echo 'lrwxr-xr-x 1 4242 0 1 Jan 1 00:00 x'; else exec /bin/ls "$@"; fi\n`, { mode: 0o755 })
+  fakeCommand(join(bin, 'ls'), `for last; do :; done\nif [ "$last" = '${join(dir, 'theirs')}' ]; then echo 'lrwxr-xr-x 1 4242 0 1 Jan 1 00:00 x'; else exec /bin/ls "$@"; fi\n`)
   const resolve = (path: string): [number | null, string] => {
     const ran = spawnSync('/bin/sh', ['-c', resolveScript(path, marks, { uid: process.getuid!() }, 'x').script], { env: { PATH: `${bin}:/usr/bin:/bin` } })
     return [ran.status, String(ran.stdout)]
@@ -210,7 +211,7 @@ test('같은 폴더의 것을 한 번에 물어도, 남이 쓸 수 있는 sticky
   chmodSync(shared, 0o1777)
   for (const name of ['mine', 'also', 'theirs']) writeFileSync(join(shared, name), 'x')
   // theirs만 남의 것으로 보이게
-  writeFileSync(join(bin, 'ls'), `#!/bin/sh\nfor last; do :; done\nif [ "$last" = '${join(shared, 'theirs')}' ]; then echo '-rw-r--r-- 1 4242 0 1 Jan 1 00:00 x'; else exec /bin/ls "$@"; fi\n`, { mode: 0o755 })
+  fakeCommand(join(bin, 'ls'), `for last; do :; done\nif [ "$last" = '${join(shared, 'theirs')}' ]; then echo '-rw-r--r-- 1 4242 0 1 Jan 1 00:00 x'; else exec /bin/ls "$@"; fi\n`)
   const status = (siblings: string[]): number | null =>
     spawnSync('/bin/sh', ['-c', resolveScript(join(shared, 'mine'), marks, { uid: process.getuid!() }, 'x', siblings).script], { env: { PATH: `${bin}:/usr/bin:/bin` } }).status
   try {

@@ -1,12 +1,13 @@
 // [Tailscale 열기]와 켜지고 꺼진 것 살피기. 진짜 Tailscale은 열지도 부르지도 않는다
 import assert from 'node:assert/strict'
-import { chmodSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createTailscaleOpener } from '../../src/main/importFrom/tailscale/open'
 import { watchTailscale } from '../../src/main/importFrom/tailscale/watch'
 import { tempDir } from '../helpers/temp'
+import { fakeCommand } from '../helpers/fake-command'
 
 const posix = { skip: process.platform === 'win32' }
 
@@ -15,8 +16,7 @@ test('정해 둔 자리의 앱만 연다. 앱이 없으면 명령, 설치되지 
   const app = join(dir, 'Fake.app')
   const cli = join(dir, 'tailscale')
   writeFileSync(app, '')
-  writeFileSync(cli, '#!/bin/sh\n')
-  chmodSync(cli, 0o755)
+  fakeCommand(cli, '')
   const opened: string[] = []
   const openPath = async (path: string) => (opened.push(path), '')
   const none = join(dir, 'none')

@@ -1,6 +1,6 @@
 // tailscale의 답을 읽는 것. 가짜 실행 파일과 만든 JSON만 쓴다
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -8,6 +8,7 @@ import { parseStatus } from '../../src/main/importFrom/tailscale/parse'
 import { createTailscaleReader, tailscaleCandidates, type TailscaleOptions } from '../../src/main/importFrom/tailscale/read'
 import { usePlatform } from '../../src/main/system/platform'
 import { tempDir } from '../helpers/temp'
+import { fakeCommand } from '../helpers/fake-command'
 
 const posix = { skip: process.platform === 'win32' }
 
@@ -126,8 +127,7 @@ test('실행 파일은 정해 둔 자리에서만. Windows는 ProgramFiles 아�
 function fake(body: string) {
   const dir = tempDir()
   const file = join(dir, 'tailscale')
-  writeFileSync(file, `#!/bin/sh\necho "$@|$TAILSCALE_BE_CLI|$SECRET|$PATH" >> '${dir}/calls'\n${body}\n`)
-  chmodSync(file, 0o755)
+  fakeCommand(file, `echo "$@|$TAILSCALE_BE_CLI|$SECRET|$PATH" >> '${dir}/calls'\n${body}\n`)
   const calls = (): string[] => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n') : [])
   const reader = (options: TailscaleOptions = {}) =>
     createTailscaleReader({ paths: [join(dir, 'none'), file], env: { SECRET: 'x', PATH: '/evil' }, localUser: 'me', ...options })

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { code, ok } from '../helpers/files'
 import { practice } from '../helpers/work'
+import { fakeCommand } from '../helpers/fake-command'
 
 const skip = skipBoxed
 const mac = process.platform === 'darwin'
@@ -65,8 +66,8 @@ test('지우지 않는 곳: /, 바로 아래, 로그인 폴더와 그 위', { sk
 test('root 로그인은 rm -rf 대신 한 칸씩 지운다', { skip: skip || !mac }, async (t) => {
   const s = await practice(t, { bin: true })
   mkdirSync(join(s.box, 'bin'))
-  writeFileSync(join(s.box, 'bin', 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 })
-  writeFileSync(join(s.box, 'bin', 'rm'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(s.box, 'rm-calls')}'\nexec /bin/rm "$@"\n`, { mode: 0o755 })
+  fakeCommand(join(s.box, 'bin', 'id'), 'echo 0\n')
+  fakeCommand(join(s.box, 'bin', 'rm'), `printf '%s\\n' "$*" >> '${join(s.box, 'rm-calls')}'\nexec /bin/rm "$@"\n`)
   mkdirSync(s.at('tree', 'sub'), { recursive: true })
   s.write('tree/sub/a')
   assert.deepEqual(ok(await s.remove(s.at('tree'))).failed, [])

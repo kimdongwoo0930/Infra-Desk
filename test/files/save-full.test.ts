@@ -1,7 +1,7 @@
 // 디스크가 꽉 찼거나 쓰다가 끊겨도 원래 내용이 남는다. 진짜 셸로 저장 스크립트를 돌린다
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -9,6 +9,7 @@ import { overwriteScript, SAVE_EXIT } from '../../src/main/commands/files/common
 import { scriptLine } from '../../src/main/commands/run'
 import { cksum } from '../../src/main/ssh/files/cksum'
 import { removeDir, tempDir } from '../helpers/temp'
+import { fakeCommand } from '../helpers/fake-command'
 
 const OLD = 'old line\n'.repeat(300)
 const NEW = 'new content\n'.repeat(5000)
@@ -67,8 +68,7 @@ function breaking(third: string): { paths: ReturnType<typeof files>; path: strin
   const root = tempDir()
   const bin = join(root, 'bin')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'cat'), `#!/bin/sh\nn=$(($(/bin/cat '${root}/count' 2>/dev/null || echo 0) + 1))\necho $n > '${root}/count'\ncase $n in\n1) exec /bin/cat;;\n2) /usr/bin/head -c 20; exit 1;;\n*) ${third};;\nesac\n`)
-  chmodSync(join(bin, 'cat'), 0o755)
+  fakeCommand(join(bin, 'cat'), `n=$(($(/bin/cat '${root}/count' 2>/dev/null || echo 0) + 1))\necho $n > '${root}/count'\ncase $n in\n1) exec /bin/cat;;\n2) /usr/bin/head -c 20; exit 1;;\n*) ${third};;\nesac\n`)
   return { paths: files(join(root, 'app.conf'), root), path: `${bin}:/usr/bin:/bin` }
 }
 

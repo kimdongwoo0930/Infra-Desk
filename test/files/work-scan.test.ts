@@ -1,11 +1,12 @@
 // 파일 작업: 삭제하기 전에 훑는 글: 멈추는 것과 root 로그인. 임시 폴더(상자) 밖에 쓰지 못하는 sshd에서만 돈다(boxed-sshd.ts)
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { code, ok } from '../helpers/files'
 import { practice } from '../helpers/work'
+import { fakeCommand } from '../helpers/fake-command'
 
 const skip = skipBoxed
 const mac = process.platform === 'darwin'
@@ -14,7 +15,7 @@ async function stuck(t: TestContext, options: Parameters<typeof practice>[2] = {
   const s = await practice(t, { bin: true }, options)
   mkdirSync(join(s.box, 'bin'))
   const pids = join(s.box, 'pids')
-  for (const name of ['find', 'du']) writeFileSync(join(s.box, 'bin', name), `#!/bin/sh\necho $$ >> '${pids}'\nexec sleep 60\n`, { mode: 0o755 })
+  for (const name of ['find', 'du']) fakeCommand(join(s.box, 'bin', name), `echo $$ >> '${pids}'\nexec sleep 60\n`)
   mkdirSync(s.at('deep'))
   s.write('deep/a')
   const started = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
@@ -61,7 +62,7 @@ test('훑는 글은 창을 닫거나 끊기면 서버에서도 멈춘다', { ski
 test('root 로그인은 훑기가 시간을 넘겨도, uid를 몰라도 지우지 않는 곳이 더 많다. 이름도 바꾸지 않는다', { skip: skip || !mac }, async (t) => {
   for (const id of ['echo 0', 'exit 1']) {
     const s = await stuck(t, { countMs: 1 })
-    writeFileSync(join(s.box, 'bin', 'id'), `#!/bin/sh\n${id}\n`, { mode: 0o755 })
+    fakeCommand(join(s.box, 'bin', 'id'), `${id}\n`)
     // 세기 전에 거절하는 것만 시스템 폴더로 본다. 훑는 글은 가지 않는다
     for (const path of ['/usr/share', '/private/etc/ssh']) {
       const removed = await s.work.removeLook(s.id, [path])
@@ -75,7 +76,7 @@ test('root 로그인은 훑기가 시간을 넘겨도, uid를 몰라도 지우�
 test('계정을 묻다가 시간을 넘기면 명령을 막은 계정으로 여기지 않고 그만둔다', { skip }, async (t) => {
   const s = await practice(t, { bin: true }, { uidMs: 500 })
   mkdirSync(join(s.box, 'bin'))
-  writeFileSync(join(s.box, 'bin', 'id'), '#!/bin/sh\nexec sleep 3\n', { mode: 0o755 })
+  fakeCommand(join(s.box, 'bin', 'id'), 'exec sleep 3\n')
   s.write('a')
   const result = await s.work.removeLook(s.id, [s.at('a')])
   assert.deepEqual([code(result), !result.ok && /제때 답하지 않아서/.test(result.message), existsSync(s.at('a'))], ['failed', true, true])

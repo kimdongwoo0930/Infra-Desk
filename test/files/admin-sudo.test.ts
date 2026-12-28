@@ -48,8 +48,8 @@ test('권한 없는 계정, 한 번만 묻는 서버, requiretty는 틀린 것�
 })
 
 test('다른 것을 묻거나 답이 없으면 비밀번호를 보내지 않고 쓸 수 없다고 한다', { skip: skipSshd }, async (t) => {
-  // 답이 없는 것은 시간을 넘겨야 안다. 그 앞의 확인도 같은 시간을 쓰니 바쁜 컴퓨터에서도 넘지 않게 넉넉히
-  const s = await practice(t, 'otp', { sudoWaitMs: 4000 })
+  // 답이 없는 것은 시간을 넘겨야 안다
+  const s = await practice(t, 'otp', { sudoWaitMs: 700 })
   for (const mode of ['otp', 'silent'] as const) {
     s.sudo.set(mode)
     const result = await s.unlock()
