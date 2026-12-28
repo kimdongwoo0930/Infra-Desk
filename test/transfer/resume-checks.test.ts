@@ -1,7 +1,7 @@
 // 이어 붙이기 전의 확인과, 답만 잃어버린 것, 폴더, 셸 없는 서버. 상자 서버와 임시 폴더만
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ok } from '../helpers/files'
@@ -361,4 +361,55 @@ test('비우다 만 파일이 0바이트면 묻지 않고 다시 덮는다. 고�
   s.transfers.cancel(line(s).id)
   await until(() => readdirSync(s.at()).length === 1, '치움')
   assert.equal(readFileSync(s.at('conf'), 'utf8'), 'mine')
+})
+
+test('덮어쓰기 명령을 보낼 때는, 덮는 중이라는 것이 이미 디스크에 적혀 있다', { skip }, async (t) => {
+  const s = await boxed(t, options, { bin: true, slow: {} })
+  // 모아 적는 간격을 길게: 기다려서 적은 것만 보인다
+  const app = s.reopen({ dataDir: s.dir, saveMs: 60_000, ...options })
+  t.after(() => app.closeAll())
+  await app.loaded
+  mkdirSync(join(s.server.box, 'bin'), { recursive: true })
+  const go = join(s.server.box, 'go')
+  writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\n/bin/dd bs=1000 count=1 2>/dev/null\nwhile [ ! -e "${go}" ]; do /bin/sleep 0.05; done\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+  const local = join(tempDir(), 'conf')
+  writeFileSync(local, 'A'.repeat(5000))
+  writeFileSync(s.at('conf'), 'O'.repeat(5000))
+  const look = ok(await app.lookUpload(s.id, s.at(), [local]))
+  ok(await app.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+  await until(() => statSync(s.at('conf')).size === 1000, '덮어쓰는 중')
+  const state = JSON.parse(readFileSync(join(s.dir, 'transfers', 'state.json'), 'utf8'))
+  assert.deepEqual([JSON.stringify(state.lines).includes('"replacing":true'), state.unsure.length], [true, 1])
+  writeFileSync(go, '')
+  await until(() => app.list()[0]!.state === 'done', '덮음')
+})
+
+test('덮다 멈춘 줄을 취소하면 온전한 새 파일이 어디 있는지 알린다', { skip }, async (t) => {
+  const { s } = await cutOverwrite(t, 1, 'exit 1;')
+  s.transfers.cancel(line(s).id)
+  assert.equal(line(s).state, 'stopped')
+  assert.match(line(s).message!, /새 파일이 남아 있으면 서버의 .*infradesk-[0-9a-f]{24}에 있어요/)
+})
+
+test('멈춘 사이 올리던 폴더가 링크로 바뀌었으면 그 너머에 올리지 않고 멈춘다', { skip }, async (t) => {
+  for (const overwrite of [false, true]) {
+    const { s, dest } = await halfUpload(t, overwrite)
+    const other = join(s.server.box, 'private')
+    mkdirSync(other)
+    renameSync(dest, `${dest}-old`)
+    symlinkSync(other, dest)
+    s.transfers.resume(line(s).id)
+    await until(() => line(s).message !== undefined && line(s).state === 'paused', '멈춤')
+    assert.equal(line(s).message, '올릴 폴더가 없어졌거나 바뀌었어요')
+    assert.deepEqual(readdirSync(other), [])
+  }
+})
+
+test('덮어쓸 파일이 없어져 새 파일이 된 것은 0600으로 남기지 않는다', { skip }, async (t) => {
+  const { s, local, dest } = await halfUpload(t, true)
+  rmSync(join(dest, 'big'))
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(sha(join(dest, 'big')), sha(local))
+  assert.equal(statSync(join(dest, 'big')).mode & 0o777, (statSync(local).mode & 0o755) | 0o600)
 })

@@ -49,6 +49,8 @@ export interface UploadOptions {
   /** 덮어쓰기와 치우기. 새로 로그인하지 않는다 */
   useOpen: Queue['useOpen']
   log: Recorder
+  /** 적어 둘 것이 디스크에 남을 때까지 */
+  recorded?: () => Promise<void>
   /** 아래는 시험에서 작은 값을 쓴다 */
   chunk?: number
   uploadParallel?: number
@@ -189,7 +191,7 @@ async function place(session: Session, temp: string, folder: string, name: strin
   throw new UploadError('exists')
 }
 
-export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes }: UploadOptions) {
+export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, recorded = () => Promise.resolve() }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
@@ -216,6 +218,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
   }
 
   const replacer = createReplacer({
+    recorded,
     use: useOpen,
     data,
     log,
@@ -415,12 +418,19 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
       where: (index) => whereOf(item, index),
       slots: { per: 'server', count: uploadParallel, chunk },
       async ready(session, remaining) {
+        // 멈춘 사이 올릴 폴더가 링크로 바뀌면 그 너머에 올린다
+        const real = await session.realpath(root).catch((error: unknown) => {
+          if (session.dead) throw error
+          return undefined
+        })
+        if (real !== root) return '올릴 폴더가 없어졌거나 바뀌었어요'
         const free = await serverFree(session, root)
         return free !== undefined && remaining > free ? `서버의 공간이 ${gigabytes(remaining - free)} 모자라요` : undefined
       },
       discard(server, partial) {
         // 덮다 만 것은 하나뿐인 온전한 새 파일일 수 있다
-        if (partial.replacing || !partial.temp) return
+        if (partial.replacing) return `덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${partial.temp}에 있어요`
+        if (!partial.temp) return
         remember(server.id, partial.temp, bound)
         const parent = parentOf(partial.temp)
         if (isTempPath(parent)) note(spent, server.id, parent, bound)
@@ -555,6 +565,10 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
               const { size, modifiedAt } = kept.local
               set({ ...partial, size, modifiedAt })
               context.grow(Math.max(0, size - job.source.size))
+              if (size > job.source.size) {
+                const free = await serverFree(session, folder)
+                if (free !== undefined && free < size - partial.mark) throw new UploadError('disk-full')
+              }
             } else {
               temp = undefined
               partial = undefined
@@ -564,7 +578,9 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             if (!sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
           }
           if (!kept) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
-          const resume = kept && partial ? { ...kept, from: partial.mark, ...(partial.mode !== undefined && { mode: partial.mode }) } : undefined
+          // 덮어쓸 것이 없어져 새 파일이 됐다. 0600인 임시 파일을 새로 올릴 때처럼. 여기서는 umask가 안 걸려서 남의 쓰기는 뺀다
+          const restore = job.mode === 'overwrite' && !overwrite ? (windows ? 0o644 : (job.source.mode & 0o755) | 0o600) : partial?.mode
+          const resume = kept && partial ? { ...kept, from: partial.mark, ...(restore !== undefined && { mode: restore }) } : undefined
           kept = undefined
           const size = await uploadFile({
             session,

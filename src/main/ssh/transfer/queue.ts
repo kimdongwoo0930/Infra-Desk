@@ -214,7 +214,12 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   /** 남겨 둔 임시 파일을 버린다. 더는 이어 하지 않는 줄 */
   function discard(line: Line): void {
     // 옮기는 중인 것은 그 파일이 끝날 때 치운다(end)
-    for (const partial of line.ledger.takeIdle()) line.work.discard?.(line.server, partial)
+    for (const partial of line.ledger.takeIdle()) {
+      const left = line.work.discard?.(line.server, partial)
+      if (!left) continue
+      line.warned ??= left
+      line.warnings++
+    }
   }
 
   function stop(line: Line, message: string): void {
@@ -226,6 +231,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     delete line.shown.auto
     delete line.shown.ask
     discard(line)
+    if (line.warned) line.shown.message = `${message}. ${line.warned}`
     wrapUp(line)
     dirty(true)
     update()
@@ -687,6 +693,11 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     // 덮어쓰는 중이면(멈춘 줄도) 끝난 뒤에 finish가 정한다
     line.shown.state = line.finishing ? 'running' : 'cancelled'
     discard(line)
+    // 서버에 남긴 새 파일이 있다. 취소한 줄에도 알린다
+    if (line.warned && !line.finishing) {
+      line.shown.state = 'stopped'
+      line.shown.message = line.warned
+    }
     wrapUp(line)
     dirty(true)
     update()

@@ -13,7 +13,7 @@ import { createUploads, type UploadOptions, type UploadPlan } from './upload'
 import { keptTemps, localNode, under, uploadHead, uploadTemp } from './upload/plan'
 import { transferRemoveTidyMs } from '../../config/transfer'
 
-export interface TransfersOptions extends Omit<QueueOptions, 'tidy' | 'dirty'>, Omit<DownloadOptions, 'data' | 'use' | 'keepParts'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen'> {
+export interface TransfersOptions extends Omit<QueueOptions, 'tidy' | 'dirty'>, Omit<DownloadOptions, 'data' | 'use' | 'keepParts'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen' | 'recorded'> {
   /** 시험에서 작은 값을 쓴다 */
   removeTidyMs?: number
   /** 못 끝낸 것을 적어 두는 데이터 폴더. 없으면 적지 않고, 끄면 이어 할 수 없다 */
@@ -40,7 +40,7 @@ export function createTransfers(options: TransfersOptions) {
         })
   const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session), dirty: (soon) => store?.changed(soon) })
   const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
-  const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen }))
+  const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen, recorded: () => store?.flush() ?? Promise.resolve() }))
   const { revealPath, reveal, use, useOpen, closeAll, look, stopServerLines, start, restore, saved, ...rest } = queue
 
   /** 적어 둔 줄 하나를 되살린다. 이상한 것은 버린다. 남겨야 하는 이 PC의 임시 파일을 돌려준다 */

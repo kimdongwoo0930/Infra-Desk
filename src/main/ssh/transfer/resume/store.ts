@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { readdir, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { resumeLinesMax, resumePlanMaxBytes, resumeSaveMs } from '../../../config/transfer'
+import { resumeLinesMax, resumePlanMaxBytes, resumeSaveMs, resumeSaveWaitMs } from '../../../config/transfer'
 import { ensureDir, writeAtomic } from '../../../store/jsonDoc'
 import type { Work } from '../work'
 import type { SavedLine } from './saved'
@@ -192,6 +192,14 @@ export function createStore({ dir, snapshot, writePlan, saveMs = resumeSaveMs }:
   }
 
   return {
+    /** 지금 것이 디스크에 적힐 때까지. 디스크가 멈춰 있으면 정한 시간까지만 */
+    async flush(): Promise<void> {
+      if (!ready || closed) return
+      now()
+      let waiting: NodeJS.Timeout | undefined
+      await Promise.race([tail, new Promise<void>((resolve) => (waiting = setTimeout(resolve, resumeSaveWaitMs)))])
+      clearTimeout(waiting)
+    },
     /** soon: 곧. 아니면 잠시 모았다가 */
     changed(soon: boolean): void {
       if (!ready || closed) return

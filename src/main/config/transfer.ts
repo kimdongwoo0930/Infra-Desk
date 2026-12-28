@@ -57,6 +57,8 @@ export const resumeRetryResetMs = 60_000
 export const resumeBusyRetryMs = 60_000
 /** 전송 목록을 도는 동안 디스크에 적는 간격(ms). 강제로 꺼지면 마지막에 적은 데까지 남는다 */
 export const resumeSaveMs = 3000
+/** 덮어쓰기 명령을 보내기 앞서 적히기를 기다리는 상한(ms). 적지 못해도 전송은 계속한다 */
+export const resumeSaveWaitMs = 5000
 /** 저장해 둔 전송 목록의 상한: 줄의 수와 계획 파일 하나의 크기(byte) */
 export const resumeLinesMax = 500
 export const resumePlanMaxBytes = 128 * 1024 * 1024

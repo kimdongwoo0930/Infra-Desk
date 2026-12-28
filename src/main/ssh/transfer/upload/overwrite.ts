@@ -50,6 +50,8 @@ export interface ReplacerOptions {
   maxPairs: number
   maxPathBytes: number
   timeoutMs(bytes: number): number
+  /** 덮던 것을 적은 것이 디스크에 남을 때까지 */
+  recorded(): Promise<void>
   /** 앞의 덮어쓰기를 기다리는 간격과 시간 */
   wait: { pollMs: number; maxMs: number }
 }
@@ -71,7 +73,7 @@ interface Waiting {
   failed: (error: Error) => void
 }
 
-export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBytes, timeoutMs, wait }: ReplacerOptions) {
+export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBytes, timeoutMs, wait, recorded }: ReplacerOptions) {
   const queues = new Map<string, Waiting[]>()
   const running = new Set<string>()
   const closing = new AbortController()
@@ -191,6 +193,18 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             unsure.set(server.id, [...(unsure.get(server.id) ?? []), entry])
             return entry
           })
+          // 적기 전에 강제로 꺼지면, 다시 켠 앱이 서버에서 도는 덮어쓰기를 모른다. 묶음마다 한 번
+          await recorded()
+          for (let n = going.length - 1; n >= 0; n--) {
+            const one = going[n]!
+            if (!one.item.signal.aborted && !closing.signal.aborted) continue
+            forget(server.id, sent[n]!)
+            going.splice(n, 1)
+            sent.splice(n, 1)
+            open.delete(one)
+            refuse(one, new UploadError('cancelled'), paused(one.item.signal))
+          }
+          if (!going.length) return
           const script = replaceScript(going.map(({ item }) => ({ temp: item.temp, target: item.target })), marks)
           const bytes = going.reduce((sum, { item }) => sum + item.size, 0)
           const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, script, { signal: closing.signal, timeoutMs: timeoutMs(bytes) })

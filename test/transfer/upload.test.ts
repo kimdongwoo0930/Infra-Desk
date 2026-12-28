@@ -233,8 +233,9 @@ test('덮어쓰는 중에 취소하면 그 파일은 끝까지 하고, 아직 �
   s.transfers.clearDone(s.id)
   assert.deepEqual([s.transfers.list().map((line) => [line.name, line.state, line.finishing]), s.transfers.running()], [[['slow', 'running', true]], 1])
   cat.go()
-  await until(() => s.transfers.list()[0]!.finishing === undefined, '덮어쓰기가 끝남')
-  await until(() => temps(s.there()).length === 0, '임시 파일이 지워짐')
+  // 덮어쓰기가 끝나고 폴더까지 치운 뒤에 끝 상태가 온다
+  await until(() => s.transfers.list()[0]!.state === 'done', '덮어쓰기가 끝남')
+  assert.deepEqual(temps(s.there()), [])
   // 마지막 파일이었으면 다 된 것이다
   assert.deepEqual([states(s.transfers.list()), read(join(s.srv, 'slow')), read(join(s.srv, 'later')), s.awake.held], [[['slow', 'done', undefined]], 'WAIT new', 'old', 0])
 })

@@ -75,8 +75,8 @@ export interface Work {
   path?: string
   /** 이어 하기 전에. 할 수 없으면 까닭(남은 양이 들어갈 자리, 받는 폴더) */
   ready?(session: Session, remaining: number): Promise<string | undefined>
-  /** 취소했거나 버리는 줄에 남은 임시 파일 */
-  discard?(server: Server, partial: Partial): void
+  /** 취소했거나 버리는 줄에 남은 임시 파일. 지우지 않고 남기는 것이 있으면 알릴 말을 돌려준다 */
+  discard?(server: Server, partial: Partial): string | void
   /** 지금까지 만든 서버·이 PC의 폴더. plan과 함께 work를 다시 만든다 */
   folderPaths?(): (string | null)[]
   /** 디스크에 적어 두고 다시 만드는 데 쓰는 것 */
