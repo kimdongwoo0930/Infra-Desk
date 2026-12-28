@@ -1,6 +1,6 @@
 // 전송 목록과 차례. 서버마다 정한 수의 "줄"(SFTP 채널)이 파일을 옮긴다. 어느 방향인지는 모른다(download/, upload/).
 // 전송 전용 연결을 쓴다. Electron을 가져오지 않는다
-import type { DownloadLook, NameAnswer, Skipped, Transfer } from '../../../shared/models/transfer'
+import type { DownloadLook, NameAnswer, Transfer } from '../../../shared/models/transfer'
 import type { Result } from '../../../shared/models/result'
 import type { Server } from '../../../shared/models/server'
 import { fail } from '../../../shared/rules/serverRules'
@@ -15,99 +15,14 @@ import { createFileLinks, type FileLinksOptions } from '../files/links'
 import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { createSlots, type Share, type Slots } from './slots'
-import { Ledger, type Accepted, type AskKind, type LedgerState, type Partial } from './resume/ledger'
+import { Ledger, type AskKind } from './resume/ledger'
 import { createRetry } from './resume/retry'
+import { restoredLine, savedLine, type SavedLine } from './resume/saved'
+import { Warned, type Prepare, type Looked, type Work } from './work'
 import { AskError, Interrupted, PAUSE } from './resume/signals'
 
-export interface FileContext {
-  server: Server
-  session: Session
-  /** session의 연결. 같은 연결로 명령을 보낸다 */
-  connection: VerifiedConnection
-  /** 취소했거나 멈췄다. 이어 할 것이면 reason이 PAUSE */
-  signal: AbortSignal
-  /** 지난번에 옮기다 만 것 */
-  partial: Partial | undefined
-  /** 옮기는 동안 적어 둔다. 지우려면 undefined */
-  keep(partial: Partial | undefined): void
-  /** 물은 것에 답한 값 */
-  accepted: Accepted | undefined
-  /** 끊겼다 이어 하는 줄이다 */
-  interrupted: boolean
-  /** 지난번에 받는 쪽에 주려던 이름(번호가 붙은 것) */
-  tried: string | undefined
-  trying(name: string): void
-  /** 앞부분을 견주는 중 */
-  checking(on: boolean): void
-  /** 이 파일 말고는 남은 것이 없다 */
-  last(): boolean
-  /** 이 파일에서 지금까지 옮긴 양 */
-  progress(bytes: number): void
-  /** 이 파일이 훑은 것보다 이만큼 크다. 이 파일이 실패하면 되돌린다 */
-  grow(extra: number): void
-  /** 받는 쪽이 같은, 도는 줄들의 남은 양(이 줄도) */
-  pending(): number
-  /** 줄의 이름이 정해졌다(번호가 붙었을 수 있다) */
-  named(name: string): void
-  /** 조각의 자리 */
-  slots: Share
-  /** 멈출 수 없는 단계(덮어쓰기)에 들어갔다·나왔다 */
-  finishing(on: boolean): void
-}
-
-/** 옮긴 뒤에 남은 일(덮어쓰기). 줄의 자리는 비우고 결과만 기다린다 */
-export interface Later {
-  later: Promise<void>
-}
-
-/** 취소했거나 멈춘 줄에도 꼭 알려야 하는 실패(서버에 남긴 파일이 있다) */
-export class Warned extends Error {}
-
-/** 목록의 한 줄이 할 일. 방향마다 만든다 */
-export interface Work {
-  direction: Transfer['direction']
-  name: string
-  isFolder: boolean
-  skipped?: Skipped
-  /** 업로드만. 화면이 고른 서버의 폴더 */
-  folder?: string
-  /** 파일마다의 크기 */
-  sizes: number[]
-  /** 조각 자리를 나누는 단위(채널, 서버의 연결)와 수, 조각의 크기 */
-  slots: { per: 'channel' | 'server'; count: number; chunk: number }
-  /** 받는 쪽의 폴더를 만든다. 줄에서 한 번, 파일보다 먼저 */
-  folders(session: Session, signal: AbortSignal, named: (name: string) => void): Promise<void>
-  file(index: number, context: FileContext): Promise<void | Later>
-  /** 그 파일의 줄 아래 상대 경로 */
-  where(index: number): string
-  reason(error: unknown): string
-  /** 폴더에서 몇 개만 실패했을 때 */
-  failedMany(count: number, reason: string): string
-  /** 줄의 일이 모두 끝났다(다 됐든 멈췄든 취소했든). connected: 끊겨서 멈춘 것이 아니다 */
-  ended?(connected: boolean): void | Promise<void>
-  /** 받은 것이 생긴 자리. 보이기에 쓴다 */
-  path?: string
-  /** 이어 하기 전에. 할 수 없으면 까닭(남은 양이 들어갈 자리, 받는 폴더) */
-  ready?(session: Session, remaining: number): Promise<string | undefined>
-  /** 취소했거나 버리는 줄에 남은 임시 파일 */
-  discard?(server: Server, partial: Partial): void
-  /** 지금까지 만든 서버·이 PC의 폴더. plan과 함께 work를 다시 만든다 */
-  folderPaths?(): (string | null)[]
-  /** 디스크에 적어 두고 다시 만드는 데 쓰는 것 */
-  readonly plan?: unknown
-}
-
-/** 훑어 본 것. 답을 받으면 줄이 된다 */
-export interface Looked {
-  value: Omit<DownloadLook, 'ticket'>
-  checkName(key: number, name: string): Promise<string | null>
-  resolve(answers: NameAnswer[]): { ok: true; works: Work[] } | { ok: false; code: 'need-answer' | 'invalid-name' | 'invalid-request' }
-  /** 받는 쪽에 자리가 있는지. pending은 같은 곳으로 도는 것의 남은 양 */
-  room(works: Work[], pending: number): Promise<Result<void>>
-}
-
-/** 고른 것을 훑는다. 실패는 던지지 않고 돌려준다 */
-export type Prepare = (server: Server, signal: AbortSignal) => Promise<Result<Looked>>
+export * from './work'
+export type { SavedLine }
 
 export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   data: DataService
@@ -135,26 +50,6 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   busyRetryMs?: number
   /** 적어 둘 것이 바뀌었다. soon: 곧 적는다 */
   dirty?: (soon: boolean) => void
-}
-
-/** 디스크에 적는 줄. 계획(work.plan)은 따로 적는다 */
-export interface SavedLine {
-  id: number
-  serverId: string
-  address: string
-  bound?: string
-  fingerprint?: string
-  name: string
-  isFolder: boolean
-  direction: Transfer['direction']
-  folder?: string
-  skipped?: Skipped
-  files: number
-  filesDone: number
-  bytes: number
-  bytesDone: number
-  grown: [number, number][]
-  ledger: LedgerState
 }
 
 export const DISCONNECTED = '연결이 끊겨서 멈췄어요'
@@ -814,63 +709,16 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       resumeAuto(serverId)
     },
     /** 화면에 보일 것 말고 적어 둘 것 */
-    saved(): { line: SavedLine; work: Work }[] {
-      return [...lines.values()]
-        .filter((line) => unfinished(line) && line.work.plan !== undefined)
-        .map((line) => {
-          const { shown, ledger } = line
-          const state = ledger.save()
-          let bytesDone = shown.bytesDone
-          for (const index of state.redo) bytesDone += (ledger.partials.get(index)?.mark ?? 0) - (line.counted.get(index) ?? 0)
-          return {
-            work: line.work,
-            line: {
-              id: shown.id,
-              serverId: line.server.id,
-              address: line.bound.address,
-              ...(line.bound.fingerprint !== undefined && { bound: line.bound.fingerprint }),
-              ...(line.fingerprint !== undefined && { fingerprint: line.fingerprint }),
-              name: shown.name,
-              isFolder: shown.isFolder,
-              direction: shown.direction,
-              ...(shown.folder !== undefined && { folder: shown.folder }),
-              ...(shown.skipped && { skipped: shown.skipped }),
-              files: shown.files,
-              filesDone: shown.filesDone,
-              bytes: shown.bytes,
-              bytesDone,
-              grown: [...line.grown],
-              ledger: state
-            }
-          }
-        })
-    },
+    saved: (): { line: SavedLine; work: Work }[] =>
+      [...lines.values()].filter((line) => unfinished(line) && line.work.plan !== undefined).map((line) => ({ work: line.work, line: savedLine(line) })),
     /** 저장해 둔 줄. 눌러야 이어 한다. 서버가 그 서버가 아니면 멈춘 것으로 */
     restore(saved: SavedLine, work: Work): void {
       const server = data.servers.get(saved.serverId)
       if (!server) return
-      const ledger = Ledger.load(work.sizes.length, saved.ledger)
-      const id = saved.id
-      lastId = Math.max(lastId, id)
-      const line: Line = {
-        shown: { id, serverId: saved.serverId, direction: saved.direction, name: saved.name, isFolder: saved.isFolder, files: saved.files, filesDone: saved.filesDone, bytes: saved.bytes, bytesDone: saved.bytesDone, state: 'paused', ...(saved.skipped && { skipped: saved.skipped }), ...(saved.folder !== undefined && { folder: saved.folder }) },
-        server,
-        bound: { address: saved.address, fingerprint: saved.bound },
-        fingerprint: saved.fingerprint,
-        work,
-        ledger,
-        counted: new Map([...ledger.partials].map(([index, partial]) => [index, partial.mark])),
-        grown: new Map(saved.grown),
-        active: 0,
-        failed: ledger.failed.size,
-        finishing: 0,
-        warnings: 0,
-        cancel: new AbortController(),
-        unready: true,
-        closed: false
-      }
+      lastId = Math.max(lastId, saved.id)
+      const line: Line = { ...restoredLine(saved, work), server, work, active: 0, finishing: 0, warnings: 0, cancel: new AbortController(), unready: true, closed: false }
       line.cancel.abort(PAUSE)
-      lines.set(id, line)
+      lines.set(saved.id, line)
       if (!sameBound(line.bound, boundTo(server))) stop(line, '서버 정보가 바뀌었어요')
       update()
     },
