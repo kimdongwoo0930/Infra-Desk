@@ -14,14 +14,22 @@ const bytes = new TextEncoder()
 /** Windows는 UTF-16 글자 수, 나머지는 UTF-8 바이트 */
 const size = (name: string, os: Os): number => (os === 'windows' ? name.length : bytes.encode(name).length)
 
+const utf8 = (code: number): number => (code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4)
+
 /** 길면 확장자를 두고 앞부분을 자른다 */
 function fit(name: string, os: Os): string {
   if (size(name, os) <= NAME_MAX) return name
   let [stem, extension] = splitName(name)
   if (size(extension, os) > NAME_MAX / 4) [stem, extension] = [name, '']
-  const letters = [...stem]
-  while (letters.length && size(letters.join('') + extension, os) > NAME_MAX) letters.pop()
-  return letters.join('') + extension
+  // 앞에서부터 한 번만 잰다. 긴 이름이 수만 개여도 멈추지 않게
+  let room = NAME_MAX - size(extension, os)
+  let end = 0
+  for (const letter of stem) {
+    room -= os === 'windows' ? letter.length : utf8(letter.codePointAt(0)!)
+    if (room < 0) break
+    end += letter.length
+  }
+  return stem.slice(0, end) + extension
 }
 
 /** 이 PC에서 못 쓰는 것은 _로. 돌려주는 것은 늘 이름 하나다(경로가 아니다) */
@@ -44,10 +52,16 @@ export function numbered(name: string, n: number, isFolder: boolean): string {
   return `${stem} (${n})${extension}`
 }
 
-/** taken(localKey)에 없는 이름 */
-export function freeLocalName(name: string, taken: { has(key: string): boolean }, isFolder: boolean): string {
-  for (let n = 0; ; n++) {
+/**
+ * taken(key)에 없는 '이름 (n).확장자'.
+ * seen: 같은 taken으로 여러 번 부를 때 건넨다. 이름마다 어디까지 찼는지 적어 두어 처음부터 다시 찾지 않는다(taken은 늘기만 해야 한다)
+ */
+export function freeLocalName(name: string, taken: { has(key: string): boolean }, isFolder: boolean, key: (name: string) => string = localKey, seen?: Map<string, number>): string {
+  const base = seen && `${isFolder ? '/' : ''}${key(name)}`
+  for (let n = base === undefined ? 0 : (seen!.get(base) ?? 0); ; n++) {
     const next = numbered(name, n, isFolder)
-    if (!taken.has(localKey(next))) return next
+    if (taken.has(key(next))) continue
+    if (base !== undefined) seen!.set(base, n)
+    return next
   }
 }

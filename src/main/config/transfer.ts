@@ -12,6 +12,8 @@ export const transferMaxEntries = 50_000
 export const transferMaxDepth = 64
 /** 크기가 0이라고 하는데 내용이 있는 파일(/proc)을 받는 상한(byte). 끝이 없는 것도 여기서 멈춘다 */
 export const transferUnknownMaxBytes = 64 * 1024 * 1024
+/** 이름을 훑고 견줄 때 main이 쉬지 않고 도는 가장 긴 시간(ms). 늘리면 조금 빨리 끝나지만 그동안 화면의 요청에 늦게 답한다 */
+export const transferPlanSliceMs = 30
 /** 진행을 화면에 알리는 가장 짧은 간격(ms). 줄이면 막대가 자주 움직이지만 화면이 그만큼 바빠진다 */
 export const transferNotifyMs = 250
 /** 채널 하나에서 동시에 옮기는 파일 수. 작은 파일이 많을 때 왕복을 겹친다. 늘리면 먼 서버에서 빨라지지만 열어 두는 파일이 그만큼 는다 */

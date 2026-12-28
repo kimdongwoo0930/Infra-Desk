@@ -1,7 +1,8 @@
 // 훑은 것과 받는 쪽 폴더를 견줘 같은 이름을 찾고, 답을 받아 만들 폴더와 파일의 차례로 바꾼다. 다운로드와 업로드가 같이 쓴다
 import type { NameAnswer, SameName, Skipped } from '../../../shared/models/transfer'
-import { numbered as numberedName } from '../../../shared/rules/localName'
+import { freeLocalName } from '../../../shared/rules/localName'
 import type { Taken } from '../../localFiles/partFile'
+import { transferPlanSliceMs } from '../../config/transfer'
 import { FileError } from '../files/list'
 import { limited } from './limit'
 
@@ -53,17 +54,24 @@ export interface Planned<N> {
   children: Planned<N>[]
 }
 
-/** taken(key)에 없는 '이름 (n).확장자' */
-function free(name: string, taken: ReadonlySet<string>, isFolder: boolean, key: (name: string) => string): string {
-  for (let n = 0; ; n++) {
-    const next = numberedName(name, n, isFolder)
-    if (!taken.has(key(next))) return next
+/** 오래 도는 셈 사이에 부른다. main이 다른 일(화면의 요청)도 하게 가끔 쉰다 */
+function pacer(): () => Promise<void> | undefined {
+  let since = performance.now()
+  return () => {
+    if (performance.now() - since < transferPlanSliceMs) return undefined
+    return new Promise((resolve) =>
+      setImmediate(() => {
+        since = performance.now()
+        resolve()
+      })
+    )
   }
 }
 
 /** ahead: 먼 쪽(서버)이면 합칠 폴더들을 먼저 나란히 읽어 둔다. 답의 번호와 차례는 아래에서 하나씩 정한다 */
 export async function planNames<N extends Node<N>>(root: string, roots: N[], place: Place<N>, ahead?: { parallel: number; signal: AbortSignal }): Promise<{ planned: Planned<N>[]; same: SameName[] }> {
   const same: SameName[] = []
+  const breathe = pacer()
   const listed = new Map<string, Map<string, Existing>>()
 
   if (ahead) {
@@ -91,33 +99,46 @@ export async function planNames<N extends Node<N>>(root: string, roots: N[], pla
 
   /** folder: 겹칠 수 있는 이미 있는 폴더 */
   async function level(nodes: N[], folder: string | undefined, path: string, within: number | undefined, top: boolean): Promise<Planned<N>[]> {
-    const names = nodes.map((node) => place.name(node))
+    const names: string[] = []
+    const keys: string[] = []
+    for (const node of nodes) {
+      await breathe()
+      names.push(place.name(node))
+      keys.push(place.key(names[names.length - 1]!))
+    }
     const there = folder === undefined ? new Map<string, Existing>() : (listed.get(folder) ?? (await place.entries(folder, names)))
     // 번호를 붙인 이름이 뒤의 것의 원래 이름을 가로채지 않게 먼저 모두 적어 둔다
-    const taken = new Set([...there.keys(), ...names.map(place.key)])
+    const taken = new Set([...there.keys(), ...keys])
+    const numbers = new Map<string, number>()
+    const free = (name: string, isFolder: boolean): string => freeLocalName(name, taken, isFolder, place.key, numbers)
     const used = new Set<string>()
     const out: Planned<N>[] = []
     for (const [index, source] of nodes.entries()) {
+      await breathe()
       let name = names[index]!
-      const twin = used.has(place.key(name))
-      if (twin) name = free(name, taken, source.kind === 'dir', place.key)
-      used.add(place.key(name))
-      taken.add(place.key(name))
+      let key = keys[index]!
+      const twin = used.has(key)
+      if (twin) {
+        name = free(name, source.kind === 'dir')
+        key = place.key(name)
+      }
+      used.add(key)
+      taken.add(key)
       const planned: Planned<N> = { source, name, numbered: twin, children: [] }
-      const existing = there.get(place.key(name))
+      const existing = there.get(key)
       let under = within
       if (existing) {
         planned.there = existing
         const both = source.kind === 'dir' && existing.kind === 'dir'
         // 합치는 폴더 안의 폴더끼리는 묻지 않고 합친다
         if (!both || top) {
-          const key = same.length
+          const ask = same.length
           const info = await place.info(folder!, existing.name)
           planned.thereSize = info.size
-          planned.key = key
+          planned.key = ask
           planned.folder = folder!
           same.push({
-            key,
+            key: ask,
             path: path + existing.name,
             name: existing.name,
             incoming: source.kind,
@@ -125,11 +146,11 @@ export async function planNames<N extends Node<N>>(root: string, roots: N[], pla
             canMerge: both,
             canOverwrite: source.kind === 'file' && existing.kind === 'file',
             ...(within !== undefined && { within }),
-            suggested: free(name, taken, source.kind === 'dir', place.key),
+            suggested: free(name, source.kind === 'dir'),
             there: info,
             coming: { size: source.size, modifiedAt: source.modifiedAt }
           })
-          if (both) under = key
+          if (both) under = ask
         }
       }
       if (source.kind === 'dir') {
