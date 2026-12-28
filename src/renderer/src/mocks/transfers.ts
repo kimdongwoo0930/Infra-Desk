@@ -14,6 +14,19 @@ let timer: ReturnType<typeof setInterval> | undefined
 const list = (): Transfer[] => [...rows.values()].map((row) => ({ ...row }))
 const tell = (): void => watchers.forEach((cb) => cb(list()))
 const running = (row: Transfer): boolean => row.state === 'running' || row.state === 'waiting'
+const unfinished = (row: Transfer): boolean => running(row) || row.state === 'paused' || row.state === 'asking'
+
+/** 멈추고 묻는 줄의 모양을 처음부터 볼 수 있게 */
+function seed(serverId: string, name: string, more: Partial<Transfer>): void {
+  const id = ++last
+  rows.set(id, { id, serverId, direction: 'upload', folder: '/home/ubuntu/backups', name, isFolder: false, files: 1, filesDone: 0, bytes: 100_000_000, bytesDone: 41_000_000, state: 'paused', ...more })
+}
+seed('discord-bot', 'dump.sql', { auto: true })
+seed('discord-bot', 'images.tar', { message: '서버에 공간이 부족해요' })
+seed('discord-bot', 'bot.log.2.gz', { direction: 'download', bytesDone: 63_000_000 })
+seed('discord-bot', 'config.py', { state: 'asking', ask: { kind: 'source', count: 1 } })
+seed('discord-bot', 'assets', { isFolder: true, files: 12, filesDone: 5, state: 'asking', ask: { kind: 'target', count: 3, places: ['logo.png', 'banner.png', 'icons/app.svg'] } })
+seed('discord-bot', 'logs', { direction: 'download', isFolder: true, files: 40, filesDone: 39, bytesDone: 97_000_000, state: 'stopped', message: '파일 1개를 받지 못했어요', left: 1, failures: ['app/error.log'] })
 
 function step(): void {
   for (const row of rows.values()) {
@@ -91,12 +104,21 @@ export const transfers: TransferBridge = {
   },
   async resume(id) {
     const row = rows.get(id)
-    if (row) row.state = 'waiting'
+    if (!row) return
+    row.state = 'waiting'
+    delete row.auto
+    delete row.ask
+    delete row.left
+    delete row.message
+    delete row.failures
+    timer ??= setInterval(step, TICK_MS)
     tell()
   },
-  async resumeAll() {},
+  async resumeAll(serverId) {
+    for (const row of [...rows.values()]) if (row.serverId === serverId && row.state === 'paused') await this.resume(row.id)
+  },
   async cancelAll(serverId) {
-    for (const row of rows.values()) if (row.serverId === serverId && running(row)) row.state = 'cancelled'
+    for (const row of rows.values()) if (row.serverId === serverId && unfinished(row)) row.state = 'cancelled'
     tell()
   },
   async remove(id) {
@@ -104,7 +126,7 @@ export const transfers: TransferBridge = {
     tell()
   },
   async clearDone(serverId) {
-    for (const [id, row] of rows) if (row.serverId === serverId && !running(row)) rows.delete(id)
+    for (const [id, row] of rows) if (row.serverId === serverId && !unfinished(row)) rows.delete(id)
     tell()
   },
   reveal: async () => ok(undefined),

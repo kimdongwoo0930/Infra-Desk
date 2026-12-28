@@ -53,7 +53,9 @@ export function TransferList({ serverId }: { serverId: string }) {
     <section aria-label="전송" className="flex flex-none flex-col gap-2 border-t border-line px-3.5 py-2.5">
       <div className="flex items-center gap-2 text-small">
         <h3 className="font-bold">전송</h3>
-        <span className="min-w-0 flex-1 truncate text-ink-muted">{summaryText(rows)}</span>
+        <span className="min-w-0 flex-1 truncate text-ink-muted" title={summaryText(rows)}>
+          {summaryText(rows)}
+        </span>
         {paused > 1 && (
           <Button
             size="sm"
@@ -162,7 +164,7 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
         </div>
       )}
       <div className="flex items-center gap-2 text-small">
-        <span className={cx('min-w-0 flex-1 tabular-nums', stopped || held ? 'line-clamp-2' : 'truncate', textColors[tone])} title={detailTitle(row, detail, here)}>
+        <span className={cx('min-w-0 flex-1 tabular-nums', stopped || held ? 'line-clamp-2 break-keep' : 'truncate', textColors[tone])} title={detailTitle(row, detail, here)}>
           {detail}
         </span>
         {action && (
