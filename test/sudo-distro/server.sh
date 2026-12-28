@@ -26,6 +26,12 @@ for user in idadmin idnopass idplain; do
   chmod 700 "$home/.ssh"
   chmod 600 "$home/.ssh/authorized_keys"
 done
+# root로 로그인한 경우도 본다. 잠긴 계정이면 sshd가 키도 받지 않는다(alpine)
+printf 'root:%s\n' "$SUDO_PASSWORD" | chpasswd
+mkdir -p /root/.ssh
+cp "$1" /root/.ssh/authorized_keys
+chmod 700 /root/.ssh
+chmod 600 /root/.ssh/authorized_keys
 mkdir -p /etc/sudoers.d
 # use_pty: 켜져 있으면 sudo가 사이에 pty를 둔다. 그래도 내용이 그대로 와야 한다
 printf 'Defaults use_pty\nidadmin ALL=(ALL) ALL\nidnopass ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/infradesk
