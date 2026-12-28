@@ -272,6 +272,19 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     }
   }
 
+  /** 덮다 만 그대로인지: 대상의 내용이 임시 파일의 앞부분(대상의 크기만큼)과 같다. 견줄 수 없으면 아니다 */
+  async function halfWritten({ connection, server, signal, checking }: FileContext, partial: Kept, target: string, size: number): Promise<boolean> {
+    if (size === 0) return true
+    if (size > partial.size) return false
+    checking(true)
+    try {
+      const [theirs, ours] = await Promise.all([target, partial.temp].map((path) => remoteHash({ connection, server, log, signal }, path, size)))
+      return theirs !== undefined && theirs === ours
+    } finally {
+      checking(false)
+    }
+  }
+
   /**
    * 지난번의 임시 파일을 확인한다. 이어 올리면 확인한 손잡이를 돌려주고, 처음부터면 지우고 undefined,
    * 물어야 하면 던진다
@@ -473,10 +486,24 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
               throw new Interrupted(true, BUSY)
             }
             const left = await stampAt(session, partial.temp)
-            if (left?.type === S_IFREG && (await stampAt(session, `${partial.temp}.began`)) && left.size === partial.size) {
-              // 원래 파일을 비우기 시작했었다. 견주지 않고 다시 덮는다
+            const began = `${partial.temp}.began`
+            if (left?.type === S_IFREG && (await stampAt(session, began)) && left.size === partial.size) {
+              // 원래 파일을 비우기 시작했었다. 우리가 쓰다 만 그대로면 다시 덮는다
+              const there = await stampAt(session, target)
+              const answered = there && accepted?.target && !changedSince(accepted.target, there)
+              if (there?.type !== S_IFREG || answered || (await halfWritten(context, partial, target, there.size))) {
+                progress(partial.size)
+                // 견줄 때 본 것과 덮는 때의 것이 다르면 다시 묻는다
+                return cover(context, partial, target, there?.type === S_IFREG ? { size: there.size, modifiedAt: there.modifiedAt } : undefined, true)
+              }
+              // 끊겨서 견주지 못한 것은 다음에 다시 본다
+              await session.stat(folder)
+              if (signal.aborted) return
+              // 그사이 누가 고쳤다. 묻고, 답하면 보통의 덮어쓰기처럼
+              await session.unlink(began).catch(() => {})
+              set({ ...partial, replacing: undefined })
               progress(partial.size)
-                return cover(context, partial, target, undefined, true)
+              throw new AskError({ kind: 'target', seen: { size: there.size, modifiedAt: there.modifiedAt } })
             }
             if (!left) {
               const now = await localAttrs(job.source.path, job.source.follow === true)

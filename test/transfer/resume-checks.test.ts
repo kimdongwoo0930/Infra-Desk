@@ -334,3 +334,31 @@ test('덮어쓰던 것을 기억한 채로 껐다 켜도 결과를 확인해 끝
   await until(() => next.list()[0]!.state === 'done', '끝남', 20_000)
   assert.equal(readFileSync(s.at('conf'), 'utf8'), 'B'.repeat(5000))
 })
+
+test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 전에 묻고, 답하면 덮는다', { skip }, async (t) => {
+  const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
+  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  writeFileSync(s.at('conf'), 'restored by hand')
+  await again(s)
+  assert.deepEqual([line(s).state, line(s).ask, readFileSync(s.at('conf'), 'utf8')], ['asking', { kind: 'target', count: 1 }, 'restored by hand'])
+  await again(s, 'target')
+  assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), readFileSync(local, 'utf8'))
+  assert.deepEqual(readdirSync(s.at()), ['conf'])
+})
+
+test('비우다 만 파일이 0바이트면 묻지 않고 다시 덮는다. 고쳐 놓은 것을 두고 취소하면 올려 둔 것을 치운다', { skip }, async (t) => {
+  const empty = await cutOverwrite(t, 1, 'exit 1;')
+  await until(() => !(readdirSync(empty.s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  writeFileSync(empty.s.at('conf'), '')
+  await again(empty.s)
+  assert.deepEqual([line(empty.s).state, readFileSync(empty.s.at('conf'), 'utf8')], ['done', readFileSync(empty.local, 'utf8')])
+
+  const { s } = await cutOverwrite(t, 1, 'exit 1;')
+  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  writeFileSync(s.at('conf'), 'mine')
+  await again(s)
+  s.transfers.cancel(line(s).id)
+  await until(() => readdirSync(s.at()).length === 1, '치움')
+  assert.equal(readFileSync(s.at('conf'), 'utf8'), 'mine')
+})
