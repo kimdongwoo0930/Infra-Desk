@@ -73,6 +73,11 @@ function fromText(t: Transfer): string {
 
 /** here: 이 컴퓨터를 부르는 말 */
 function askText(t: Transfer, here: string): string {
+  // 폴더는 어느 쪽의 몇 개인지
+  if (t.isFolder && t.ask) {
+    const side = t.ask.kind === 'target' ? '덮어쓸' : t.direction === 'upload' ? '올릴' : '서버의'
+    return `${side} 파일 ${count(t.ask.count)}개가 그사이 바뀌었어요${t.ask.began ? ' · 덮어쓰다 멈춘 파일이 있어요' : ''}`
+  }
   if (t.ask?.kind === 'target') return t.ask.began ? '덮어쓰다 멈춘 파일이 그사이 바뀌었어요' : '멈춘 사이 덮어쓸 파일이 바뀌었어요'
   return `멈춘 사이 ${t.direction === 'upload' ? `이 ${here}의` : '서버의'} 파일이 바뀌었어요`
 }
@@ -87,7 +92,7 @@ export function detailText(t: Transfer, speed: number | undefined, here = comput
     if (t.auto) return `${t.message ?? '연결이 끊겨서 멈췄어요'} · ${fromText(t)}`
     return t.message ?? ['멈춤', t.before && `${count(t.before.failed)}개 실패`, fromText(t)].filter(Boolean).join(' · ')
   }
-  if (t.state === 'asking') return t.ask && t.ask.count > 1 ? `바뀐 파일 ${count(t.ask.count)}개${t.ask.began ? ' · 덮어쓰다 멈춘 파일이 있어요' : ''}` : askText(t, here)
+  if (t.state === 'asking') return askText(t, here)
   if (t.state !== 'running') return '기다리는 중'
   if (t.checking) return '앞부분을 확인하는 중'
   if (t.finishing) return '서버에서 덮어쓰는 중'
@@ -96,12 +101,11 @@ export function detailText(t: Transfer, speed: number | undefined, here = comput
 }
 
 /** 막대 아래 줄의 말풍선. 실패했거나 바뀐 파일이 있으면 그 자리도 */
-export function detailTitle(t: Transfer, detail: string, here = computerName('mac')): string {
+export function detailTitle(t: Transfer, detail: string): string {
   const places = t.ask?.places ?? []
   const more = t.ask && places.length && t.ask.count > places.length ? [`외 ${count(t.ask.count - places.length)}개`] : []
-  const why = t.ask && t.ask.count > 1 ? [askText(t, here)] : []
   const failed = t.before ? [t.before.reason] : []
-  return [detail, ...why, ...places, ...more, ...failed, ...(t.failures ?? [])].join('\n')
+  return [detail, ...places, ...more, ...failed, ...(t.failures ?? [])].join('\n')
 }
 
 /** 막대와 그 아래 글의 색. plain은 앱을 껐다 켠 멈춤 */
@@ -116,7 +120,7 @@ export function toneOf(t: Transfer): 'danger' | 'plain' | 'warning' | 'going' {
 export function actionOf(t: Transfer): { label: string; answer?: 'source' | 'target' } | undefined {
   const { noun } = wordsOf(t.direction)
   if (t.state === 'paused') return { label: `이어서 ${noun}` }
-  if (t.state === 'asking' && t.ask) return { label: t.ask.kind === 'source' ? `처음부터 다시 ${noun}` : '그래도 덮어쓰기', answer: t.ask.kind }
+  if (t.state === 'asking' && t.ask) return { label: t.ask.kind === 'target' ? '그래도 덮어쓰기' : t.isFolder ? `바뀐 파일만 다시 ${noun}` : `처음부터 다시 ${noun}`, answer: t.ask.kind }
   if (t.state === 'stopped' && t.left) return { label: '다시 시도' }
   return undefined
 }

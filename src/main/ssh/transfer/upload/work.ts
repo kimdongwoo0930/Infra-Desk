@@ -250,7 +250,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
               // 앞부분이 같으니 지금 파일 전체를 올린다
               const { size, modifiedAt } = kept.local
               set({ ...partial, size, modifiedAt })
-              context.grow(Math.max(0, size - job.source.size))
+              context.grow(size - job.source.size)
               if (size > job.source.size) {
                 const free = await serverFree(session, folder)
                 if (free !== undefined && free < size - partial.mark) throw new UploadError('disk-full')
@@ -280,7 +280,11 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             workers: uploadParallel,
             ...(resume && { resume }),
             ...(!overwrite && { guardFrom: resumeMin }),
-            created: (made) => set({ temp: made.resumable ? temp! : '', mark: 0, size: made.size, modifiedAt: made.modifiedAt, ...(made.uid !== undefined && { uid: made.uid }), ...(made.mode !== undefined && { mode: made.mode }) }),
+            created: (made) => {
+              // 훑은 뒤에 크기가 바뀌었으면 막대도 지금 것으로
+              context.grow(made.size - job.source.size)
+              set({ temp: made.resumable ? temp! : '', mark: 0, size: made.size, modifiedAt: made.modifiedAt, ...(made.uid !== undefined && { uid: made.uid }), ...(made.mode !== undefined && { mode: made.mode }) })
+            },
             progress: (bytes, mark) => {
               if (partial?.temp) {
                 partial.mark = mark

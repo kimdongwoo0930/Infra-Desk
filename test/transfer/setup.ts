@@ -15,7 +15,7 @@ import { slowProxy, type Slow } from '../helpers/slow-proxy'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { tempDir } from '../helpers/temp'
 
-type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'home' | 'log'>>
+type Options = Partial<Omit<TransfersOptions, 'data' | 'home' | 'log'>>
 
 export async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
   const base = setup(t, [port], { enabled: false, ...(knownHosts && { knownHosts }) })

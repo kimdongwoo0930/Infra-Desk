@@ -164,7 +164,7 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
         </div>
       )}
       <div className="flex items-center gap-2 text-small">
-        <span className={cx('min-w-0 flex-1 tabular-nums', stopped || held ? 'line-clamp-2 break-keep' : 'truncate', textColors[tone])} title={detailTitle(row, detail, here)}>
+        <span className={cx('min-w-0 flex-1 tabular-nums', stopped || held ? 'line-clamp-2 break-keep' : 'truncate', textColors[tone])} title={detailTitle(row, detail)}>
           {detail}
         </span>
         {action && (

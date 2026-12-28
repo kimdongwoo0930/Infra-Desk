@@ -249,10 +249,10 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
             unknownMax,
             // 서버가 말한 크기를 믿고 끝없이 채우지 않게
             async claim(size) {
+              // 줄어든 것도 막대에 옮긴다
               const extra = size - job.source.size
-              if (extra <= 0) return
               grow(extra)
-              if ((await free(root)) - pending() < reserve) throw new DownloadError('grown')
+              if (extra > 0 && (await free(root)) - pending() < reserve) throw new DownloadError('grown')
             },
             async more(bytes) {
               if ((unknown.total += bytes) > unknownTotal) throw new DownloadError('too-much')

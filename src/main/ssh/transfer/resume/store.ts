@@ -105,7 +105,7 @@ function lineOf(value: unknown): { line: SavedLine; key: string; paths: (string 
   if (!isName(name) || typeof isFolder !== 'boolean' || (direction !== 'download' && direction !== 'upload') || (folder !== undefined && !isText(folder))) return undefined
   if (!isCount(files) || !isCount(filesDone) || !isCount(bytes) || !isCount(bytesDone) || typeof key !== 'string' || !/^[0-9a-f]{24}$/.test(key)) return undefined
   const ledger = ledgerOf(value['ledger'], files)
-  const grown = list(value['grown'], (pair) => (Array.isArray(pair) && isCount(pair[0]) && isCount(pair[1]) ? ([pair[0], pair[1]] as [number, number]) : undefined))
+  const grown = list(value['grown'], (pair) => (Array.isArray(pair) && isCount(pair[0]) && Number.isSafeInteger(pair[1]) ? ([pair[0], pair[1]] as [number, number]) : undefined))
   const paths = list(value['paths'], (one) => (one === null || isText(one) ? one : undefined))
   if (!ledger || !grown || !paths) return undefined
   const counts = isRecord(skipped) && ['links', 'special', 'badName', 'denied'].every((one) => isCount(skipped[one]))

@@ -114,6 +114,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     openMs,
     requestMs,
     probeMs: wakeProbeMs,
+    unreachable: 'disconnected',
     idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs)
   })
 

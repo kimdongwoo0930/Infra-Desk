@@ -15,6 +15,8 @@ export interface FileLinksOptions {
   requestMs: number
   /** 깨어난 뒤 연결이 살아 있는지 살피는 시간 */
   probeMs: number
+  /** 연결을 맺지 못했을 때의 까닭. 없으면 'failed' */
+  unreachable?: 'disconnected'
 }
 
 interface Link {
@@ -38,7 +40,7 @@ const NO_SFTP = /Unable to start subsystem|establishing SFTP session|SFTP sessio
 /** 이 연결을 server에 그대로 쓸 수 있는지 */
 const fits = (link: Link, server: Server): boolean => sameLogin(link.server, server) && !(link.connection && distrusted(link.connection, server))
 
-export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }: FileLinksOptions) {
+export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs, unreachable }: FileLinksOptions) {
   const links = new Map<string, Link>()
 
   function close(link: Link): void {
@@ -81,7 +83,7 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
       const made = await connect(link.server, signal)
       if (!made.ok || signal.aborted) {
         if (made.ok) made.connection.close()
-        throw new FileError('failed')
+        throw new FileError((!made.ok && unreachable) || 'failed')
       }
       connection = link.connection = made.connection
       connection.onClose(() => lose(link))

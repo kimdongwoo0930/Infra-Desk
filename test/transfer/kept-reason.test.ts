@@ -59,3 +59,34 @@ for (const broken of [false, true]) {
     assert.equal(line().before, undefined)
   })
 }
+
+test('멈춘 사이 크기가 바뀐 파일을 처음부터 다시 하면 막대는 새 크기다', { skip, timeout: 60_000 }, async (t) => {
+  for (const size of [3 * MB, 9 * MB]) {
+    const s = await boxed(t, { resumeMin: MB, idleMs: () => 60_000 }, { slow: { rate: 4 * MB } })
+    const local = join(s.into, 'big')
+    writeFileSync(local, randomBytes(6 * MB))
+    const look = ok(await s.transfers.lookUpload(s.id, s.at(), [local]))
+    ok(await s.transfers.start(s.id, look.ticket, []))
+    const line = () => s.transfers.list()[0]!
+    await until(() => line().bytesDone > 3 * MB, '올리는 중', 20_000)
+    s.proxy!.cut()
+    await until(() => line().state === 'paused', '멈춤')
+    writeFileSync(local, randomBytes(size))
+    s.transfers.resume(line().id)
+    await until(() => line().state === 'asking', '물음', 20_000)
+    s.transfers.resume(line().id, 'source')
+    await until(() => line().state === 'done', '끝', 20_000)
+    assert.deepEqual([line().bytes, line().bytesDone], [size, size])
+  }
+})
+
+test('끊긴 동안 고른 업로드는 연결이 끊겼다고 말한다', { skip, timeout: 60_000 }, async (t) => {
+  let down = false
+  const s = await boxed(t)
+  const app = s.reopen({ connect: async (server, signal) => (down ? { ok: false, message: '' } as never : s.connect(server, signal)) })
+  t.after(() => app.closeAll())
+  down = true
+  writeFileSync(join(s.into, 'one'), 'x')
+  const looked = await app.lookUpload(s.id, s.at(), [join(s.into, 'one')])
+  assert.deepEqual(looked, { ok: false, code: 'disconnected', message: '연결이 끊겼어요' })
+})
