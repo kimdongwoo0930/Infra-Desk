@@ -1,10 +1,11 @@
 // 업로드에서 서버 없이 보는 것: 화면이 보낸 값의 검사, 조각의 자리, 덮어쓰기 글(sh와 dash)
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { replaceScript } from '../../src/main/commands/files/common/replace'
+import { replaceScript, runningScript } from '../../src/main/commands/files/common/replace'
 import { createTransferHandlers } from '../../src/main/ipc/transferHandlers'
 import { createSlots } from '../../src/main/ssh/transfer/slots'
 import { uploadPaths } from '../../src/preload/uploadPaths'
@@ -139,5 +140,33 @@ test('덮어쓰기 글: 임시 폴더가 바꿔치기됐으면 비우기 전에 
     assert.deepEqual(run(at('none', 'x'), at('ours', 'x')), ['D 0 15', 'D 1 0'], shell)
     assert.equal(readFileSync(at('target'), 'utf8'), 'new', shell)
     for (const name of ['target', 'secret']) rmSync(at(name))
+  }
+})
+
+test('덮어쓰기 확인 글: pid가 살아 있고 지금 폴더가 거기일 때만 아직 도는 것이다. 끄지 않는다', { skip: process.platform === 'win32' }, async () => {
+  const dir = realpathSync.native(tempDir())
+  const elsewhere = realpathSync.native(tempDir())
+  const ended = (folder = dir): boolean => execFileSync('/bin/sh', ['-c', runningScript(folder, { done: 'D' }).script], { encoding: 'utf8', timeout: 10_000 }) === 'D\n'
+  assert.deepEqual([ended(), ended(join(dir, 'none'))], [true, true])
+  const sleeper = (cwd: string) => spawn('/bin/sleep', ['20'], { cwd, stdio: 'ignore' })
+  const inside = sleeper(dir)
+  const outside = sleeper(elsewhere)
+  try {
+    await Promise.all([inside, outside].map((child) => once(child, 'spawn')))
+    writeFileSync(join(dir, 'run'), `${inside.pid}\n`)
+    assert.equal(ended(), false)
+    assert.equal(inside.exitCode, null)
+    // 같은 pid를 다른 프로세스가 쓰게 됐다
+    writeFileSync(join(dir, 'run'), `${outside.pid}\n`)
+    assert.equal(ended(), true)
+    inside.kill()
+    await once(inside, 'exit')
+    writeFileSync(join(dir, 'run'), `${inside.pid}\n`)
+    assert.equal(ended(), true)
+    writeFileSync(join(dir, 'run'), '-1; echo D\n')
+    assert.equal(ended(), true)
+  } finally {
+    inside.kill()
+    outside.kill()
   }
 })

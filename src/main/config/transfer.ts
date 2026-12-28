@@ -36,5 +36,8 @@ export const replaceBatchMaxPathBytes = 8 * 1024
 /** 덮어쓰기 명령을 기다리는 시간(ms): 이만큼에 옮겨 담는 크기를 아래 속도로 나눈 것을 더한다. 늘리면 느린 디스크를 더 기다린다 */
 export const replaceBaseMs = 60_000
 export const replaceMinBytesPerSecond = 5_000_000
+/** 결과를 못 받은 앞의 덮어쓰기가 같은 파일에서 아직 도는지 다시 묻는 간격과, 기다리는 시간(ms). 넘으면 그 파일은 올리지 않는다 */
+export const replaceWaitPollMs = 1000
+export const replaceWaitMaxMs = 60_000
 /** 한 번에 서버에 폴더를 읽고 만드는 수. 늘리면 폴더가 많을 때 먼 서버에서 빨라지지만 서버에 한꺼번에 많이 묻는다 */
 export const transferFolderParallel = 8

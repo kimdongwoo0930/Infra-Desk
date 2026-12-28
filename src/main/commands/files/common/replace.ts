@@ -84,12 +84,36 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     `[ "$(readlink /proc/self/fd/4; echo x)" = "$2\nx" ] || return ${REPLACE_EXIT.target}`,
     'out=/proc/self/fd/4',
     'fi',
+    // 비우기 시작했다는 표시. 이것이 없으면 원래 파일에 손대지 않은 것이다
+    `echo 2>/dev/null > "$1.began" || return ${REPLACE_EXIT.noTemp}`,
     `cat < "$1" > "$out" && same "$1" "$out" || return ${REPLACE_EXIT.broken}`,
     'touch -r "$1" "$out" 2>/dev/null',
-    'rm -f "$1"',
+    'rm -f "$1" "$1.began"',
     'return 0',
     '}',
-    ...[...folders].flatMap(([dir, puts]) => ['(', `enter ${shQuoted(dir)}; here=$?`, ...puts, ')'])
+    // run: 이 폴더에서 덮어쓰는 셸의 pid. 결과를 못 받은 앱이 아직 도는지 본다(runningScript). 이 셸의 지금 폴더가
+    // 그 폴더여야 해서 하위 셸에서 들어가지 않는다
+    ...[...folders].flatMap(([dir, puts]) => [`enter ${shQuoted(dir)}; here=$?`, `[ "$here" != 0 ] || echo $$ 2>/dev/null > ./run || here=${REPLACE_EXIT.noTemp}`, ...puts, '[ "$here" != 0 ] || rm -f ./run'])
   ]
   return { label: '업로드 덮어쓰기', script: `${lines.join('\n')}\n`, requester: 'user', risk: 'change' }
+}
+
+/**
+ * folder에서 덮어쓰던 셸이 끝났는지. 끝났으면 done을 찍는다. 끄지 않는다.
+ * 그 pid가 있고 지금 폴더가 거기면 아직 돈다. 지금 폴더를 볼 수 없으면 pid만 본다
+ */
+export function runningScript(folder: string, { done }: Pick<SaveMarks, 'done'>): Script {
+  const lines = [
+    `done=${shQuoted(done)}`,
+    `cd -P -- ${shQuoted(folder)} 2>/dev/null || { printf '%s\\n' "$done"; exit 0; }`,
+    'p=; { read -r p < ./run; } 2>/dev/null',
+    "case $p in ''|*[!0-9]*) p=;; esac",
+    'if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',
+    'if [ -e /proc/self/cwd ]; then c=$(readlink "/proc/$p/cwd" 2>/dev/null)',
+    'else l=$(command -v lsof) || l=/usr/sbin/lsof; c=$("$l" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n \'s/^n//p\'); fi',
+    '[ -n "$c" ] && [ "$c" != "$(pwd -P)" ] || exit 0',
+    'fi',
+    `printf '%s\\n' "$done"`
+  ]
+  return { label: '덮어쓰기 확인', script: `${lines.join('\n')}\n`, requester: 'user', risk: 'read' }
 }

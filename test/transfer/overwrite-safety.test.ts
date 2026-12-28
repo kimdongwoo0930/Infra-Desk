@@ -1,6 +1,6 @@
 // 덮어쓰기의 임시 폴더, 다시 붙지 않기, 앞의 덮어쓰기와 겹치기. 진짜 sshd 상자에서만
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -65,5 +65,42 @@ for (const how of ['지움', '주소를 바꿈', '끊김', '덮어쓰는 중에 
     await new Promise((done) => setTimeout(done, 2500))
     assert.equal(s.proxy!.accepted(), before)
     assert.equal(s.transfers.running(), 0)
+  })
+}
+
+/** 느린 디스크의 큰 파일 흉내: slow가 있으면 앞을 쓰고 쉬었다가 나머지를 쓴다 */
+for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000], ['끝나지 않으면 손대지 않는다', 6, 1500]] as const) {
+  test(`끊긴 덮어쓰기가 서버에서 아직 돌 때 같은 파일을 다시 올리면 ${how}`, { skip: skipBoxed }, async (t) => {
+    const s = await boxed(t, { replaceWait: { pollMs: 200, maxMs } }, { bin: true, slow: {} })
+    const slow = join(s.server.box, 'slow')
+    mkdirSync(join(s.server.box, 'bin'), { recursive: true })
+    writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; /bin/sleep ${wait}; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+    const local = join(s.into, 'conf')
+    const target = s.at('conf')
+    const send = async (text: string): Promise<void> => {
+      writeFileSync(local, text)
+      const look = ok(await s.transfers.lookUpload(s.id, s.at(), [local]))
+      ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+    }
+    writeFileSync(target, 'old')
+    writeFileSync(slow, '')
+    await send('A'.repeat(3000))
+    await until(() => s.transfers.list()[0]?.finishing === true && statSync(target).size === 1000, '앞의 것이 쓰는 중')
+    s.proxy!.cut()
+    await until(() => s.transfers.running() === 0, '끊김')
+    rmSync(slow)
+    await send('B'.repeat(3000))
+    const [, second] = await s.settled()
+    assert.equal(second!.state, 'stopped')
+    // 앞의 것이 마저 쓴 뒤에는 내용이 바뀐 것이라 덮지 않고, 끝나지 않으면 그렇게 말한다. 어느 쪽도 섞이지 않는다
+    assert.match(second!.message!, maxMs > wait * 1000 ? /그사이 파일이 바뀌어서/ : /앞의 덮어쓰기가 서버에서 아직/)
+    await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+    assert.equal(readFileSync(target, 'utf8'), 'A'.repeat(3000))
+    if (maxMs > wait * 1000) {
+      await send('C'.repeat(10))
+      const third = (await s.settled()).at(-1)!
+      assert.equal(third.state, 'done')
+      assert.equal(readFileSync(target, 'utf8'), 'C'.repeat(10))
+    }
   })
 }

@@ -19,6 +19,7 @@ export type UploadFailure =
   | 'not-writable'
   | 'changed'
   | 'folder'
+  | 'busy'
   | 'no-shell'
   | 'server-changed'
   | 'failed'

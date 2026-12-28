@@ -8,7 +8,7 @@ import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { numbered } from '../../../../shared/rules/localName'
 import { isServerPath, joinPath } from '../../../../shared/rules/path'
 import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
-import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
+import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, replaceWaitMaxMs, replaceWaitPollMs, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
 import { SourceError, type SourceFailure } from '../../../localFiles/source'
 import type { Recorder } from '../../../log/record'
 import type { DataService } from '../../../store/dataService'
@@ -38,6 +38,7 @@ export interface UploadOptions {
   scanLimits?: Partial<ScanLimits>
   listEntries?: number
   replaceMax?: number
+  replaceWait?: { pollMs: number; maxMs: number }
   /** 서버의 남은 자리 */
   serverFree?: typeof freeOn
 }
@@ -58,6 +59,7 @@ const reasons = (pc: string): Record<UploadFailure | `local-${SourceFailure}`, s
   'not-writable': '쓸 수 없는 파일이라 덮어쓰지 않았어요',
   changed: '그사이 파일이 바뀌어서 덮어쓰지 않았어요',
   folder: '서버의 임시 폴더가 바뀌어서 덮어쓰지 않았어요',
+  busy: '앞의 덮어쓰기가 서버에서 아직 끝나지 않았어요',
   'no-shell': '이 서버에서는 덮어쓸 수 없어요',
   'server-changed': '서버 정보가 바뀌었어요',
   failed: '올리지 못했어요',
@@ -166,7 +168,7 @@ async function place(session: Session, temp: string, folder: string, name: strin
   throw new UploadError('exists')
 }
 
-export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, serverFree = freeOn }: UploadOptions) {
+export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
@@ -193,6 +195,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     drop: (item) => remember(item.server.id, item.temp, item.bound),
     tidy,
     maxPairs: replaceMax,
+    wait: replaceWait,
     maxPathBytes: replaceBatchMaxPathBytes,
     timeoutMs: (bytes) => replaceBaseMs + Math.ceil((bytes / replaceMinBytesPerSecond) * 1000)
   })

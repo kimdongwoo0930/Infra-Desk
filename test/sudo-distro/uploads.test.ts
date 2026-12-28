@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { replaceScript } from '../../src/main/commands/files/common/replace'
+import { replaceScript, runningScript } from '../../src/main/commands/files/common/replace'
 import { ok } from '../helpers/files'
 import { tempDir } from '../helpers/temp'
 import { transfersAt } from '../transfer/setup'
@@ -65,4 +65,23 @@ test('남도 쓸 수 있는 폴더에서 다른 계정이 임시 이름을 링�
     await s.settled()
     assert.notEqual(root('cat /srv/shared/page'), 'PRIVATE', `${n}번째`)
   }
+})
+
+test('임시 폴더가 남이 쓸 수 있는 내 폴더로 가는 링크면 권한을 바꾸지 않고 거절한다', { skip }, () => {
+  root('rm -rf /srv/trap && mkdir -p /srv/trap/mine && chmod 775 /srv/trap/mine && printf new > /srv/trap/mine/t && printf old > /srv/trap/a && ln -s mine /srv/trap/tmp')
+  const script = replaceScript([{ temp: '/srv/trap/tmp/t', target: '/srv/trap/a' }], { start: 'S', done: 'D' })
+  assert.equal(root(`sh -c ${quote(script.script)} 2>/dev/null`), 'S\nD 0 15\n')
+  assert.equal(root('stat -c %a /srv/trap/mine; cat /srv/trap/a; echo; ls /srv/trap/mine'), '775\nold\nt\n')
+})
+
+test('앞의 덮어쓰기가 아직 도는지 pid와 그 지금 폴더로 안다', { skip }, () => {
+  root('rm -rf /srv/run && mkdir -p /srv/run && cd /srv/run && { sh -c \'echo $$ > run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 1')
+  const script = runningScript('/srv/run', { done: 'D' }).script
+  const ask = (): string => root(`sh -c ${quote(script)}`)
+  assert.equal(ask(), '')
+  root('kill "$(cat /srv/run/run)"; sleep 1')
+  assert.equal(ask(), 'D\n')
+  // 그 pid를 다른 곳의 프로세스가 쓰고 있다
+  root('cd / && { sh -c \'echo $$ > /srv/run/run; exec sleep 30\' >/dev/null 2>&1 & } ; sleep 1')
+  assert.equal(ask(), 'D\n')
 })
