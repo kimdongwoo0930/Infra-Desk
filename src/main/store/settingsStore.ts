@@ -90,7 +90,8 @@ export class SettingsStore {
       this.report({ title: '예전 설정을 읽지 못했어요', body: '기본값으로 시작해요. 설정에서 다시 골라주세요' })
       return true
     }
-    await this.save(settings)
+    // 화면이 보낸 글이다. 받는 폴더는 여기로 바꾸지 못한다
+    await this.save({ ...settings, files: { ...settings.files, downloadDir: this.doc.data.files.downloadDir } })
     return true
   }
 

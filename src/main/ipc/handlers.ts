@@ -41,12 +41,21 @@ export interface HandlerDeps {
   beforeServerRemoved?: (id: string) => Promise<boolean>
 }
 
-/** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts가 맡는다 */
-export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}` | `files:${string}`>, (...args: unknown[]) => unknown>
+/** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts, 전송은 transferHandlers.ts가 맡는다 */
+export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
+/** 화면이 보낸 설정에서 받는 폴더를 뺀다 */
+function withoutDownloadDir(patch: unknown): unknown {
+  if (typeof patch !== 'object' || patch === null) return patch
+  const { files } = patch as { files?: unknown }
+  if (typeof files !== 'object' || files === null) return patch
+  const { downloadDir: _ignored, ...rest } = files as Record<string, unknown>
+  return { ...patch, files: rest }
+}
+
 export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged, beforeServerRemoved }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
@@ -73,7 +82,8 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
     [INVOKE.settingsGet]: () => data.settings.get(),
     [INVOKE.settingsUpdate]: async (patch) => {
       const before = JSON.stringify(data.settings.get())
-      const next = await data.settings.update(patch)
+      // 받는 폴더는 main이 띄운 폴더 고르기로만 바뀐다(transferHandlers.ts)
+      const next = await data.settings.update(withoutDownloadDir(patch))
       if (JSON.stringify(next) !== before) settingsChanged()
       return next
     },

@@ -1,0 +1,172 @@
+// 파일 하나를 임시 파일로 받는다. 조각 여럿을 한꺼번에 청해 온 순서대로 제자리에 쓴다.
+// 다 받으면 임시 파일의 경로를 돌려주고, 실패하거나 취소하면 지운다
+import type { FileHandle } from 'node:fs/promises'
+import { localError } from '../../localFiles/downloadFolder'
+import { createPart, removePart } from '../../localFiles/partFile'
+import { attrsOf, FileError, whole } from '../files/list'
+import { SFTP_STATUS, SftpError, type Session } from '../files/session'
+import { S_IFREG } from './scan'
+
+export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'cancelled' | 'disconnected' | 'failed'
+
+export class DownloadError extends Error {
+  readonly kind: DownloadFailure
+  constructor(kind: DownloadFailure) {
+    super(kind)
+    this.kind = kind
+  }
+}
+
+/** 앞에서부터 빈틈없이 받아 쓴 곳. 조각은 순서 없이 끝난다. 이어서 받기는 여기부터다 */
+export function watermark() {
+  const ahead = new Map<number, number>()
+  let mark = 0
+  return {
+    add(from: number, to: number): void {
+      ahead.set(from, to)
+      for (let next = ahead.get(mark); next !== undefined; next = ahead.get(mark)) {
+        ahead.delete(mark)
+        mark = next
+      }
+    },
+    get at(): number {
+      return mark
+    }
+  }
+}
+
+export interface Download {
+  session: Session
+  path: string
+  /** 링크를 따라간다(직접 고른 것) */
+  follow: boolean
+  root: string
+  folder: string
+  signal: AbortSignal
+  chunk: number
+  parallel: number
+  unknownMax: number
+  /** 임시 파일이 생겼다. 앱이 꺼질 때 지우려고 */
+  temp: (path: string) => void
+  progress: (bytes: number, watermark: number) => void
+}
+
+const remoteError = (error: unknown): Error => {
+  if (!(error instanceof SftpError)) return error as Error
+  if (error.status === SFTP_STATUS.permissionDenied) return new DownloadError('permission')
+  if (error.status === SFTP_STATUS.noSuchFile) return new DownloadError('not-found')
+  return new DownloadError('failed')
+}
+
+const regular = (attrs: unknown): boolean => {
+  const type = whole(attrsOf(attrs)['mode'], 0xffff) & 0o170000
+  return type === 0 || type === S_IFREG
+}
+
+export async function downloadFile(job: Download): Promise<string> {
+  const { session, path, signal } = job
+  if (signal.aborted) throw new DownloadError('cancelled')
+  // 여는 것만으로 sftp-server가 멈추는 것(FIFO)이 그사이 놓였을 수 있다
+  const before = await (job.follow ? session.stat(path) : session.lstat(path)).catch((error: unknown) => Promise.reject(remoteError(error)))
+  if (!regular(before)) throw new DownloadError('not-regular')
+  const handle = await session.openRead(path).catch((error: unknown) => Promise.reject(remoteError(error)))
+  if (!Buffer.isBuffer(handle)) throw new DownloadError('failed')
+
+  let temp: string | undefined
+  let file: FileHandle | undefined
+  let over = false
+  let abort = (): void => {}
+  try {
+    const attrs = await session.fstat(handle).catch((error: unknown) => Promise.reject(remoteError(error)))
+    if (!regular(attrs)) throw new DownloadError('not-regular')
+    // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
+    const size = whole(attrsOf(attrs)['size'], Number.MAX_SAFE_INTEGER)
+    const modified = whole(attrsOf(attrs)['mtime'], 0xffffffff)
+    ;({ path: temp, file } = await createPart(job.root, job.folder))
+    job.temp(temp)
+    const out = file
+
+    /** 0이면 파일 끝 */
+    const read = async (buffer: Buffer, at: number, length: number, position: number): Promise<number> => {
+      let got: number
+      try {
+        got = await session.read(handle, buffer, at, length, position)
+      } catch (error) {
+        if (error instanceof SftpError && error.status === SFTP_STATUS.eof) return 0
+        throw remoteError(error)
+      }
+      if (!Number.isInteger(got) || got < 0 || got > length) throw new DownloadError('failed')
+      return got
+    }
+    const write = async (buffer: Buffer, length: number, position: number): Promise<void> => {
+      for (let done = 0; done < length; ) {
+        if (over) return
+        done += (await out.write(buffer, done, length - done, position + done).catch((error: unknown) => Promise.reject(localError(error)))).bytesWritten
+      }
+    }
+
+    const mark = watermark()
+    let received = 0
+    const sized = async (): Promise<void> => {
+      let next = 0
+      const lane = async (): Promise<void> => {
+        const buffer = Buffer.allocUnsafe(job.chunk)
+        while (next < size && !over) {
+          const from = next
+          const to = Math.min(from + job.chunk, size)
+          next = to
+          for (let at = from; at < to && !over; ) {
+            const got = await read(buffer, 0, to - at, at)
+            if (got === 0) throw new DownloadError('shrunk')
+            await write(buffer, got, at)
+            at += got
+            received += got
+            if (at === to) mark.add(from, to)
+            job.progress(received, mark.at)
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: job.parallel }, lane))
+    }
+    /** 크기를 0이라고 하는 것은 끝까지 읽는다 */
+    const unsized = async (): Promise<void> => {
+      const buffer = Buffer.allocUnsafe(job.chunk)
+      while (!over) {
+        const got = await read(buffer, 0, job.chunk, received)
+        if (got === 0) return
+        if (received + got > job.unknownMax) throw new DownloadError('too-big')
+        await write(buffer, got, received)
+        mark.add(received, received + got)
+        received += got
+        job.progress(received, mark.at)
+      }
+    }
+
+    // 취소는 답을 기다리지 않는다. 청해 둔 것(많아야 조각 수만큼)은 와도 버린다
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(new DownloadError('cancelled'))
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    })
+    await Promise.race([size > 0 ? sized() : unsized(), cancelled])
+
+    // 권한은 싣지 않는다. 수정한 때만
+    if (modified > 0) await out.utimes(new Date(), new Date(modified * 1000)).catch(() => {})
+    await out.close().catch((error: unknown) => Promise.reject(localError(error)))
+    file = undefined
+    if (signal.aborted) throw new DownloadError('cancelled')
+    return temp
+  } catch (error) {
+    over = true
+    await file?.close().catch(() => {})
+    if (temp) await removePart(temp)
+    if (session.dead) throw new DownloadError('disconnected')
+    if (error instanceof DownloadError || error instanceof FileError) throw error
+    throw localError(error)
+  } finally {
+    over = true
+    signal.removeEventListener('abort', abort)
+    // 답이 멈춘 서버를 기다리지 않는다
+    void session.closeHandle(handle).catch(() => {})
+  }
+}

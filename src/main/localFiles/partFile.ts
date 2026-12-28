@@ -1,0 +1,88 @@
+// 받는 동안의 임시 파일과, 다 받은 뒤 진짜 이름 주기. 이미 있는 것은 덮어쓰기로 답한 것만 바뀐다
+import { randomBytes } from 'node:crypto'
+import { lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
+import { numbered } from '../../shared/rules/localName'
+import { codeOf, inside, LocalError, localError } from './downloadFolder'
+
+/** 같은 이름이 있으면. fail: 그만둔다. next: 다음 번호 */
+export type Taken = 'fail' | 'next'
+const NUMBERS_MAX = 1000
+
+export async function createPart(root: string, folder: string): Promise<{ path: string; file: FileHandle }> {
+  await inside(root, folder)
+  const path = join(folder, `.infradesk-${randomBytes(12).toString('hex')}.part`)
+  try {
+    // wx: 있는 것도 링크도 열지 않는다
+    return { path, file: await open(path, 'wx') }
+  } catch (error) {
+    throw localError(error)
+  }
+}
+
+export const removePart = (path: string): Promise<void> => unlink(path).catch(() => {})
+
+const kindAt = (path: string) =>
+  lstat(path).catch((error: unknown) => {
+    if (codeOf(error) === 'ENOENT') return undefined
+    throw localError(error)
+  })
+
+/** 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로 */
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite'): Promise<string> {
+  await inside(root, folder)
+  if (mode === 'overwrite') {
+    const target = join(folder, name)
+    const there = await kindAt(target)
+    if (there) {
+      if (!there.isFile()) throw new LocalError('not-file')
+      await rename(temp, target).catch((error: unknown) => {
+        throw localError(error)
+      })
+      return target
+    }
+    mode = 'fail'
+  }
+  for (let n = 0; n < NUMBERS_MAX; n++) {
+    const target = join(folder, numbered(name, n, false))
+    try {
+      // 빈 파일로 이름을 먼저 잡고 그 위에 바꿔 넣는다. rename만 하면 있던 것을 말없이 덮는다. 하드 링크가 없는 디스크에서도 된다
+      await (await open(target, 'wx')).close()
+    } catch (error) {
+      if (codeOf(error) !== 'EEXIST') throw localError(error)
+      if (mode === 'fail') break
+      continue
+    }
+    try {
+      await rename(temp, target)
+      return target
+    } catch (error) {
+      await unlink(target).catch(() => {})
+      throw localError(error)
+    }
+  }
+  throw new LocalError('exists')
+}
+
+/**
+ * 폴더를 만든다. merge: 이미 있으면 그 안에 넣는다. 링크나 파일이면 그만둔다.
+ * 돌려주는 것은 쓸 폴더의 경로
+ */
+export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge'): Promise<string> {
+  await inside(root, parent)
+  for (let n = 0; n < NUMBERS_MAX; n++) {
+    const path = join(parent, numbered(name, n, true))
+    try {
+      await mkdir(path)
+      return path
+    } catch (error) {
+      if (codeOf(error) !== 'EEXIST') throw localError(error)
+    }
+    if (mode === 'merge') {
+      if (!(await kindAt(path))?.isDirectory()) throw new LocalError('unsafe')
+      return path
+    }
+    if (mode === 'fail') break
+  }
+  throw new LocalError('exists')
+}

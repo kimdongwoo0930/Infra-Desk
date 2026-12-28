@@ -1,0 +1,190 @@
+// 진짜 sshd에서 받기: 내용, 같은 이름의 답, 링크와 특수 파일. 받는 폴더는 임시 폴더
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { skipBoxed } from '../helpers/boxed-sshd'
+import { code, ok } from '../helpers/files'
+import { tempDir } from '../helpers/temp'
+import { boxed } from './setup'
+
+const skip = skipBoxed
+
+test('큰 파일, 빈 파일, 작은 파일 여럿, 깊은 폴더를 받는다. 수정한 때는 서버 것, 실행 권한은 없다', { skip }, async (t) => {
+  const s = await boxed(t)
+  const big = randomBytes(5_000_003)
+  writeFileSync(s.at('big.sh'), big)
+  chmodSync(s.at('big.sh'), 0o755)
+  utimesSync(s.at('big.sh'), 1_600_000_000, 1_600_000_000)
+  writeFileSync(s.at('empty'), '')
+  mkdirSync(s.at('many'))
+  for (let n = 0; n < 120; n++) writeFileSync(s.at('many', `f${n}`), `${n}\n`)
+  const deep = Array.from({ length: 20 }, (_, n) => `d${n}`)
+  mkdirSync(s.at('tree', ...deep), { recursive: true })
+  writeFileSync(s.at('tree', ...deep, 'leaf'), 'leaf')
+  mkdirSync(s.at('tree', 'hollow'))
+
+  const paths = ['big.sh', 'empty', 'many', 'tree'].map((name) => s.at(name))
+  const look = ok(await s.transfers.look(s.id, paths))
+  assert.deepEqual([look.files, look.same], [123, []])
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  assert.equal(code(await s.transfers.start(s.id, look.ticket, [])), 'stale')
+  const lines = await s.settled()
+
+  assert.deepEqual(lines.map((l) => [l.name, l.state, l.isFolder, l.filesDone, l.files]), [['big.sh', 'done', false, 1, 1], ['empty', 'done', false, 1, 1], ['many', 'done', true, 120, 120], ['tree', 'done', true, 1, 1]])
+  assert.ok(lines.every((l) => l.bytes === l.bytesDone))
+  assert.ok(readFileSync(s.local('big.sh')).equals(big))
+  assert.equal(statSync(s.local('big.sh')).mtimeMs, 1_600_000_000_000)
+  assert.equal(statSync(s.local('big.sh')).mode & 0o111, 0)
+  assert.equal(readFileSync(s.local('empty')).length, 0)
+  assert.equal(readFileSync(s.local('many', 'f77'), 'utf8'), '77\n')
+  assert.equal(readFileSync(s.local('tree', ...deep, 'leaf'), 'utf8'), 'leaf')
+  assert.ok(statSync(s.local('tree', 'hollow')).isDirectory())
+  assert.deepEqual(s.files().filter((name) => name.includes('.part')), [])
+  assert.deepEqual([s.awake.held, s.awake.times > 0], [0, true])
+
+  ok(await s.transfers.reveal(lines[0]!.id))
+  assert.deepEqual(s.shown, [s.local('big.sh')])
+  s.transfers.clearDone(s.id)
+  assert.deepEqual(s.transfers.list(), [])
+})
+
+test('폴더 안의 링크와 특수 파일은 건너뛰고 센다. 직접 고른 링크는 따라간다', { skip }, async (t) => {
+  const s = await boxed(t)
+  mkdirSync(s.at('folder'))
+  writeFileSync(s.at('folder', 'real'), 'r')
+  writeFileSync(s.at('target'), 'followed')
+  symlinkSync(s.at('target'), s.at('folder', 'link'))
+  symlinkSync(s.source, s.at('folder', 'loop'))
+  execFileSync('mkfifo', [s.at('folder', 'pipe'), s.at('lonely')])
+  symlinkSync(s.at('target'), s.at('chosen'))
+  symlinkSync(s.at('nowhere'), s.at('broken'))
+
+  const look = ok(await s.transfers.look(s.id, ['folder', 'chosen', 'broken', 'lonely'].map((n) => s.at(n))))
+  assert.deepEqual(look.skipped, { links: 3, special: 2, badName: 0, denied: 0 })
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await s.settled()
+  assert.deepEqual(s.files(), ['chosen', 'folder', 'folder/real'])
+  assert.equal(readFileSync(s.local('chosen'), 'utf8'), 'followed')
+})
+
+test('같은 이름: 덮어쓰기, 건너뛰기, 새 이름, 합치기. 받는 쪽에만 있는 것은 그대로', { skip }, async (t) => {
+  const s = await boxed(t)
+  for (const name of ['over', 'skip', 'ren', 'mixed']) writeFileSync(s.at(name), `server ${name}`)
+  mkdirSync(s.at('dir', 'sub'), { recursive: true })
+  for (const name of ['dir/new', 'dir/same', 'dir/sub/deep', 'dir/sub/fresh']) writeFileSync(s.at(name), `server ${name}`)
+  for (const name of ['over', 'skip', 'ren']) writeFileSync(s.local(name), `mine ${name}`)
+  mkdirSync(s.local('mixed'))
+  mkdirSync(s.local('dir', 'sub'), { recursive: true })
+  for (const name of ['dir/same', 'dir/sub/deep', 'dir/only-mine']) writeFileSync(s.local(name), `mine ${name}`)
+
+  const paths = ['over', 'skip', 'ren', 'mixed', 'dir'].map((n) => s.at(n))
+  const look = ok(await s.transfers.look(s.id, paths))
+  const byPath = new Map(look.same.map((same) => [same.path, same]))
+  assert.deepEqual([...byPath.keys()].sort(), ['dir', 'dir/same', 'dir/sub/deep', 'mixed', 'over', 'ren', 'skip'])
+  assert.deepEqual([byPath.get('dir')!.canMerge, byPath.get('dir')!.canOverwrite], [true, false])
+  assert.deepEqual([byPath.get('mixed')!.canMerge, byPath.get('mixed')!.canOverwrite], [false, false])
+  assert.equal(byPath.get('dir/sub/deep')!.within, byPath.get('dir')!.key)
+  assert.equal(byPath.get('ren')!.suggested, 'ren (1)')
+  const key = (path: string): number => byPath.get(path)!.key
+
+  assert.equal(code(await s.transfers.start(s.id, look.ticket, [])), 'need-answer')
+  const answers = [
+    { key: key('over'), do: 'overwrite' as const },
+    { key: key('skip'), do: 'skip' as const },
+    { key: key('ren'), do: 'rename' as const, name: 'renamed' },
+    { key: key('mixed'), do: 'rename' as const, name: 'mixed-file' },
+    { key: key('dir'), do: 'merge' as const },
+    { key: key('dir/same'), do: 'overwrite' as const },
+    { key: key('dir/sub/deep'), do: 'skip' as const }
+  ]
+  for (const name of ['../out', 'a/b', '..', ' ']) {
+    assert.equal(code(await s.transfers.start(s.id, look.ticket, [...answers.filter((a) => a.key !== key('ren')), { key: key('ren'), do: 'rename', name }])), 'invalid-name', name)
+  }
+  assert.equal(code(await s.transfers.start(s.id, look.ticket, [...answers, { key: key('mixed'), do: 'merge' }])), 'invalid-request')
+  ok(await s.transfers.start(s.id, look.ticket, answers))
+  const lines = await s.settled()
+
+  assert.deepEqual(lines.map((l) => [l.name, l.state]), [['over', 'done'], ['renamed', 'done'], ['mixed-file', 'done'], ['dir', 'done']])
+  const read = (name: string): string => readFileSync(s.local(name), 'utf8')
+  assert.deepEqual(['over', 'skip', 'ren', 'renamed'].map(read), ['server over', 'mine skip', 'mine ren', 'server ren'])
+  assert.deepEqual(['dir/new', 'dir/same', 'dir/sub/deep', 'dir/sub/fresh', 'dir/only-mine'].map(read), ['server dir/new', 'server dir/same', 'mine dir/sub/deep', 'server dir/sub/fresh', 'mine dir/only-mine'])
+  assert.deepEqual(s.files().filter((name) => name.includes('.part')), [])
+})
+
+test('폴더 이름을 바꾸면 안의 것은 새 폴더로 간다', { skip }, async (t) => {
+  const s = await boxed(t)
+  mkdirSync(s.at('dir'))
+  writeFileSync(s.at('dir', 'a'), 'server')
+  mkdirSync(s.local('dir'))
+  writeFileSync(s.local('dir', 'a'), 'mine')
+  const look = ok(await s.transfers.look(s.id, [s.at('dir')]))
+  ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'rename', name: 'other' }]))
+  await s.settled()
+  assert.deepEqual([readFileSync(s.local('other', 'a'), 'utf8'), readFileSync(s.local('dir', 'a'), 'utf8')], ['server', 'mine'])
+})
+
+test('살펴본 뒤에 생긴 이름은 덮지 않는다. 새 이름이었으면 다음 번호', { skip }, async (t) => {
+  const s = await boxed(t)
+  writeFileSync(s.at('late'), 'server')
+  writeFileSync(s.at('ren'), 'server')
+  writeFileSync(s.local('ren'), 'mine')
+  const look = ok(await s.transfers.look(s.id, [s.at('late'), s.at('ren')]))
+  writeFileSync(s.local('late'), 'appeared')
+  writeFileSync(s.local('wanted'), 'appeared')
+  ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'rename', name: 'wanted' }]))
+  const lines = await s.settled()
+  assert.deepEqual(lines.map((l) => [l.name, l.state, l.message]), [['late', 'stopped', '그사이 같은 이름이 생겨서 받지 않았어요'], ['wanted (1)', 'done', undefined]])
+  assert.deepEqual(['late', 'wanted', 'wanted (1)'].map((n) => readFileSync(s.local(n), 'utf8')), ['appeared', 'appeared', 'server'])
+  assert.deepEqual(s.files(), ['late', 'ren', 'wanted', 'wanted (1)'])
+})
+
+test('받는 폴더 안의 링크를 따라 바깥에 쓰지 않는다: 바꿔치기한 하위 폴더, 덮어쓸 자리의 링크', { skip }, async (t) => {
+  const s = await boxed(t)
+  const outside = tempDir()
+  writeFileSync(join(outside, 'victim'), 'keep')
+  mkdirSync(s.at('dir', 'sub'), { recursive: true })
+  writeFileSync(s.at('dir', 'sub', 'file'), 'server')
+  writeFileSync(s.at('over'), 'server')
+  mkdirSync(s.local('dir', 'sub'), { recursive: true })
+  writeFileSync(s.local('over'), 'mine')
+
+  const look = ok(await s.transfers.look(s.id, [s.at('dir'), s.at('over')]))
+  renameSync(s.local('dir', 'sub'), s.local('dir', 'moved'))
+  symlinkSync(outside, s.local('dir', 'sub'))
+  renameSync(s.local('over'), s.local('kept'))
+  symlinkSync(join(outside, 'victim'), s.local('over'))
+  const [dir, over] = look.same
+  ok(await s.transfers.start(s.id, look.ticket, [{ key: dir!.key, do: 'merge' }, { key: over!.key, do: 'overwrite' }]))
+  const lines = await s.settled()
+
+  assert.deepEqual(lines.map((l) => [l.state, l.message]), [
+    ['stopped', '받는 폴더 밖을 가리키는 링크가 있어서 받지 않았어요'],
+    ['stopped', '링크나 폴더라서 덮어쓰지 않았어요']
+  ])
+  assert.equal(readFileSync(join(outside, 'victim'), 'utf8'), 'keep')
+  assert.equal(existsSync(join(outside, 'file')), false)
+  assert.ok(lstatSync(s.local('over')).isSymbolicLink())
+  assert.deepEqual(s.files().filter((name) => name.includes('.part')), [])
+})
+
+test('받는 폴더가 없거나 쓸 수 없으면, 공간이 모자라면 시작하지 않는다', { skip: skip || process.getuid?.() === 0 }, async (t) => {
+  let room = 10
+  const s = await boxed(t, { free: async () => room })
+  writeFileSync(s.at('a'), randomBytes(3_000_000))
+  const look = ok(await s.transfers.look(s.id, [s.at('a')]))
+  const refused = await s.transfers.start(s.id, look.ticket, [])
+  assert.deepEqual([code(refused), !refused.ok && refused.message], ['no-space', '이 PC의 공간이 3MB 모자라요'])
+  room = 1e12
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await s.settled()
+
+  // 임시 폴더를 지우기 전에 되돌린다
+  chmodSync(s.into, 0o500)
+  const denied = await s.transfers.look(s.id, [s.at('a')]).finally(() => chmodSync(s.into, 0o700))
+  assert.equal(code(denied), 'folder-denied')
+  await s.data.settings.update({ files: { downloadDir: join(s.into, 'none') } })
+  assert.equal(code(await s.transfers.look(s.id, [s.at('a')])), 'folder-missing')
+})

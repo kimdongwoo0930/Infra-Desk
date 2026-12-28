@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
+import type { TransferBridge } from '../shared/models/transfer'
 import { exposeDevBridge } from './dev'
 import { fullScreenFeed } from './fullScreen'
 
@@ -110,6 +111,19 @@ const files: FilesBridge = {
   pasteCancel: call(INVOKE.filesPasteCancel)
 }
 
+const transfers: TransferBridge = {
+  look: call(INVOKE.transfersLook),
+  lookCancel: call(INVOKE.transfersLookCancel),
+  start: call(INVOKE.transfersStart),
+  list: call(INVOKE.transfersList),
+  cancel: call(INVOKE.transfersCancel),
+  cancelAll: call(INVOKE.transfersCancelAll),
+  clearDone: call(INVOKE.transfersClearDone),
+  reveal: call(INVOKE.transfersReveal),
+  pickFolder: call(INVOKE.transfersPickFolder),
+  onChanged: (cb) => listen(EVENTS.transfersChanged, cb)
+}
+
 const terminal: TerminalBridge = {
   create: call(INVOKE.terminalCreate),
   start: call(INVOKE.terminalStart),
@@ -140,6 +154,7 @@ const bridge: PreloadBridge = {
   store,
   terminal,
   files,
+  transfers,
   leftovers,
   screen,
   os: initial?.os ?? 'mac',

@@ -12,6 +12,7 @@ import { terminalChannels } from '../../src/main/ipc/terminalHandlers'
 import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import { INVOKE } from '../../src/shared/bridge/bridge'
+import { transferChannels } from '../../src/main/ipc/transferHandlers'
 import { tempDir } from '../helpers/temp'
 
 function setup(more: Partial<HandlerDeps> = {}) {
@@ -68,7 +69,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 

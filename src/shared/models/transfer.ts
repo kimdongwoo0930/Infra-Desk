@@ -1,0 +1,82 @@
+// 전송(다운로드)의 모양. 화면에는 이 PC의 경로가 가지 않는다
+import type { Result } from './result'
+
+export type TransferState =
+  | 'waiting'
+  | 'scanning'
+  | 'running'
+  | 'done'
+  /** message에 까닭 */
+  | 'stopped'
+  | 'cancelled'
+
+/** 목록의 한 줄. 폴더도 한 줄이다 */
+export interface Transfer {
+  id: number
+  serverId: string
+  direction: 'download'
+  /** 이 PC에 생기는 이름 */
+  name: string
+  isFolder: boolean
+  files: number
+  filesDone: number
+  bytes: number
+  bytesDone: number
+  state: TransferState
+  message?: string
+}
+
+/** 폴더 안에서 받지 않고 건너뛴 수 */
+export interface Skipped {
+  links: number
+  /** FIFO, 장치, 소켓 */
+  special: number
+  /** UTF-8이 아닌 이름 */
+  badName: number
+  /** 권한이 없어 못 읽는 폴더 */
+  denied: number
+}
+
+/** 받는 폴더에 이미 있는 이름 하나 */
+export interface SameName {
+  key: number
+  /** 받는 폴더 아래의 자리. 'a/b/c' */
+  path: string
+  name: string
+  incoming: 'file' | 'dir'
+  /** other: 링크나 특수 파일 */
+  existing: 'file' | 'dir' | 'other'
+  canMerge: boolean
+  canOverwrite: boolean
+  /** 이 번호의 폴더를 합칠 때만 묻는다 */
+  within?: number
+  /** 이름 바꾸기의 처음 값 */
+  suggested: string
+}
+
+export type NameAnswer = { key: number } & ({ do: 'overwrite' | 'skip' | 'merge' } | { do: 'rename'; name: string })
+
+export interface DownloadLook {
+  ticket: number
+  files: number
+  bytes: number
+  same: SameName[]
+  skipped: Skipped
+}
+
+export interface TransferBridge {
+  /** 고른 것과 폴더 안을 훑는다. 다음 단계는 ticket으로만 */
+  look(serverId: string, paths: string[]): Promise<Result<DownloadLook>>
+  lookCancel(serverId: string): Promise<void>
+  /** 같은 이름마다의 답. 돌려주는 것은 목록에 생긴 줄의 번호 */
+  start(serverId: string, ticket: number, answers: NameAnswer[]): Promise<Result<number[]>>
+  list(): Promise<Transfer[]>
+  cancel(id: number): Promise<void>
+  cancelAll(serverId: string): Promise<void>
+  clearDone(serverId: string): Promise<void>
+  /** 받은 것을 Finder·탐색기에서 보인다 */
+  reveal(id: number): Promise<Result<void>>
+  /** 다운로드 폴더를 고르는 창을 띄운다. 그만두면 null */
+  pickFolder(): Promise<string | null>
+  onChanged(cb: (all: Transfer[]) => void): () => void
+}

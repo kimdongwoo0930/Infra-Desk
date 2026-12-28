@@ -9,6 +9,7 @@ import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
+import type { TransferBridge } from '../models/transfer'
 import type { RestoredScreen, ScreenLayout } from '../models/screen'
 import type { MenuCommand } from './menu'
 import type { QuitAnswer, QuitReason } from './quit'
@@ -104,6 +105,15 @@ export const INVOKE = {
   filesPasteLook: 'files:pasteLook',
   filesPaste: 'files:paste',
   filesPasteCancel: 'files:pasteCancel',
+  transfersLook: 'transfers:look',
+  transfersLookCancel: 'transfers:lookCancel',
+  transfersStart: 'transfers:start',
+  transfersList: 'transfers:list',
+  transfersCancel: 'transfers:cancel',
+  transfersCancelAll: 'transfers:cancelAll',
+  transfersClearDone: 'transfers:clearDone',
+  transfersReveal: 'transfers:reveal',
+  transfersPickFolder: 'transfers:pickFolder',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
@@ -127,7 +137,8 @@ export const EVENTS = {
   /** 그 터미널을 연 창에만 */
   terminal: 'terminal:event',
   /** 남아 있는 터미널의 알림 전부 */
-  leftoversChanged: 'leftovers:changed'
+  leftoversChanged: 'leftovers:changed',
+  transfersChanged: 'transfers:changed'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */
@@ -282,6 +293,7 @@ export interface LeftoverBridge {
 export interface PreloadBridge {
   store: DataBridge
   files: FilesBridge
+  transfers: TransferBridge
   terminal: TerminalBridge
   leftovers: LeftoverBridge
   screen: ScreenBridge

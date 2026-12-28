@@ -1,6 +1,6 @@
 // 저장소와 연결 확인 서비스를 만들고 화면에 연다
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell, webContents, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, webContents, type IpcMainInvokeEvent } from 'electron'
 import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
 import { createOffered } from '../importFrom/offered'
@@ -10,6 +10,8 @@ import { createPool } from '../ssh/pool/pool'
 import { userConnect } from '../ssh/pool/userConnect'
 import { createServerFiles } from '../ssh/files/files'
 import { fileChannels } from './fileHandlers'
+import { createTransfers } from '../ssh/transfer/queue'
+import { transferChannels } from './transferHandlers'
 import { createLeftovers } from '../ssh/terminal/leftovers'
 import { createTerminals } from '../ssh/terminal/terminals'
 import { terminalChannels } from './terminalHandlers'
@@ -23,7 +25,7 @@ import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
 import { homeDir, MOCK, sudoProgram, useTestCipher } from '../system/env'
 import { createHandlers } from './handlers'
-import { tildify } from '../system/paths'
+import { expandPath, tildify } from '../system/paths'
 import { platform } from '../system/platform'
 import { isOnline, networkKey, tailscaleUp } from '../system/network'
 import { safeStorageCipher } from '../store/safeStorageCipher'
@@ -79,9 +81,11 @@ export function createServices(onSettings: () => void) {
     resumed: () => {
       terminals.probe()
       files.probe()
+      transfers.probe()
     },
     listChanged: () => {
       files.serversChanged()
+      transfers.serversChanged()
       terminals.serversChanged()
       leftovers.serversChanged()
     },
@@ -113,6 +117,33 @@ export function createServices(onSettings: () => void) {
     sudo: sudoProgram(),
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
+
+  // 전송은 파일과 다른 연결을 쓴다. 큰 파일이 오가도 트리와 편집기가 기다리지 않는다
+  const transfers = createTransfers({
+    data,
+    home: homeDir,
+    connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal),
+    holdAwake: () => {
+      const id = powerSaveBlocker.start('prevent-app-suspension')
+      return () => powerSaveBlocker.stop(id)
+    },
+    reveal: (path) => shell.showItemInFolder(path),
+    changed: (all) => sendToWindows(EVENTS.transfersChanged, all)
+  })
+
+  const pickDownloadFolder = async (): Promise<string | null> => {
+    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const current = expandPath(data.settings.get().files.downloadDir, homeDir())
+    const options: Electron.OpenDialogOptions = { title: '다운로드 폴더 고르기', ...(current && { defaultPath: current }), properties: ['openDirectory', 'createDirectory'] }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || !result.filePaths[0]) return null
+    const folder = tildify(result.filePaths[0], homeDir())
+    const next = await data.settings.update({ files: { downloadDir: folder } })
+    if (next.files.downloadDir !== folder) return null
+    onSettings()
+    sendToWindows(EVENTS.settingsChanged, next)
+    return folder
+  }
 
   const leftovers = createLeftovers({
     data,
@@ -174,7 +205,7 @@ export function createServices(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...screenChannels(screen) })
+    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder), ...screenChannels(screen) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -183,5 +214,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, terminals, files, commandLog, listen }
+  return { data, checks, pool, terminals, files, transfers, commandLog, listen }
 }

@@ -26,6 +26,8 @@ interface Link {
   /** 지금 이 연결을 쓰는 요청 수 */
   active: number
   idle?: NodeJS.Timeout
+  /** 같은 연결에 더 연 SFTP 채널 */
+  extras: Set<Session>
   /** 우리가 닫은 것이 아니라 끊겼다 */
   lost?: true
 }
@@ -41,6 +43,7 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
     clearTimeout(link.idle)
     link.cancel.abort()
     link.session?.drop()
+    for (const extra of link.extras) extra.drop()
     link.connection?.close()
   }
 
@@ -90,6 +93,23 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
   }
 
   return {
+    /**
+     * use()가 도는 동안 같은 연결에 SFTP 채널을 하나 더 연다(전송은 파일마다 채널이 따로다).
+     * 서버가 더 주지 않으면 던지고, 연결은 그대로 둔다
+     */
+    async another(server: Server): Promise<Session> {
+      const link = links.get(server.id)
+      if (!link?.connection) throw new FileError('failed')
+      const channel = await channelOn(link, link.connection)
+      const session = createSession(channel, { timeoutMs: requestMs, broken: (how) => (how === 'closed' ? lose(link) : close(link)) })
+      if (link.cancel.signal.aborted) {
+        session.drop()
+        throw new FileError('failed')
+      }
+      for (const old of link.extras) if (old.dead) link.extras.delete(old)
+      link.extras.add(session)
+      return session
+    },
     /** 새로 맺지 않고 쓸 수 있는 연결이 있다 */
     isOpen(server: Server): boolean {
       const link = links.get(server.id)
@@ -102,7 +122,7 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
         close(link)
         link = undefined
       }
-      if (!link) links.set(server.id, (link = { server, cancel: new AbortController(), active: 0 }))
+      if (!link) links.set(server.id, (link = { server, cancel: new AbortController(), active: 0, extras: new Set() }))
       link.active++
       clearTimeout(link.idle)
       try {

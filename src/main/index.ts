@@ -298,6 +298,7 @@ app.on('before-quit', (event) => {
 app.on('will-quit', (event) => {
   services.terminals.closeAll()
   services.files.closeAll()
+  services.transfers.closeAll()
   services.pool.closeAll()
   services.checks.cancelAll()
   // 그만둔 명령의 기록까지 위에서 줄에 섰다

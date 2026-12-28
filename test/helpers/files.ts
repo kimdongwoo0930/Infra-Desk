@@ -46,6 +46,8 @@ export type ServerSftp = ssh2.SFTPWrapper
 export interface Fake {
   /** 열린 SFTP마다 요청에 답하는 법을 정한다 */
   sftp?: (sftp: ServerSftp, connection: ssh2.Connection) => void
+  /** 연결 하나에 동시에 열어 주는 SFTP 수(sshd의 MaxSessions) */
+  maxSessions?: number
 }
 
 export const STATUS = ssh2.utils.sftp.STATUS_CODE
@@ -77,6 +79,7 @@ export const listing =
 /** 꾸민 서버. sftp를 주지 않으면 SFTP를 거절한다 */
 export async function sftpServer(t: TestContext, fake: Fake = {}, policy: Policy = {}) {
   const channels: ServerSftp[] = []
+  const sessions = new Map<ssh2.Connection, number>()
   const ssh = await server(t, {
     ...policy,
     exec: undefined,
@@ -84,7 +87,11 @@ export async function sftpServer(t: TestContext, fake: Fake = {}, policy: Policy
       const session = accept()
       const { sftp: answer } = fake
       if (!answer) return
-      session.on('sftp', (acceptSftp) => {
+      session.on('sftp', (acceptSftp, rejectSftp) => {
+        const open = sessions.get(connection) ?? 0
+        if (fake.maxSessions !== undefined && open >= fake.maxSessions) return void rejectSftp()
+        sessions.set(connection, open + 1)
+        session.on('close', () => sessions.set(connection, sessions.get(connection)! - 1))
         const sftp = acceptSftp()
         channels.push(sftp)
         sftp.on('error', () => {})
