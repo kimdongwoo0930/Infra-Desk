@@ -462,6 +462,8 @@ test("'완료'를 알리는 그 자리에서 서버에 덮어쓰기의 임시 �
     const line = (await s.settled()).find((one) => one.id === id)!
     assert.equal(line.state, gone ? 'stopped' : 'done', `${name} ${line.message}`)
     assert.deepEqual(temps(s.there()), [], name)
-    if (!gone) assert.deepEqual(seen[id!], [], name)
+    if (gone) continue
+    await until(() => seen[id!] !== undefined, `'완료'를 알림 ${name}`)
+    assert.deepEqual(seen[id!], [], name)
   }
 })
