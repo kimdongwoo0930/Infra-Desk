@@ -87,11 +87,12 @@ const endOf = (started: string): string => `${started}-end`
  * root의 /bin/sh가 rootInput을 받는 짧은 글. 시작 줄까지는 버리고(묻지 않은 sudo에 비밀번호가 갔어도 명령으로 돌지 않는다),
  * 끝 줄까지 모은 뒤에 eval한다. 끝 줄이 안 오면 아무것도 돌지 않는다.
  * 셸이 표준 입력에서 글을 읽어 돌면 안 된다. 맥의 /bin/sh(bash 3.2)는 그때 그 입력의 버퍼를 3<&0과 나눠 가져서 3을 닫을 때 죽는다.
+ * LC_ALL=C: 모은 글의 따옴표를 바이트로 읽는다(scriptLine과 같은 까닭). unset: 서버가 export해 둔 이름이면 모은 글이 자식의 환경에 실린다.
  * set +x +a: 서버가 켜 둔 xtrace는 모으는 글을 줄마다 다시 찍고, allexport는 모은 글을 환경에 싣는다
  */
 const collect = (started: string): string =>
   [
-    'set +x +a; idr_on=; idr_ok=; idr_s=',
+    'set +x +a; LC_ALL=C; export LC_ALL; unset idr_on idr_ok idr_s idr_l; idr_on=; idr_ok=; idr_s=',
     'while IFS= read -r idr_l; do',
     `if [ -z "$idr_on" ]; then [ "$idr_l" = ${shQuoted(started)} ] && idr_on=1`,
     `elif [ "$idr_l" = ${shQuoted(endOf(started))} ]; then idr_ok=1; break`,

@@ -695,8 +695,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
             result.removed.push(item.path)
             partial.delete(`${serverId}\0${item.path}`)
           } catch (error) {
-            // 끊겼거나 끝을 모르면 더 하지 않는다
-            if (hands.session.dead || (error instanceof WorkError && error.kind === 'unknown')) throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
+            // 끊겼거나 끝을 모르면 더 하지 않는다. 상태 없는 실패는 끊긴 것인지 물어본다
+            if ((error instanceof WorkError && error.kind === 'unknown') || (statusOf(error) === undefined && (await cutOff(hands.session)))) throw new WorkError('unknown', '삭제가 끝났는지 확인하지 못했어요')
             if (denied(error) && !mine.admin) partial.add(`${serverId}\0${item.path}`)
             const message = error instanceof WorkError ? error.message : statusOf(error) === SFTP_STATUS.permissionDenied ? '권한이 없어요' : '지우지 못했어요'
             result.failed.push({ path: item.path, message })

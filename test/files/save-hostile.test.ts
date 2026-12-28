@@ -98,7 +98,7 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
 
   /** 8진수로 온 글을 풀어 /bin/sh가 하는 일을 흉내낸다 */
   function run(line: string, channel: ssh2.ServerChannel, connection: ssh2.Connection): void {
-    const octal = /^printf '((?:\\[0-7]{3})+)' \| \/bin\/sh$/.exec(line)![1]!
+    const octal = /^printf '((?:\\[0-7]{3})+)' \| env LC_ALL=C \/bin\/sh$/.exec(line)![1]!
     const script = Buffer.from(octal.split('\\').slice(1).map((n) => parseInt(n, 8))).toString('utf8')
     scripts.push(script)
     const temp = /^from='([^']+)'$/m.exec(script)![1]!

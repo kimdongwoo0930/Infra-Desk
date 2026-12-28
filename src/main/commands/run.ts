@@ -56,15 +56,16 @@ const octal = (text: string): string => [...Buffer.from(text, 'utf8')].map((byte
 
 /**
  * 값이 드는 명령은 이 입구로만 보낸다. 로그인 셸(csh, tcsh, fish)은 작은따옴표 안의 줄바꿈 같은 것을 다르게 읽어서
- * 이름 속의 글이 명령으로 돌 수 있다. 글 전체를 8진수로 바꿔 보내면 로그인 셸은 숫자와 \만 본다
+ * 이름 속의 글이 명령으로 돌 수 있다. 글 전체를 8진수로 바꿔 보내면 로그인 셸은 숫자와 \만 본다.
+ * /bin/sh는 C 로케일로 띄운다. EUC-KR의 bash 3.2는 이름의 마지막 바이트와 닫는 따옴표를 한 글자로 읽는다
  */
-export const scriptLine = (script: string): string => `printf '${octal(script)}' | /bin/sh`
+export const scriptLine = (script: string): string => `printf '${octal(script)}' | env LC_ALL=C /bin/sh`
 
 /**
  * scriptLine과 같지만 /bin/sh의 표준 입력이 채널로 남는다(sudo의 비밀번호, sftp-server).
  * 글은 명령 치환으로 받아 돈다. 로그인 셸은 여기서도 숫자와 \만 본다
  */
-export const stdinScriptLine = (script: string): string => `/bin/sh -c 'eval "$(printf "${octal(script)}")"'`
+export const stdinScriptLine = (script: string): string => `env LC_ALL=C /bin/sh -c 'eval "$(printf "${octal(script)}")"'`
 
 export const runScript = (target: Target, { script, logged, stoppable, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
   send(target, { ...rest, text: stoppable ? stdinScriptLine(script) : scriptLine(script) }, logged ?? script, limits, stoppable)

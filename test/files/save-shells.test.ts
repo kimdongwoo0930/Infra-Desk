@@ -109,6 +109,35 @@ test('root의 글을 도는 셸의 표준 입력은 글이 아니다. 끝 줄 �
   }
 })
 
+// 맥의 /bin/sh(bash 3.2)는 EUC-KR에서 '이'의 마지막 바이트와 닫는 따옴표를 한 글자로 읽는다. 따옴표가 풀리면 다음 이름이 명령이 된다
+test('서버의 로케일이 EUC-KR이어도 이름이 명령이 되지 않는다. 일반 글과 관리자 글 모두', { skip: windows }, () => {
+  const names = ['이', ' ; echo PWNED #']
+  const body = `${names.map((name, index) => `n${index}=${shQuoted(name)}`).join('\n')}\nprintf '[%s][%s]' "$n0" "$n1"\n`
+  const expected = `[${names.join('][')}]`
+  const env = { PATH: '/usr/bin:/bin', LC_ALL: 'ko_KR.eucKR' }
+  for (const shell of shells) {
+    for (const line of [scriptLine(body), stdinScriptLine(body)]) {
+      const ran = spawnSync(shell, ['-c', line], { encoding: 'utf8', env: { ...env, HOME: tempDir() } })
+      assert.equal(ran.stdout, expected, `${shell}: ${ran.stderr}`)
+    }
+    const sudo = fakeSudo('nopasswd', 'pw')
+    const script = adminScript(sudo.path, { prompt: 'ask-mark:', started: 'go-mark' }, { label: '', script: body, requester: 'user', risk: 'read' }).script
+    const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { input: rootInput('go-mark', body), encoding: 'utf8', env: { ...env, HOME: tempDir() } })
+    assert.equal(ran.stdout, `go-mark${expected}`, `${shell} root: ${ran.stderr}`)
+  }
+})
+
+// 서버의 환경에 같은 이름의 변수가 export돼 있으면 모은 글이 자식의 환경에 실린다
+test('관리자 글을 모으는 변수는 서버가 export해 둬도 자식에게 넘어가지 않는다', { skip: windows }, () => {
+  for (const shell of shells) {
+    const sudo = fakeSudo('nopasswd', 'pw')
+    const body = `env | grep -c '^idr_'\n`
+    const script = adminScript(sudo.path, { prompt: 'ask-mark:', started: 'go-mark' }, { label: '', script: body, requester: 'user', risk: 'read' }).script
+    const ran = spawnSync(shell, ['-c', stdinScriptLine(script)], { input: rootInput('go-mark', body), encoding: 'utf8', env: { HOME: tempDir(), PATH: '/usr/bin:/bin', idr_on: '', idr_ok: '', idr_s: '', idr_l: '' } })
+    assert.equal(ran.stdout, 'go-mark0\n', `${shell}: ${ran.stderr}`)
+  }
+})
+
 test('관리자 글은 아무리 길어도 sudo의 인자에 싣지 않는다', { skip: windows }, () => {
   const root = tempDir()
   const sudo = fakeSudo('password', 'pw')

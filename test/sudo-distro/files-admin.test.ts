@@ -50,6 +50,20 @@ for (const user of ['idadmin', 'idnopass'] as const) {
   })
 }
 
+// busybox(Alpine)까지: 이름이 그대로 root의 명령에 실린다
+test('줄바꿈, \\, 제어 문자, 따옴표가 든 이름도 관리자 권한으로 이름을 바꾸고 살펴보고 지운다', { skip: off }, async (t) => {
+  const s = await ready(t, 'idadmin')
+  const names = ['line\nbreak', 'back\\slash\\n', 'ctl\x01\x1b[31m\r\t', `q'u"o $(touch pwned)`]
+  const odd = `${WORK}/odd`
+  const paths = names.map((name) => `${odd}/${name}`)
+  root(`mkdir ${odd}; ${paths.map((path) => `mkdir ${quote(path)}; : > ${quote(`${path}/${names[0]}`)}; : > ${quote(`${path}.f`)}`).join('; ')}`)
+  for (const [index, path] of paths.entries()) ok(await s.files.work.rename(s.id, `${path}.f`, `renamed${index}`, true))
+  const look = ok(await s.files.work.removeLook(s.id, paths, true))
+  assert.deepEqual(ok(await s.files.work.remove(s.id, look.ticket)).failed, [])
+  assert.equal(root(`ls -A ${odd} | LC_ALL=C sort`), names.map((_, index) => `renamed${index}\n`).join(''))
+  s.intact()
+})
+
 for (const user of ['idadmin', 'idnopass'] as const) {
   test(`${user}: 관리자 권한으로 덮어쓰면 소유자와 권한이 남고 내용만 바뀐다. 링크를 거친 폴더도`, { skip: off }, async (t) => {
     const s = await ready(t, user)
