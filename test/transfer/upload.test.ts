@@ -112,7 +112,6 @@ test('덮어쓰기는 서버의 그 파일에 옮겨 담는다: inode, 권한, �
   const after = statSync(target)
   assert.deepEqual([read(target), read(join(s.srv, 'hard')), after.ino, after.uid, after.mode, after.mtimeMs], ['new', 'new', before.ino, before.uid, before.mode, 1_500_000_000_000])
   assert.deepEqual(s.there().length, 2)
-  assert.ok(s.told.some((all) => all[0]?.finishing === true))
   // 명령은 기록에 남고, 내용은 없다
   assert.equal(s.logged.length, 1)
   assert.ok(s.logged[0]!.includes('infradesk-') && !s.logged[0]!.includes('old content'))
@@ -217,6 +216,8 @@ test('덮어쓰는 중에 취소하면 그 파일은 끝까지 하고, 아직 �
   const slow = await s.look([s.write(join(s.pc, 'slow'), 'WAIT new')])
   const [first] = ok(await s.transfers.start(s.id, slow.ticket, overwriteAll(slow)))
   await until(() => s.transfers.list()[0]!.finishing === true, '덮어쓰기에 들어감')
+  // 화면에도 알린다. 빨리 끝나는 덮어쓰기는 알리는 간격 안에 지나갈 수 있어서 붙잡아 둔 여기에서 본다
+  await until(() => s.told.some((all) => all[0]?.finishing === true), '덮어쓰기에 들어갔다고 알림')
   const later = await s.look([s.write(join(s.pc, 'later'), 'new')])
   const [second] = ok(await s.transfers.start(s.id, later.ticket, overwriteAll(later)))
   await until(() => temps(s.there()).length === 2, '둘째의 임시 파일')
