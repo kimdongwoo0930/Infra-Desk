@@ -34,7 +34,11 @@ const SHORTCUTS = {
   fontReset: { key: '0' },
   copy: { key: 'C', otherShift: true },
   paste: { key: 'V' },
-  selectAll: { key: 'A' }
+  selectAll: { key: 'A' },
+  // 파일 트리에 포커스가 있을 때
+  fileCopy: { key: 'C' },
+  filePaste: { key: 'V' },
+  filePathCopy: { key: 'C', alt: true }
 } satisfies Record<string, Shortcut>
 
 export type ShortcutName = keyof typeof SHORTCUTS

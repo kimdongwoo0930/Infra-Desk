@@ -1,11 +1,13 @@
-import { ArrowUp, ChevronDown, ChevronRight, File, FileSymlink, FileX, Folder, FolderOpen, FolderSymlink, Lock, RefreshCw } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2 } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
 import { revealed } from '../../../shared/rules/text'
 import { features } from '../api'
 import { Button } from '../components/ui/Button'
+import { ContextMenu } from '../components/ui/ContextMenu'
 import { cx } from '../components/ui/cx'
+import type { MenuEntry } from '../components/ui/menuEntries'
 import { EmptyState } from '../components/ui/EmptyState'
 import { inputClass } from '../components/ui/Field'
 import { IconButton } from '../components/ui/IconButton'
@@ -13,16 +15,21 @@ import { isComposing } from '../components/ui/ime'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Tip } from '../components/ui/Tip'
 import { spinDelayMs, spinMinMs, treeOverscanRows, treeRowPx } from '../config/layout'
+import { closed, folderFor, isFolder } from '../features/files/entries'
+import { NameInput } from '../features/files/NameInput'
+import { ProgressLine } from '../features/files/ProgressLine'
+import { askRemove, cancelEdit, copyItems, copyPaths, paste, startNew, startRename, useWork, type Edit } from '../features/files/store'
 import { AdminAction } from '../features/sudo/AdminAction'
 import { useReturnFocus } from '../lib/focus'
 import { useHeld } from '../lib/held'
+import { keyText } from '../lib/osText'
 import { statusOf } from '../lib/status'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
 import { notify } from '../stores/notices'
 import { openFile, tabsOf, useUi } from '../stores/ui'
 import { compareNames } from '../lib/fileOrder'
-import { clearReveal, goToPath, goUp, openTree, refreshTree, retryTree, selectPath, toggleFolder, useFiles, type Tree } from '../stores/files'
+import { clearReveal, goToPath, goUp, openTree, pickedOf, pickRange, refreshTree, retryTree, selectPath, togglePick, toggleFolder, useFiles, type Tree } from '../stores/files'
 
 const blocked = {
   unreachable: { icon: <FolderOpen />, text: '서버가 응답하지 않아서 파일을 볼 수 없어요' },
@@ -66,6 +73,12 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           <span className="text-body-strong">파일</span>
           <span className="text-ink-muted"> · {server.name}</span>
         </h2>
+        {connected && features.files && tree && !rootError && (
+          <>
+            <IconButton size="sm" label="새 파일" icon={<FilePlus />} onClick={() => startNew(server.id, 'file')} />
+            <IconButton size="sm" label="새 폴더" icon={<FolderPlus />} onClick={() => startNew(server.id, 'dir')} />
+          </>
+        )}
         {connected && features.files && (
           <IconButton
             size="sm"
@@ -104,6 +117,7 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           ) : (
             <Ghost />
           )}
+          <ProgressLine serverId={server.id} />
         </>
       )}
     </aside>
@@ -215,15 +229,8 @@ function Failure({ text, retry, serverId, path = '/', code }: { text: string; re
 type Row =
   | { type: 'entry'; entry: FileEntry; level: number; open: boolean; parent: string; position: number; of: number }
   | { type: 'loading' | 'note' | 'error'; key: string; level: number; text?: string; code?: string }
-
-/** 펼칠 수 있는 것. 폴더와 폴더를 가리키는 링크 */
-const isFolder = (entry: FileEntry): boolean => entry.kind === 'dir' || entry.linkTo === 'dir'
-
-/** 열 수 없는 까닭 */
-function closed(entry: FileEntry): string | undefined {
-  if (entry.unopenable) return '이름이 UTF-8이 아니라 열 수 없어요'
-  return entry.kind === 'other' || entry.linkTo === 'other' ? '열 수 없는 종류의 파일이에요' : undefined
-}
+  /** 새 이름을 적는 줄 */
+  | { type: 'new'; key: string; level: number; kind: 'file' | 'dir' }
 
 const sortedLists = new WeakMap<FileEntry[], FileEntry[]>()
 /** 폴더 먼저, 이름순. 같은 목록은 한 번만 정렬한다 */
@@ -236,9 +243,10 @@ function sorted(entries: FileEntry[]): FileEntry[] {
   return done
 }
 
-/** 보이는 줄을 위에서부터 rows에 담는다 */
-function flatten(tree: Tree, showHidden: boolean, rows: Row[] = [], path = tree.root, level = 1): Row[] {
+/** 보이는 줄을 위에서부터 rows에 담는다. adding이 있으면 그 폴더의 맨 위에 적는 줄을 둔다 */
+function flatten(tree: Tree, showHidden: boolean, adding?: Edit, rows: Row[] = [], path = tree.root, level = 1): Row[] {
   const folder = tree.folders[path]
+  if (adding && adding.kind !== 'rename' && adding.folder === path) rows.push({ type: 'new', key: 'new', level, kind: adding.kind })
   if (folder?.error) rows.push({ type: 'error', key: `error:${path}`, level, text: folder.error, code: folder.code })
   if (!folder?.entries) {
     if (!folder?.error) rows.push({ type: 'loading', key: `loading:${path}`, level })
@@ -249,7 +257,7 @@ function flatten(tree: Tree, showHidden: boolean, rows: Row[] = [], path = tree.
   entries.forEach((entry, i) => {
     const open = isFolder(entry) && !entry.unopenable && Boolean(tree.expanded[entry.path])
     rows.push({ type: 'entry', entry, level, open, parent: path, position: i + 1, of: entries.length })
-    if (open) flatten(tree, showHidden, rows, entry.path, level + 1)
+    if (open) flatten(tree, showHidden, adding, rows, entry.path, level + 1)
   })
   if (folder.truncated) {
     rows.push({ type: 'note', key: `more:${path}`, level, text: `너무 많아서 ${folder.entries.length.toLocaleString('ko-KR')}개만 보여요` })
@@ -286,9 +294,24 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     const tab = tabs.find((t) => t.id === activeId)
     return tab?.kind === 'file' ? tab.path : undefined
   })
-  const rows = useMemo(() => flatten(tree, showHidden), [root, folders, expanded, showHidden])
+  const edit = useWork((s) => (s.edit?.serverId === serverId ? s.edit : undefined))
+  const adding = edit && edit.kind !== 'rename' ? edit : undefined
+  const renaming = edit?.kind === 'rename' ? edit.path : undefined
+  const clip = useWork((s) => s.clip)
+  const rows = useMemo(() => flatten(tree, showHidden, adding), [root, folders, expanded, showHidden, adding?.folder, adding?.kind])
   const entries = useMemo(() => rows.flatMap((row, index) => (row.type === 'entry' ? [{ row, index }] : [])), [rows])
   const [focused, setFocused] = useState<string | null>(null)
+  /** 일이 끝난 뒤 포커스를 줄 줄 */
+  const [land, setLand] = useState<string | null>(null)
+  /** 우클릭한 줄. 빈 곳이면 null */
+  const [menuAt, setMenuAt] = useState<string | null>(null)
+  /** 보이는 것 가운데 고른 것. 접힌 안쪽에 있는 것에는 아무것도 하지 않는다 */
+  const picked = useMemo(() => {
+    const visible = new Set(entries.map((e) => e.row.entry.path))
+    return new Set(pickedOf(tree).filter((path) => visible.has(path)))
+  }, [entries, tree.picked, tree.selected])
+  // 트리가 없어지면(서버를 바꾸거나 끊기면) 적던 것은 그만둔다
+  useEffect(() => cancelEdit, [])
   const [view, setView] = useState({ top: 0, height: 0 })
   const box = useRef<HTMLDivElement>(null)
   /** 아직 안 그린 줄로 옮길 때, 그린 뒤에 포커스를 준다 */
@@ -355,6 +378,92 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     else if (held) focus(entries[Math.min(spot.current, entries.length - 1)])
   }, [entries, focused])
 
+  // 적는 줄이 보이게
+  const editing = rows.findIndex((row) => row.type === 'new' || (row.type === 'entry' && row.entry.path === renaming))
+  useLayoutEffect(() => {
+    const element = box.current!
+    if (editing < 0) return
+    const top = editing * treeRowPx
+    if (top >= element.scrollTop && top + treeRowPx <= element.scrollTop + element.clientHeight) return
+    element.scrollTop = Math.max(0, top - element.clientHeight / 2)
+    setView({ top: element.scrollTop, height: element.clientHeight })
+  }, [editing < 0])
+
+  useLayoutEffect(() => {
+    if (land === null) return
+    const target = entries.find((e) => e.row.entry.path === land)
+    if (!target) return
+    setLand(null)
+    focus(target)
+  }, [entries, land])
+  /** 이름 칸이 끝났다. 만든 것이나 있던 줄로 */
+  const settled = (path?: string): void => setLand(path ?? focused ?? tree.selected)
+
+  /** 그 줄에서 하는 일의 대상: 고른 것 가운데 하나면 고른 것 모두, 아니면 그 줄 */
+  const targetsOf = (path: string): string[] => (picked.has(path) ? [...picked] : [path])
+  const unreadable = (paths: string[]): boolean => entries.some((e) => e.row.entry.unopenable && paths.includes(e.row.entry.path))
+
+  const rangeTo = (path: string): void => {
+    const at = (wantedPath: string | null | undefined): number => entries.findIndex((e) => e.row.entry.path === wantedPath)
+    const anchor = at(tree.anchor) >= 0 ? tree.anchor! : (focused ?? path)
+    const [from, to] = [at(anchor), at(path)].sort((a, b) => a - b) as [number, number]
+    pickRange(serverId, entries.slice(Math.max(0, from), to + 1).map((e) => e.row.entry.path), path, anchor)
+  }
+  const extend = (to: (typeof entries)[number] | undefined): void => {
+    if (!to) return
+    rangeTo(to.row.entry.path)
+    focus(to)
+  }
+
+  const pasteInto = (path: string | null): void => void paste(serverId, folderFor(tree, path))
+  const pasteOff = !clip ? '복사한 것이 없어요' : clip.serverId !== serverId ? '같은 서버 안에서만 붙여넣을 수 있어요' : undefined
+
+  /** 트리의 단축키. 맥은 ⌘, 다른 OS는 Ctrl */
+  const shortcut = (event: React.KeyboardEvent, entry: FileEntry): boolean => {
+    const mac = window.api.os === 'mac'
+    const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+    const targets = targetsOf(entry.path)
+    const off = unreadable(targets)
+    // 한글을 치던 중이어도 되게 글자가 아니라 자리(code)로 본다
+    if (command && event.code === 'KeyC') {
+      if (!off) (event.altKey ? copyPaths : (paths: string[]) => copyItems(serverId, paths))(targets)
+    } else if (command && event.code === 'KeyV' && !event.altKey && !event.shiftKey) {
+      if (!pasteOff) pasteInto(entry.path)
+    } else if (event.key === 'F2') {
+      if (!off && targets.length === 1) startRename(serverId, entry.path)
+    } else if (event.key === 'Delete' || (mac && event.key === 'Backspace')) {
+      if (!off && !event.repeat) void askRemove(serverId, targets)
+    } else return false
+    return true
+  }
+
+  const menu = (): MenuEntry[] => {
+    const entry = entries.find((e) => e.row.entry.path === menuAt)?.row.entry
+    const targets = entry ? targetsOf(entry.path) : []
+    const off = entry && unreadable(targets) ? '이름을 온전히 읽지 못한 것이 있어요' : undefined
+    const one = targets.length > 1 ? '하나를 골랐을 때 할 수 있어요' : undefined
+    const item = (label: string, icon: ReactNode, onSelect: () => void, more: { shortcut?: string; tip?: string; danger?: boolean } = {}): MenuEntry => ({ type: 'item', label, icon, onSelect, ...more })
+    const make = [
+      item('새 파일', <FilePlus />, () => startNew(serverId, 'file', menuAt)),
+      item('새 폴더', <FolderPlus />, () => startNew(serverId, 'dir', menuAt))
+    ]
+    const put = item('붙여넣기', <ClipboardPaste />, () => pasteInto(menuAt), { shortcut: keyText('filePaste'), tip: pasteOff })
+    if (!entry) return [put, ...make]
+    const mac = window.api.os === 'mac'
+    return [
+      item('열기', <SquareArrowOutUpRight />, () => (isFolder(entry) ? activate(entry) : openEntry(entry)), { shortcut: mac ? '⏎' : 'Enter', tip: off ?? closed(entry) ?? one }),
+      { type: 'separator' },
+      item('복사', <Copy />, () => copyItems(serverId, targets), { shortcut: keyText('fileCopy'), tip: off }),
+      { ...put, ...(off && { tip: off }) },
+      item('경로 복사', <Link />, () => copyPaths(targets), { shortcut: keyText('filePathCopy'), tip: off }),
+      { type: 'separator' },
+      item('이름 바꾸기', <PenLine />, () => startRename(serverId, entry.path), { shortcut: 'F2', tip: off ?? one }),
+      ...make,
+      { type: 'separator' },
+      item('삭제', <Trash2 />, () => void askRemove(serverId, targets), { shortcut: mac ? '⌫' : 'Delete', tip: off, danger: true })
+    ]
+  }
+
   /** 한 화면에 들어가는 줄 수에서 하나 뺀 만큼 */
   const page = (): number => Math.max(1, Math.floor((box.current?.clientHeight ?? 0) / treeRowPx) - 1)
 
@@ -373,10 +482,11 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   const first = Math.max(0, Math.floor(view.top / treeRowPx) - treeOverscanRows)
   const last = Math.min(rows.length, Math.ceil((view.top + view.height) / treeRowPx) + treeOverscanRows)
   const drawn = Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i)
-  // Tab의 자리와 포커스가 있는 줄은 굴려서 벗어나도 남긴다
-  if (current && (current.index < first || current.index >= last)) {
-    if (current.index < first) drawn.unshift(current.index)
-    else drawn.push(current.index)
+  // Tab의 자리와 포커스가 있는 줄, 적는 줄은 굴려서 벗어나도 남긴다
+  for (const index of [current?.index, editing]) {
+    if (index === undefined || index < 0 || drawn.includes(index)) continue
+    if (index < first) drawn.unshift(index)
+    else drawn.push(index)
   }
 
   const line = (index: number): ReactNode => {
@@ -386,6 +496,17 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
       return (
         <div key={row.key} style={at}>
           <GhostRow level={row.level} />
+        </div>
+      )
+    }
+    if (row.type === 'new') {
+      return (
+        <div key={row.key} style={{ ...at, paddingLeft: indent(row.level), zIndex: 10 }} className="flex items-center gap-1.5 pr-2">
+          <span className="w-3 flex-none" />
+          <span aria-hidden="true" className={cx('flex flex-none [&_svg]:size-3.5', row.kind === 'dir' ? 'text-accent' : 'text-ink-muted')}>
+            {row.kind === 'dir' ? <Folder /> : <File />}
+          </span>
+          <NameInput label={row.kind === 'dir' ? '새 폴더 이름' : '새 파일 이름'} folder={row.kind === 'dir'} onDone={settled} />
         </div>
       )
     }
@@ -429,13 +550,28 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         aria-posinset={row.position}
         aria-setsize={row.of}
         aria-expanded={expandable ? open : undefined}
-        aria-selected={tree.selected === entry.path}
+        aria-selected={picked.has(entry.path)}
         aria-disabled={why !== undefined}
         tabIndex={current?.index === index ? 0 : -1}
         onFocus={() => setFocused(entry.path)}
-        onClick={() => activate(entry)}
-        onDoubleClick={() => openEntry(entry)}
+        onClick={(event) => {
+          if (window.api.os === 'mac' ? event.metaKey : event.ctrlKey) togglePick(serverId, entry.path)
+          else if (event.shiftKey) rangeTo(entry.path)
+          else activate(entry)
+        }}
+        onDoubleClick={(event) => !(event.metaKey || event.ctrlKey || event.shiftKey) && openEntry(entry)}
+        onContextMenu={() => {
+          setMenuAt(entry.path)
+          if (!picked.has(entry.path)) selectPath(serverId, entry.path)
+        }}
         onKeyDown={(event) => {
+          if (shortcut(event, entry)) return void event.preventDefault()
+          if (event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault()
+            return extend(entries[order + (event.key === 'ArrowDown' ? 1 : -1)])
+          }
+          // 나머지 조합은 앱의 단축키에 남긴다
+          if (event.metaKey || event.ctrlKey || event.altKey) return
           const keys: Record<string, () => void> = {
             ArrowDown: () => focus(entries[order + 1]),
             ArrowUp: () => focus(entries[order - 1]),
@@ -459,7 +595,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
           event.preventDefault()
           action()
         }}
-        style={{ ...at, paddingLeft: indent(level) }}
+        style={{ ...at, paddingLeft: indent(level), ...(renaming === entry.path && { zIndex: 10 }) }}
         title={[name, why ?? note, hint].filter(Boolean).join(' · ')}
         className={cx(
           'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
@@ -471,7 +607,11 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         <span aria-hidden="true" className={cx('flex flex-none [&_svg]:size-3.5', folder ? 'text-accent' : 'text-ink-muted')}>
           {icon}
         </span>
-        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{name}</span>
+        {renaming === entry.path ? (
+          <NameInput initial={entry.name} label={`${name}의 새 이름`} folder={isFolder(entry)} onDone={settled} />
+        ) : (
+          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{name}</span>
+        )}
         {folders[entry.path]?.admin && (
           <span title="관리자 권한으로 보고 있어요" className="flex flex-none text-ink-muted">
             <Lock aria-hidden="true" className="size-3" />
@@ -486,21 +626,26 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   }
 
   return (
-    <div
-      ref={box}
-      role="tree"
-      aria-label="파일 트리"
-      className="min-h-0 flex-1 overflow-auto px-1.5 py-2"
-      onScroll={(event) => {
-        const { scrollTop, clientHeight } = event.currentTarget
-        scrolls.set(place, scrollTop)
-        setView({ top: scrollTop, height: clientHeight })
-      }}
-    >
-      <div role="none" className="relative" style={{ height: rows.length * treeRowPx }}>
-        {drawn.map(line)}
+    <ContextMenu entries={menu()}>
+      <div
+        ref={box}
+        role="tree"
+        aria-label="파일 트리"
+        aria-multiselectable="true"
+        className="min-h-0 flex-1 overflow-auto px-1.5 py-2"
+        onScroll={(event) => {
+          const { scrollTop, clientHeight } = event.currentTarget
+          scrolls.set(place, scrollTop)
+          setView({ top: scrollTop, height: clientHeight })
+        }}
+        // 줄이 먼저 자기를 적는다. 줄이 아닌 곳이면 빈 곳
+        onContextMenuCapture={() => setMenuAt(null)}
+      >
+        <div role="none" className="relative" style={{ height: rows.length * treeRowPx }}>
+          {drawn.map(line)}
+        </div>
       </div>
-    </div>
+    </ContextMenu>
   )
 }
 

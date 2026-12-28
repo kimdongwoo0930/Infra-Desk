@@ -106,6 +106,30 @@ export const files: InfraDeskApi['files'] = {
     return null
   },
   async drop() {},
+  // 예시 데이터의 파일은 바꾸지 않는다
+  async create() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async rename() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async removeLook() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async removeCount() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async removeDrop() {},
+  async remove() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async pasteLook() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async paste() {
+    return fail('failed', '예시 데이터는 바꾸지 않아요')
+  },
+  async pasteCancel() {},
   async sudoAsks() {
     return ok({ password: false, confirmed: false })
   },

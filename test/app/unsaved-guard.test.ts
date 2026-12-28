@@ -91,3 +91,14 @@ test('OS 창에서 취소한 뒤 화면이 풀려서 고른 것은 듣는다', a
   guard.answer(1, 'proceed')
   assert.equal(seen.quit, 1)
 })
+
+test('저장 안 한 것이 없어도 복사하는 중이면 묻고, 끄겠다고 하면 끈다', () => {
+  const seen = { quit: 0, asked: 0 }
+  const guard = createUnsavedGuard(() => void seen.quit++, 10_000, (reason) => reason === 'quit')
+  const window: GuardedWindow = { id: 1, ask: () => void seen.asked++, askOs: async () => false, close: () => {} }
+  assert.equal(guard.blocksClose(window), false)
+  assert.equal(guard.blocksQuit([window]), true)
+  guard.answer(1, 'proceed')
+  assert.deepEqual([seen.asked, seen.quit], [1, 1])
+  assert.equal(guard.blocksQuit([window]), false)
+})

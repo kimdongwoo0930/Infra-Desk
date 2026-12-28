@@ -17,8 +17,10 @@ export function ContextMenu({ children, entries, onOpen }: { children: ReactElem
         onKeyDown={(event) => {
           if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
           event.preventDefault()
-          const box = event.currentTarget.getBoundingClientRect()
-          event.currentTarget.dispatchEvent(
+          // 포커스가 안쪽 요소에 있으면 그 요소의 우클릭으로 친다
+          const at = event.target as HTMLElement
+          const box = at.getBoundingClientRect()
+          at.dispatchEvent(
             new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 16, clientY: box.bottom - 4 })
           )
         }}

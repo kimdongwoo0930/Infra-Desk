@@ -9,6 +9,12 @@ import type {
   SudoAsks,
   SaveOutcome,
   FileState,
+  PasteLook,
+  PasteMode,
+  Removed,
+  RemoveCount,
+  RemoveLook,
+  Renamed,
   KeyInput,
   KeyInspection,
   KeyRemoveResult,
@@ -124,6 +130,20 @@ export interface InfraDeskApi {
     progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
     /** 탭을 닫았다. 읽던 것을 그만두고 기억한 것을 버린다 */
     drop(serverId: string, path: string): Promise<void>
+    /** folder에 새 파일이나 폴더를 만들고 그 경로를 돌려준다. 같은 이름이 있으면 만들지 않는다 */
+    create(serverId: string, folder: string, name: string, kind: 'file' | 'dir'): Promise<Result<string>>
+    /** 같은 폴더 안에서 이름만 바꾼다. 있는 이름을 덮지 않는다 */
+    rename(serverId: string, path: string, name: string): Promise<Result<Renamed>>
+    /** 지우기 전에 본다. 지우는 길은 여기서 받은 번호뿐이다 */
+    removeLook(serverId: string, paths: string[]): Promise<Result<RemoveLook>>
+    removeCount(serverId: string, ticket: number): Promise<Result<RemoveCount>>
+    /** 삭제 창을 닫았다. 번호를 버린다 */
+    removeDrop(serverId: string): Promise<void>
+    remove(serverId: string, ticket: number): Promise<Result<Removed>>
+    /** 붙여넣기 전에 같은 이름이 있는지 본다 */
+    pasteLook(serverId: string, sources: string[], folder: string): Promise<Result<PasteLook[]>>
+    paste(serverId: string, source: string, folder: string, mode: PasteMode): Promise<Result<string>>
+    pasteCancel(serverId: string): Promise<void>
   }
   settings: {
     get(): Promise<Settings>

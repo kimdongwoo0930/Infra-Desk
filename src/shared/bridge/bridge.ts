@@ -1,7 +1,7 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
-import type { FileList, FileState, OpenedFile, SaveOutcome, SudoAsks } from '../models/files'
+import type { FileList, FileState, OpenedFile, PasteLook, PasteMode, Removed, RemoveCount, RemoveLook, Renamed, SaveOutcome, SudoAsks } from '../models/files'
 import type { SshConfigList, TailscaleList, TailscaleOpener } from '../models/importFrom'
 import type { KeyInput, KeyInspection, KeyRemoveResult, SshKey } from '../models/keys'
 import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/result'
@@ -95,6 +95,15 @@ export const INVOKE = {
   filesSudoAsks: 'files:sudoAsks',
   filesUnlock: 'files:unlock',
   filesUnlockCancel: 'files:unlockCancel',
+  filesCreate: 'files:create',
+  filesRename: 'files:rename',
+  filesRemoveLook: 'files:removeLook',
+  filesRemoveCount: 'files:removeCount',
+  filesRemoveDrop: 'files:removeDrop',
+  filesRemove: 'files:remove',
+  filesPasteLook: 'files:pasteLook',
+  filesPaste: 'files:paste',
+  filesPasteCancel: 'files:pasteCancel',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
@@ -216,6 +225,18 @@ export interface FilesBridge {
   check(serverId: string, path: string): Promise<FileState | null>
   progress(serverId: string, path: string): Promise<{ got: number; total: number } | null>
   drop(serverId: string, path: string): Promise<void>
+  /** 만든 것의 경로를 돌려준다 */
+  create(serverId: string, folder: string, name: string, kind: 'file' | 'dir'): Promise<Result<string>>
+  rename(serverId: string, path: string, name: string): Promise<Result<Renamed>>
+  /** 지우기 전에 본다. 지우는 길은 여기서 받은 번호뿐이다 */
+  removeLook(serverId: string, paths: string[]): Promise<Result<RemoveLook>>
+  removeCount(serverId: string, ticket: number): Promise<Result<RemoveCount>>
+  removeDrop(serverId: string): Promise<void>
+  remove(serverId: string, ticket: number): Promise<Result<Removed>>
+  pasteLook(serverId: string, sources: string[], folder: string): Promise<Result<PasteLook[]>>
+  /** 하나를 붙여넣고 그 경로를 돌려준다 */
+  paste(serverId: string, source: string, folder: string, mode: PasteMode): Promise<Result<string>>
+  pasteCancel(serverId: string): Promise<void>
 }
 
 /** 셸에서 오간 글은 화면과 main 사이를 지나가기만 한다. 번호는 main이 만든다 */

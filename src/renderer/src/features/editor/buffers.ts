@@ -11,10 +11,20 @@ export interface Buffer {
   /** 줄바꿈이 섞여 있어서 LF로 맞춰 열었고, 아직 저장해도 되는지 묻지 않았다 */
   mixed(): boolean
   agreeMixed(): void
+  /** 파일 이름이 바뀌었다. 글과 실행 취소 기록은 그대로 */
+  move(key: string): void
   dispose(): void
 }
 
 export const buffers = new Map<string, Buffer>()
+
+export function moveBuffer(from: string, to: string): void {
+  const buffer = buffers.get(from)
+  if (!buffer) return
+  buffers.delete(from)
+  buffers.set(to, buffer)
+  buffer.move(to)
+}
 
 export function dropBuffer(key: string): void {
   buffers.get(key)?.dispose()

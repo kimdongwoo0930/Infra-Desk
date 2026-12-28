@@ -26,6 +26,10 @@ export interface Tree {
   root: string
   expanded: Record<string, boolean>
   selected: string | null
+  /** 여러 개를 골랐을 때. 없으면 selected 하나 */
+  picked?: string[]
+  /** Shift로 고를 때의 시작 */
+  anchor?: string
   folders: Record<string, Folder>
   /** 보이게 굴려야 하는 줄 */
   reveal?: string | null
@@ -278,7 +282,49 @@ export function toggleFolder(serverId: string, path: string): void {
   }
 }
 
-export const selectPath = (serverId: string, path: string): void => change(serverId, () => ({ selected: path }))
+export const selectPath = (serverId: string, path: string): void => change(serverId, () => ({ selected: path, picked: undefined, anchor: path }))
+
+/** 고른 것들. 메뉴와 단축키가 이것에 한다 */
+export const pickedOf = (tree: Tree): string[] => tree.picked ?? (tree.selected ? [tree.selected] : [])
+
+/** ⌘/Ctrl로 누른 것 */
+export function togglePick(serverId: string, path: string): void {
+  change(serverId, (t) => {
+    const before = pickedOf(t)
+    const picked = before.includes(path) ? before.filter((other) => other !== path) : [...before, path]
+    return { picked, selected: picked.includes(path) ? path : (picked.at(-1) ?? null), anchor: path }
+  })
+}
+
+/** Shift로 고른 범위. path는 범위의 끝(지금 있는 줄) */
+export const pickRange = (serverId: string, paths: string[], path: string, anchor: string): void =>
+  change(serverId, () => ({ picked: paths, selected: path, anchor }))
+
+/** 만든 것, 바꾼 것, 붙인 것을 골라서 보이게 */
+export const showPaths = (serverId: string, paths: string[]): void =>
+  change(serverId, () => ({ picked: paths.length > 1 ? paths : undefined, selected: paths[0] ?? null, anchor: paths[0], reveal: paths[0] }))
+
+/** 이름이 바뀌었다. 펼친 것, 읽어 둔 것, 고른 것을 새 경로로 옮긴다 */
+export function moveTree(serverId: string, map: (path: string) => string): void {
+  const before = useFiles.getState().trees[serverId]
+  if (!before) return
+  const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+  change(serverId, (t) => ({
+    root: map(t.root),
+    selected: t.selected && map(t.selected),
+    picked: t.picked?.map(map),
+    anchor: t.anchor && map(t.anchor),
+    expanded: Object.fromEntries(Object.entries(t.expanded).map(([path, open]) => [map(path), open])),
+    folders: Object.fromEntries(
+      Object.entries(t.folders).map(([path, folder]) => [
+        map(path),
+        { ...folder, entries: folder.entries?.map((entry) => (map(entry.path) === entry.path ? entry : { ...entry, path: map(entry.path), name: nameOf(map(entry.path)) })) }
+      ])
+    )
+  }))
+  // 읽는 중이던 것은 옛 경로로 물어서 답을 버린다. 새 경로로 다시 읽는다
+  for (const [path, folder] of Object.entries(before.folders)) if (map(path) !== path && folder.loading) void readFolder(serverId, map(path))
+}
 
 /** 가고 있는 경로의 답. 같은 곳을 또 청하면 같이 기다린다 */
 const going = new Map<string, Promise<string | null>>()

@@ -127,7 +127,8 @@ function handleEdit(): void {
   })
 }
 
-const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs)
+// 맥은 창을 닫아도 앱이 남아서 복사가 이어진다
+const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs, (reason) => (reason === 'quit' || platform().os !== 'mac') && services.files.work.copies() > 0)
 
 const guarded = (window: BrowserWindow): GuardedWindow => ({
   id: window.webContents.id,
@@ -136,9 +137,9 @@ const guarded = (window: BrowserWindow): GuardedWindow => ({
     const leave = reason === 'quit' ? '끄기' : '닫기'
     const { response } = await dialog.showMessageBox(window, {
       type: 'warning',
-      message: '저장 안 한 파일이 있어요',
-      detail: `${names.slice(0, 10).join('\n')}\n\n화면이 답하지 않아서 저장할 수 없어요.`,
-      buttons: ['취소', `저장 안 하고 ${leave}`],
+      message: names.length ? '저장 안 한 파일이 있어요' : '복사하는 중이에요',
+      detail: names.length ? `${names.slice(0, 10).join('\n')}\n\n화면이 답하지 않아서 저장할 수 없어요.` : `${leave === '끄기' ? '끄면' : '창을 닫으면'} 멈춰요.`,
+      buttons: ['취소', names.length ? `저장 안 하고 ${leave}` : leave],
       defaultId: 0,
       cancelId: 0
     })

@@ -26,13 +26,14 @@ export interface UnsavedGuard {
   answer: (id: number, answer: QuitAnswer) => void
 }
 
-export function createUnsavedGuard(quit: () => void, silentMs: number): UnsavedGuard {
+/** busy: 저장 안 한 파일이 없어도 물어야 하는 일(복사)이 돌고 있다 */
+export function createUnsavedGuard(quit: () => void, silentMs: number, busy: (reason: QuitReason) => boolean = () => false): UnsavedGuard {
   const unsaved = new Map<number, string[]>()
   /** 버려도 된다고 한 창 */
   const approved = new Set<number>()
   const waiting = new Map<number, { window: GuardedWindow; reason: QuitReason; timer?: ReturnType<typeof setTimeout>; os?: boolean }>()
 
-  const held = (id: number): boolean => !approved.has(id) && (unsaved.get(id)?.length ?? 0) > 0
+  const held = (id: number, reason: QuitReason): boolean => !approved.has(id) && ((unsaved.get(id)?.length ?? 0) > 0 || busy(reason))
 
   const proceed = (id: number): void => {
     const asked = waiting.get(id)
@@ -83,12 +84,12 @@ export function createUnsavedGuard(quit: () => void, silentMs: number): UnsavedG
     },
     holds: (id) => (unsaved.get(id)?.length ?? 0) > 0,
     blocksClose: (window) => {
-      if (!held(window.id)) return false
+      if (!held(window.id, 'close')) return false
       ask(window, 'close')
       return true
     },
     blocksQuit: (windows) => {
-      const holding = windows.filter((window) => held(window.id))
+      const holding = windows.filter((window) => held(window.id, 'quit'))
       for (const window of holding) ask(window, 'quit')
       return holding.length > 0
     },

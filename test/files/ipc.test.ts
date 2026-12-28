@@ -21,7 +21,7 @@ test('아는 서버와 /로 시작하는 4096바이트 이하의 경로만 받�
   const asked: string[] = []
   const answer = async (value: string): Promise<Result<never>> => (asked.push(value), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`), sudoAsks: (id) => answer(id) , unlock: (_id, password) => answer(password), unlockCancel: () => {} },
+    { home: answer, list: (_id, path) => answer(path), read: (_id, path) => answer(path), progress: () => null, save: (_id, path) => answer(path), check: async () => null, settle: async () => null, drop: (_id, path) => void asked.push(`drop ${path}`), sudoAsks: (id) => answer(id) , unlock: (_id, password) => answer(password), unlockCancel: () => {}, work: {} as never },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => {
@@ -57,7 +57,7 @@ test('sudo 비밀번호는 줄바꿈과 NUL이 없는 1024자 이하의 글만 �
   const got: unknown[] = []
   const answer = async (...values: unknown[]): Promise<Result<never>> => (got.push(...values), { ok: false, code: 'x', message: '' })
   const handlers = createFileHandlers(
-    { home: answer, list: answer, read: answer, progress: () => null, save: (_id, _path, _ticket, _text, asAdmin) => answer(asAdmin), check: async () => null, settle: async () => null, drop: () => {}, sudoAsks: answer, unlock: (_id, password) => answer(password), unlockCancel: () => {} },
+    { home: answer, list: answer, read: answer, progress: () => null, save: (_id, _path, _ticket, _text, asAdmin) => answer(asAdmin), check: async () => null, settle: async () => null, drop: () => {}, sudoAsks: answer, unlock: (_id, password) => answer(password), unlockCancel: () => {}, work: {} as never },
     { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
   )
   const code = async (value: unknown): Promise<string> => ((await value) as { code: string }).code
@@ -100,4 +100,29 @@ test('쓰임이 맞는 이음 글자와 꾸밈 글자, 자모로 나뉜 한글�
 test('UTF-8로 적을 수 없는 경로는 받지 않는다', () => {
   for (const path of ['/a\uFFFD', '/a\ud800', '/\udc00/b']) assert.equal(isServerPath(path), false, JSON.stringify(path))
   assert.equal(isServerPath('/a/👨‍👩‍👧'), true)
+})
+
+test('바꾸는 일은 정리된 경로만, 정한 종류만 넘긴다', async () => {
+  const asked: unknown[][] = []
+  const take = (...values: unknown[]): Promise<Result<never>> => (asked.push(values), Promise.resolve({ ok: false, code: 'x', message: '' }))
+  const handlers = createFileHandlers(
+    { work: { create: take, rename: take, removeLook: take, removeCount: take, removeDrop: take, remove: take, pasteLook: take, paste: take, pasteCancel: take } } as never,
+    { servers: { get: (id: string) => (id === 's1' ? ({} as never) : undefined) } as never }
+  )
+  for (const path of ['/', 'a', '/a/', '/a/../b', '/a//b', '/a\0', '/a\ufffd', '/a\ud800']) {
+    handlers.rename('s1', path, 'x')
+    handlers.removeLook('s1', ['/ok', path])
+    handlers.paste('s1', path, '/to', 'new')
+  }
+  handlers.removeLook('s1', [])
+  handlers.removeLook('s1', Array.from({ length: 501 }, (_, i) => `/a/${i}`))
+  handlers.removeLook('other', ['/a'])
+  handlers.remove('s1', '1')
+  handlers.create('s1', '/a', 'n', 'link')
+  handlers.paste('s1', '/a', '/b', 'move')
+  assert.equal(asked.length, 0)
+  handlers.create('s1', '/', 'n', 'dir')
+  handlers.paste('s1', '/a', '/b', 'overwrite')
+  handlers.remove('s1', 1)
+  assert.equal(asked.length, 3)
 })

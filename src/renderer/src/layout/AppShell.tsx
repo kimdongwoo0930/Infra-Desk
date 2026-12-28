@@ -9,6 +9,8 @@ import { AddServer } from '../features/add-server/AddServer'
 import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
 import { AskDialog } from '../features/editor/AskDialog'
+import { DeleteDialog } from '../features/files/DeleteDialog'
+import { SameNameDialog } from '../features/files/SameNameDialog'
 import { SudoDialog } from '../features/sudo/SudoDialog'
 import { FileTab } from '../features/editor/FileTab'
 import { watchQuit } from '../features/editor/quit'
@@ -291,6 +293,8 @@ export function AppShell() {
       <EndLeftoverDialog />
       <AskDialog />
       <SudoDialog />
+      <DeleteDialog />
+      <SameNameDialog />
       <RemoveServerDialog
         serverId={removing}
         onRemoved={(name) => push({ tone: 'success', title: `${shortName(name)} 서버를 목록에서 삭제했어요` })}

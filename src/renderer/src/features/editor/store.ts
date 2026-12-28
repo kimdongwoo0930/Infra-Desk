@@ -7,7 +7,7 @@ import { useData } from '../../stores/data'
 import { loginOf } from '../../stores/files'
 import { notify } from '../../stores/notices'
 import { askOpen, onUnlocked } from '../sudo/ask'
-import { buffers, dropBuffer } from './buffers'
+import { buffers, dropBuffer, moveBuffer } from './buffers'
 
 export interface Doc {
   loading: boolean
@@ -130,6 +130,51 @@ export async function loadDoc(serverId: string, path: string): Promise<void> {
   setDoc(key, result.ok ? { loading: false, file: result.value } : { loading: false, error: result.message, code: result.code })
   // 실패가 늦게 와서 이미 다시 연결됐을 수 있다
   readAgain(serverId, path)
+}
+
+/** 이름이 바뀌어 옮긴 문서. 그때 닫히는 편집기가 새 자리에 커서를 적는다 */
+const movedTo = new Map<string, string>()
+
+export function keyNow(key: string): string {
+  const next = movedTo.get(key)
+  movedTo.delete(key)
+  return next ?? key
+}
+
+/** 이름이 바뀌었다. 저장 안 한 글, 실행 취소, 커서를 새 경로로 옮긴다. real은 링크를 거친 진짜 경로에 쓴다 */
+export function moveDocs(serverId: string, map: (path: string) => string, real: (path: string) => string): void {
+  const prefix = `${serverId}\0`
+  const docs: Record<string, Doc> = {}
+  for (const [key, doc] of Object.entries(useDocs.getState().docs)) {
+    if (!key.startsWith(prefix)) {
+      docs[key] = doc
+      continue
+    }
+    const next = docKey(serverId, map(key.slice(prefix.length)))
+    const realPath = doc.file?.realPath
+    const moved = realPath && real(realPath) !== realPath ? { ...doc, file: { ...doc.file!, realPath: real(realPath) } } : doc
+    if (next === key) {
+      docs[key] = moved
+      continue
+    }
+    // 읽는 중이던 것은 옛 경로로 물었다. 버리면 탭이 새 경로로 다시 읽는다
+    if (doc.loading) {
+      latest.delete(key)
+      continue
+    }
+    docs[next] = moved
+    moveBuffer(key, next)
+    movedTo.set(key, next)
+    setTimeout(() => movedTo.delete(key))
+    const view = viewStates.get(key)
+    viewStates.delete(key)
+    if (view) viewStates.set(next, view)
+    latest.delete(key)
+    if (dropped.delete(key)) dropped.add(next)
+  }
+  useDocs.setState({ docs })
+  // 저절로 읽지 않기로 한 것은 새 이름으로도
+  useHeld.setState((s) => ({ held: s.held.map((key) => (key.startsWith(prefix) ? docKey(serverId, map(key.slice(prefix.length))) : key)) }))
 }
 
 export function dropDoc(serverId: string, path: string): void {

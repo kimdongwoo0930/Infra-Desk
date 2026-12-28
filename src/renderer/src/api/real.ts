@@ -142,7 +142,16 @@ export const api: InfraDeskApi = {
     settle: async (serverId, path) => window.api.files.settle(serverId, path),
     check: async (serverId, path) => window.api.files.check(serverId, path),
     progress: async (serverId, path) => window.api.files.progress(serverId, path),
-    drop: async (serverId, path) => window.api.files.drop(serverId, path)
+    drop: async (serverId, path) => window.api.files.drop(serverId, path),
+    create: (serverId, folder, name, kind) => later(async () => window.api.files.create(serverId, folder, name, kind)),
+    rename: (serverId, path, name) => later(async () => window.api.files.rename(serverId, path, name)),
+    removeLook: (serverId, paths) => later(async () => window.api.files.removeLook(serverId, paths)),
+    removeCount: (serverId, ticket) => later(async () => window.api.files.removeCount(serverId, ticket)),
+    removeDrop: async (serverId) => window.api.files.removeDrop(serverId),
+    remove: (serverId, ticket) => later(async () => window.api.files.remove(serverId, ticket)),
+    pasteLook: (serverId, sources, folder) => later(async () => window.api.files.pasteLook(serverId, sources, folder)),
+    paste: (serverId, source, folder, mode) => later(async () => window.api.files.paste(serverId, source, folder, mode)),
+    pasteCancel: async (serverId) => window.api.files.pasteCancel(serverId)
   },
   settings: {
     async get() {

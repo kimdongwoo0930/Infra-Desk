@@ -15,7 +15,7 @@ import { useEffect, useRef } from 'react'
 import { editorColorLineMaxChars, fileOpenSettleMs } from '../../../../../shared/config/limits'
 import { useData } from '../../../stores/data'
 import type { Language } from '../describe'
-import { markOpening, touched, viewStates } from '../store'
+import { markOpening, touched, viewStates, keyNow } from '../store'
 import { modelFor } from './models'
 import { applyTheme } from './theme'
 
@@ -77,7 +77,7 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
     markOpening(docKey, true)
     let settled: ReturnType<typeof setTimeout> | undefined
     const drawn = requestAnimationFrame(() => (settled = setTimeout(() => markOpening(docKey, false), fileOpenSettleMs)))
-    const { model } = modelFor(docKey, { revision, text: first + (tail ?? ''), language, onChange: () => touched(docKey) })
+    const { model } = modelFor(docKey, { revision, text: first + (tail ?? ''), language, onChange: touched })
     const editor = monaco.editor.create(host.current!, {
       model,
       theme: 'infradesk',
@@ -160,7 +160,7 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
 
     return () => {
       const atEnd = editor.getScrollTop() > 0 && editor.getScrollTop() + editor.getLayoutInfo().height >= editor.getScrollHeight() - 2
-      viewStates.set(docKey, { state: editor.saveViewState(), atEnd, revision })
+      viewStates.set(keyNow(docKey), { state: editor.saveViewState(), atEnd, revision })
       box.removeEventListener('beforeinput', history, true)
       moved.dispose()
       cancelAnimationFrame(drawn)

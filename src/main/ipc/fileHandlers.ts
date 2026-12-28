@@ -1,15 +1,26 @@
 // 화면이 파일에 보낸 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE } from '../../shared/bridge/bridge'
 import { fail } from '../../shared/rules/serverRules'
+import { fileSelectionMax } from '../../shared/config/limits'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { isCleanPath, isServerPath, normalizePath } from '../../shared/rules/path'
 import type { ServerFiles } from '../ssh/files/files'
+import type { PasteMode } from '../../shared/models/files'
 import type { DataService } from '../store/dataService'
 import { isId } from './validate'
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
-export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel'>, data: Pick<DataService, 'servers'>) {
+/** 지우고 바꾸는 일은 경로를 고쳐 주지 않는다. /도 받지 않는다 */
+const isItem = (path: unknown): path is string => isCleanPath(path) && path !== '/'
+const isItems = (paths: unknown): paths is string[] => Array.isArray(paths) && paths.length > 0 && paths.length <= fileSelectionMax && paths.every(isItem)
+// 이름의 규칙은 files.work가 본다. 여기서는 터무니없이 긴 것만 막는다
+const isName = (name: unknown): name is string => typeof name === 'string' && name.length <= 1024
+const PASTE_MODES: readonly PasteMode[] = ['new', 'rename', 'overwrite']
+
+type HandledFiles = Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel' | 'work'>
+
+export function createFileHandlers(files: HandledFiles, data: Pick<DataService, 'servers'>) {
   const known = (id: unknown): id is string => isId(id) && data.servers.get(id) !== undefined
   return {
     home: (serverId: unknown) => (known(serverId) ? files.home(serverId) : invalid()),
@@ -32,12 +43,24 @@ export function createFileHandlers(files: Pick<ServerFiles, 'home' | 'list' | 'r
     // 지운 서버의 것도 버릴 수 있게 서버가 있는지는 보지 않는다
     drop: (serverId: unknown, path: unknown) => {
       if (isId(serverId) && isServerPath(path)) files.drop(serverId, normalizePath(path))
-    }
+    },
+    create: (serverId: unknown, folder: unknown, name: unknown, kind: unknown) =>
+      known(serverId) && isCleanPath(folder) && isName(name) && (kind === 'file' || kind === 'dir') ? files.work.create(serverId, folder, name, kind) : invalid(),
+    rename: (serverId: unknown, path: unknown, name: unknown) => (known(serverId) && isItem(path) && isName(name) ? files.work.rename(serverId, path, name) : invalid()),
+    removeLook: (serverId: unknown, paths: unknown) => (known(serverId) && isItems(paths) ? files.work.removeLook(serverId, paths) : invalid()),
+    removeCount: (serverId: unknown, ticket: unknown) => (known(serverId) && Number.isSafeInteger(ticket) ? files.work.removeCount(serverId, ticket as number) : invalid()),
+    removeDrop: (serverId: unknown) => void (isId(serverId) && files.work.removeDrop(serverId)),
+    remove: (serverId: unknown, ticket: unknown) => (known(serverId) && Number.isSafeInteger(ticket) ? files.work.remove(serverId, ticket as number) : invalid()),
+    pasteLook: (serverId: unknown, sources: unknown, folder: unknown) =>
+      known(serverId) && isItems(sources) && isCleanPath(folder) ? files.work.pasteLook(serverId, sources, folder) : invalid(),
+    paste: (serverId: unknown, source: unknown, folder: unknown, mode: unknown) =>
+      known(serverId) && isItem(source) && isCleanPath(folder) && PASTE_MODES.includes(mode as PasteMode) ? files.work.paste(serverId, source, folder, mode as PasteMode) : invalid(),
+    pasteCancel: (serverId: unknown) => void (isId(serverId) && files.work.pasteCancel(serverId))
   }
 }
 
 /** ipcMain에 올리는 모양 */
-export function fileChannels(files: Pick<ServerFiles, 'home' | 'list' | 'read' | 'save' | 'settle' | 'check' | 'progress' | 'drop' | 'sudoAsks' | 'unlock' | 'unlockCancel'>, data: Pick<DataService, 'servers'>) {
+export function fileChannels(files: HandledFiles, data: Pick<DataService, 'servers'>) {
   const h = createFileHandlers(files, data)
-  return { [INVOKE.filesHome]: h.home, [INVOKE.filesList]: h.list, [INVOKE.filesRead]: h.read, [INVOKE.filesProgress]: h.progress, [INVOKE.filesSave]: h.save, [INVOKE.filesCheck]: h.check, [INVOKE.filesSettle]: h.settle, [INVOKE.filesDrop]: h.drop, [INVOKE.filesSudoAsks]: h.sudoAsks, [INVOKE.filesUnlock]: h.unlock, [INVOKE.filesUnlockCancel]: h.unlockCancel } satisfies Record<string, (...args: unknown[]) => unknown>
+  return { [INVOKE.filesHome]: h.home, [INVOKE.filesList]: h.list, [INVOKE.filesRead]: h.read, [INVOKE.filesProgress]: h.progress, [INVOKE.filesSave]: h.save, [INVOKE.filesCheck]: h.check, [INVOKE.filesSettle]: h.settle, [INVOKE.filesDrop]: h.drop, [INVOKE.filesSudoAsks]: h.sudoAsks, [INVOKE.filesUnlock]: h.unlock, [INVOKE.filesUnlockCancel]: h.unlockCancel, [INVOKE.filesCreate]: h.create, [INVOKE.filesRename]: h.rename, [INVOKE.filesRemoveLook]: h.removeLook, [INVOKE.filesRemoveCount]: h.removeCount, [INVOKE.filesRemoveDrop]: h.removeDrop, [INVOKE.filesRemove]: h.remove, [INVOKE.filesPasteLook]: h.pasteLook, [INVOKE.filesPaste]: h.paste, [INVOKE.filesPasteCancel]: h.pasteCancel } satisfies Record<string, (...args: unknown[]) => unknown>
 }

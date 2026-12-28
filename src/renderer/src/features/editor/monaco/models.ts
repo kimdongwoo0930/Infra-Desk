@@ -9,8 +9,8 @@ export interface Source {
   revision: number
   text: string
   language: Language
-  /** 고친 상태가 바뀔 수 있을 때 */
-  onChange: () => void
+  /** 고친 상태가 바뀔 수 있을 때. key는 그때의 것(이름이 바뀌면 달라진다) */
+  onChange: (key: string) => void
 }
 
 interface Entry {
@@ -20,6 +20,8 @@ interface Entry {
   replace: (text: string) => void
   /** 줄바꿈이 섞여 있어서 LF로 맞췄다 */
   mixed: boolean
+  /** 마지막에 청한 글 종류. 긴 줄 때문에 글자색을 뺀 것과 구별한다 */
+  language: Language
 }
 
 const entries = new Map<string, Entry>()
@@ -52,7 +54,15 @@ function plainIfLong(model: monaco.editor.ITextModel, from = 1, to = model.getLi
 
 export function modelFor(key: string, { revision, text, language, onChange }: Source): Entry {
   const found = entries.get(key)
-  if (found?.revision === revision) return found
+  if (found?.revision === revision) {
+    // 확장자가 바뀌었다
+    if (found.language !== language) {
+      found.language = language
+      monaco.editor.setModelLanguage(found.model, language)
+      plainIfLong(found.model)
+    }
+    return found
+  }
   // 다시 읽은 것은 편집 하나로 넣는다. ⌘Z로 버린 글이 돌아온다(저장 안 됨)
   if (found && !found.mixed && sameEol(found.model, text) && found.model.getLanguageId() === language) {
     found.revision = revision
@@ -71,9 +81,10 @@ export function modelFor(key: string, { revision, text, language, onChange }: So
       model.pushStackElement()
     }
     saved = model.getAlternativeVersionId()
-    onChange()
+    onChange(at)
   }
-  const entry: Entry = { model, revision, replace, mixed: settle(model, text) }
+  let at = key
+  const entry: Entry = { model, revision, replace, mixed: settle(model, text), language }
   entries.set(key, entry)
   plainIfLong(model)
   let saved = model.getAlternativeVersionId()
@@ -82,7 +93,7 @@ export function modelFor(key: string, { revision, text, language, onChange }: So
     const [only] = changes
     if (changes.length === 1) plainIfLong(model, only!.range.startLineNumber, only!.range.startLineNumber + (only!.text.match(/\n/g)?.length ?? 0))
     else plainIfLong(model)
-    onChange()
+    onChange(at)
   })
   buffers.set(key, {
     text: () => model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true),
@@ -91,10 +102,15 @@ export function modelFor(key: string, { revision, text, language, onChange }: So
     isDirty: () => model.getAlternativeVersionId() !== saved,
     mixed: () => entry.mixed,
     agreeMixed: () => void (entry.mixed = false),
+    move: (next) => {
+      entries.delete(at)
+      at = next
+      entries.set(at, entry)
+    },
     dispose: () => {
       changed.dispose()
       model.dispose()
-      entries.delete(key)
+      entries.delete(at)
     }
   })
   return entry

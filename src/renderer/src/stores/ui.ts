@@ -133,6 +133,21 @@ export function openFile(serverId: string, path: string): boolean {
   return true
 }
 
+/** 파일 이름이 바뀌었다. 탭의 자리와 순서는 둔 채 id와 경로만 바꾼다 */
+export function moveFileTabs(serverId: string, map: (path: string) => string): void {
+  if (!useUi.getState().tabs[serverId]) return
+  setTabs(serverId, (current) => {
+    let activeId = current.activeId
+    const tabs = current.tabs.map((tab) => {
+      if (tab.kind !== 'file' || map(tab.path) === tab.path) return tab
+      const path = map(tab.path)
+      if (activeId === tab.id) activeId = fileTabId(path)
+      return { ...tab, id: fileTabId(path), path }
+    })
+    return { ...current, tabs, activeId }
+  })
+}
+
 export function setTerminalState(serverId: string, tabId: string, state: TerminalState, tmux: boolean): void {
   if (!useUi.getState().tabs[serverId]?.tabs.some((t) => t.id === tabId && t.kind === 'terminal' && (t.state !== state || Boolean(t.tmux) !== tmux))) return
   setTabs(serverId, (t) => ({

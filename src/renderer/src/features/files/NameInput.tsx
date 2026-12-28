@@ -1,0 +1,66 @@
+// 트리 줄에서 바로 이름을 적는 칸. Enter로 끝내고 Esc나 빈 칸은 그만둔다
+import { useEffect, useId, useRef, useState } from 'react'
+import { splitName } from '../../../../shared/rules/fileName'
+import { inputClass } from '../../components/ui/Field'
+import { cx } from '../../components/ui/cx'
+import { isComposing } from '../../components/ui/ime'
+import { cancelEdit, submitEdit, useWork } from './store'
+
+export function NameInput({ initial = '', label, folder = false, onDone }: { initial?: string; label: string; folder?: boolean; onDone: (path?: string) => void }) {
+  const [value, setValue] = useState(initial)
+  const error = useWork((s) => s.edit?.error)
+  const sending = useWork((s) => s.edit?.sending === true)
+  const input = useRef<HTMLInputElement>(null)
+  const id = useId()
+
+  useEffect(() => {
+    // 메뉴가 닫히며 포커스를 돌려준 뒤에 잡는다
+    const timer = setTimeout(() => {
+      const box = input.current
+      if (!box) return
+      box.focus()
+      // 확장자는 두고 이름만
+      box.setSelectionRange(0, folder ? box.value.length : splitName(box.value)[0].length)
+    })
+    return () => clearTimeout(timer)
+  }, [folder])
+
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input
+        ref={input}
+        type="text"
+        aria-label={label}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? id : undefined}
+        spellCheck={false}
+        readOnly={sending}
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value)
+          if (error) useWork.setState((s) => ({ edit: s.edit && { ...s.edit, error: undefined } }))
+        }}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          // 트리의 단축키가 받지 않게
+          event.stopPropagation()
+          if (isComposing(event.nativeEvent)) return
+          if (event.key === 'Escape') {
+            cancelEdit()
+            onDone()
+          }
+          if (event.key === 'Enter') void submitEdit(value).then((path) => (path !== undefined || !useWork.getState().edit) && onDone(path))
+        }}
+        // 다른 곳을 누르면 그만둔다. 창을 바꾼 것은 그대로 둔다
+        onBlur={() => document.hasFocus() && !sending && cancelEdit()}
+        className={cx(inputClass, 'h-6 w-full rounded-sm px-1')}
+      />
+      {error && (
+        <p id={id} role="alert" className="absolute inset-x-0 top-full z-10 rounded-b-sm border border-line bg-surface px-2 py-1 text-small whitespace-normal text-danger shadow-dialog">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}

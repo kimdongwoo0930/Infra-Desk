@@ -98,7 +98,16 @@ const files: FilesBridge = {
   drop: call(INVOKE.filesDrop),
   sudoAsks: call(INVOKE.filesSudoAsks),
   unlock: call(INVOKE.filesUnlock),
-  unlockCancel: call(INVOKE.filesUnlockCancel)
+  unlockCancel: call(INVOKE.filesUnlockCancel),
+  create: call(INVOKE.filesCreate),
+  rename: call(INVOKE.filesRename),
+  removeLook: call(INVOKE.filesRemoveLook),
+  removeCount: call(INVOKE.filesRemoveCount),
+  removeDrop: call(INVOKE.filesRemoveDrop),
+  remove: call(INVOKE.filesRemove),
+  pasteLook: call(INVOKE.filesPasteLook),
+  paste: call(INVOKE.filesPaste),
+  pasteCancel: call(INVOKE.filesPasteCancel)
 }
 
 const terminal: TerminalBridge = {
