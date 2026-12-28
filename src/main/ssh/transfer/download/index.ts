@@ -104,6 +104,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         let temp: string | undefined
+        let restricted = false
         try {
           temp = await downloadFile({
             session,
@@ -116,11 +117,12 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             slots,
             workers: parallel,
             unknownMax,
+            restricted: () => (restricted = true),
             temp: (path) => temps.add((temp = path)),
             progress
           })
           if (signal.aborted) return
-          const final = await place(root, temp, folder, job.name, job.mode)
+          const final = await place(root, temp, folder, job.name, job.mode, undefined, restricted)
           if (!job.folder) {
             made.path = final
             named(basename(final))

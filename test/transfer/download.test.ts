@@ -228,3 +228,32 @@ test('폴더의 줄은 그 안에서 건너뛴 수를 갖고, 한 줄씩 지운�
   s.transfers.remove(done[0]!.id)
   assert.deepEqual(s.transfers.list().map((line) => line.name), ['one'])
 })
+
+test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있던 파일의 것', { skip: skip || process.platform === 'win32' }, async (t) => {
+  const s = await boxed(t)
+  const mode = (path: string): number => statSync(path).mode & 0o777
+  const make = (path: string, bits: number): void => {
+    writeFileSync(path, 'x')
+    chmodSync(path, bits)
+  }
+  for (const [name, bits] of [['secret', 0o600], ['script', 0o700], ['shared', 0o640], ['open', 0o755], ['kept', 0o644], ['tool', 0o600]] as const) make(s.at(name), bits)
+  mkdirSync(s.at('folder'))
+  make(s.at('folder', 'key'), 0o400)
+  make(s.local('kept'), 0o660)
+  make(s.local('tool'), 0o750)
+  /** 이 PC에서 새 파일이 보통 갖는 권한 */
+  writeFileSync(s.local('usual'), '')
+  const usual = mode(s.local('usual'))
+
+  const names = ['secret', 'script', 'shared', 'open', 'kept', 'tool', 'folder']
+  const paths = names.map((name) => s.at(name))
+  const look = ok(await s.transfers.look(s.id, paths))
+  assert.deepEqual(look.same.map((same) => same.name).sort(), ['kept', 'tool'])
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+  const lines = await s.settled()
+  assert.ok(lines.every((line) => line.state === 'done'))
+  assert.deepEqual(
+    ['secret', 'script', 'folder/key', 'shared', 'open', 'kept', 'tool'].map((name) => mode(s.local(name))),
+    [0o600, 0o600, 0o600, usual, usual, 0o660, 0o750]
+  )
+})

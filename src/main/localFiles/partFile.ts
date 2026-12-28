@@ -1,9 +1,10 @@
 // 받는 동안의 임시 파일과, 다 받은 뒤 진짜 이름 주기. 이미 있는 것은 덮어쓰기로 답한 것만 바뀐다
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../store/jsonDoc'
 import { numbered } from '../../shared/rules/localName'
+import { platform } from '../system/platform'
 import { codeOf, inside, LocalError, localError } from './downloadFolder'
 
 /** 같은 이름이 있으면. fail: 그만둔다. next: 다음 번호 */
@@ -14,8 +15,8 @@ export async function createPart(root: string, folder: string): Promise<{ path: 
   await inside(root, folder)
   const path = join(folder, `.infradesk-${randomBytes(12).toString('hex')}.part`)
   try {
-    // wx: 있는 것도 링크도 열지 않는다
-    return { path, file: await open(path, 'wx') }
+    // wx: 있는 것도 링크도 열지 않는다. 받는 동안은 나만 읽는다
+    return { path, file: await open(path, 'wx', 0o600) }
   } catch (error) {
     throw localError(error)
   }
@@ -29,15 +30,24 @@ const kindAt = (path: string) =>
     throw localError(error)
   })
 
-/** 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로 */
+/** 이름을 주기 전에 권한을 정한다. 권한이 없는 디스크(exFAT)에서 안 되는 것은 넘어간다 */
+const permit = async (temp: string, mode: number): Promise<void> => {
+  if (platform().hasFileModes) await chmod(temp, mode).catch(() => {})
+}
+
+/**
+ * 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로.
+ * 권한: 덮어쓰면 있던 파일의 것(실행 비트도 그대로), 새 파일은 보통의 것이고 restricted(서버에서 주인만 읽던 것)면 나만
+ */
 /** move는 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', move: typeof rename = rename): Promise<string> {
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', move: typeof rename = rename, restricted = false): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)
     if (there) {
       if (!there.isFile()) throw new LocalError('not-file')
+      await permit(temp, there.mode & 0o777)
       await replaceFile(temp, target, move).catch((error: unknown) => {
         throw localError(error)
       })
@@ -47,15 +57,23 @@ export async function place(root: string, temp: string, folder: string, name: st
   }
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const target = join(folder, numbered(name, n, false))
+    /** 이 PC에서 새 파일이 보통 갖는 권한(umask) */
+    let usual: number
     try {
       // 빈 파일로 이름을 먼저 잡고 그 위에 바꿔 넣는다. rename만 하면 있던 것을 말없이 덮는다. 하드 링크가 없는 디스크에서도 된다
-      await (await open(target, 'wx')).close()
+      const held = await open(target, 'wx')
+      try {
+        usual = (await held.stat()).mode & 0o777
+      } finally {
+        await held.close()
+      }
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw localError(error)
       if (mode === 'fail') break
       continue
     }
     try {
+      await permit(temp, restricted ? 0o600 : usual)
       await replaceFile(temp, target, move)
       return target
     } catch (error) {

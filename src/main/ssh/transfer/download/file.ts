@@ -50,6 +50,8 @@ export interface Download {
   /** 이 파일이 한꺼번에 청하는 조각 수의 위 */
   workers: number
   unknownMax: number
+  /** 서버에서 주인만 읽고 쓰는 파일이다(그룹과 남의 권한이 없다) */
+  restricted: () => void
   /** 임시 파일이 생겼다. 앱이 꺼질 때 지우려고 */
   temp: (path: string) => void
   progress: (bytes: number, watermark: number) => void
@@ -83,6 +85,7 @@ export async function downloadFile(job: Download): Promise<string> {
   try {
     const attrs = await session.fstat(handle).catch((error: unknown) => Promise.reject(remoteError(error)))
     if (!regular(attrs)) throw new DownloadError('not-regular')
+    if ((whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) === 0) job.restricted()
     // 크기는 연 때의 것만큼만. 커지는 로그도 끝난다
     const size = whole(attrsOf(attrs)['size'], Number.MAX_SAFE_INTEGER)
     const modified = whole(attrsOf(attrs)['mtime'], 0xffffffff)
@@ -161,7 +164,7 @@ export async function downloadFile(job: Download): Promise<string> {
     })
     await Promise.race([size > 0 ? sized() : unsized(), cancelled])
 
-    // 권한은 싣지 않는다. 수정한 때만
+    // 권한은 이름을 줄 때 정한다(partFile.ts). 여기서는 수정한 때만
     if (modified > 0) await out.utimes(new Date(), new Date(modified * 1000)).catch(() => {})
     await out.close().catch((error: unknown) => Promise.reject(localError(error)))
     file = undefined
