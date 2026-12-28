@@ -41,6 +41,8 @@ export const removeScript = (parent: string, name: string, marks: OpMarks): Scri
   script('폴더 삭제', 'danger', [
     say(marks.start),
     ...assign({ p: parent, n: name }),
+    // 여기로 잘못된 이름이 오면 rm이 폴더 전체로 간다. 앞에서 무엇을 보냈든 글이 스스로 막는다
+    `case $n in ''|.|..|*/*) exit ${OP_EXIT.protected};; esac`,
     `cd -P -- "$p" 2>/dev/null || exit ${OP_EXIT.noFolder}`,
     `[ -d "./$n" ] && [ ! -L "./$n" ] || exit ${OP_EXIT.changed}`,
     // 이름 끝의 줄바꿈이 $( )에서 잘리지 않게 x를 붙였다 뗀다
@@ -102,9 +104,18 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     say(marks.done)
   ])
 
-/** 우리가 만든 임시 이름(.infradesk-…)을 지운다 */
+/** 우리가 만든 임시 이름(.infradesk- + 16진수 24자)만 지운다 */
 export const discardScript = (path: string, marks: OpMarks): Script =>
-  script('임시 파일 삭제', 'change', [say(marks.start), ...assign({ t: path }), 'find "$t" -type d -exec chmod u+w {} + 2>/dev/null', 'rm -rf -- "$t"', say(marks.done)])
+  script('임시 파일 삭제', 'change', [
+    say(marks.start),
+    ...assign({ t: path }),
+    'b=${t##*/}; x=${b#.infradesk-}',
+    `[ "$x" != "$b" ] && [ \${#x} = 24 ] || exit ${OP_EXIT.protected}`,
+    `case $x in *[!0-9a-f]*) exit ${OP_EXIT.protected};; esac`,
+    'find "$t" -type d -exec chmod u+w {} + 2>/dev/null',
+    'rm -rf -- "$t"',
+    say(marks.done)
+  ])
 
 /** 덮어쓰기 전에: 원본과 다른 파일인지 보고, 새 내용(temp)과 지금 내용(target)의 cksum을 찍는다 */
 export const sumsScript = (source: string, temp: string, target: string, marks: OpMarks): Script =>

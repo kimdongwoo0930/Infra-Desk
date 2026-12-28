@@ -76,4 +76,4 @@ export const adminIdleMs = 15 * 60_000
 export const adminMaxMs = 60 * 60_000
 
 /** 관리자 권한 저장의 창을 저장할 때마다 띄운다. false면 확인한 파일은 그때부터 adminIdleMs 동안 묻지 않는다 */
-export const adminSaveAsksEachTime: boolean = true
+export const adminSaveAsksEachTime: boolean = false
