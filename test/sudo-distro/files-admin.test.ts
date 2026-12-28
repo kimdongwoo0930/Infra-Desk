@@ -52,19 +52,61 @@ for (const user of ['idadmin', 'idnopass'] as const) {
 
 test('지우는 동안 남이 안의 폴더를 링크로 바꿔도 밖의 파일은 그대로다', { skip: off }, async (t) => {
   const s = await ready(t, 'idadmin')
+  /** 지우는 동안 진짜로 바꿔치기한 횟수 */
+  let overlapped = 0
   for (let round = 0; round < 5; round++) {
-    root(`rm -rf ${WORK}/race ${OUTSIDE}/big
+    root(`rm -rf ${WORK}/race ${OUTSIDE}/big /tmp/idr-race-*
 mkdir -p ${WORK}/race/mine ${OUTSIDE}/big
 chown idplain ${WORK}/race/mine
 i=0; while [ $i -lt 300 ]; do printf v > ${OUTSIDE}/big/f$i; i=$((i+1)); done
 mkdir ${WORK}/race/mine/d; i=0; while [ $i -lt 300 ]; do printf x > ${WORK}/race/mine/d/f$i; i=$((i+1)); done
 chown -R idplain ${WORK}/race/mine`)
-    // idplain은 자기 폴더 안의 d를 진짜 폴더와 링크로 계속 바꾼다
-    execFileSync('docker', ['exec', '-d', '-u', 'idplain', CONTAINER!, 'sh', '-c', `cd ${WORK}/race/mine; n=0; while [ -d . ] && [ $n -lt 20000 ]; do mv d real 2>/dev/null; ln -s ${quote(`${OUTSIDE}/big`)} d 2>/dev/null; rm d 2>/dev/null; mv real d 2>/dev/null; n=$((n+1)); done`])
-    const look = ok(await s.files.work.removeLook(s.id, [`${WORK}/race`], true))
-    await s.files.work.remove(s.id, look.ticket)
+    // idplain은 자기 폴더 안의 d를 진짜 폴더와 링크로 계속 바꾼다. 바꾼 횟수를 적고, 멈추라는 파일이 생기면 끝낸다
+    execFileSync('docker', ['exec', '-d', '-u', 'idplain', CONTAINER!, 'sh', '-c', `cd ${WORK}/race/mine; n=0; while [ ! -e /tmp/idr-race-stop ] && [ -d . ]; do mv d real 2>/dev/null; ln -s ${quote(`${OUTSIDE}/big`)} d 2>/dev/null && { n=$((n+1)); echo $n > /tmp/idr-race-count; }; rm d 2>/dev/null; mv real d 2>/dev/null; done; : > /tmp/idr-race-done`])
+    const count = (): number => Number(root('cat /tmp/idr-race-count 2>/dev/null || echo 0'))
+    try {
+      const look = ok(await s.files.work.removeLook(s.id, [`${WORK}/race`], true))
+      const before = count()
+      await s.files.work.remove(s.id, look.ticket)
+      overlapped += count() - before
+    } finally {
+      // 끝난 것을 보고 다음 판으로. 남아 있으면 다음 판을 차리는 것과 부딪힌다
+      root(': > /tmp/idr-race-stop; i=0; while [ ! -e /tmp/idr-race-done ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -e /tmp/idr-race-done ]')
+    }
     assert.equal(root(`ls ${OUTSIDE}/big | wc -l`).trim(), '300', `${round}번째`)
   }
+  assert.ok(overlapped > 0, '바꿔치기가 지우는 동안 한 번도 겹치지 않았어요')
+})
+
+test('로그인 폴더가 bind mount로 이름이 둘이면 다른 이름으로도 지우거나 바꾸지 않는다', { skip: off }, async (t) => {
+  assert.equal(root('[ /srv/bind-a/me -ef /srv/bind-b/me ] && echo same'), 'same\n')
+  const s = await account(t, 'idbind')
+  assert.equal(code(await s.files.work.removeLook(s.id, ['/srv/bind-b/me'])), 'protected')
+  assert.equal(code(await s.files.work.rename(s.id, '/srv/bind-b/me', 'idr-renamed')), 'protected')
+  root('[ -d /srv/bind-a/me/.ssh ]')
+})
+
+test('root 로그인으로 긴 경로를 많이 골라도 지우지 않는 곳과 연결된 디스크가 걸린다', { skip: off }, async (t) => {
+  root(`rm -rf /srv/idr-many; mkdir -p /srv/idr-many /srv/outer/mnt; printf d > /srv/outer/mnt/on-disk
+i=0; while [ $i -lt 500 ]; do : > /srv/idr-many/${'n'.repeat(70)}$i; i=$((i+1)); done`)
+  const s = await account(t, 'root')
+  const many = Array.from({ length: 500 }, (_, i) => `/srv/idr-many/${'n'.repeat(70)}${i}`)
+  for (const extra of ['/etc/ssh', '/srv/outer']) assert.equal(code(await s.files.work.removeLook(s.id, [...many, extra])), 'protected', extra)
+  const look = ok(await s.files.work.removeLook(s.id, many))
+  assert.deepEqual(ok(await s.files.work.remove(s.id, look.ticket)).failed, [])
+  assert.equal(root('ls -A /srv/idr-many'), '')
+})
+
+test('링크를 거친 폴더: root의 링크면 되고, 남의 링크나 남이 바꿀 수 있는 진짜 폴더면 거절', { skip: off }, async (t) => {
+  const s = await ready(t, 'idadmin')
+  root(`mkdir -p ${WORK}/real ${WORK}/open; chmod 777 ${WORK}/open; mkdir ${WORK}/open/inner
+ln -s real ${WORK}/by-root; ln -s open/inner ${WORK}/to-open; ln -s real ${WORK}/theirs; chown -h idplain ${WORK}/theirs`)
+  assert.equal(ok(await s.files.work.create(s.id, `${WORK}/by-root`, 'x', 'file', true)), `${WORK}/by-root/x`)
+  assert.equal(ok(await s.files.work.rename(s.id, `${WORK}/by-root/x`, 'y', true)).to, `${WORK}/by-root/y`)
+  const look = ok(await s.files.work.removeLook(s.id, [`${WORK}/by-root/y`], true))
+  assert.deepEqual(ok(await s.files.work.remove(s.id, look.ticket)).failed, [])
+  for (const via of ['theirs', 'to-open']) assert.equal(code(await s.files.work.create(s.id, `${WORK}/${via}`, 'x', 'file', true)), 'unsafe-folder', via)
+  assert.equal(root(`ls -A ${WORK}/real ${WORK}/open/inner`), `${WORK}/open/inner:\n\n${WORK}/real:\n`)
 })
 
 test('관리자 권한이거나 root 로그인이면 지우지 않는 곳이 더 많다', { skip: off }, async (t) => {

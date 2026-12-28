@@ -16,8 +16,12 @@ case $ID in
   rocky | fedora) dnf install -y -q openssh-server sudo perl passwd >/dev/null ;;
   alpine) apk add -q openssh-server openssh-sftp-server openssh-keygen sudo perl ;;
 esac
-for user in idadmin idnopass idplain; do
-  if [ "$ID" = alpine ]; then adduser -D -s /bin/sh "$user"; else useradd -m -s /bin/sh "$user"; fi
+# idbind의 로그인 폴더는 두 곳에 붙인 같은 볼륨 안이다(/srv/bind-a와 /srv/bind-b)
+mkdir -p /srv/bind-a
+for user in idadmin idnopass idplain idbind; do
+  at=/home/$user
+  [ "$user" != idbind ] || at=/srv/bind-a/me
+  if [ "$ID" = alpine ]; then adduser -D -s /bin/sh -h "$at" "$user"; else useradd -m -d "$at" -s /bin/sh "$user"; fi
   printf '%s:%s\n' "$user" "$SUDO_PASSWORD" | chpasswd
   home=$(eval "echo ~$user")
   mkdir -p "$home/.ssh"

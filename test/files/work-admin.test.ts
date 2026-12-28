@@ -2,7 +2,7 @@
 // 비밀번호가 맞으면 vault의 쓰기를 연다. 그래서 "그냥은 거절, 관리자로는 됨"이 된다. 맥에서만
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -146,4 +146,39 @@ test('관리자 복사를 취소하면 cp가 멈추고 치워진다', { skip }, 
   s.work.pasteCancel(s.id)
   assert.equal(code(await running), 'cancelled')
   assert.deepEqual([readdirSync(s.vault), s.work.copies()], [[], 0])
+})
+
+test('링크를 거친 폴더: 진짜 경로로 하고 돌려주는 것은 보던 경로. 진짜 폴더를 남이 바꿀 수 있으면 거절', { skip }, async (t) => {
+  const s = await practice(t)
+  const link = join(s.box, 'link')
+  symlinkSync(s.vault, link)
+  writeFileSync(s.at('conf'), 'a')
+  writeFileSync(join(s.box, 'mine'), 'm')
+  mkdirSync(join(s.box, 'open', 'inner'), { recursive: true })
+  chmodSync(join(s.box, 'open'), 0o777)
+  symlinkSync(join(s.box, 'open', 'inner'), join(s.box, 'to-open'))
+  ok(await s.unlock())
+  assert.equal(ok(await s.work.create(s.id, link, 'new', 'file', true)), join(link, 'new'))
+  assert.equal(ok(await s.work.rename(s.id, join(link, 'conf'), 'other', true)).to, join(link, 'other'))
+  assert.equal(ok(await s.work.paste(s.id, join(s.box, 'mine'), link, 'new', true)), join(link, 'mine'))
+  const look = ok(await s.work.removeLook(s.id, [join(link, 'other')], true))
+  assert.deepEqual(look.items.map((item) => item.path), [join(link, 'other')])
+  assert.deepEqual(ok(await s.work.remove(s.id, look.ticket)).failed, [])
+  assert.deepEqual(readdirSync(s.vault).sort(), ['mine', 'new'])
+  assert.equal(code(await s.work.create(s.id, join(s.box, 'to-open'), 'x', 'file', true)), 'unsafe-folder')
+
+  // 살펴본 뒤에 링크가 다른 곳을 가리키면 그곳에 하지 않는다
+  mkdirSync(join(s.box, 'elsewhere'))
+  writeFileSync(join(s.box, 'elsewhere', 'new'), '')
+  const before = ok(await s.work.removeLook(s.id, [join(link, 'new')], true))
+  rmSync(link)
+  symlinkSync(join(s.box, 'elsewhere'), link)
+  assert.equal(ok(await s.work.remove(s.id, before.ticket)).failed.length, 1)
+  assert.deepEqual([existsSync(s.at('new')), existsSync(join(s.box, 'elsewhere', 'new'))], [true, true])
+
+  // 부른 바로 뒤의 취소
+  const running = s.work.paste(s.id, join(s.box, 'mine'), s.vault, 'rename', true)
+  s.work.pasteCancel(s.id)
+  assert.equal(code(await running), 'cancelled')
+  assert.deepEqual(readdirSync(s.vault).sort(), ['mine', 'new'])
 })

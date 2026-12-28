@@ -10,7 +10,13 @@ export const PROTECTED_TOP_PREFIX = '/lib'
 export const PROTECTED_EXCEPT = '/usr/local/'
 
 /** 그 자신과 아래 모두. 지우면 다시 로그인하지 못한다. 맥의 /etc는 /private/etc */
-export const PROTECTED_LOGIN = ['passwd', 'shadow', 'group', 'gshadow', 'sudoers', 'sudoers.d', 'ssh', 'pam.d', 'fstab'].flatMap((name) => [`/etc/${name}`, `/private/etc/${name}`])
+export const PROTECTED_LOGIN = ['passwd', 'shadow', 'group', 'gshadow', 'sudoers', 'sudoers.d', 'ssh', 'pam.d', 'fstab', 'crypttab', 'inittab'].flatMap((name) => [`/etc/${name}`, `/private/etc/${name}`])
+
+/** 그 자신만. 안의 것(직접 만든 서비스 파일 같은 것)은 지울 수 있다 */
+export const PROTECTED_SELF = ['systemd', 'systemd/system', 'netplan', 'network', 'networkmanager', 'sysconfig', 'security', 'selinux', 'init.d', 'runlevels'].map((name) => `/etc/${name}`)
+
+/** 로그인 폴더 바로 아래의 이 둘은 지우면 키로 다시 들어가지 못한다. 그 안의 다른 파일은 된다 */
+export const PROTECTED_KEYS = ['.ssh', '.ssh/authorized_keys'] as const
 
 /** 사용자의 로그인 폴더가 모이는 곳. 바로 아래(로그인 폴더 자체)는 지우지 않고 그 안의 것은 된다 */
 export const PROTECTED_HOME_PARENTS = ['/home', '/users'] as const

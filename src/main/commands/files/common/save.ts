@@ -27,6 +27,9 @@ export const SAVE_EXIT = {
   unsafeFolder: 15
 } as const
 
+/** resolveScript: 가는 길의 폴더가 없다 */
+export const RESOLVE_GONE = 20
+
 /** root로 쓸 때. uid는 로그인한 사용자 */
 export interface AsRoot {
   uid?: number
@@ -38,13 +41,14 @@ export interface AsRoot {
  * sticky 폴더(/tmp)는 그 안의 다음 것이 root나 사용자의 것이면 남이 바꿀 수 없어서 지난다.
  * 그룹 0(wheel)과 80(맥의 admin)이 쓸 수 있는 것은 지난다. 그 그룹은 sudo를 쓸 수 있는 사람들이다
  */
-const folderGuard = (uid = 0): string[] => [
-  'set -f',
+const folderWalk = (uid: number): string[] => [
   'c=$to',
   'while [ "$c" != / ]; do',
   'p=${c%/*}; [ -n "$p" ] || p=/',
   'set -- $(ls -ldn "$p"); m=$1; o=$3; g=$4',
   `[ -n "$m" ] && { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } || exit ${SAVE_EXIT.unsafeFolder}`,
+  // 진짜 경로에는 링크가 없다. 있으면 본 뒤에 바꿔 놓은 것이다
+  `case $m in l*) exit ${SAVE_EXIT.unsafeFolder};; esac`,
   'w=',
   'case $m in ????????w*) w=1;; esac',
   'case $m in ?????w*) [ "$g" = 0 ] || [ "$g" = 80 ] || w=1;; esac',
@@ -53,9 +57,9 @@ const folderGuard = (uid = 0): string[] => [
   `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
   'fi',
   'c=$p',
-  'done',
-  'set +f'
+  'done'
 ]
+const folderGuard = (uid = 0): string[] => ['set -f', ...folderWalk(uid), 'set +f']
 
 /**
  * 스크립트가 진짜로 돌았는지 보는 난수 둘. sftp-server만 도는 계정은 무엇을 보내도 아무것도 하지 않고 0으로 끝난다.
@@ -122,7 +126,7 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     ...names({ from: temp, to: target, kept: backup }),
     // 남이 쓸 수 있는 곳에 둔 것은 나만 들어가는 폴더 안의 것을 상대 이름으로 쓴다. 폴더를 바꿔치기해도 들어간 곳은 그대로다
     ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} && [ -O . ] || exit ${SAVE_EXIT.noTemp}`]),
-    `[ -r "$from" ] || exit ${SAVE_EXIT.noTemp}`,
+    `[ -r "$from" ] && [ -f "$from" ] && [ ! -L "$from" ] || exit ${SAVE_EXIT.noTemp}`,
     `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
     `[ -f "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,
     `[ -r "$to" ] || exit ${SAVE_EXIT.noCksum}`,
@@ -148,4 +152,42 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
 export function guardScript(target: string, marks: SaveMarks, root: AsRoot, label?: string): Script {
   const script = command([`printf '%s\\n' ${shQuoted(marks.start)}`, ...names({ to: target }), ...folderGuard(root.uid), `printf '%s\\n' ${shQuoted(marks.done)}`])
   return label === undefined ? script : { ...script, label }
+}
+
+/**
+ * root로 일하기 전에 path가 든 폴더의 진짜 자리를 찾는다. 링크를 하나씩 따라가며 그 링크와 그 위의 폴더를 남이 바꿀 수 없는지
+ * 보고(링크의 권한 글자는 뜻이 없어서 주인만 본다), 찾은 진짜 경로도 folderGuard로 본다. 마지막 이름은 따라가지 않는다.
+ * 일은 여기서 찾은 경로로 한다. 본 뒤에 링크가 다른 곳을 가리켜도 다른 폴더에 하지 않는다
+ */
+export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string): Script {
+  const script = command([
+    `printf '%s\\n' ${shQuoted(marks.start)}`,
+    ...names({ to: path }),
+    'set -f',
+    'guard() {',
+    ...folderWalk(uid),
+    '}',
+    'name=${to##*/}; rest=${to%/*}; real=; hops=0',
+    'while [ -n "$rest" ]; do',
+    'n=${rest%%/*}',
+    'case $rest in */*) rest=${rest#*/};; *) rest=;; esac',
+    "case $n in ''|.) continue;; ..) real=${real%/*}; continue;; esac",
+    'next=$real/$n',
+    'if [ -L "$next" ]; then',
+    'hops=$((hops + 1))',
+    `[ $hops -le 40 ] || exit ${SAVE_EXIT.unsafeFolder}`,
+    'to=$next; guard',
+    `set -- $(ls -ldn "$next"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}`,
+    't=$(readlink "$next"; echo x); t=${t%?x}; [ -n "$t" ] || exit ' + SAVE_EXIT.unsafeFolder,
+    'case $t in /*) real=;; esac',
+    'rest=$t${rest:+/$rest}',
+    'continue',
+    'fi',
+    `[ -d "$next" ] || exit ${RESOLVE_GONE}`,
+    'real=$next',
+    'done',
+    'to=$real/$name; guard',
+    `printf '%s/\\n%s\\n' "$real" ${shQuoted(marks.done)}`
+  ])
+  return { ...script, label }
 }

@@ -4,7 +4,7 @@ import type { Script } from '../../run'
 import { shQuoted } from '../../quote'
 import { LINUX_NO_MOUNT } from '../linux/mounts'
 import { MAC_NO_MOUNT } from '../mac/mounts'
-import { protectedLines } from './protected'
+import { PLACED, protectedLines } from './protected'
 import { stoppable } from './stoppable'
 
 export interface OpMarks {
@@ -30,7 +30,11 @@ export const OP_EXIT = {
   /** 복사하다 실패했거나 멈췄다. 임시 이름은 지웠다 */
   notCopied: 32,
   /** 덮어쓸 파일이 원본과 같은 파일이다 */
-  sameFile: 33
+  sameFile: 33,
+  /** 붙일 폴더가 원본 폴더 안이다 */
+  inside: 34,
+  /** 덮어쓰려는 새 내용이 보통 파일이 아니다(베끼는 사이 원본이 링크로 바뀌었다) */
+  notFile: 35
 } as const
 
 const say = (mark: string): string => `printf '%s\\n' ${shQuoted(mark)}`
@@ -57,8 +61,9 @@ const WALK = [
   'done',
   '}',
   'enter() {',
-  'w=$(pwd -P; printf x); w=${w%??}; w=${w%/}/$1',
-  '( cd -P -- "./$1" 2>/dev/null || exit 1; h=$(pwd -P; printf x); [ "${h%??}" = "$w" ] || exit 1; walk )',
+  // 셸의 pwd는 기억한 경로를 말할 수 있다(bash). 바깥의 것은 지금 서 있는 곳을 묻는다
+  'w=$(env pwd -P; printf x); w=${w%??}; w=${w%/}/$1',
+  '( cd -P -- "./$1" 2>/dev/null || exit 1; h=$(env pwd -P; printf x); [ "${h%??}" = "$w" ] || exit 1; walk )',
   'rmdir -- "./$1" 2>/dev/null',
   '}'
 ]
@@ -66,14 +71,64 @@ const WALK = [
 /** 파일이나 폴더의 inode 번호. 같은 이름의 다른 것으로 바뀌었는지 본다 */
 const inodeOf = (path: string): string => `$(ls -di -- ${path} 2>/dev/null | { read -r a b; printf %s "$a"; })`
 
-/** paths를 차례대로 "ino 번호 inode" */
-const inodeLines = ['i=0', 'for f do', `printf 'ino %s %s\\n' "$i" "${inodeOf('"$f"')}"`, 'i=$((i + 1))', 'done']
-
-export const inodeScript = (paths: string[], marks: OpMarks): Script =>
-  script('지울 것 다시 보기', 'read', [say(marks.start), `set -- ${paths.map(shQuoted).join(' ')}`, ...inodeLines, say(marks.done)])
-
 /** $r이나 그 안에 연결된 디스크가 없는 것이 확실할 때만 0 */
 const noMount = ['if [ -r /proc/self/mountinfo ]; then', LINUX_NO_MOUNT, 'else', MAC_NO_MOUNT, 'fi']
+
+/** 로그인한 계정이 root가 아닌 것이 확실하지 않으면 지우지 않는 곳의 목록까지 본다 */
+const safety = (root: boolean): string => (root ? 'safe=1' : 'case $(id -u 2>/dev/null) in ([1-9]*) safe=;; (*) safe=1;; esac')
+const homeLine = (root: boolean): string => `h=$(cd -P -- ${root ? '"$u"' : '"$HOME"'} 2>/dev/null && pwd -P)`
+
+/** 기록에는 경로를 앞의 몇 개만 남긴다 */
+function listed(label: string, risk: Script['risk'], paths: string[], lines: (set: string) => string[]): Script {
+  const made = script(label, risk, lines(`set -- ${paths.map(shQuoted).join(' ')}`))
+  if (paths.length <= LOGGED) return made
+  return { ...made, logged: script(label, risk, lines(`set -- ${paths.slice(0, LOGGED).map(shQuoted).join(' ')} # 외 ${paths.length - LOGGED}개`)).script }
+}
+const LOGGED = 3
+
+/** 한 글에 넣을 경로들. 글은 8진수(네 배)로 인자 하나에 실리고 리눅스의 인자 하나는 128KB까지다 */
+export function batches(paths: string[], max = 16 * 1024): { paths: string[]; first: number }[] {
+  const made: { paths: string[]; first: number }[] = []
+  let size = 0
+  for (const [index, path] of paths.entries()) {
+    const bytes = Buffer.byteLength(shQuoted(path)) + 1
+    if (!made.length || size + bytes > max) {
+      made.push({ paths: [], first: index })
+      size = 0
+    }
+    made.at(-1)!.paths.push(path)
+    size += bytes
+  }
+  return made
+}
+
+/**
+ * 지우거나 이름을 바꾸기 전의 싼 검사. 번호마다 "ino 번호 inode"를 찍고, 같은 폴더로 보면 로그인 폴더나 그 위면 "home 번호",
+ * 지우지 않는 곳이면 "deny 번호", 안에 연결된 디스크가 있을 수 있으면 "mounted 번호". first는 paths의 첫 번호
+ */
+export const placeScript = (paths: string[], first: number, marks: OpMarks, root?: { home: string }): Script =>
+  listed('지울 것 살펴보기', 'read', paths, (set) => [
+    say(marks.start),
+    ...assign({ ...(root && { u: root.home }) }),
+    safety(root !== undefined),
+    homeLine(root !== undefined),
+    ...PLACED,
+    set,
+    `i=${first}`,
+    'for f do',
+    `printf 'ino %s %s\\n' "$i" "${inodeOf('"$f"')}"`,
+    'v=$(placed "$f"); [ -z "$v" ] || printf \'%s %s\\n\' "$v" "$i"',
+    'if [ -d "$f" ] && [ ! -L "$f" ]; then',
+    'r=$(cd -P -- "$f" 2>/dev/null && pwd -P)',
+    'if [ -n "$r" ]; then',
+    ...noMount,
+    `[ $? = 0 ] || printf 'mounted %s\\n' "$i"`,
+    'fi',
+    'fi',
+    'i=$((i + 1))',
+    'done',
+    say(marks.done)
+  ])
 
 /**
  * 폴더 하나를 통째로. parent/name을 지운다. 지우기 전에 서버에서도 지우지 않는 곳인지 본다.
@@ -85,7 +140,7 @@ export const removeScript = (parent: string, name: string, marks: OpMarks, root?
   script('폴더 삭제', 'danger', [
     say(marks.start),
     ...assign({ p: parent, n: name, ...(root && { u: root.home }) }),
-    ...(root ? ['safe=1'] : ['case $(id -u 2>/dev/null) in ([1-9]*) safe=;; (*) safe=1;; esac']),
+    safety(root !== undefined),
     // 여기로 잘못된 이름이 오면 rm이 폴더 전체로 간다. 앞에서 무엇을 보냈든 글이 스스로 막는다
     `case $n in ''|.|..|*/*) exit ${OP_EXIT.protected};; esac`,
     `cd -P -- "$p" 2>/dev/null || exit ${OP_EXIT.noFolder}`,
@@ -93,12 +148,15 @@ export const removeScript = (parent: string, name: string, marks: OpMarks, root?
     // 이름 끝의 줄바꿈이 $( )에서 잘리지 않게 x를 붙였다 뗀다
     'r=$(pwd -P; printf x); r=${r%??}',
     'r=${r%/}/$n',
-    `h=$(cd -P -- ${root ? '"$u"' : '"$HOME"'} 2>/dev/null && pwd -P)`,
+    homeLine(root !== undefined),
     `case "$h/" in ("$r/"*) exit ${OP_EXIT.protected};; esac`,
     `case $r in /*/*) ;; *) exit ${OP_EXIT.protected};; esac`,
     'if [ -n "$safe" ]; then',
     ...protectedLines(OP_EXIT.protected),
     'fi',
+    // 글자가 달라도 같은 폴더면 지우지 않는다
+    ...PLACED,
+    `[ -z "$(placed "$r")" ] || exit ${OP_EXIT.protected}`,
     // 연결된 디스크가 없다고 확인될 때만 지운다
     ...noMount,
     `[ $? = 0 ] || exit ${OP_EXIT.mounted}`,
@@ -110,32 +168,26 @@ export const removeScript = (parent: string, name: string, marks: OpMarks, root?
     say(marks.done)
   ])
 
-/**
- * 로그인한 계정의 uid를 찍고, 일반 권한으로 다 지울 수 없으면 blocked를 찍는다: 지울 것이 든 폴더에 쓸 수 없거나,
- * 안의 폴더를 다 보고 쓸 수 없다
- */
-export const accessScript = (paths: string[], marks: OpMarks, root = false): Script =>
-  scanning('삭제 권한 보기', [
-    say(marks.start),
-    `set -- ${paths.map(shQuoted).join(' ')}`,
-    ...inodeLines,
-    'for f do',
-    'd=${f%/*}; [ -n "$d" ] || d=/',
-    '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
-    // sticky 폴더에서는 내 것이 아니면 못 지운다
-    'if [ -k "$d" ] && [ ! -O "$d" ] && [ ! -O "$f" ]; then echo blocked; fi',
-    'if [ -d "$f" ] && [ ! -L "$f" ]; then',
-    // 하나를 찾으면 find를 끈다. 큰 폴더를 끝까지 훑지 않게
-    `find "$f" -type d -exec sh -c 'for x do [ -r "$x" ] && [ -w "$x" ] && [ -x "$x" ] || { echo blocked; kill "$PPID"; exit; }; done' _ {} + 2>/dev/null | head -n 1`,
-    'r=$(cd -P -- "$f" 2>/dev/null && pwd -P)',
-    'if [ -n "$r" ]; then',
-    ...noMount,
-    '[ $? = 0 ] || echo mounted',
-    'fi',
-    'fi',
-    'done',
-    say(marks.done)
-  ], root)
+/** 일반 권한으로 다 지울 수 없으면 blocked를 찍는다: 지울 것이 든 폴더에 쓸 수 없거나, 안의 폴더를 다 보고 쓸 수 없다 */
+export const accessScript = (paths: string[], marks: OpMarks, root = false): Script => {
+  const made = listed('삭제 권한 보기', 'read', paths, (set) =>
+    stoppable([
+      say(marks.start),
+      set,
+      'for f do',
+      'd=${f%/*}; [ -n "$d" ] || d=/',
+      '[ -w "$d" ] && [ -x "$d" ] || echo blocked',
+      // sticky 폴더에서는 내 것이 아니면 못 지운다
+      'if [ -k "$d" ] && [ ! -O "$d" ] && [ ! -O "$f" ]; then echo blocked; fi',
+      'if [ -d "$f" ] && [ ! -L "$f" ]; then',
+      // 하나를 찾으면 find를 끈다. 큰 폴더를 끝까지 훑지 않게
+      `find "$f" -type d -exec sh -c 'for x do [ -r "$x" ] && [ -w "$x" ] && [ -x "$x" ] || { echo blocked; [ "$PPID" -gt 1 ] && kill "$PPID"; exit; }; done' _ {} + 2>/dev/null | head -n 1`,
+      'fi',
+      'done',
+      say(marks.done)
+    ], root))
+  return { ...made, stoppable: true }
+}
 
 /** 붙여넣기가 실패했을 때 권한 때문인지: 붙일 폴더(덮어쓰면 그 파일도)에 쓸 수 있고 원본을 다 읽을 수 있어야 한다 */
 export const readableScript = (source: string, folder: string, over: string | undefined, marks: OpMarks, root = false): Script =>
@@ -173,6 +225,11 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     say(marks.start),
     ...assign({ s: from, t: temp, i: item }),
     `[ -e "$s" ] || [ -L "$s" ] || exit ${OP_EXIT.noSource}`,
+    // 붙일 폴더가 원본이거나 그 안이면 끝없이 베낀다. 이름이 달라도 같은 폴더인지로 본다
+    'if [ -d "$s" ] && [ ! -L "$s" ]; then',
+    'c=$(cd -P -- "${t%/*}/" 2>/dev/null && pwd -P)',
+    'while [ -n "$c" ]; do [ "$c" -ef "$s" ] && exit ' + OP_EXIT.inside + '; [ "$c" = / ] && break; c=${c%/*}; [ -n "$c" ] || c=/; done',
+    'fi',
     `mkdir -m 700 -- "$t" || exit ${OP_EXIT.taken}`,
     `cd -P -- "$t" && [ -O . ] || exit ${OP_EXIT.taken}`,
     // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다. root로는 이미 3에 있다
@@ -213,7 +270,10 @@ export const sumsScript = (source: string, temp: string, target: string, marks: 
     say(marks.start),
     ...assign({ s: source, t: temp, d: target }),
     `if [ "$s" -ef "$d" ]; then exit ${OP_EXIT.sameFile}; fi`,
-    `printf 'new %s\\n' "$(cksum < "$t")"`,
+    // 새 내용은 나만 들어가는 폴더 안의 보통 파일이어야 한다. 링크면 다른 파일의 내용이 덮어쓴 곳에 들어간다
+    'cd -P -- "${t%/*}" && [ -O . ] || exit ' + OP_EXIT.notFile,
+    'f=./${t##*/}; [ -f "$f" ] && [ ! -L "$f" ] || exit ' + OP_EXIT.notFile,
+    `printf 'new %s\\n' "$(cksum < "$f")"`,
     `printf 'old %s\\n' "$(cksum < "$d")"`,
     say(marks.done)
   ])
