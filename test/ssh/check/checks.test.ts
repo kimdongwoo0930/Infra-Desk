@@ -564,7 +564,7 @@ test('화면에 알리다 오류가 나도 여러 확인을 모두 끊고 비운
 
   broken = true
   s.checks.cancelOwner(WIN)
-  await sleep(100)
+  for (let i = 0; i < 100 && servers.some((practice) => practice.sockets.size > 0); i++) await sleep(20)
   assert.deepEqual(servers.map((practice) => practice.sockets.size), [0, 0, 0])
   // 비워졌으면 번호로 더는 다룰 수 없다
   for (const id of ids) assert.equal(s.checks.trustChangedKey(WIN, id, 'x').ok, false)

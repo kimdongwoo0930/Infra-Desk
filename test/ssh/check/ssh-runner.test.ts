@@ -8,6 +8,7 @@ import { checkSteps, type CheckStepOptions } from '../../../src/main/ssh/check/s
 import type { ConnectionCheck } from '../../../src/shared/models/check'
 import type { ServerDraft } from '../../../src/shared/models/server'
 import { BANNER, closedPort, fakeNet, firstData, handles, practice, v4 } from '../../helpers/net'
+import { until } from '../../helpers/pool'
 import { NO_LOGIN } from '../../helpers/ssh-practice'
 
 const draft: ServerDraft = {
@@ -46,8 +47,8 @@ test('진행기: 주소와 포트를 확인하고, 만들지 않은 단계는 �
     'ok ok skipped skipped skipped'
   ])
   assert.doesNotMatch(JSON.stringify(seen), /hunter2|password":"/)
-  await sleep(30)
-  assert.equal(server.sockets.size, 0)
+  // 서버가 닫힘을 보는 것은 조금 뒤다
+  await until(() => server.sockets.size === 0 && handles() <= before, '남은 연결')
   assert.equal(handles(), before)
 })
 
@@ -66,8 +67,7 @@ test('진행기: 모든 단계가 통과하면 ok이고, 뒤 단계가 연 연�
   }
   const check = await startCheck({ draft: { ...draft, port: server.port }, steps, timeoutSec: 5 }).done
   assert.deepEqual([check.result, banner], ['ok', BANNER])
-  await sleep(30)
-  assert.equal(server.sockets.size, 0)
+  await until(() => server.sockets.size === 0, '서버에 남은 연결')
 })
 
 test('진행기: 단계마다 시간 초과와 취소. 끝나면 소켓과 타이머가 남지 않는다', async () => {

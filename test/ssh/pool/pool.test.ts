@@ -288,7 +288,8 @@ test('사용자의 확인이 자동 연결과 겹치면 자동은 그만두고, 
   await s.is(saved.id, 'input-needed')
   s.checks.cancel(WIN, asking)
   await s.is(saved.id, 'connected')
-  assert.equal(ssh.sockets.size, 1)
+  // 서버가 닫힘을 보는 것은 조금 뒤다
+  await until(() => ssh.sockets.size === 1, '확인하던 연결 닫힘')
 
   // 틀린 비밀번호로 확인이 실패하면 상태를 이어받고 쥔 연결을 닫는다
   const wrong = s.recheck(saved.id, true)

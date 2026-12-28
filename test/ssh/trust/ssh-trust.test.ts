@@ -9,6 +9,7 @@ import type { ConnectionCheck } from '../../../src/shared/models/check'
 import type { ServerDraft } from '../../../src/shared/models/server'
 import { fakeSsh, MSG } from '../../helpers/fakeSsh'
 import { closedPort, handles, practice } from '../../helpers/net'
+import { until } from '../../helpers/pool'
 import { beforeLogin, makeHome, makeKey, sshServer, type KeyFile } from '../../helpers/ssh-practice'
 
 const KEY = makeKey('ed25519')
@@ -46,8 +47,9 @@ const BLOCKED = 'ok ok failed skipped skipped'
 const ASKING = 'ok ok needs-trust waiting waiting'
 
 async function quiet(t: TestContext, ...servers: { sockets: Set<unknown> }[]): Promise<void> {
+  // 뒤늦게 새로 붙는 것이 있는지 잠깐 두고 본 뒤, 서버가 닫힘을 볼 때까지 기다린다
   await sleep(60)
-  for (const server of servers) assert.equal(server.sockets.size, 0, t.name)
+  await until(() => servers.every((server) => server.sockets.size === 0), `${t.name}: 서버에 남은 연결`)
 }
 
 test('처음 보는 서버: 묻기 → 신뢰 → 다시 연결해서 통과. 1·2단계는 다시 깜빡이지 않는다', async (t) => {
