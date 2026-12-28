@@ -31,6 +31,37 @@ chown -R ${user} ${quote(work)} ${quote(outside)}`)
 
 const mode = (path: string): string => root(linux ? `stat -c %a ${quote(path)}` : `stat -f %Lp ${quote(path)}`).trim()
 
+/** 끝나지 않을 때 서버에서 무엇이 누구를 기다리는지 */
+const stuckReport = (): string =>
+  root(`exec 2>&1
+ps -ef --forest | cut -c1-220 || true
+for p in /proc/[0-9]*; do
+  c=$(tr '\\0' ' ' < $p/cmdline 2>/dev/null | cut -c1-160)
+  case $c in
+    *sshd*|*sudo*|*/bin/sh*|*'bash -c'*|cat*|*sleep*|*cp\\ *)
+      echo "== \${p#/proc/} $c"
+      grep -E '^(Name|State|PPid|SigBlk|SigIgn|SigCgt)' $p/status
+      echo "pgrp/session: $(sed 's/^.*) //' $p/stat | cut -d' ' -f2-4)"
+      echo "wchan: $(cat $p/wchan 2>/dev/null)"
+      ls -l $p/fd | sed 's/^.*[0-9][0-9]:[0-9][0-9] //'
+      ;;
+  esac
+done
+ls -l /bin/sh
+dpkg-query -W dash coreutils openssh-server 2>/dev/null || rpm -q dash bash coreutils openssh-server 2>/dev/null || apk info -v busybox openssh-server
+tail -60 /var/log/sshd.log || true`)
+
+/** ms 안에 끝나지 않으면 서버의 모습을 찍고 실패한다 */
+async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what}: ${ms / 1000}초 안에 끝나지 않았어요\n${stuckReport()}`)), ms)))
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 for (const user of ['idplain', 'root']) {
   const off = skip || (user === 'root' && !linux)
 
@@ -81,13 +112,13 @@ for (const user of ['idplain', 'root']) {
     const running = (): boolean => root(`for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < "$f" 2>/dev/null; echo; done | grep -c '^sleep 6173' || true`).trim() !== '0'
     const until = async (want: boolean): Promise<void> => {
       for (let i = 0; i < 100 && running() !== want; i++) await new Promise((done) => setTimeout(done, 100))
-      assert.equal(running(), want, want ? 'cp가 시작하지 않았어요' : 'cp가 남아 있어요')
+      if (running() !== want) assert.fail(`${want ? 'cp가 시작하지 않았어요' : 'cp가 남아 있어요'}\n${stuckReport()}`)
     }
     try {
       const pasting = s.files.work.paste(s.id, `${s.work}/src`, `${s.work}/to`, 'new')
       await until(true)
       s.files.work.pasteCancel(s.id)
-      assert.equal(code(await pasting), 'cancelled')
+      assert.equal(code(await within(pasting, 20_000, '취소한 복사')), 'cancelled')
       await until(false)
       assert.equal(root(`ls -A ${quote(s.work)}/to`), '')
     } finally {
