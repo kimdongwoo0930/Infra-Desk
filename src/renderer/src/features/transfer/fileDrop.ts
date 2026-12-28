@@ -4,6 +4,7 @@ import { dragScrollEdgePx, dragScrollStepPx } from '../../config/layout'
 import { dropOpenFolderMs } from '../../config/transfer'
 import { toggleFolder, useFiles, type Tree } from '../../stores/files'
 import { folderFor } from '../files/entries'
+import { paintedValue } from './painted'
 
 /** 앱 안에서 끄는 것(글 등)은 파일이 아니다 */
 const carriesFiles = (data: DataTransfer | null): data is DataTransfer => data?.types.includes('Files') ?? false
@@ -38,6 +39,8 @@ function folderAt(tree: Tree, at: EventTarget): string | null {
 export function useTreeDrop(serverId: string, tree: Tree, box: RefObject<HTMLElement | null>, enabled: boolean, onDrop: (folder: string, files: File[]) => void) {
   const [folder, setFolder] = useState<string | null>(null)
   const pointerY = useRef(0)
+  /** 화면에 그려진 적이 있는 받을 폴더 */
+  const [painted] = useState(() => paintedValue<string>((run) => void requestAnimationFrame(run)))
   /** 접힌 폴더 위에 머무는 중 */
   const waiting = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | undefined>(undefined)
 
@@ -46,6 +49,7 @@ export function useTreeDrop(serverId: string, tree: Tree, box: RefObject<HTMLEle
     waiting.current = undefined
   }
   const leave = (): void => {
+    painted.clear()
     stopWaiting()
     setFolder(null)
   }
@@ -60,6 +64,8 @@ export function useTreeDrop(serverId: string, tree: Tree, box: RefObject<HTMLEle
   useEffect(() => {
     if (!enabled) leave()
   }, [enabled])
+
+  useEffect(() => painted.show(folder), [folder])
 
   // 위아래 끝에서는 저절로 굴린다
   useEffect(() => {
@@ -114,8 +120,9 @@ export function useTreeDrop(serverId: string, tree: Tree, box: RefObject<HTMLEle
       onDrop(event: DragEvent) {
         if (!carriesFiles(event.dataTransfer)) return
         event.preventDefault()
-        // 놓는 순간의 자리가 아니라 표시하던 폴더. 저절로 굴러가는 중에는 둘이 다를 수 있다
-        const to = enabled ? folder : null
+        // 놓는 순간의 자리가 아니라 보이던 폴더. 저절로 굴러가는 중에는 둘이 다르고,
+        // 브라우저는 놓기 바로 앞에 새 자리의 dragenter를 보내 표시를 바꿔 놓는다
+        const to = enabled ? (painted.get() ?? folder) : null
         leave()
         if (to !== null) onDrop(to, [...event.dataTransfer.files])
       }
