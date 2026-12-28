@@ -10,6 +10,7 @@ import { isServerPath, joinPath } from '../../../shared/rules/path'
 import { cksumInPieces } from './cksum'
 import { attrsOf, FileError, whole } from './list'
 import { BOM, decode, readCurrent, regular, type Attrs, type ReadLimits } from './read'
+import { renameNew } from './rename'
 import { SFTP_STATUS, SftpError, type Session } from './session'
 import { SudoError } from './sudo'
 
@@ -282,7 +283,7 @@ async function recreate(job: SaveJob): Promise<Saved> {
     named = true
     temps.keep(stage)
     try {
-      await session.rename(stage, path)
+      await renameNew(session, stage, path)
     } catch (error) {
       // 답이 없으면 붙었는지 모른다
       if (statusOf(error) === undefined) throw new SaveError('unknown', stage)

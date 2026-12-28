@@ -126,7 +126,7 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ from: temp, to: target, kept: backup }),
     // 남이 쓸 수 있는 곳에 둔 것은 나만 들어가는 폴더 안의 것을 상대 이름으로 쓴다. 폴더를 바꿔치기해도 들어간 곳은 그대로다
-    ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} || exit ${SAVE_EXIT.noTemp}`, ...onlyMine(SAVE_EXIT.noTemp)]),
+    ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} || exit ${SAVE_EXIT.noTemp}`, ...onlyMine(`exit ${SAVE_EXIT.noTemp}`, root !== undefined)]),
     `[ -r "$from" ] && [ -f "$from" ] && [ ! -L "$from" ] || exit ${SAVE_EXIT.noTemp}`,
     `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
     `[ -f "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,

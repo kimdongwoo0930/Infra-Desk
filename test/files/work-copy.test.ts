@@ -191,3 +191,41 @@ test('링크를 거친 폴더의 덮어쓰기는 푼 경로로 쓴다', { skip }
   assert.equal(readFileSync(s.at('real', 'conf'), 'utf8'), 'new\n')
   assert.ok(s.logged.some((entry) => entry.command.includes(`to='${realpathSync(s.at('real', 'conf'))}'`)))
 })
+
+// 디스크를 연결해 보는 시험이라 손으로 돌릴 때만. 상자(TMPDIR 아래) 안에 exFAT과 FAT 이미지를 연결한다:
+// TMPDIR=/private/tmp/어디 INFRADESK_DISK_TEST=1 node --import ./test/helpers/register.mjs --test test/files/work-copy.test.ts
+test('권한을 저장하지 않는 디스크에도 파일과 폴더를 복사하고 덮어쓴다', { skip: skip || process.platform !== 'darwin' || !process.env.INFRADESK_DISK_TEST }, async (t) => {
+  const s = await practice(t)
+  s.write('new', 'new\n')
+  mkdirSync(s.at('folder', 'inner'), { recursive: true })
+  s.write('folder/inner/a', 'a\n')
+  for (const format of ['ExFAT', 'MS-DOS']) {
+    const image = join(s.box, `${format}.dmg`)
+    const disk = s.at(format)
+    mkdirSync(disk)
+    execFileSync('hdiutil', ['create', '-quiet', '-size', '8m', '-fs', format, '-volname', 'IDR61', image])
+    execFileSync('hdiutil', ['attach', '-quiet', '-nobrowse', '-mountpoint', disk, image])
+    try {
+      // 권한이 700이 되지 않는 디스크인지
+      mkdirSync(join(disk, 'probe'), { mode: 0o700 })
+      t.diagnostic(`${format}: ${execFileSync('ls', ['-ld', join(disk, 'probe')]).toString().trim()}`)
+      rmSync(join(disk, 'probe'), { recursive: true })
+      ok(await s.work.paste(s.id, s.at('new'), disk, 'new'))
+      ok(await s.work.paste(s.id, s.at('folder'), disk, 'new'))
+      writeFileSync(join(disk, 'new'), 'old\n')
+      ok(await s.work.paste(s.id, s.at('new'), disk, 'overwrite'))
+      assert.deepEqual([readFileSync(join(disk, 'new'), 'utf8'), readFileSync(join(disk, 'folder', 'inner', 'a'), 'utf8')], ['new\n', 'a\n'])
+      // 만들기, 이름 바꾸기, 편집기의 저장(있던 파일, 그사이 지워진 파일)
+      ok(await s.work.create(s.id, disk, 'made', 'file'))
+      ok(await s.work.rename(s.id, join(disk, 'made'), 'renamed'))
+      ok(await s.work.rename(s.id, join(disk, 'renamed'), 'Renamed'))
+      assert.equal(code(await s.work.rename(s.id, join(disk, 'Renamed'), 'new')), 'exists')
+      const file = ok(await s.files.read(s.id, join(disk, 'new')))
+      assert.equal(ok(await s.files.save(s.id, join(disk, 'new'), file.ticket, 'saved\n')).kind, 'saved')
+      assert.equal(readFileSync(join(disk, 'new'), 'utf8'), 'saved\n')
+      assert.deepEqual(readdirSync(disk).filter((name) => name.startsWith('.infradesk-')), [])
+    } finally {
+      execFileSync('hdiutil', ['detach', '-quiet', '-force', disk])
+    }
+  }
+})

@@ -35,7 +35,9 @@ export const OP_EXIT = {
   /** 붙일 폴더가 원본 폴더 안이다 */
   inside: 34,
   /** 덮어쓰려는 새 내용이 보통 파일이 아니다(베끼는 사이 원본이 링크로 바뀌었다) */
-  notFile: 35
+  notFile: 35,
+  /** 만든 임시 폴더가 내 것이 아니거나(마운트가 주인을 정한다), root인데 나만 들어가게 되지 않는다 */
+  notPrivate: 36
 } as const
 
 const say = (mark: string): string => `printf '%s\\n' ${shQuoted(mark)}`
@@ -236,7 +238,8 @@ export const copyScript = (from: string, temp: string, item: string, marks: OpMa
     'fi',
     `mkdir -m 700 -- "$t" || exit ${OP_EXIT.taken}`,
     `cd -P -- "$t" || exit ${OP_EXIT.taken}`,
-    ...onlyMine(OP_EXIT.taken),
+    // 만든 빈 폴더는 치우고 끝낸다
+    ...onlyMine(`{ cd / && rmdir -- "$t"; exit ${OP_EXIT.notPrivate}; }`, root),
     // 뒤에서 도는 것의 표준 입력은 /dev/null이 되어 채널을 3으로 옮겨 둔다. root로는 이미 3에 있다
     ...(root ? [] : ['exec 3<&0']),
     'cp -RPp -- "$s" "./$i" </dev/null 3<&- &',
@@ -270,14 +273,14 @@ export const discardScript = (path: string, marks: OpMarks): Script =>
   ])
 
 /** 덮어쓰기 전에: 원본과 다른 파일인지 보고, 새 내용(temp)과 지금 내용(target)의 cksum을 찍는다 */
-export const sumsScript = (source: string, temp: string, target: string, marks: OpMarks): Script =>
+export const sumsScript = (source: string, temp: string, target: string, marks: OpMarks, root = false): Script =>
   script('덮어쓰기 확인', 'read', [
     say(marks.start),
     ...assign({ s: source, t: temp, d: target }),
     `if [ "$s" -ef "$d" ]; then exit ${OP_EXIT.sameFile}; fi`,
     // 새 내용은 나만 들어가는 폴더 안의 보통 파일이어야 한다. 링크면 다른 파일의 내용이 덮어쓴 곳에 들어간다
     'cd -P -- "${t%/*}" || exit ' + OP_EXIT.notFile,
-    ...onlyMine(OP_EXIT.notFile),
+    ...onlyMine(`exit ${OP_EXIT.notFile}`, root),
     'f=./${t##*/}; [ -f "$f" ] && [ ! -L "$f" ] || exit ' + OP_EXIT.notFile,
     `printf 'new %s\\n' "$(cksum < "$f")"`,
     `printf 'old %s\\n' "$(cksum < "$d")"`,

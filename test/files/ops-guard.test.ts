@@ -198,12 +198,13 @@ test('멈출 자식은 status의 PPid로 본다. 이름에 줄바꿈을 넣어 �
   }
 })
 
-test('임시 폴더는 내 것이고 나만 들어가는 것이어야 한다', { skip: process.platform === 'win32' }, () => {
+test('임시 폴더: 내 것인지 보고, root일 때만 나만 들어가는지까지 본다', { skip: process.platform === 'win32' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'idr-mine-'))
-  const script = [...onlyMine(7), 'exit 0'].join('\n')
-  const status = (mode: number): number | null => (chmodSync(dir, mode), spawnSync('/bin/sh', ['-c', script], { cwd: dir }).status)
+  const status = (mode: number, root: boolean): number | null => (chmodSync(dir, mode), spawnSync('/bin/sh', ['-c', [...onlyMine('exit 7', root), 'exit 0'].join('\n')], { cwd: dir }).status)
   try {
-    assert.deepEqual([status(0o700), status(0o755), status(0o770), status(0o701)], [0, 7, 7, 7])
+    assert.deepEqual([0o700, 0o755, 0o770, 0o701].map((mode) => [status(mode, true), status(mode, false)]), [[0, 0], [7, 0], [7, 0], [7, 0]])
+    // 남의 폴더
+    if (process.getuid!() !== 0) assert.equal(spawnSync('/bin/sh', ['-c', [...onlyMine('exit 7', false), 'exit 0'].join('\n')], { cwd: '/' }).status, 7)
   } finally {
     rmSync(dir, { recursive: true })
   }

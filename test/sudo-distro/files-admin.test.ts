@@ -66,14 +66,15 @@ printf 'old\\n' > ${WORK}/to/src; chown idplain ${WORK}/to/src; chmod 600 ${WORK
 
 test('지우는 동안 남이 안의 폴더를 링크로 바꿔도 밖의 파일은 그대로다', { skip: off }, async (t) => {
   const s = await ready(t, 'idadmin')
-  /** 지우는 동안 진짜로 바꿔치기한 횟수 */
+  // 러너가 빠르면 안 겹치는 판이 있다. 겹친 판이 셋 나올 때까지 돈다(40판, 90초까지)
   let overlapped = 0
-  for (let round = 0; round < 5; round++) {
+  const began = Date.now()
+  for (let round = 0; round < 40 && overlapped < 3 && Date.now() - began < 90_000; round++) {
     root(`rm -rf ${WORK}/race ${OUTSIDE}/big /tmp/idr-race-*
 mkdir -p ${WORK}/race/mine ${OUTSIDE}/big
 chown idplain ${WORK}/race/mine
 i=0; while [ $i -lt 300 ]; do printf v > ${OUTSIDE}/big/f$i; i=$((i+1)); done
-mkdir ${WORK}/race/mine/d; i=0; while [ $i -lt 300 ]; do printf x > ${WORK}/race/mine/d/f$i; i=$((i+1)); done
+mkdir ${WORK}/race/mine/d; i=0; while [ $i -lt 2000 ]; do printf x > ${WORK}/race/mine/d/f$i; i=$((i+1)); done
 chown -R idplain ${WORK}/race/mine`)
     // idplain은 자기 폴더 안의 d를 진짜 폴더와 링크로 계속 바꾼다. 바꾼 횟수를 적고, 멈추라는 파일이 생기면 끝낸다
     execFileSync('docker', ['exec', '-d', '-u', 'idplain', CONTAINER!, 'sh', '-c', `cd ${WORK}/race/mine; n=0; while [ ! -e /tmp/idr-race-stop ] && [ -d . ]; do mv d real 2>/dev/null; ln -s ${quote(`${OUTSIDE}/big`)} d 2>/dev/null && { n=$((n+1)); echo $n > /tmp/idr-race-count; }; rm d 2>/dev/null; mv real d 2>/dev/null; done; : > /tmp/idr-race-done`])
@@ -82,7 +83,7 @@ chown -R idplain ${WORK}/race/mine`)
       const look = ok(await s.files.work.removeLook(s.id, [`${WORK}/race`], true))
       const before = count()
       await s.files.work.remove(s.id, look.ticket)
-      overlapped += count() - before
+      if (count() > before) overlapped++
     } finally {
       // 끝난 것을 보고 다음 판으로. 남아 있으면 다음 판을 차리는 것과 부딪힌다
       root(': > /tmp/idr-race-stop; i=0; while [ ! -e /tmp/idr-race-done ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -e /tmp/idr-race-done ]')

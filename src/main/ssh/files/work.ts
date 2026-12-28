@@ -20,6 +20,7 @@ import type { VerifiedConnection } from '../connection/client'
 import type { AdminWork } from './admin'
 import { boundTo, sameBound } from './bound'
 import { attrsOf, FileError, listFolder, loginFolder, whole, type ListLimits } from './list'
+import { renameNew } from './rename'
 import { SFTP_STATUS, SftpError, type Session } from './session'
 
 export interface FileWorkOptions {
@@ -369,7 +370,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         const realFrom = await realOf(using, at)
         const renamed: Renamed = { from: path, to, realFrom, realTo: joinPath(parentOf(realFrom), name) }
         try {
-          await using.rename(at, toAt)
+          await renameNew(using, at, toAt)
         } catch (error) {
           if (statusOf(error) !== SFTP_STATUS.failure) throw error
           const taken = await lstat(using, toAt)
@@ -679,6 +680,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     if (exit === null) throw new WorkError('disconnected', '연결이 끊겨서 복사하지 못했어요')
     if (exit === OP_EXIT.noSource) throw gone()
     if (exit === OP_EXIT.inside) throw intoItself()
+    if (exit === OP_EXIT.notPrivate) throw new WorkError('failed', '이 디스크에서는 나만 쓰는 임시 폴더를 만들 수 없어서 복사하지 않았어요')
     throw new WorkError('failed', '복사하지 못했어요. 권한이 없거나 디스크가 꽉 찼을 수 있어요')
   }
 
@@ -717,7 +719,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       await hands.copy(source, temp, item, signal)
       halt(signal)
       const marks = newMarks()
-      const sums = await said(hands, sumsScript(source, fresh, dest, marks), marks, removeMs)
+      const sums = await said(hands, sumsScript(source, fresh, dest, marks, uid !== undefined), marks, removeMs)
       if (sums.exit === OP_EXIT.sameFile) throw new WorkError('same-file', '같은 파일이라 덮어쓰지 않았어요')
       const next = /^new (\d+ \d+)$/m.exec(sums.out)?.[1]
       const expected = /^old (\d+ \d+)$/m.exec(sums.out)?.[1]
@@ -783,7 +785,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     }
     try {
       // 있으면 실패한다. 반쯤 된 것이 제 이름으로 보이는 일이 없다
-      await session.rename(joinPath(temp, item), path)
+      await renameNew(session, joinPath(temp, item), path)
     } catch (error) {
       const taken = statusOf(error) === SFTP_STATUS.failure && (await lstat(session, path))
       await discard(hands, temp)
