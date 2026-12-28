@@ -115,7 +115,8 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
 
 /**
  * folder에서 덮어쓰던 셸이 끝났는지. 끝났으면 done을 찍는다. 끄지 않는다.
- * 그 pid가 있고 지금 폴더가 거기면 아직 돈다. 지금 폴더를 볼 수 없으면 pid만 본다
+ * 그 pid가 있고 지금 폴더가 거기면 아직 돈다. /proc가 있는 곳은 같은 사용자의 살아 있는 셸이면 지금 폴더가 읽히므로,
+ * 읽히지 않으면 끝난 것이다(거두지 않은 좀비에도 kill -0은 된다). /proc가 없는 곳만 지금 폴더를 못 보면 pid만 본다
  */
 export function runningScript(folder: string, { done }: Pick<SaveMarks, 'done'>): Script {
   const lines = [
@@ -124,9 +125,10 @@ export function runningScript(folder: string, { done }: Pick<SaveMarks, 'done'>)
     'p=; { read -r p < ./run; } 2>/dev/null',
     "case $p in ''|*[!0-9]*) p=;; esac",
     'if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',
-    'if [ -e /proc/self/cwd ]; then c=$(readlink "/proc/$p/cwd" 2>/dev/null)',
-    'else l=$(command -v lsof) || l=/usr/sbin/lsof; c=$("$l" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n \'s/^n//p\'); fi',
+    'if [ -e /proc/self/cwd ]; then [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" != "$(pwd -P)" ] || exit 0',
+    'else l=$(command -v lsof) || l=/usr/sbin/lsof; c=$("$l" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n \'s/^n//p\')',
     '[ -n "$c" ] && [ "$c" != "$(pwd -P)" ] || exit 0',
+    'fi',
     'fi',
     `printf '%s\\n' "$done"`
   ]
