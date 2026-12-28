@@ -11,6 +11,7 @@ import { cksum } from '../../src/main/ssh/files/cksum'
 import { tempDir } from '../helpers/temp'
 
 const windows = process.platform === 'win32'
+const MARKS = { start: 'mark-start', done: 'mark-done' }
 const shells = ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh', '/bin/ksh', '/bin/csh', '/bin/tcsh', '/usr/bin/fish', '/opt/homebrew/bin/fish'].filter((path) => existsSync(path))
 
 test('cksum의 값이 진짜 cksum과 같다', { skip: windows }, () => {
@@ -32,20 +33,22 @@ test('이름에 무엇이 들었든 그 파일에만 쓰고, 이름의 글은 �
       writeFileSync(target, 'old\n', { mode: 0o640 })
       writeFileSync(temp, 'new\n')
       const inode = statSync(target).ino
-      const ran = run(overwriteScript(temp, target, cksum(Buffer.from('old\n'))).script)
+      const ran = run(overwriteScript(temp, target, cksum(Buffer.from('old\n')), MARKS).script)
       assert.equal(ran.status, 0, `${shell} ${JSON.stringify(name)}: ${ran.stderr}`)
+      assert.equal(ran.stdout, `mark-start\nmark-done ${cksum(Buffer.from('new\n'))}\n`, shell)
       assert.deepEqual([readFileSync(target, 'utf8'), statSync(target).ino, statSync(target).mode & 0o777], ['new\n', inode, 0o640])
       // 본 것과 다르면 손대지 않는다
-      assert.equal(run(overwriteScript(temp, target, cksum(Buffer.from('old\n'))).script).status, SAVE_EXIT.changed, shell)
+      assert.equal(run(overwriteScript(temp, target, cksum(Buffer.from('old\n')), MARKS).script).status, SAVE_EXIT.changed, shell)
       // 있는 것은 새로 만들지 않는다
-      assert.equal(run(createScript(temp, target, 0o600).script).status, SAVE_EXIT.target, shell)
+      assert.equal(run(createScript(temp, target, 0o600, MARKS).script).status, SAVE_EXIT.target, shell)
       rmSync(target)
-      assert.equal(run(overwriteScript(temp, target, cksum(Buffer.from('new\n'))).script).status, SAVE_EXIT.target, shell)
-      assert.equal(run(createScript(temp, target, 0o600).script).status, 0, shell)
+      assert.equal(run(overwriteScript(temp, target, cksum(Buffer.from('new\n')), MARKS).script).status, SAVE_EXIT.target, shell)
+      const made = run(createScript(temp, target, 0o600, MARKS).script)
+      assert.deepEqual([made.status, made.stdout], [0, `mark-start\nmark-done ${cksum(Buffer.from('new\n'))}\n`], shell)
       assert.deepEqual([readFileSync(target, 'utf8'), statSync(target).mode & 0o777], ['new\n', 0o600])
     }
     rmSync(temp)
-    assert.equal(run(overwriteScript(temp, join(folder, names[1]!), cksum(Buffer.from('new\n'))).script).status, SAVE_EXIT.noTemp, shell)
+    assert.equal(run(overwriteScript(temp, join(folder, names[1]!), cksum(Buffer.from('new\n')), MARKS).script).status, SAVE_EXIT.noTemp, shell)
     assert.ok(!existsSync(join(root, 'pwned')) && !existsSync(join(folder, 'pwned')), shell)
   }
 })

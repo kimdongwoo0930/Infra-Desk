@@ -90,6 +90,11 @@ export function createFileLinks({ connect, idleMs, openMs, requestMs, probeMs }:
   }
 
   return {
+    /** 새로 맺지 않고 쓸 수 있는 연결이 있다 */
+    isOpen(server: Server): boolean {
+      const link = links.get(server.id)
+      return Boolean(link?.session && !link.session.dead && sameLogin(link.server, server))
+    },
     /** connection은 work가 도는 동안의 그 연결이다. 저장의 명령이 파일과 같은 연결로 가게 넘긴다 */
     async use<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
       let link = links.get(server.id)

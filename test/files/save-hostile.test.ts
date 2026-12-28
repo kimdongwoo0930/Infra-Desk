@@ -105,7 +105,11 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
     const expected = /\[ "\$now" = '([^']+)' \]/.exec(script)![1]!
     const content = disk.get(temp)!
     const half = (): void => void disk.set(target, content.subarray(0, content.length >> 1))
+    const start = /printf '%s\\n' '([^']+)'/.exec(script)![1]!
+    const done = /printf '%s %s\\n' '([^']+)'/.exec(script)![1]!
+    channel.write(`.bashrc가 찍은 글\n${start}\n`)
     const end = (status: number): void => {
+      if (status === 0) channel.write(`${done} ${cksum(disk.get(target)!)}\n`)
       channel.exit(status)
       channel.end()
     }
@@ -152,7 +156,7 @@ test('저장한다. 임시 파일은 지운다', async (t) => {
   assert.equal(ok(await s.save(await s.open())).kind, 'saved')
   assert.equal(s.content(PATH), NEW)
   assert.deepEqual(s.temps(), [])
-  assert.match(s.scripts[0]!, /exec 3< '\/tmp\/infradesk-[0-9a-f]{24}'[^]*cat <&3 > '\/srv\/app.conf' \|\| exit 13\n$/)
+  assert.match(s.scripts[0]!, /exec 3< '\/tmp\/infradesk-[0-9a-f]{24}'[^]*cat <&3 > '\/srv\/app.conf' \|\| exit 13\n/)
 })
 
 test('저장하는 동안 어느 자리에서 끊겨도 원래 파일이 온전하거나 임시 파일이 온전하다', async (t) => {
@@ -183,8 +187,15 @@ test('저장하는 동안 어느 자리에서 끊겨도 원래 파일이 온전�
   }
 })
 
-test('디스크가 꽉 차거나 답이 없거나 거절하면, 임시 파일을 남기고 어디 있는지 알린다', async (t) => {
-  for (const copy of ['full', 'silent', 'refused'] as const) {
+test('명령을 받지 않는 서버에서는 손댄 것이 없어서 임시 파일을 지우고 그렇게 알린다', async (t) => {
+  const s = await fake(t, { copy: 'refused' })
+  const result = await s.save(await s.open())
+  assert.deepEqual([code(result), s.content(PATH), s.temps()], ['no-command', OLD, []])
+  assert.ok(!result.ok && result.message === '이 서버에서는 저장할 수 없어요')
+})
+
+test('디스크가 꽉 차거나 답이 없으면, 임시 파일을 남기고 어디 있는지 알린다', async (t) => {
+  for (const copy of ['full', 'silent'] as const) {
     const s = await fake(t, { copy })
     const result = await s.save(await s.open())
     assert.equal(code(result), 'unknown', copy)

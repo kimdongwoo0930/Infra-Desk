@@ -7,7 +7,7 @@ import { runScript, type Target } from '../../commands/run'
 import { createScript, overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { fileCopyMaxMs, fileWriteParallel } from '../../config/serverFiles'
 import { isServerPath, joinPath } from '../../../shared/rules/path'
-import { cksum } from './cksum'
+import { cksumInPieces } from './cksum'
 import { attrsOf, FileError, whole } from './list'
 import { BOM, decode, readCurrent, regular, type Attrs, type ReadLimits } from './read'
 import { SFTP_STATUS, SftpError, type Session } from './session'
@@ -23,7 +23,7 @@ export interface Snapshot {
   gone?: true
 }
 
-export type SaveFailure = 'permission' | 'not-file' | 'no-temp' | 'exposed' | 'upload' | 'no-cksum' | 'disconnected' | 'unknown'
+export type SaveFailure = 'permission' | 'not-file' | 'no-temp' | 'exposed' | 'upload' | 'no-cksum' | 'no-command' | 'disconnected' | 'unknown'
 
 export class SaveError extends Error {
   readonly kind: SaveFailure
@@ -172,7 +172,7 @@ async function compare({ session, path, bytes, limits, signal }: SaveJob): Promi
     size: current.bytes?.length ?? attrs.size,
     modifiedAt: attrs.modifiedAt,
     mode: attrs.mode,
-    ...(current.bytes && { cksum: cksum(current.bytes) })
+    ...(current.bytes && { cksum: await cksumInPieces(current.bytes) })
   }
   if (!current.bytes) return { kind: 'conflict', snapshot, current: { why: 'too-big' } }
   if (current.bytes.equals(bytes)) return { kind: 'saved', snapshot, uid: attrs.uid }
@@ -209,16 +209,24 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (signal.aborted) throw new FileError('cancelled')
     // 3. 여기서부터는 결과를 알기 전까지 임시 파일이 하나뿐인 온전한 사본일 수 있다
     if (!seen.gone && seen.cksum === undefined) return await compare(job)
-    const script = seen.gone ? createScript(made.path, path, seen.mode) : overwriteScript(made.path, path, seen.cksum!)
+    const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
+    const script = seen.gone ? createScript(made.path, path, seen.mode, marks) : overwriteScript(made.path, path, seen.cksum!, marks)
+    const written = await cksumInPieces(bytes)
     temps.keep(made.path)
     temp = undefined
     const ran = await runScript(target, script, { signal, timeoutMs: job.copyMs ?? fileCopyMaxMs })
+    // 명령을 받지 않았거나 스크립트가 시작하지 않고 끝났으면 원래 파일에 손댄 것이 없다(답 없이 끊긴 것은 모른다)
+    const notRun = ran.ok ? ran.exit !== null && !ran.stdout.includes(`${marks.start}\n`) : ran.code === 'refused'
+    if (notRun) {
+      temp = made.path
+      throw new SaveError(session.dead ? 'disconnected' : 'no-command')
+    }
     const exit = ran.ok ? ran.exit : null
-    if (exit === 0) {
+    if (ran.ok && exit === 0 && ran.stdout.includes(`${marks.done} ${written}\n`)) {
       const after = await look(session, path).catch(() => undefined)
       if (after?.size !== bytes.length) throw new SaveError('unknown', made.path)
       temp = made.path
-      return { kind: 'saved', uid: after.uid, snapshot: { size: after.size, modifiedAt: after.modifiedAt, mode: after.mode, cksum: cksum(bytes) } }
+      return { kind: 'saved', uid: after.uid, snapshot: { size: after.size, modifiedAt: after.modifiedAt, mode: after.mode, cksum: written } }
     }
     // 원래 파일에 손대지 않고 그만둔 것
     if (exit === SAVE_EXIT.noTemp || exit === SAVE_EXIT.target || exit === SAVE_EXIT.changed || exit === SAVE_EXIT.noCksum) {

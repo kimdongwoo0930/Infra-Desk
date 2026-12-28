@@ -14,7 +14,7 @@ import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
 import { createFileLinks, type FileLinksOptions } from './links'
 import { FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
-import { cksum } from './cksum'
+import { cksumInPieces } from './cksum'
 import { look, removeTemp, saveFile, SaveError, type SaveFailure, type Snapshot } from './save'
 import { BOM, readCurrent, readFile, readLimits, type ReadLimits } from './read'
 import type { Session } from './session'
@@ -51,6 +51,7 @@ const SAVE_MESSAGES: Record<Exclude<SaveFailure, 'unknown'>, string> = {
   exposed: '임시 파일을 남이 읽지 못하게 할 수 없어서 저장하지 않았어요',
   upload: '저장하지 못했어요. 서버의 파일은 그대로예요',
   'no-cksum': '이 서버에서는 저장할 수 없어요',
+  'no-command': '이 서버에서는 저장할 수 없어요',
   disconnected: '연결이 끊겨서 저장하지 못했어요. 서버의 파일은 그대로예요'
 }
 
@@ -261,7 +262,8 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     } catch (error) {
       if (error instanceof SaveError) {
         if (error.kind !== 'unknown') return fail(error.kind, SAVE_MESSAGES[error.kind])
-        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, cksum: cksum(bytes), bound: known.bound }])
+        const sum = await cksumInPieces(bytes)
+        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, cksum: sum, bound: known.bound }])
         return fail('unknown', `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${error.temp}에 있어요`)
       }
       // 명령을 보낸 뒤의 일은 saveFile이 unknown으로 알린다. 여기는 그 전이다
@@ -285,7 +287,7 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
     const max = data.settings.get().files.editMaxMB * 1024 * 1024
     const result = await ask(serverId, async (session) => {
       const { attrs, bytes } = await readCurrent(session, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
-      if (!bytes || cksum(bytes) !== last.cksum || held.get(key) !== known) return null
+      if (!bytes || (await cksumInPieces(bytes)) !== last.cksum || held.get(key) !== known) return null
       await forgetUnsure(serverId, key, last.bound, session)
       const snapshot: Snapshot = { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: last.cksum }
       return outcome({ snapshot, uid: attrs.uid }, hold(key, { ...known, offer: undefined, snapshot }))
@@ -297,7 +299,9 @@ export function createServerFiles({ data, log, connect, idleMs, openMs = sftpOpe
   async function check(serverId: string, path: string): Promise<FileState | null> {
     const key = openedKey(serverId, path)
     const known = held.get(key)
-    if (!known || saving.has(key)) return null
+    const server = data.servers.get(serverId)
+    // 저절로 하는 확인이라 로그인하지 않는다. 닫혀 있으면 넘어간다(저장할 때 어차피 견준다)
+    if (!known || !server || saving.has(key) || !links.isOpen(server)) return null
     const result = await ask(serverId, async (session): Promise<FileState> => {
       const now = await look(session, path)
       if (!now) return 'gone'

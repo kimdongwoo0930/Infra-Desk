@@ -25,6 +25,8 @@ export interface Script {
   label: string
   /** /bin/sh가 읽을 글. 기록에는 이것이 남는다 */
   script: string
+  /** 기록에 남기지 않을 값이 있으면 그것을 가린 글. 있으면 script 대신 남는다 */
+  logged?: string
   requester: Requester
   risk: Risk
 }
@@ -57,8 +59,8 @@ export function scriptLine(script: string): string {
   return `printf '${octal}' | /bin/sh`
 }
 
-export const runScript = (target: Target, { script, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
-  send(target, { ...rest, text: scriptLine(script) }, script, limits)
+export const runScript = (target: Target, { script, logged, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
+  send(target, { ...rest, text: scriptLine(script) }, logged ?? script, limits)
 
 export const runCommand = (target: Target, command: Command, limits: CommandLimits): Promise<CommandResult> => send(target, command, command.text, limits)
 

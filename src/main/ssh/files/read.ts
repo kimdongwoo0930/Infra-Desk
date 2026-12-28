@@ -2,7 +2,7 @@
 // 읽은 내용은 로그에도 이 PC의 파일에도 남기지 않는다
 import type { LineEnding, OpenedFile } from '../../../shared/models/files'
 import { fileChunkBytes, fileEndsBytes, fileReadMaxMs, fileReadParallel, fileReadParallelStart, fileReadQueueHighMs, fileReadQueueLowMs } from '../../config/serverFiles'
-import { cksum } from './cksum'
+import { cksumInPieces } from './cksum'
 import { attrsOf, FileError, whole } from './list'
 import { SFTP_STATUS, SftpError, SftpOverdue, type Session } from './session'
 
@@ -308,7 +308,7 @@ export async function readFile(session: Session, path: string, limits: ReadLimit
     reading.total = attrs.size <= limits.max ? attrs.size : limits.ends * 2
     if (attrs.size <= limits.max) {
       const { bytes, cut } = await readAll(reading, attrs.size)
-      if (!cut) return wholeFile(attrs, bytes)
+      if (!cut) return await wholeFile(attrs, bytes)
       // 읽는 동안 커졌다. 새 크기가 상한을 넘으면 큰 파일로 본다. 크기를 모르면 앞부분만
       attrs = regular(await session.fstat(handle))
       head = bytes
@@ -330,13 +330,13 @@ export type Attrs = ReturnType<typeof regular>
 
 const common = ({ size, mode, uid }: Attrs, bom: boolean) => ({ size, mode, ...(uid !== undefined && { uid }), bom })
 
-function wholeFile(attrs: Attrs, bytes: Buffer): ReadFile {
+async function wholeFile(attrs: Attrs, bytes: Buffer): Promise<ReadFile> {
   const bom = bytes.subarray(0, 3).equals(BOM)
   const text = decode(bom ? bytes.subarray(3) : bytes)
   return {
     // 크기를 속이거나 읽는 동안 바뀐 파일은 읽은 만큼이 크기다
     file: { ...common({ ...attrs, size: bytes.length }, bom), eol: lineEnding(text), content: { kind: 'whole', text } },
-    snapshot: { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: cksum(bytes) }
+    snapshot: { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: await cksumInPieces(bytes) }
   }
 }
 

@@ -12,7 +12,14 @@ import { tempDir } from './temp'
 
 export const skipSshd = process.platform === 'win32' || !existsSync(SSHD)
 
-export async function practiceSshd(t: TestContext) {
+/** 앞의 것이 이긴다. subsystem은 sftp를 주는 것, path는 명령의 PATH, lines는 sshd_config에 더할 줄 */
+export interface PracticeOptions {
+  subsystem?: (dir: string) => string
+  path?: (dir: string) => string
+  lines?: string[]
+}
+
+export async function practiceSshd(t: TestContext, { subsystem, path, lines = [] }: PracticeOptions = {}) {
   const host = makeKey()
   const key = makeKey()
   const dir = tempDir()
@@ -21,7 +28,7 @@ export async function practiceSshd(t: TestContext) {
   writeFileSync(join(dir, 'authorized_keys'), `${key.line}\n`, { mode: 0o600 })
   writeFileSync(
     config,
-    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, 'Subsystem sftp internal-sftp', `SetEnv HOME=${dir} ZDOTDIR=${dir}`, ...NO_PENALTIES].join('\n') + '\n'
+    [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host.path}`, `PidFile ${join(dir, 'pid')}`, 'UsePAM no', 'StrictModes no', `AuthorizedKeysFile ${join(dir, 'authorized_keys')}`, `Subsystem sftp ${subsystem?.(dir) ?? 'internal-sftp'}`, `SetEnv HOME=${dir} ZDOTDIR=${dir}${path ? ` PATH=${path(dir)}` : ''}`, ...lines, ...NO_PENALTIES].join('\n') + '\n'
   )
   const child = spawn(SSHD, ['-D', '-f', config, '-E', join(dir, 'log')], { stdio: 'ignore' })
   const exited = new Promise((resolve) => child.once('exit', resolve))

@@ -36,5 +36,7 @@ export const fileSnapshotsMax = 1000
 
 /** 저장할 때 한꺼번에 보내는 조각 수. 늘리면 먼 서버에서 빨리 올라가지만 그동안 트리가 답답해진다 */
 export const fileWriteParallel = 8
+/** cksum을 한 번에 셈하는 크기(byte). 그 사이마다 쉰다. 늘리면 조금 빨리 끝나지만 그동안 앱이 멈칫한다 */
+export const cksumPieceBytes = 1024 * 1024
 /** 서버 안에서 임시 파일을 원래 파일에 옮겨 담는 시간(ms). 늘리면 느린 디스크를 더 기다린다 */
 export const fileCopyMaxMs = 60_000
