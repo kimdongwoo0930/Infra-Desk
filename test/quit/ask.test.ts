@@ -1,7 +1,7 @@
 // 무엇이 끄기를 붙드는지와, 화면에 물을 수 없을 때의 OS 창
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { askSilent, askWindowless, busyFor, type OsQuestion } from '../../src/main/quit/ask'
+import { askSilent, askWindowless, busyFor, createWindowless, type OsQuestion } from '../../src/main/quit/ask'
 import type { Work } from '../../src/main/quit/drain'
 import type { Transfer } from '../../src/shared/models/transfer'
 
@@ -58,4 +58,30 @@ test('창이 없으면 세 갈래로 묻는다', async () => {
   for (const [pick, expected] of [[0, 'cancel'], [1, 'stop'], [2, 'wait']] as const) {
     assert.equal(await askWindowless(windows(pick).show, work([line('running')])), expected)
   }
+})
+
+test('창이 없을 때: 옮기는 것이 있으면 한 번만 묻고, 정리를 시작한 뒤와 [멈추고 끄기] 뒤에는 묻지 않는다', async () => {
+  const lines = work([line('running')])
+  let quit = 0
+  let started = 0
+  const make = (...picks: number[]) => {
+    const { asked, show } = windows(...picks)
+    return { asked, gate: createWindowless(show, () => lines, { waiting: () => false, start: () => void started++ }, () => void quit++) }
+  }
+  const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+  const stop = make(1)
+  assert.deepEqual([stop.gate.blocks(), stop.gate.blocks()], [true, true])
+  await tick()
+  assert.deepEqual([stop.asked.length, quit, stop.gate.blocks()], [1, 1, false])
+
+  const wait = make(2)
+  wait.gate.blocks()
+  await tick()
+  assert.deepEqual([started, quit], [1, 1])
+
+  // 창의 물음에서 [멈추고 끄기]를 골라 끄는 중이다. 정리 뒤에 다시 끌 때 창은 이미 없다
+  const leaving = make()
+  leaving.gate.leaving()
+  assert.deepEqual([leaving.gate.blocks(), leaving.asked.length], [false, 0])
 })

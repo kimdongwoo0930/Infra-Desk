@@ -19,7 +19,7 @@ import { registerAppScheme, serveApp } from './app/appProtocol'
 import { createPasteGate } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
 import { quitChannels } from './quit/channels'
-import { askSilent, askWindowless, busyFor, type ShowQuestion } from './quit/ask'
+import { askSilent, busyFor, createWindowless, type ShowQuestion } from './quit/ask'
 import { createDrain, type Work } from './quit/drain'
 import { createUnsavedGuard, type GuardedWindow } from './quit/guard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
@@ -150,21 +150,7 @@ const guarded = (window: BrowserWindow): GuardedWindow => ({
   close: () => window.close()
 })
 
-/** 창이 없는 맥에서 묻는 중이거나, 그 창에서 [멈추고 끄기]를 골랐다 */
-let windowless: 'asking' | 'stop' | undefined
-
-/** true면 지금은 끄지 않는다 */
-function blocksWindowlessQuit(): boolean {
-  if (windowless === 'stop' || (!drain.waiting() && !busyFor('quit', platform().os, { ...work(), copies: 0, removes: 0 }))) return false
-  if (windowless === 'asking') return true
-  windowless = 'asking'
-  void askWindowless(showOn(), work()).then((picked) => {
-    windowless = picked === 'stop' ? 'stop' : undefined
-    if (picked === 'stop') app.quit()
-    if (picked === 'wait') drain.start()
-  })
-  return true
-}
+const windowless = createWindowless(showOn(), work, drain, () => app.quit())
 
 function handleUnsaved(): void {
   ipcMain.on(IPC.unsaved, (event, names: unknown) => {
@@ -306,11 +292,12 @@ app.on('window-all-closed', () => {
 // 저장 안 한 파일이 있으면 화면에 묻고 나서 끈다. 창을 닫기 전, will-quit의 정리 전이다
 app.on('before-quit', (event) => {
   const windows = BrowserWindow.getAllWindows()
-  if (windows.length ? unsaved.blocksQuit(windows.map(guarded)) : blocksWindowlessQuit()) event.preventDefault()
+  if (windows.length ? unsaved.blocksQuit(windows.map(guarded)) : windowless.blocks()) event.preventDefault()
 })
 
 // 쓰던 파일은 끝까지 쓰고 끈다
 app.on('will-quit', (event) => {
+  windowless.leaving()
   drain.stop()
   services.terminals.closeAll()
   services.files.closeAll()

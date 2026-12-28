@@ -47,3 +47,33 @@ export async function askWindowless(show: ShowQuestion, { lines }: Work): Promis
   const picked = await show(question(TRANSFER_TITLE, lines.some(holdsQuit) ? transferBody(lines) : '전송이 끝나면 끄려고 기다리는 중이에요', '멈추고 끄기', '전송 끝나면 끄기'))
   return picked === 1 ? 'stop' : picked === 2 ? 'wait' : 'cancel'
 }
+
+export interface Windowless {
+  /** 창이 없는 맥에서 끄려고 한다. true면 지금은 끄지 않고 묻는다 */
+  blocks: () => boolean
+  /** 정리를 시작했다(will-quit). 그 뒤에 다시 끄는 것은 묻지 않는다 */
+  leaving: () => void
+}
+
+/** drain: 끝나면 끄려고 기다리는 것 */
+export function createWindowless(show: ShowQuestion, read: () => Work, drain: { waiting: () => boolean; start: () => void }, quit: () => void): Windowless {
+  let asking = false
+  let decided = false
+  return {
+    leaving: () => void (decided = true),
+    blocks: () => {
+      // 정리하는 동안에도 줄은 돌던 모양으로 남아 있다. 여기서 또 물으면 끝나지 않는다
+      if (decided || (!drain.waiting() && !read().lines.some(holdsQuit))) return false
+      if (asking) return true
+      asking = true
+      void askWindowless(show, read()).then((picked) => {
+        asking = false
+        if (picked === 'wait') return drain.start()
+        if (picked !== 'stop') return
+        decided = true
+        quit()
+      })
+      return true
+    }
+  }
+}
