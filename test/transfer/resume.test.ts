@@ -1,7 +1,7 @@
 // 끊긴 전송을 이어서 한다. 상자 서버와 임시 폴더만
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { ok } from '../helpers/files'
@@ -118,4 +118,22 @@ test('스스로 다시 하다 로그인이 거절되면 정한 횟수만 해 보
   s.transfers.connected(s.id)
   await until(() => line(s).state === 'done', '다 받음', 20_000)
   assert.equal(sha(s.local('big')), sha(s.at('big')))
+})
+
+test('실패한 파일이 있는 줄은 그 파일만 다시 한다', { skip }, async (t) => {
+  const s = await boxed(t, options, {})
+  mkdirSync(s.at('d'))
+  for (const name of ['a', 'b', 'c']) writeFileSync(s.at('d', name), name)
+  chmodSync(s.at('d', 'b'), 0)
+  const look = ok(await s.transfers.look(s.id, [s.at('d')]))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  await s.settled()
+  assert.deepEqual([line(s).state, line(s).left, line(s).filesDone], ['stopped', 1, 2])
+  chmodSync(s.at('d', 'b'), 0o644)
+  // 다시 받았는지 보게, 이미 받은 것을 지운다
+  rmSync(s.local('d', 'a'))
+  s.transfers.resume(line(s).id)
+  await s.settled()
+  assert.deepEqual([line(s).state, line(s).left, line(s).message, line(s).filesDone, line(s).bytesDone], ['done', undefined, undefined, 3, 3])
+  assert.deepEqual(s.files(), ['d', 'd/b', 'd/c'])
 })

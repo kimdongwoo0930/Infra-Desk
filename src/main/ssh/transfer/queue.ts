@@ -787,7 +787,6 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     if (shown.state === 'paused') return restart(line)
     if (shown.state === 'stopped' && shown.left) {
       ledger.retryFailed()
-      ledger.interrupted = true
       line.failed = 0
       line.firstReason = undefined
       delete shown.failures
