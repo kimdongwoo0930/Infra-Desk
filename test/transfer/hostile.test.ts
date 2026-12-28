@@ -127,6 +127,14 @@ test('살펴보는 중과 답을 기다리는 표를 세고, 화면이 없어지
   assert.equal(code(await s.transfers.start(s.id, look.ticket, [])), 'stale')
 })
 
+test('올릴 것을 고르는 창이 떠 있는 동안도 센다', async (t) => {
+  const s = await hostile(t, { files: {} })
+  const done = s.transfers.picking(s.id)
+  assert.equal(s.transfers.choosing(), 1)
+  done()
+  assert.equal(s.transfers.choosing(), 0)
+})
+
 test('채널은 정한 수만큼 쓴다. 서버가 채널을 더 주지 않아도 다 받는다', async (t) => {
   const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`/srv/d/${name}`, { data }]))
   for (const [maxSessions, expected] of [[undefined, 2], [2, 1], [1, 1]] as const) {

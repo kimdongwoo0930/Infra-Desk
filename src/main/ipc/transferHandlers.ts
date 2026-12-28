@@ -27,7 +27,7 @@ const isAnswer = (value: unknown): value is NameAnswer => {
 }
 const isAnswers = (value: unknown): value is NameAnswer[] => Array.isArray(value) && value.length <= transferMaxEntries && value.every(isAnswer)
 
-type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll' | 'takeRestored'>
+type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll' | 'takeRestored' | 'picking'>
 
 /** 올릴 것을 고르는 창. 그만두면 null */
 export type PickFiles = (what: 'file' | 'folder') => Promise<string[] | null>
@@ -40,10 +40,17 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
     async pickUpload(serverId: unknown, folder: unknown, what: unknown) {
       // 창을 띄우기 전에 본다
       if (!known(serverId) || !isCleanPath(folder) || (what !== 'file' && what !== 'folder')) return invalid()
-      const paths = await pickFiles(what)
-      if (!paths?.length) return null
-      picked(serverId)
-      return isLocal(paths) ? transfers.lookUpload(serverId, folder, paths) : fail('invalid-request', `한 번에 ${fileSelectionMax}개까지 올릴 수 있어요`)
+      // 창에서 고르는 동안에도 끝나면 끄려는 기다림이 기다린다
+      const chosen = transfers.picking(serverId)
+      try {
+        const paths = await pickFiles(what)
+        if (!paths?.length) return null
+        picked(serverId)
+        // 살펴보기가 세기 시작한 뒤에 놓는다
+        return isLocal(paths) ? transfers.lookUpload(serverId, folder, paths) : fail('invalid-request', `한 번에 ${fileSelectionMax}개까지 올릴 수 있어요`)
+      } finally {
+        chosen()
+      }
     },
     lookCancel: (serverId: unknown) => void (isId(serverId) && transfers.lookCancel(serverId)),
     start: (serverId: unknown, ticket: unknown, answers: unknown) => (known(serverId) && isNumber(ticket) && isAnswers(answers) ? transfers.start(serverId, ticket, answers) : invalid()),

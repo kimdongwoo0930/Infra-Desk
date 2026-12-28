@@ -28,7 +28,10 @@ test('업로드 IPC: 절대 경로와 개수, 서버 폴더를 보고, 고르기
   const asked: string[] = []
   let picked: string[] | null = null
   const told: string[] = []
-  const h = createTransferHandlers({ lookUpload: (...args: unknown[]) => (sent.push(args), 'looked') } as never, data as never, async () => null, async (what) => (asked.push(what), picked), (serverId) => told.push(serverId))
+  const during: number[] = []
+  let choosing = 0
+  const fake = { picking: () => (choosing++, () => void choosing--), lookUpload: (...args: unknown[]) => (sent.push(args), 'looked') }
+  const h = createTransferHandlers(fake as never, data as never, async () => null, async (what) => (asked.push(what), during.push(choosing), picked), (serverId) => told.push(serverId))
   const refused = { ok: false, code: 'invalid-request', message: '요청이 올바르지 않아요' }
   const local = process.platform === 'win32' ? 'C:\\a' : '/a'
   const root = process.platform === 'win32' ? 'C:\\' : '/'
@@ -43,6 +46,8 @@ test('업로드 IPC: 절대 경로와 개수, 서버 폴더를 보고, 고르기
   assert.equal(await h.pickUpload('abc', '/srv', 'folder'), null)
   picked = [local]
   assert.equal(await h.pickUpload('abc', '/srv', 'file'), 'looked')
+  // 고르는 창이 떠 있는 동안만 센다
+  assert.deepEqual([during, choosing], [[1, 1], 0])
   // 고른 뒤에만 살펴본다고 알린다
   assert.deepEqual([asked, sent.length, told], [['folder', 'file'], 2, ['abc']])
 })

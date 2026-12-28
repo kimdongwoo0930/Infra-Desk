@@ -116,6 +116,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   const lines = new Map<number, Line>()
   const looks = new Map<string, Look>()
   const looking = new Map<string, AbortController>()
+  /** 올릴 것을 고르는 OS 창이 떠 있는 것 */
+  const picking = new Set<{ serverId: string }>()
   /** 서버마다 도는 줄의 수 */
   const lanes = new Map<string, number>()
   /** 서버마다 쉬고 있는 줄을 깨우는 것 */
@@ -778,8 +780,14 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       for (const stopper of looking.values()) stopper.abort()
       looks.clear()
     },
-    /** 살펴보는 중이거나 사용자의 답을 기다리는 서버의 수 */
-    choosing: (): number => new Set([...looking.keys(), ...looks.keys()]).size,
+    /** 고르는 창을 띄운다. 닫히면 돌려준 것을 부른다 */
+    picking(serverId: string): () => void {
+      const one = { serverId }
+      picking.add(one)
+      return () => void picking.delete(one)
+    },
+    /** 고르는 중이거나 살펴보는 중이거나 사용자의 답을 기다리는 서버의 수 */
+    choosing: (): number => new Set([...[...picking].map((one) => one.serverId), ...looking.keys(), ...looks.keys()]).size,
     start,
     list,
     cancel,
