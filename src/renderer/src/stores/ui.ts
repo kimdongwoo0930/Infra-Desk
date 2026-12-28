@@ -5,7 +5,7 @@ import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { api, features, terminalSupport } from '../api'
 import { confirmCloseFile } from '../features/editor/save'
-import { docKey, dropDoc, useDocs } from '../features/editor/store'
+import { docKey, dropDoc, holdDocs, useDocs } from '../features/editor/store'
 import { closeChannel } from '../features/terminal/channels'
 import { rememberFocus } from '../lib/focus'
 import { statusOf, terminalOffReason } from '../lib/status'
@@ -306,7 +306,8 @@ useUi.subscribe(({ view, fresh }, before) => {
   }
 })
 
-function applyScreen({ view, servers, terminals, after }: RestoredScreen): void {
+function applyScreen({ view, servers, terminals, after, suspect }: RestoredScreen): void {
+  if (suspect.length > 0) holdDocs(suspect)
   // 트리는 읽기 전의 것이라 벌써 무언가 했어도 받는다
   if (features.files) restoreTrees(Object.fromEntries(Object.entries(servers).flatMap(([id, layout]) => (layout.tree ? [[id, layout.tree]] : []))))
   const now = useUi.getState()

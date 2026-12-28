@@ -12,8 +12,8 @@ export const shown = (value: string, max = SHOWN_MAX): string => {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean
 }
 
-/** 안 보이는 것: 제어 문자, 줄 바꿈, 화면에 그려지지 않는 글자, 점자 빈칸, 주석 글자, 보통 빈칸이 아닌 빈칸, 짝 없는 서로게이트 */
-const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffb]|(?! )\p{Zs}/gu
+/** 안 보이는 것: 제어·서식·사설·안 정해진 글자(C), 줄 바꿈, 화면에 그려지지 않는 글자, 점자 빈칸, 주석·자리 글자, 보통 빈칸이 아닌 빈칸 */
+const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffc]|(?! )\p{Zs}/gu
 /** 앞이 그림 글자(꾸밈·살색 붙은 것까지) */
 const AFTER_PICTURE = /\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?$/u
 /** 글자를 잇거나 떼는 데 U+200C·200D를 쓰는 글 */
@@ -31,17 +31,22 @@ function belongs(mark: string, before: string, after: string): boolean {
   return mark === '\u200D' && AFTER_PICTURE.test(before) && /^\p{Extended_Pictographic}/u.test(after)
 }
 
+const code = (mark: string): string => `<U+${mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`
+
 /** 파일의 한 줄. 안 보이는 글자만 드러내고 빈칸은 그대로 */
 export const revealedLine = (value: string): string =>
   value.replace(HIDDEN, (mark: string, at: number) => {
     if (belongs(mark, value.slice(Math.max(0, at - 8), at), value.slice(at + mark.length, at + mark.length + 2))) return mark
-    const code = mark.codePointAt(0)!
-    if (code < 0x20) return String.fromCodePoint(0x2400 + code)
-    return code === 0x7f ? '\u2421' : `<U+${code.toString(16).toUpperCase().padStart(4, '0')}>`
+    const point = mark.codePointAt(0)!
+    if (point < 0x20) return String.fromCodePoint(0x2400 + point)
+    return point === 0x7f ? '\u2421' : code(mark)
   })
 
 /**
  * 이름과 경로를 속일 수 없게 보인다. 제어 문자는 ␀~␡로, 그 밖의 안 보이는 글자는 <U+202E>처럼.
- * 이름의 맨 앞과 맨 뒤 빈칸은 ␣로
+ * 이름 맨 앞의 결합 글자(앞 글자에 겹쳐 보인다)도 그렇게, 맨 앞과 맨 뒤 빈칸은 ␣로
  */
-export const revealed = (value: string): string => revealedLine(value).replace(/(?<=^|\/) +| +(?=\/|$)/g, (spaces) => '\u2423'.repeat(spaces.length))
+export const revealed = (value: string): string =>
+  revealedLine(value)
+    .replace(/(?<=^|\/)\p{M}/gu, code)
+    .replace(/(?<=^|\/) +| +(?=\/|$)/g, (spaces) => '\u2423'.repeat(spaces.length))

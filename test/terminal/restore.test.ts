@@ -88,7 +88,8 @@ test('되돌려주는 모양: 세션 이름 없이, 기록이 없는 탭은 빼�
     after: 'restart',
     view: id,
     servers: { [id]: { tabs: ['edit', 'terminal-1', 'terminal-3'], active: 'terminal-1' } },
-    terminals: { [id]: { 'terminal-1': { tmux: true }, 'terminal-3': { tmux: false } } }
+    terminals: { [id]: { 'terminal-1': { tmux: true }, 'terminal-3': { tmux: false } } },
+    suspect: []
   })
   assert.ok(!JSON.stringify(first).includes(session))
   assert.equal(h.restore().after, 'reopen')
@@ -104,7 +105,7 @@ test('설정을 끄고 켜면 홈에서 시작하고 탭이 없다. 남은 세�
   data.screen.save({ view: id, servers: { [id]: { tabs: ['terminal-1'], active: 'terminal-1' } } })
   await data.screen.idle()
   await data.settings.update({ general: { restoreSession: false } })
-  assert.deepEqual(createScreenHandlers(data).restore(), { after: 'restart', view: null, servers: {}, terminals: {} })
+  assert.deepEqual(createScreenHandlers(data).restore(), { after: 'restart', view: null, servers: {}, terminals: {}, suspect: [] })
   assert.ok(data.terminal.made(id))
   // 지우는 쓰기가 끝난 뒤에 임시 폴더를 지운다
   await data.idle()

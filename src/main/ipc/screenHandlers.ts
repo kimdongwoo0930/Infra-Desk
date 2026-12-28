@@ -17,7 +17,7 @@ export function createScreenHandlers(data: DataService) {
   function restore(): RestoredScreen {
     const layout = data.screen.get()
     const known = new Set(data.servers.list().map((server) => server.id))
-    const result: RestoredScreen = { after, view: layout.view && known.has(layout.view) ? layout.view : null, servers: {}, terminals: {} }
+    const result: RestoredScreen = { after, view: layout.view && known.has(layout.view) ? layout.view : null, servers: {}, terminals: {}, suspect: data.screen.opening() }
     after = 'reopen'
     for (const id of known) {
       const saved = data.terminal.tabs(id)
@@ -40,7 +40,7 @@ export function createScreenHandlers(data: DataService) {
     if (layout) data.screen.save(layout)
   }
 
-  return { restore, save }
+  return { restore, save, opening: data.screen.mark }
 }
 
 export type ScreenHandlers = ReturnType<typeof createScreenHandlers>
@@ -49,5 +49,6 @@ export type ScreenHandlers = ReturnType<typeof createScreenHandlers>
 export const screenChannels = (h: ScreenHandlers) =>
   ({
     [INVOKE.screenRestore]: h.restore,
-    [INVOKE.screenSave]: h.save
+    [INVOKE.screenSave]: h.save,
+    [INVOKE.screenOpening]: h.opening
   }) satisfies Record<string, (...args: unknown[]) => unknown>

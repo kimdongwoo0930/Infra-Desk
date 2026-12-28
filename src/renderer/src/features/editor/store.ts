@@ -84,6 +84,28 @@ export async function reloadDoc(serverId: string, path: string): Promise<void> {
   }
 }
 
+/** 여는 중에 화면이 멈췄을 수 있어 저절로 읽지 않는 것 */
+export const useHeld = create<{ held: string[] }>()(() => ({ held: [] }))
+
+export const holdDocs = (keys: string[]): void => useHeld.setState({ held: keys })
+
+export const openHeld = (key: string): void => useHeld.setState((s) => ({ held: s.held.filter((other) => other !== key) }))
+
+/** 그리기 시작해서 아직 살아 있는 것을 못 본 것 */
+const marked = new Set<string>()
+
+export function markOpening(key: string, on: boolean): void {
+  if (marked.has(key) === on) return
+  if (on) marked.add(key)
+  else marked.delete(key)
+  void api.screen.opening(key, on).catch(() => {})
+}
+
+// 평소처럼 창을 닫거나 끄는 것은 멈춘 것이 아니다. 멈췄거나 죽은 화면은 여기를 지나지 않는다
+globalThis.window?.addEventListener?.('pagehide', () => {
+  for (const key of [...marked]) markOpening(key, false)
+})
+
 /** 이 서버에서 저장 안 한 파일의 수 */
 export function unsavedCount(serverId: string): number {
   return Object.entries(useDocs.getState().docs).filter(([key, doc]) => doc.dirty && key.startsWith(`${serverId}\0`)).length

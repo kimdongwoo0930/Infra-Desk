@@ -16,7 +16,7 @@ import { useData } from '../../stores/data'
 import { eolText, LANGUAGES, languageOf, ownerText, sizeText } from './describe'
 import type { Position } from './monaco/CodeView'
 import { checkDoc, NOT_CONNECTED, reloadWithAsk, saveDoc } from './save'
-import { docKey, loadDoc, useDocs, type Doc } from './store'
+import { docKey, loadDoc, openHeld, useDocs, useHeld, type Doc } from './store'
 
 /**
  * 편집기는 크다. 처음 파일을 열 때 불러온다.
@@ -33,11 +33,12 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
   const status = useData((s) => statusOf(s.statuses, server.id))
   const connected = status === 'connected'
   const missing = doc === undefined
+  const held = useHeld((s) => s.held.includes(key))
 
   // 볼 때 읽는다. 연결되기 전이면 연결된 뒤에. 실패는 스스로 되풀이하지 않는다
   useEffect(() => {
-    if (missing && connected) void loadDoc(server.id, path)
-  }, [missing, connected, server.id, path])
+    if (missing && connected && !held) void loadDoc(server.id, path)
+  }, [missing, connected, held, server.id, path])
 
   // 탭이나 앱으로 돌아올 때 서버의 파일이 바뀌었는지 가볍게 본다
   const loaded = doc?.file !== undefined
@@ -84,6 +85,18 @@ export function FileTab({ server, path }: { server: Server; path: string }) {
         </div>
       ) : doc?.loading ? (
         <Loading serverId={server.id} path={path} />
+      ) : held ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState
+            icon={<FileX />}
+            title="파일을 여는 중에 화면이 멈췄을 수 있어요"
+            action={
+              <Button size="sm" onClick={() => openHeld(key)}>
+                파일 열기
+              </Button>
+            }
+          />
+        </div>
       ) : connected || status === 'checking' ? (
         <Ghost />
       ) : (
@@ -100,11 +113,11 @@ function Header({ serverId, path, doc, connected }: { serverId: string; path: st
   const whole = file?.content.kind === 'whole'
   return (
     <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-2.5 pl-4">
-      <span title={revealed(path)} className="min-w-0 truncate font-mono text-small text-ink-secondary">
+      <span title={revealed(path)} className="min-w-0 overflow-hidden font-mono text-small text-ellipsis whitespace-pre text-ink-secondary">
         {revealed(path)}
       </span>
       {file?.realPath && (
-        <span title={revealed(file.realPath)} className="min-w-0 truncate font-mono text-small text-ink-muted">
+        <span title={revealed(file.realPath)} className="min-w-0 overflow-hidden font-mono text-small text-ellipsis whitespace-pre text-ink-muted">
           → {revealed(file.realPath)}
         </span>
       )}

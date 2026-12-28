@@ -127,7 +127,7 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
                 className="flex h-control-sm cursor-pointer items-center gap-2 rounded-sm px-2.5 -outline-offset-2"
               >
                 <span className="flex flex-none [&_svg]:size-3.5">{tab.icon}</span>
-                <span title={tab.tip ?? tab.title} className="max-w-40 truncate">
+                <span title={tab.tip ?? tab.title} className="max-w-40 overflow-hidden text-ellipsis whitespace-pre">
                   {tab.title}
                 </span>
                 {tab.note && <span className="flex-none text-small text-ink-muted">{tab.note}</span>}

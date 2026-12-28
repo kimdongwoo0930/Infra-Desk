@@ -35,6 +35,15 @@ export const fileProgressAfterMs = 1000
 /** 받은 양을 다시 묻는 간격(ms). 줄이면 글이 더 자주 바뀐다 */
 export const fileProgressEveryMs = 500
 
+/** 이보다 긴 줄은 글자색을 입히지 않는다. 긴 줄에서 화면이 멈추는 문법이 있다(Markdown) */
+export const editorColorLineMaxChars = 1000
+
+/** 파일을 그린 뒤 이만큼 화면이 살아 있으면 "여는 중에 멈췄을 수 있음" 표시를 지운다 */
+export const fileOpenSettleMs = 2000
+
+/** 적어 두는 "여는 중" 표시의 수 */
+export const openingMax = 100
+
 /** 파일 탭으로 돌아올 때 서버의 파일이 바뀌었는지 다시 보는 최소 간격 */
 export const fileCheckEveryMs = 3000
 

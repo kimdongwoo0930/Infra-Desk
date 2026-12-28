@@ -64,3 +64,11 @@ test('상한을 넘게 다르거나 10만 줄이어도 곧 끝난다', () => {
 test('끝의 줄바꿈 뒤는 줄로 치지 않는다', () => {
   assert.deepEqual(marks('a\nb\n', 'a\nB\n'), [' a', '-b', '+B'])
 })
+
+test('똑같아 보이는 이름: 사설·안 정해진 글자, 자리 글자, 맨 앞의 결합 글자를 드러낸다', async () => {
+  const { revealed } = await import('../../src/shared/rules/text')
+  assert.equal(revealed('a\uE000\uFFFC\u0378.txt'), 'a<U+E000><U+FFFC><U+0378>.txt')
+  assert.equal(revealed('\u3099a/\u0301b'), '<U+3099>a/<U+0301>b')
+  // 글자 뒤의 결합 글자와 그림 글자, 아랍 글자의 잇기는 그대로
+  for (const name of ['e\u0301', '👩\u200D💻.md', '❤\uFE0F', 'می\u200Cروم', 'क\u094D\u200Dष']) assert.equal(revealed(name), name)
+})

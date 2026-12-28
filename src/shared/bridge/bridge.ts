@@ -94,6 +94,7 @@ export const INVOKE = {
   filesDrop: 'files:drop',
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
+  screenOpening: 'screen:opening',
   leftoversList: 'terminal:leftovers',
   leftoversEnd: 'terminal:leftovers-end'
 } as const
@@ -239,6 +240,8 @@ export interface TerminalFrom {
 export interface ScreenBridge {
   restore(): Promise<RestoredScreen>
   save(layout: ScreenLayout): Promise<void>
+  /** 파일을 그리기 시작할 때 true, 살아 있는 것을 보면 false */
+  opening(key: string, on: boolean): Promise<void>
 }
 
 /** 서버에 남아 아직 돌고 있는 터미널. 세션 이름은 화면에 오지 않는다 */

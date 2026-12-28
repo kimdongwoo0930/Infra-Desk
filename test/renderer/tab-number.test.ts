@@ -8,7 +8,7 @@ const restored: RestoredScreen = {
   after: 'restart',
   view: 'back',
   servers: { back: { tabs: ['terminal-2', 'terminal-3'], active: 'terminal-2' } },
-  terminals: { back: { 'terminal-2': { tmux: true }, 'terminal-3': { tmux: false } } }
+  terminals: { back: { 'terminal-2': { tmux: true }, 'terminal-3': { tmux: false } } }, suspect: []
 }
 const api = `
 export const api = { screen: { restore: async () => (${JSON.stringify(restored)}), save: async () => {} }, groups: {} }

@@ -111,6 +111,38 @@ function shownFolders(tree: Tree): string[] {
   return [tree.root, ...Object.keys(tree.expanded).filter((p) => p !== tree.root && visible(p))]
 }
 
+/** 그 폴더만의 일이 아닌 실패(끊김 등). 남은 것을 읽으면 그때마다 새로 로그인한다 */
+const isFatal = (folder?: Folder): boolean => folder?.error !== undefined && !['not-found', 'not-dir', 'permission'].includes(folder.code ?? '')
+
+/** 읽지 않고 남긴 폴더에도 같은 까닭을 적는다. 화면이 스스로 다시 읽지 않게 */
+function giveUp(serverId: string, cause: Folder): void {
+  const tree = useFiles.getState().trees[serverId]
+  if (!tree) return
+  for (const path of shownFolders(tree)) {
+    const folder = tree.folders[path]
+    if (folder?.entries || folder?.loading || folder?.error) continue
+    setFolder(serverId, path, (old) => ({ ...old, loading: false, error: cause.error, code: cause.code }))
+  }
+}
+
+/** 몇 개씩 읽고, 끊기면 그만둔다 */
+async function readMany(serverId: string, paths: string[]): Promise<void> {
+  const queue = [...paths]
+  let cause: Folder | undefined
+  const worker = async (): Promise<void> => {
+    for (let path = queue.shift(); path !== undefined && !cause; path = queue.shift()) {
+      // 그사이 트리가 새로 만들어졌으면 그만둔다
+      if (!useFiles.getState().trees[serverId]) return
+      setFolder(serverId, path, (old) => ({ ...old, loading: true }))
+      await readFolder(serverId, path)
+      const folder = useFiles.getState().trees[serverId]?.folders[path]
+      if (isFatal(folder)) cause = folder
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(treeRestoreParallel, paths.length) }, worker))
+  if (cause) giveUp(serverId, cause)
+}
+
 const opening = new Set<string>()
 /** 적어 둔 위치가 없어졌으면 로그인 폴더로 */
 const isGone = (folder?: Folder): boolean => folder?.code === 'not-found' || folder?.code === 'not-dir'
@@ -146,16 +178,18 @@ async function reopen(serverId: string): Promise<void> {
   }
 
   const queue: string[] = []
+  let cause: Folder | undefined = isFatal(root) ? root : undefined
   const follow = (folder?: Folder): void => {
     for (const entry of folder?.entries ?? []) if (openable(entry) && tree()?.expanded[entry.path]) queue.push(entry.path)
   }
   follow(root)
   const running = new Set<Promise<void>>()
-  while (tree() && (queue.length || running.size)) {
-    while (queue.length && running.size < treeRestoreParallel) {
+  while (tree() && (running.size || (queue.length && !cause))) {
+    while (!cause && queue.length && running.size < treeRestoreParallel) {
       const path = queue.shift()!
       const one: Promise<void> = read(path).then((folder) => {
         running.delete(one)
+        if (isFatal(folder) && !isGone(folder)) cause = folder
         if (!isGone(folder)) return follow(folder)
         change(serverId, (t) => {
           const { [path]: _open, ...expanded } = t.expanded
@@ -167,7 +201,9 @@ async function reopen(serverId: string): Promise<void> {
     }
     await Promise.race(running)
   }
-  if (tree()) change(serverId, () => ({ restoring: false }))
+  if (!tree()) return
+  if (cause) giveUp(serverId, cause)
+  change(serverId, () => ({ restoring: false }))
 }
 
 /** 처음이면 로그인 폴더에서 시작하고, 아직 못 읽은 폴더만 읽는다. 실패한 것은 두고 간다 */
@@ -192,16 +228,12 @@ export async function openTree(serverId: string): Promise<void> {
   }
   const tree = useFiles.getState().trees[serverId]
   if (!tree || tree.restoring) return
-  await Promise.all(
-    shownFolders(tree)
-      .filter((p) => {
-        const folder = tree.folders[p]
-        return !folder?.entries && !folder?.loading && !folder?.error
-      })
-      .map((p) => {
-        setFolder(serverId, p, (old) => ({ ...old, loading: true }))
-        return readFolder(serverId, p)
-      })
+  await readMany(
+    serverId,
+    shownFolders(tree).filter((p) => {
+      const folder = tree.folders[p]
+      return !folder?.entries && !folder?.loading && !folder?.error
+    })
   )
 }
 
@@ -222,11 +254,7 @@ export function refreshTree(serverId: string): void {
   const shown = shownFolders(tree)
   change(serverId, (t) => ({ folders: Object.fromEntries(Object.entries(t.folders).filter(([path]) => shown.includes(path))) }))
   setBusy(serverId, { refresh: true })
-  const reads = shown.map((path) => {
-    setFolder(serverId, path, (old) => ({ ...old, loading: true }))
-    return readFolder(serverId, path)
-  })
-  void Promise.allSettled(reads).then(() => setBusy(serverId, { refresh: false }))
+  void readMany(serverId, shown).finally(() => setBusy(serverId, { refresh: false }))
 }
 
 export function toggleFolder(serverId: string, path: string): void {

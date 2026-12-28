@@ -16,7 +16,7 @@ export function createMockApi(): InfraDeskApi {
   startTicking()
   return {
     // 예시 데이터는 켤 때마다 새로라 이어갈 화면이 없다
-    screen: { restore: async () => ({ after: 'restart' as const, view: null, servers: {}, terminals: {} }), save: async () => {} },
+    screen: { restore: async () => ({ after: 'restart' as const, view: null, servers: {}, terminals: {}, suspect: [] }), save: async () => {}, opening: async () => {} },
     servers,
     groups,
     keys,

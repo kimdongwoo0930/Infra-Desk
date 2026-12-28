@@ -1,7 +1,7 @@
 // screen.json: 고른 서버와 탭, 파일 트리의 모양. 화면이 보낸 것과 파일에서 읽은 것을 같은 규칙으로 거른다
 import { join } from 'node:path'
 import type { ScreenLayout, ServerLayout, TreeLayout } from '../../shared/models/screen'
-import { fileTabsMax, idMaxChars, treeExpandedMax } from '../../shared/config/limits'
+import { fileTabsMax, idMaxChars, openingMax, treeExpandedMax } from '../../shared/config/limits'
 import { fileTabPath } from '../../shared/rules/fileTab'
 import { isCleanPath } from '../../shared/rules/path'
 import { screenWriteDelayMs } from '../config/app'
@@ -16,6 +16,11 @@ const TABS_MAX = terminalsMax + 1 + fileTabsMax
 const SERVERS_MAX = 1000
 
 const isKey = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= idMaxChars && value !== '__proto__'
+
+/** 서버 id와 경로를 이은 것 */
+const isOpeningKey = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 8192
+
+const parseOpening = (raw: Raw): { files: string[] } => ({ files: Array.isArray(raw['files']) ? raw['files'].filter(isOpeningKey).slice(0, openingMax) : [] })
 
 const empty = (): ScreenLayout => ({ view: null, servers: {} })
 
@@ -73,6 +78,26 @@ export function createScreenData(dir: string, report: Report, write?: WriteText,
     timer ??= setTimeout(flush, delayMs)
   }
 
+  // 파일을 그리기 시작하며 적고, 살아 있으면 지운다. 남아 있으면 여는 중에 화면이 멈췄거나 죽었을 수 있다
+  const marks = new JsonDoc<{ files: string[] }>({
+    path: join(dir, 'opening.json'),
+    version: 1,
+    parse: parseOpening,
+    serialize: (data) => data,
+    fallback: () => ({ files: [] }),
+    write
+  })
+  marks.load(report)
+  let opening = marks.data.files
+
+  function mark(key: unknown, on: unknown): void {
+    if (!isOpeningKey(key) || typeof on !== 'boolean' || opening.includes(key) === on) return
+    opening = on ? [...opening, key].slice(-openingMax) : opening.filter((other) => other !== key)
+    // 곧 멈출 수 있어서 모으지 않고 바로 적는다
+    const next = { files: opening }
+    void queue.run(() => marks.save(next).catch(() => {}))
+  }
+
   const idle = (): Promise<void> => {
     flush()
     return queue.idle()
@@ -81,6 +106,8 @@ export function createScreenData(dir: string, report: Report, write?: WriteText,
   return {
     get: (): ScreenLayout => structuredClone(now),
     save,
+    mark,
+    opening: (): string[] => [...opening],
     clear: (): Promise<void> => {
       save(empty())
       return idle()

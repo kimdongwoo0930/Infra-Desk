@@ -197,7 +197,8 @@ test('되살리기: 보던 위치부터 위에서 아래로 몇 개씩 읽고, �
   assert.deepEqual(asked.map((a) => a.path), ['/h/w/a', '/h/w/c', '/h/w/d', '/h/w/e'])
   // 목록에는 있었는데 읽을 때는 없다
   asked.splice(asked.findIndex((a) => a.path === '/h/w/c'), 1)[0]!.answer({ ok: false, code: 'not-found', message: '없는 폴더예요' })
-  await answer('/h/w/d', '권한이 없어서 볼 수 없어요')
+  asked.splice(asked.findIndex((a) => a.path === '/h/w/d'), 1)[0]!.answer({ ok: false, code: 'permission', message: '권한이 없어서 볼 수 없어요' })
+  await settle()
   await answer('/h/w/a', ['in'])
   await answer('/h/w/e', [])
   await answer('/h/w/a/in', [])
@@ -234,6 +235,33 @@ test('되살리기: 연결 실패와 권한 없음은 위치를 버리지 않는
   retryTree('s')
   await settle()
   assert.deepEqual(asked.map((a) => a.path), ['/h/w'])
+})
+
+test('읽다가 연결이 끊기면 남은 폴더를 읽지 않는다. 되살릴 때도 새로고침도', async () => {
+  const many = Array.from({ length: 200 }, (_, i) => `f${i}`)
+  const layout = last(many.map((n) => `/h/w/${n}`))
+  const { done } = await restored(layout)
+  await answer('/h/w', many)
+  const cut = async (): Promise<void> => {
+    for (const one of asked.splice(0)) one.answer({ ok: false, code: 'failed', message: '폴더를 읽지 못했어요' })
+    await settle()
+    await settle()
+  }
+  assert.equal(asked.length, 4)
+  await cut()
+  await done
+  assert.equal(asked.length, 0)
+  // 펼친 것은 그대로 두고 까닭을 적는다. 다시 불러도 스스로 읽지 않는다
+  assert.equal(treeLayouts(useFiles.getState())['s']!.expanded.length, 200)
+  assert.equal(tree().folders['/h/w/f199']!.error, '폴더를 읽지 못했어요')
+  await openTree('s')
+  assert.equal(asked.length, 0)
+
+  refreshTree('s')
+  await settle()
+  assert.equal(asked.length, 4)
+  await cut()
+  assert.equal(asked.length, 0)
 })
 
 test('이름의 차례: 숫자는 수로, 대소문자는 가리지 않고, 한글이 먼저. 같은 자리는 늘 같은 차례', () => {

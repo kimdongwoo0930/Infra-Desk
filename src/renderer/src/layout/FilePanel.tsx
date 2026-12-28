@@ -447,7 +447,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         <span aria-hidden="true" className={cx('flex flex-none [&_svg]:size-3.5', folder ? 'text-accent' : 'text-ink-muted')}>
           {icon}
         </span>
-        <span className="min-w-0 truncate">{name}</span>
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{name}</span>
         {note && <span className="sr-only">, {note}</span>}
         {hint && <span className="sr-only">, {hint}</span>}
         {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">{edited.has(entry.path) ? '편집 중' : '열림'}</span>}

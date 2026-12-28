@@ -10,9 +10,10 @@ import 'monaco-editor/features/wordOperations/register.js'
 import './languages'
 
 import { useEffect, useRef } from 'react'
+import { editorColorLineMaxChars, fileOpenSettleMs } from '../../../../../shared/config/limits'
 import { useData } from '../../../stores/data'
 import type { Language } from '../describe'
-import { touched, viewStates } from '../store'
+import { markOpening, touched, viewStates } from '../store'
 import { modelFor } from './models'
 import { applyTheme } from './theme'
 
@@ -70,6 +71,10 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
     const first = tail === undefined || !head || /[\r\n]$/.test(head) ? head : `${head}\n`
     /** 앞부분의 줄 수. 그 뒤의 줄 번호는 모른다 */
     const headLines = tail ? breaks(first) : Infinity
+    // 그리다가 화면이 멈추면 다음에는 이 파일을 저절로 읽지 않는다
+    markOpening(docKey, true)
+    let settled: ReturnType<typeof setTimeout> | undefined
+    const drawn = requestAnimationFrame(() => (settled = setTimeout(() => markOpening(docKey, false), fileOpenSettleMs)))
     const { model } = modelFor(docKey, { revision, text: first + (tail ?? ''), language, onChange: () => touched(docKey) })
     const editor = monaco.editor.create(host.current!, {
       model,
@@ -80,6 +85,8 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
       ...(tail !== undefined && { readOnlyMessage: { value: '큰 파일이라 읽기만 할 수 있어요' } }),
       // editContext를 켜면 한글 조합 중에 다른 곳을 눌렀을 때 글자가 덮일 수 있었다
       editContext: false,
+      // 긴 줄은 글자색을 입히지 않는다. 어떤 문법(Markdown)은 긴 줄에서 화면이 멈춘다
+      maxTokenizationLineLength: editorColorLineMaxChars,
       automaticLayout: true,
       // 커서 옆에 뜨는 것(읽기 전용 알림, 추천 목록)이 편집기 상자에 잘리지 않게
       fixedOverflowWidgets: true,
@@ -143,6 +150,9 @@ export default function CodeView({ docKey, label, language, head, tail, gap, rev
       viewStates.set(docKey, { state: editor.saveViewState(), atEnd, revision })
       box.removeEventListener('beforeinput', history, true)
       moved.dispose()
+      cancelAnimationFrame(drawn)
+      clearTimeout(settled)
+      markOpening(docKey, false)
       editor.dispose()
       view.current = null
     }

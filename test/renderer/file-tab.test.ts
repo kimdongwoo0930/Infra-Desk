@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import type { OpenedFile, RestoredScreen, Result, Server } from '../../src/shared/models'
 
-const restored: RestoredScreen = { after: 'restart', view: 'back', servers: { back: { tabs: ['file:/srv/a', 'file:../x'], active: 'file:/srv/a' } }, terminals: {} }
+const restored: RestoredScreen = { after: 'restart', view: 'back', servers: { back: { tabs: ['file:/srv/a', 'file:../x'], active: 'file:/srv/a' } }, terminals: {}, suspect: [] }
 const reads: { path: string; answer: (result: Result<OpenedFile>) => void }[] = []
 const dropped: string[] = []
 const saved: unknown[] = []

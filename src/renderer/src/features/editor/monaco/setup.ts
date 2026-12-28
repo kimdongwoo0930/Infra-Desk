@@ -6,7 +6,8 @@ import 'monaco-editor/nls/lang/ko.js'
 import { getNonce } from 'get-nonce'
 import Worker from 'monaco-editor/editor/editor.worker.js?worker'
 
-const MARK = 'data-csp-style'
+// 이 창에서만 쓰는 이름. 다른 곳에서 넣은 HTML이 같은 속성을 써도 입히지 않고, Monaco가 만든 것만 입힌다
+const MARK = `data-csp-style-${crypto.randomUUID()}`
 
 /** 태그 안의 style 속성만. 파일의 글은 <가 &lt;로 바뀌어 있어 걸리지 않는다 */
 export const markStyles = (html: string): string => html.replace(/(<[^<>]*?\s)style=(?=["'])/g, `$1${MARK}=`)
