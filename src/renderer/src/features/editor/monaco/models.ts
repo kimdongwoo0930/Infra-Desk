@@ -1,5 +1,6 @@
 // 문서마다 model 하나. 편집기(CodeView)는 열 때마다 새로 만들고 model은 그대로 둔다
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+import { editorMarkupLineMaxChars } from '../../../../../shared/config/limits'
 import { buffers, dropBuffer } from '../buffers'
 import type { Language } from '../describe'
 
@@ -34,6 +35,15 @@ function settle(model: monaco.editor.ITextModel, text: string): boolean {
   return true
 }
 
+/** from부터 to까지에 긴 줄이 있으면 html, xml을 글자색 없는 글로 바꾼다. 다시 읽기 전에는 되돌리지 않는다 */
+function plainIfLong(model: monaco.editor.ITextModel, from = 1, to = model.getLineCount()): void {
+  const language = model.getLanguageId()
+  if (language !== 'html' && language !== 'xml') return
+  for (let line = from; line <= Math.min(to, model.getLineCount()); line++) {
+    if (model.getLineLength(line) > editorMarkupLineMaxChars) return monaco.editor.setModelLanguage(model, 'plaintext')
+  }
+}
+
 export function modelFor(key: string, { revision, text, language, onChange }: Source): Entry {
   const found = entries.get(key)
   if (found?.revision === revision) return found
@@ -44,8 +54,15 @@ export function modelFor(key: string, { revision, text, language, onChange }: So
   model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } })
   const entry: Entry = { model, revision, mixed: settle(model, text) }
   entries.set(key, entry)
+  plainIfLong(model)
   let saved = model.getAlternativeVersionId()
-  const changed = model.onDidChangeContent(() => onChange())
+  const changed = model.onDidChangeContent(({ changes }) => {
+    // 붙여넣거나 줄을 이어 길어진 것도 본다. 여러 곳이 한 번에 바뀌면 줄 번호가 밀려서 다 본다
+    const [only] = changes
+    if (changes.length === 1) plainIfLong(model, only!.range.startLineNumber, only!.range.startLineNumber + (only!.text.match(/\n/g)?.length ?? 0))
+    else plainIfLong(model)
+    onChange()
+  })
   buffers.set(key, {
     text: () => model.getValue(monaco.editor.EndOfLinePreference.TextDefined, true),
     version: () => model.getAlternativeVersionId(),

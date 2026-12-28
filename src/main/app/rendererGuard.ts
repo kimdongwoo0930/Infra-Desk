@@ -3,7 +3,7 @@ import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from 'el
 
 type Ask = (window: BrowserWindow, options: MessageBoxOptions) => Promise<MessageBoxReturnValue>
 
-export function watchRenderer(window: BrowserWindow, ask: Ask): void {
+export function watchRenderer(window: BrowserWindow, ask: Ask, unsaved: () => boolean = () => false): void {
   /** 떠 있는 물음. 화면이 스스로 풀리면 거둔다 */
   let asking: AbortController | null = null
   const contents = window.webContents
@@ -15,7 +15,8 @@ export function watchRenderer(window: BrowserWindow, ask: Ask): void {
     const { response } = await ask(window, {
       type: 'warning',
       message,
-      detail: 'tmux 터미널은 서버에 남고, 일반 셸은 끝나요.',
+      // 이미 꺼진 화면의 고친 내용은 사라진 뒤라, 멈춘 것을 끝낼 때만 말한다
+      detail: `${!dead && unsaved() ? '저장 안 한 내용은 사라져요. ' : ''}tmux 터미널은 서버에 남고, 일반 셸은 끝나요.`,
       buttons: ['화면 다시 열기', dead ? '창 닫기' : '기다리기'],
       defaultId: dead ? 0 : 1,
       cancelId: 1,

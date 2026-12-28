@@ -10,6 +10,8 @@ test('치고 있는 낱말. 한글은 보지 않는다', () => {
   assert.equal(typedWord('  restart: unless-st'), 'unless-st')
   assert.equal(typedWord('안녕'), '')
   assert.equal(typedWord('안녕ab'), 'ab')
+  // 긴 줄은 커서 앞의 200자만 본다
+  assert.equal(typedWord('a'.repeat(100_000)).length, 200)
 })
 
 test('두 글자부터, 치고 있는 것은 빼고, 있는 낱말은 한 번씩', () => {

@@ -38,6 +38,12 @@ export const fileProgressEveryMs = 500
 /** 이보다 긴 줄은 글자색을 입히지 않는다. 긴 줄에서 화면이 멈추는 문법이 있다(Markdown) */
 export const editorColorLineMaxChars = 1000
 
+/**
+ * html, xml은 이보다 긴 줄이 있으면 글자색 없는 글(plaintext)로 연다. Enter를 칠 때의 들여쓰기 규칙이 긴 줄에서
+ * 화면을 멈춘다(10만 자에 6초)
+ */
+export const editorMarkupLineMaxChars = 10_000
+
 /** 파일을 그린 뒤 이만큼 화면이 살아 있으면 "여는 중에 멈췄을 수 있음" 표시를 지운다 */
 export const fileOpenSettleMs = 2000
 
@@ -46,6 +52,8 @@ export const openingMax = 100
 
 /** 추천 목록: 뜨기 시작하는 글자 수, 파일에서 모으는 낱말의 수, 커서 둘레에서 훑는 글자 수 */
 export const completionLimits = { min: 2, max: 2000, scanChars: 200_000 }
+/** 치고 있는 낱말을 찾느라 커서 앞에서 보는 글자 수. 늘리면 아주 긴 줄에서 칠 때마다 느려진다 */
+export const typedWordLookChars = 200
 
 /** 파일 탭으로 돌아올 때 서버의 파일이 바뀌었는지 다시 보는 최소 간격 */
 export const fileCheckEveryMs = 3000

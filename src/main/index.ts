@@ -204,7 +204,8 @@ function createWindow(): void {
   })
 
   window.once('ready-to-show', () => window.show())
-  watchRenderer(window, (parent, options) => dialog.showMessageBox(parent, options))
+  const id = window.webContents.id
+  watchRenderer(window, (parent, options) => dialog.showMessageBox(parent, options), () => unsaved.holds(id))
   watchFullScreen(window, (fullScreen) => sendTo(window.webContents, IPC.fullScreen, fullScreen))
   const block = (event: { preventDefault(): void }): void => {
     if (unsaved.blocksClose(guarded(window))) event.preventDefault()

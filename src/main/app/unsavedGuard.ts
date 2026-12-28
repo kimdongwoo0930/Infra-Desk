@@ -17,6 +17,8 @@ export interface UnsavedGuard {
   report: (id: number, names: string[]) => void
   /** 화면이 죽었거나 새로 읽었거나 창이 없어졌다 */
   forget: (id: number) => void
+  /** 그 창에 저장 안 한 파일이 있다 */
+  holds: (id: number) => boolean
   /** true면 지금은 닫지 않는다 */
   blocksClose: (window: GuardedWindow) => boolean
   /** true면 지금은 끄지 않는다 */
@@ -79,6 +81,7 @@ export function createUnsavedGuard(quit: () => void, silentMs: number): UnsavedG
       waiting.delete(id)
       if (asked?.reason === 'quit') quit()
     },
+    holds: (id) => (unsaved.get(id)?.length ?? 0) > 0,
     blocksClose: (window) => {
       if (!held(window.id)) return false
       ask(window, 'close')

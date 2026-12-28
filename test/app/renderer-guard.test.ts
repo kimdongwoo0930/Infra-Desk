@@ -4,9 +4,9 @@ import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { watchRenderer } from '../../src/main/app/rendererGuard'
 
-function fake() {
+function fake(unsaved = false) {
   const done: string[] = []
-  const asked: { message: string; buttons: string[]; signal: AbortSignal; answer(response: number): Promise<void> }[] = []
+  const asked: { message: string; detail: string; buttons: string[]; signal: AbortSignal; answer(response: number): Promise<void> }[] = []
   let crashed = false
   const contents = Object.assign(new EventEmitter(), {
     isCrashed: () => crashed,
@@ -21,6 +21,7 @@ function fake() {
   watchRenderer(window as never, (_window, options) => new Promise((resolve) => {
     asked.push({
       message: options.message,
+      detail: options.detail!,
       buttons: options.buttons!,
       signal: options.signal!,
       answer: async (response) => {
@@ -28,7 +29,7 @@ function fake() {
         await new Promise((next) => setImmediate(next))
       }
     })
-  }))
+  }), () => unsaved)
   return { window, contents, asked, done, die: (reason: string) => ((crashed = true), contents.emit('render-process-gone', {}, { reason })) }
 }
 
@@ -69,4 +70,12 @@ test('죽은 화면은 창 닫기를, 멈춘 화면은 기다리기를 함께 �
   assert.deepEqual(x.asked[1].buttons, ['화면 다시 열기', '창 닫기'])
   await x.asked[1].answer(1)
   assert.deepEqual(x.done, ['close'])
+})
+
+test('저장 안 한 파일이 있으면 멈춘 화면을 다시 열기 전에 사라진다고 말한다', () => {
+  for (const unsaved of [true, false]) {
+    const x = fake(unsaved)
+    x.window.emit('unresponsive')
+    assert.equal(x.asked[0].detail.includes('저장 안 한 내용은 사라져요'), unsaved)
+  }
 })

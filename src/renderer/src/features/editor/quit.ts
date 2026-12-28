@@ -2,6 +2,7 @@
 import type { QuitReason } from '../../../../shared/bridge/quit'
 import { revealed } from '../../../../shared/rules/text'
 import { useData } from '../../stores/data'
+import { closeNotices, notify } from '../../stores/notices'
 import { selectServer } from '../../stores/ui'
 import { fileTabId } from '../../../../shared/rules/fileTab'
 import { CANCEL, choose } from './ask'
@@ -22,10 +23,16 @@ const unsaved = (): Unsaved[] =>
 const label = ({ serverId, path }: Unsaved): string => `${useData.getState().servers.find((s) => s.id === serverId)?.name ?? ''} · ${revealed(path)}`
 
 let asking = false
+/** [저장하고 끄기]로 저장하는 중 */
+let saving = false
 
 async function answer(reason: QuitReason): Promise<void> {
   window.api.answerQuit('seen')
-  if (asking) return
+  if (asking) {
+    // 저장이 오래 걸리면 다시 누른 것이 조용하지 않게
+    if (saving) notify({ tag: 'quit', tone: 'neutral', title: '저장하고 있어요' })
+    return
+  }
   const files = unsaved()
   if (files.length === 0) return window.api.answerQuit('proceed')
   asking = true
@@ -39,6 +46,7 @@ async function answer(reason: QuitReason): Promise<void> {
     })
     if (picked === 'discard') return window.api.answerQuit('proceed')
     if (picked !== 'save') return window.api.answerQuit('cancel')
+    saving = true
     for (const file of unsaved()) {
       // 다툼 창과 실패 알림이 그 탭 위에 뜨게
       selectServer(file.serverId, fileTabId(file.path))
@@ -46,7 +54,8 @@ async function answer(reason: QuitReason): Promise<void> {
     }
     window.api.answerQuit(unsaved().length === 0 ? 'proceed' : 'cancel')
   } finally {
-    asking = false
+    if (saving) closeNotices('quit')
+    saving = asking = false
   }
 }
 
