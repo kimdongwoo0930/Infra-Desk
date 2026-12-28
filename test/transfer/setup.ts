@@ -11,12 +11,13 @@ import type { NameAnswer, Transfer } from '../../src/shared/models/transfer'
 import { boxedSshd } from '../helpers/boxed-sshd'
 import { DIR, FILE, ok, sftpServer, STATUS, type ServerSftp } from '../helpers/files'
 import { password, setup, until } from '../helpers/pool'
+import { slowProxy, type Slow } from '../helpers/slow-proxy'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { tempDir } from '../helpers/temp'
 
-type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'changed' | 'home'>>
+type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'changed' | 'home' | 'log'>>
 
-async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
+export async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
   const base = setup(t, [port], { enabled: false, ...(knownHosts && { knownHosts }) })
   const saved = await base.save(base.draft(port, { ...(user && { user }), ...(auth?.kind === 'password' && { password: PASSWORD }) }, auth))
   const into = realpathSync.native(tempDir())
@@ -24,10 +25,12 @@ async function transfersAt(t: TestContext, port: number, knownHosts: string | un
   const awake = { held: 0, times: 0 }
   const shown: string[] = []
   const told: Transfer[][] = []
+  const logged: string[] = []
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => base.home, agentSocket: () => undefined }
   const signLine = createSignLine()
   const transfers = createTransfers({
     data: base.data,
+    log: { record: (entry) => void logged.push(entry.command) },
     home: () => base.home,
     connect: (to, signal) => userConnect({ data: base.data, stepOptions, signLine, hostKeyPassed: base.pool.hostKeyPassed, looked: () => {} }, to, signal),
     holdAwake: () => {
@@ -53,16 +56,18 @@ async function transfersAt(t: TestContext, port: number, knownHosts: string | un
   }
   /** 받는 폴더의 모든 것(상대 경로). 남은 임시 파일을 본다 */
   const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort()
-  return { ...base, id, transfers, into, awake, shown, told, settled, get, files }
+  return { ...base, id, transfers, into, awake, shown, told, logged, settled, get, files }
 }
 
 /** 진짜 sshd. 서버는 상자 밖에 쓰지 못한다 */
-export async function boxed(t: TestContext, options: Options = {}) {
-  const server = await boxedSshd(t)
-  const made = await transfersAt(t, server.port, `[127.0.0.1]:${server.port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username)
+export async function boxed(t: TestContext, options: Options = {}, { bin, restricted, slow }: { bin?: boolean; restricted?: boolean; slow?: Slow } = {}) {
+  const server = await boxedSshd(t, { bin, restricted })
+  const proxy = slow && (await slowProxy(t, server.port, slow))
+  const port = proxy?.port ?? server.port
+  const made = await transfersAt(t, port, `[127.0.0.1]:${port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username)
   const source = join(server.box, 'source')
   mkdirSync(source)
-  return { ...made, source, at: (...names: string[]) => join(source, ...names), local: (...names: string[]) => join(made.into, ...names) }
+  return { ...made, server, proxy, source, at: (...names: string[]) => join(source, ...names), local: (...names: string[]) => join(made.into, ...names) }
 }
 
 export interface Fake {

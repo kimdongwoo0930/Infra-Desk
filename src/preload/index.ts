@@ -1,10 +1,11 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { Os } from '../shared/config/os'
 import type { TransferBridge } from '../shared/models/transfer'
 import { exposeDevBridge } from './dev'
 import { fullScreenFeed } from './fullScreen'
+import { uploadPaths } from './uploadPaths'
 
 // 채널 이름은 여기서 정한다. 화면이 채널을 골라 부르는 함수는 내놓지 않는다
 const call =
@@ -113,6 +114,8 @@ const files: FilesBridge = {
 
 const transfers: TransferBridge = {
   look: call(INVOKE.transfersLook),
+  lookUpload: (serverId, folder, files) => ipcRenderer.invoke(INVOKE.transfersLookUpload, serverId, folder, uploadPaths(files, (file) => webUtils.getPathForFile(file))),
+  pickUpload: call(INVOKE.transfersPickUpload),
   lookCancel: call(INVOKE.transfersLookCancel),
   start: call(INVOKE.transfersStart),
   checkName: call(INVOKE.transfersCheckName),

@@ -66,7 +66,7 @@ test('화면은 받는 폴더를 바꾸지 못한다: 설정 저장, 옛 설정 
   assert.equal(data.settings.get().files.downloadDir, DEFAULT_SETTINGS.files.downloadDir)
 
   let asked: unknown[] = []
-  const transfer = createTransferHandlers({} as never, data, async (...args: unknown[]) => ((asked = args), '~/picked'))
+  const transfer = createTransferHandlers({} as never, data, async (...args: unknown[]) => ((asked = args), '~/picked'), async () => null)
   assert.equal(await (transfer.pickFolder as (...args: unknown[]) => unknown)('/etc'), '~/picked')
   assert.deepEqual(asked, [])
 })
@@ -74,7 +74,7 @@ test('화면은 받는 폴더를 바꾸지 못한다: 설정 저장, 옛 설정 
 test('화면이 보낸 이상한 값은 거절한다', () => {
   const data = { servers: { get: () => ({}) } }
   const refused = { ok: false, code: 'invalid-request', message: '요청이 올바르지 않아요' }
-  const h = createTransferHandlers({} as never, data as never, async () => null)
+  const h = createTransferHandlers({} as never, data as never, async () => null, async () => null)
   for (const paths of [['relative'], ['/'], ['/a/../b'], [], 'x']) assert.deepEqual(h.look('abc', paths), refused)
   for (const answers of [[{ key: 0, do: 'rename' }], [{ key: -1, do: 'skip' }], [{ key: 0, do: 'delete' }], null]) assert.deepEqual(h.start('abc', 1, answers), refused)
   assert.deepEqual(h.reveal('/etc/passwd'), refused)

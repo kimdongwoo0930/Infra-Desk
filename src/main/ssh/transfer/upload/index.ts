@@ -1,0 +1,348 @@
+// 업로드: 이 PC에서 훑고, 서버의 폴더와 견주고, 임시 파일로 올려 이름을 주거나 덮어쓴다
+import { randomBytes } from 'node:crypto'
+import type { Server } from '../../../../shared/models/server'
+import { fail } from '../../../../shared/rules/serverRules'
+import { checkFileName } from '../../../../shared/rules/fileName'
+import { numbered } from '../../../../shared/rules/localName'
+import { isServerPath, joinPath } from '../../../../shared/rules/path'
+import { folderMaxEntries, folderReadMaxMs } from '../../../config/serverFiles'
+import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, transferChunkBytes, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
+import { SourceError, type SourceFailure } from '../../../localFiles/source'
+import type { Recorder } from '../../../log/record'
+import type { DataService } from '../../../store/dataService'
+import { platform } from '../../../system/platform'
+import { boundTo, sameBound, type Bound } from '../../files/bound'
+import { attrsOf, FileError, listFolder, whole } from '../../files/list'
+import { renameNew } from '../../files/rename'
+import { removeTemp } from '../../files/save'
+import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
+import { S_IFDIR, S_IFREG, TooMany, type ScanLimits } from '../download/scan'
+import { checkRename, planNames, resolveAnswers, type Existing, type Item, type Place } from '../names'
+import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
+import { uploadError, UploadError, uploadFile, type UploadFailure } from './file'
+import { createReplacer } from './overwrite'
+import { BadName, scanLocal, type LocalNode } from './scan'
+
+export interface UploadOptions {
+  data: DataService
+  use: Queue['use']
+  log: Recorder
+  /** 아래는 시험에서 작은 값을 쓴다 */
+  chunk?: number
+  uploadParallel?: number
+  scanLimits?: Partial<ScanLimits>
+  listEntries?: number
+  replaceMax?: number
+}
+
+const NUMBERS_MAX = 1000
+
+const REASONS: Record<UploadFailure | `local-${SourceFailure}`, string> = {
+  permission: '권한이 없어서 올리지 못했어요',
+  'folder-gone': '서버의 폴더가 없어졌어요',
+  disconnected: '연결이 끊겨서 멈췄어요',
+  cancelled: '취소했어요',
+  shrunk: '올리는 동안 이 PC의 파일이 짧아졌어요',
+  exposed: '서버가 임시 파일을 남도 읽게 만들어서 올리지 않았어요',
+  exists: '그사이 같은 이름이 생겨서 올리지 않았어요',
+  'not-file': '링크나 폴더라서 덮어쓰지 않았어요',
+  unsafe: '서버에 같은 이름의 링크나 파일이 있어서 올리지 않았어요',
+  'disk-full': '서버의 디스크가 꽉 찼어요',
+  'not-writable': '쓸 수 없는 파일이라 덮어쓰지 않았어요',
+  changed: '그사이 파일이 바뀌어서 덮어쓰지 않았어요',
+  'no-shell': '이 서버에서는 덮어쓸 수 없어요',
+  'server-changed': '서버 정보가 바뀌었어요',
+  failed: '올리지 못했어요',
+  'local-gone': '이 PC에서 없어졌어요',
+  'local-denied': '이 PC의 파일을 읽을 권한이 없어요',
+  'local-not-file': '올릴 수 없는 종류의 파일이에요',
+  'local-unsafe': '고른 폴더 밖을 가리키는 링크가 있어서 올리지 않았어요',
+  'local-failed': '이 PC의 파일을 읽지 못했어요'
+}
+
+const reasonOf = (error: unknown): string => {
+  if (error instanceof UploadError) return REASONS[error.kind]
+  if (error instanceof SourceError) return REASONS[`local-${error.kind}`]
+  return REASONS.failed
+}
+
+const tempName = (folder: string): string => joinPath(folder, `.infradesk-${randomBytes(12).toString('hex')}`)
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+const statusOf = (error: unknown): number | undefined => (error instanceof SftpError ? error.status : undefined)
+const typeOf = (attrs: unknown): number => whole(attrsOf(attrs)['mode'], 0xffff) & 0o170000
+
+/** 없으면 undefined */
+async function at(session: Session, path: string): Promise<number | undefined> {
+  try {
+    return typeOf(await session.lstat(path))
+  } catch (error) {
+    if (statusOf(error) === SFTP_STATUS.noSuchFile) return undefined
+    throw error
+  }
+}
+
+/** 남은 자리(byte). 서버에 확장이 없으면 undefined */
+async function freeOn(session: Session, folder: string): Promise<number | undefined> {
+  const space = attrsOf(await session.statvfs(folder).catch(() => undefined))
+  const blocks = space['f_bavail']
+  const size = space['f_frsize']
+  return typeof blocks === 'number' && typeof size === 'number' && size > 0 ? blocks * size : undefined
+}
+
+/** merge: 이미 있으면 그때 다시 보고 폴더일 때만 그 안에 넣는다 */
+async function makeFolder(session: Session, parent: string, name: string, mode: 'fail' | 'next' | 'merge', unix: number): Promise<string> {
+  for (let n = 0; n < NUMBERS_MAX; n++) {
+    const path = joinPath(parent, numbered(name, n, true))
+    try {
+      await session.mkdirWith(path, unix)
+      return path
+    } catch (error) {
+      const there = statusOf(error) === undefined ? undefined : await at(session, path)
+      if (there === undefined) throw uploadError(session, error)
+      if (mode === 'merge') {
+        if (there !== S_IFDIR) throw new UploadError('unsafe')
+        return path
+      }
+      if (mode === 'fail') break
+    }
+  }
+  throw new UploadError('exists')
+}
+
+/** 새 파일의 임시 파일에 이름을 준다. 돌려주는 것은 생긴 이름 */
+async function place(session: Session, temp: string, folder: string, name: string, mode: 'fail' | 'next'): Promise<string> {
+  for (let n = 0; n < NUMBERS_MAX; n++) {
+    const final = numbered(name, n, false)
+    try {
+      await renameNew(session, temp, joinPath(folder, final))
+      return final
+    } catch (error) {
+      const there = statusOf(error) === undefined ? undefined : await at(session, joinPath(folder, final))
+      if (there === undefined) throw uploadError(session, error)
+      if (mode === 'fail') break
+    }
+  }
+  throw new UploadError('exists')
+}
+
+export function createUploads({ data, use, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax }: UploadOptions) {
+  const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, ...scanLimits }
+  /** 지우지 못한 우리 임시 파일. 그 서버의 다음 전송 연결에서 지운다 */
+  const left = new Map<string, Map<string, Bound>>()
+  const remember = (serverId: string, path: string, bound: Bound): void => {
+    const paths = left.get(serverId) ?? new Map<string, Bound>()
+    left.set(serverId, paths.set(path, bound))
+  }
+
+  async function tidy(server: Server, session: Session): Promise<void> {
+    const paths = left.get(server.id)
+    if (!paths) return
+    for (const [path, bound] of [...paths]) if (!session.dead && sameBound(bound, boundTo(server)) && (await removeTemp(session, path))) paths.delete(path)
+  }
+
+  const replacer = createReplacer({
+    use,
+    data,
+    log,
+    drop: (item) => remember(item.server.id, item.temp, item.bound),
+    tidy,
+    maxPairs: replaceMax,
+    maxPathBytes: replaceBatchMaxPathBytes,
+    timeoutMs: (bytes) => replaceBaseMs + Math.ceil((bytes / replaceMinBytesPerSecond) * 1000)
+  })
+
+  function work(bound: Bound, root: string, item: Item<LocalNode>): Work {
+    const windows = platform().os === 'windows'
+    return {
+      direction: 'upload',
+      name: item.name,
+      isFolder: item.isFolder,
+      ...(item.skipped && { skipped: item.skipped }),
+      sizes: item.files.map((file) => file.source.size),
+      slots: { per: 'server', count: uploadParallel, chunk },
+      async folders(session, signal, named) {
+        for (const folder of item.folders) {
+          if (signal.aborted) return
+          // scp처럼 이 PC의 권한으로 만들고 서버의 umask가 깎는다
+          const mode = windows ? 0o777 : (folder.source.mode & 0o777) | 0o700
+          folder.path = await makeFolder(session, folder.parent?.path ?? root, folder.name, folder.mode, mode)
+          if (!folder.parent) named(baseName(folder.path))
+        }
+      },
+      async file(index, { server, session, signal, progress, named, slots, finishing }) {
+        const job = item.files[index]!
+        const folder = job.folder?.path ?? root
+        const target = joinPath(folder, job.name)
+        let temp: string | undefined
+        let kept = false
+        try {
+          let mode = job.mode
+          if (mode === 'overwrite') {
+            const there = await at(session, target)
+            if (there === undefined) mode = 'fail'
+            else if (there !== S_IFREG && there !== 0) throw new UploadError('not-file')
+          }
+          const overwrite = mode === 'overwrite'
+          temp = tempName(folder)
+          const size = await uploadFile({
+            session,
+            source: job.source,
+            temp,
+            mode: overwrite ? 0o600 : windows ? 0o666 : (job.source.mode & 0o777) | 0o600,
+            private: overwrite,
+            signal,
+            chunk,
+            slots,
+            workers: uploadParallel,
+            progress
+          })
+          if (mode === 'overwrite') {
+            kept = true
+            return { later: replacer.add({ server, bound, temp, target, size, signal, finishing }) }
+          }
+          const final = await place(session, temp, folder, job.name, mode)
+          kept = true
+          if (!job.folder) named(final)
+        } catch (error) {
+          const failure = uploadError(session, error)
+          // SFTP는 꽉 찬 것을 따로 알려주지 않는다
+          if (failure instanceof UploadError && failure.kind === 'failed' && (await freeOn(session, folder)) === 0) throw new UploadError('disk-full')
+          throw failure
+        } finally {
+          if (temp && !kept && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
+        }
+      },
+      reason: reasonOf,
+      failedMany: (count, reason) => `파일 ${count}개를 올리지 못했어요. ${reason}`
+    }
+  }
+
+  /** 받는 쪽: 서버의 폴더. fold: 대소문자만 다른 이름이 같은 파일인 디스크 */
+  function serverPlace(server: Server, fold: boolean): Place<LocalNode> {
+    const key = (name: string): string => (fold ? name.normalize('NFC').toLowerCase() : name.normalize('NFC'))
+    const seen = new Map<string, { size: number; modifiedAt: number }>()
+    const add = (found: Map<string, Existing>, folder: string, name: string, kind: Existing['kind'], size: number, modifiedAt: number): void => {
+      // NFC와 NFD 둘 다 있으면 우리가 쓸 이름(NFC)의 것
+      if (found.has(key(name)) && name !== name.normalize('NFC')) return
+      found.set(key(name), { name, kind })
+      seen.set(joinPath(folder, name), { size: kind === 'file' ? size : 0, modifiedAt })
+    }
+    return {
+      key,
+      join: joinPath,
+      name: (node) => node.name,
+      info: async (folder, name) => seen.get(joinPath(folder, name)) ?? { size: 0, modifiedAt: 0 },
+      // 앞뒤의 공백을 떼고 NFC로 적는다
+      refused: (typed) => checkFileName(typed),
+      entries: (folder, names) =>
+        use(server, async (session) => {
+          const list = await listFolder(session, folder, { entries: listEntries, ms: folderReadMaxMs, links: 0 })
+          const found = new Map<string, Existing>()
+          for (const entry of list.entries) add(found, folder, entry.name, entry.kind === 'file' || entry.kind === 'dir' ? entry.kind : 'other', entry.size, entry.modifiedAt)
+          // 일부만 읽혔으면 넣으려는 이름은 하나씩 묻는다
+          if (list.truncated) {
+            for (const name of names) {
+              if (found.has(key(name))) continue
+              for (const form of new Set([name, name.normalize('NFD')])) {
+                const attrs = await session.lstat(joinPath(folder, form)).catch((error: unknown) => {
+                  if (statusOf(error) === SFTP_STATUS.noSuchFile) return undefined
+                  throw error
+                })
+                if (!attrs) continue
+                const type = typeOf(attrs)
+                const kind = type === S_IFDIR ? 'dir' : type === S_IFREG || type === 0 ? 'file' : 'other'
+                add(found, folder, form, kind, whole(attrsOf(attrs)['size'], Number.MAX_SAFE_INTEGER), whole(attrsOf(attrs)['mtime'], 0xffffffff) * 1000)
+                break
+              }
+            }
+          }
+          return found
+        })
+    }
+  }
+
+  /**
+   * 올릴 폴더의 진짜 경로, 쓸 수 있는지, 대소문자를 가리는지. 임시 이름을 새로 만들어 보고 바로 지운다.
+   * 맥의 디스크는 보통 대소문자를 가리지 않는다. 서버의 OS가 아니라 그 폴더에서 직접 본다
+   */
+  function probe(server: Server, folder: string): Promise<{ real: string; fold: boolean }> {
+    return use(server, async (session) => {
+      const real = await session.realpath(folder).catch((error: unknown) => Promise.reject(uploadError(session, error)))
+      if (!isServerPath(real)) throw new UploadError('folder-gone')
+      const attrs = await session.stat(real).catch((error: unknown) => Promise.reject(uploadError(session, error)))
+      if (typeOf(attrs) !== S_IFDIR) throw new UploadError('folder-gone')
+      const temp = tempName(real)
+      try {
+        const handle = await session.createTemp(temp).catch(async (error: unknown) => {
+          const failure = uploadError(session, error)
+          if (statusOf(error) === SFTP_STATUS.failure && (await freeOn(session, real)) === 0) throw new UploadError('disk-full')
+          throw failure instanceof UploadError && failure.kind === 'failed' ? new UploadError('permission') : failure
+        })
+        if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
+        const fold = (await at(session, joinPath(real, baseName(temp).toUpperCase()))) !== undefined
+        return { real, fold }
+      } finally {
+        if (!(await removeTemp(session, temp))) remember(server.id, temp, boundTo(server))
+      }
+    })
+  }
+
+  const prepare =
+    (folder: string, paths: string[]): Prepare =>
+    async (server, signal) => {
+      try {
+        const scanned = await scanLocal(paths, limits, signal)
+        const { real, fold } = await probe(server, folder)
+        const there = serverPlace(server, fold)
+        const { planned, same } = await planNames(real, scanned.roots, there)
+        let files = 0
+        let bytes = 0
+        const count = (node: (typeof planned)[number]): void => {
+          if (node.source.kind === 'file') {
+            files++
+            bytes += node.source.size
+          }
+          node.children.forEach(count)
+        }
+        planned.forEach(count)
+        const bound = boundTo(server)
+        /** 덮어쓰는 것 가운데 가장 큰 것. 옮겨 담는 동안 원래 파일과 임시 파일이 같이 있다 */
+        let largest = 0
+        return {
+          ok: true,
+          value: {
+            value: { files, bytes, same, skipped: scanned.skipped },
+            checkName: (key, name) => checkRename(planned, key, name, there).catch(() => '서버의 폴더를 읽지 못했어요'),
+            resolve(answers) {
+              const resolved = resolveAnswers(planned, answers, there)
+              if (!resolved.ok) return resolved
+              largest = Math.max(0, ...resolved.items.flatMap((item) => item.files.filter((file) => file.mode === 'overwrite').map((file) => file.source.size)))
+              return { ok: true, works: resolved.items.map((item) => work(bound, real, item)) }
+            },
+            async room(works, pending) {
+              const need = works.reduce((sum, one) => sum + one.sizes.reduce((all, size) => all + size, 0), 0) + largest + pending
+              const space = await use(server, (session) => freeOn(session, real)).catch(() => undefined)
+              if (space !== undefined && need > space) return fail('no-space', `서버의 공간이 ${gigabytes(need - space)} 모자라요`)
+              return { ok: true, value: undefined }
+            }
+          }
+        }
+      } catch (error) {
+        if (error instanceof TooMany) return fail('too-many', '파일이 너무 많아요. 나눠서 올려 주세요')
+        if (error instanceof BadName) return fail('invalid-name', error.message)
+        if (error instanceof SourceError) return fail(error.kind === 'gone' ? 'not-found' : 'failed', reasonOf(error))
+        if (error instanceof UploadError) {
+          if (error.kind === 'permission') return fail('permission', '이 폴더에 쓸 권한이 없어요')
+          if (error.kind === 'folder-gone') return fail('not-found', REASONS['folder-gone'])
+          if (error.kind === 'disk-full') return fail('no-space', REASONS['disk-full'])
+          if (error.kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
+        }
+        const kind = error instanceof FileError ? error.kind : 'failed'
+        if (kind === 'permission') return fail('permission', '서버의 폴더를 읽을 권한이 없어요')
+        if (kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
+        return fail('failed', '서버의 폴더를 읽지 못했어요')
+      }
+    }
+
+  return { prepare, tidy, closeAll: replacer.closeAll }
+}

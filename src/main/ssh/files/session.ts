@@ -117,6 +117,13 @@ export function createSession(channel: SftpChannel, { timeoutMs, broken }: { tim
     lstat: (path: string) => request<unknown>((done) => channel.lstat(path, done)),
     mkdir: (path: string) => request<void>((done) => channel.mkdir(path, done)),
     rmdir: (path: string) => request<void>((done) => channel.rmdir(path, done)),
+    /** 이미 있으면 실패. 만들 때의 권한은 서버의 umask가 깎는다 */
+    createWith: (path: string, mode: number) => request<unknown>((done) => channel.open(path, 'wx', { mode }, done)),
+    mkdirWith: (path: string, mode: number) => request<void>((done) => channel.mkdir(path, { mode }, done)),
+    /** 초 단위 */
+    ftimes: (handle: Buffer, atime: number, mtime: number) => request<void>((done) => channel.futimes(handle, atime, mtime, done)),
+    /** 서버에 확장이 없으면 실패 */
+    statvfs: (path: string) => request<unknown>((done) => channel.ext_openssh_statvfs(path, done)),
     /** 빈 새 파일. 이미 있으면 실패 */
     createNew: (path: string) => request<unknown>((done) => channel.open(path, 'wx', done)),
     rename: (from: string, to: string) => request<void>((done) => channel.rename(from, to, done)),

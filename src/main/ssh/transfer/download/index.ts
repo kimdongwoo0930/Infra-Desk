@@ -89,6 +89,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
+      slots: { per: 'channel', count: parallel, chunk },
       async folders(_session, signal, named) {
         for (const folder of item.folders) {
           if (signal.aborted) return
@@ -99,7 +100,7 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
           }
         }
       },
-      async file(index, { session, signal, progress, named }) {
+      async file(index, { session, signal, progress, named, slots }) {
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         let temp: string | undefined
@@ -112,7 +113,8 @@ export function createDownloads({ data, use, home, chunk = transferChunkBytes, p
             folder,
             signal,
             chunk,
-            parallel,
+            slots,
+            workers: parallel,
             unknownMax,
             temp: (path) => temps.add((temp = path)),
             progress

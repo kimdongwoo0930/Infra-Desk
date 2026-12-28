@@ -5,6 +5,7 @@ import { localError } from '../../../localFiles/downloadFolder'
 import { createPart, removePart } from '../../../localFiles/partFile'
 import { attrsOf, FileError, whole } from '../../files/list'
 import { SFTP_STATUS, SftpError, type Session } from '../../files/session'
+import type { Share } from '../slots'
 import { S_IFREG } from './scan'
 
 export type DownloadFailure = 'permission' | 'not-found' | 'not-regular' | 'shrunk' | 'too-big' | 'cancelled' | 'disconnected' | 'failed'
@@ -44,7 +45,10 @@ export interface Download {
   folder: string
   signal: AbortSignal
   chunk: number
-  parallel: number
+  /** 조각의 자리. 채널의 파일들이 나눠 쓴다 */
+  slots: Share
+  /** 이 파일이 한꺼번에 청하는 조각 수의 위 */
+  workers: number
   unknownMax: number
   /** 임시 파일이 생겼다. 앱이 꺼질 때 지우려고 */
   temp: (path: string) => void
@@ -112,27 +116,34 @@ export async function downloadFile(job: Download): Promise<string> {
       const lane = async (): Promise<void> => {
         const buffer = Buffer.allocUnsafe(job.chunk)
         while (next < size && !over) {
-          const from = next
-          const to = Math.min(from + job.chunk, size)
-          next = to
-          for (let at = from; at < to && !over; ) {
-            const got = await read(buffer, 0, to - at, at)
-            if (got === 0) throw new DownloadError('shrunk')
-            await write(buffer, got, at)
-            at += got
-            received += got
-            if (at === to) mark.add(from, to)
-            job.progress(received, mark.at)
+          const release = await job.slots.take()
+          try {
+            if (next >= size || over) return
+            const from = next
+            const to = Math.min(from + job.chunk, size)
+            next = to
+            for (let at = from; at < to && !over; ) {
+              const got = await read(buffer, 0, to - at, at)
+              if (got === 0) throw new DownloadError('shrunk')
+              await write(buffer, got, at)
+              at += got
+              received += got
+              if (at === to) mark.add(from, to)
+              job.progress(received, mark.at)
+            }
+          } finally {
+            release()
           }
         }
       }
-      await Promise.all(Array.from({ length: job.parallel }, lane))
+      await Promise.all(Array.from({ length: Math.min(job.workers, Math.ceil(size / job.chunk)) }, lane))
     }
     /** 크기를 0이라고 하는 것은 끝까지 읽는다 */
     const unsized = async (): Promise<void> => {
       const buffer = Buffer.allocUnsafe(job.chunk)
       while (!over) {
-        const got = await read(buffer, 0, job.chunk, received)
+        const release = await job.slots.take()
+        const got = await read(buffer, 0, job.chunk, received).finally(release)
         if (got === 0) return
         if (received + got > job.unknownMax) throw new DownloadError('too-big')
         await write(buffer, got, received)

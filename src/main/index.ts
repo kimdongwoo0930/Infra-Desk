@@ -137,7 +137,7 @@ const guarded = (window: BrowserWindow): GuardedWindow => ({
     const leave = reason === 'quit' ? '끄기' : '닫기'
     const { response } = await dialog.showMessageBox(window, {
       type: 'warning',
-      message: names.length ? '저장 안 한 파일이 있어요' : services.files.work.removes() > 0 ? '삭제하는 중이에요' : services.files.work.copies() > 0 ? '복사하는 중이에요' : '다운로드하는 중이에요',
+      message: names.length ? '저장 안 한 파일이 있어요' : services.files.work.removes() > 0 ? '삭제하는 중이에요' : services.files.work.copies() > 0 ? '복사하는 중이에요' : services.transfers.uploading() ? '업로드하는 중이에요' : '다운로드하는 중이에요',
       detail: names.length
         ? `${names.slice(0, 10).join('\n')}\n\n화면이 답하지 않아서 저장할 수 없어요.`
         : services.files.work.removes() > 0

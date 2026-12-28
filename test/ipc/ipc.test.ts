@@ -69,7 +69,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null, async () => null))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 

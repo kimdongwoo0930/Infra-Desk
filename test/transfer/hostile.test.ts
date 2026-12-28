@@ -94,13 +94,28 @@ test('훑는 중에 취소한다', async (t) => {
   assert.equal(code(await looking), 'cancelled')
 })
 
-test('파일은 정한 수만큼 동시에 받는다. 서버가 채널을 더 주지 않아도 다 받는다', async (t) => {
+test('채널은 정한 수만큼 쓴다. 서버가 채널을 더 주지 않아도 다 받는다', async (t) => {
   const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`/srv/d/${name}`, { data }]))
   for (const [maxSessions, expected] of [[undefined, 2], [2, 1], [1, 1]] as const) {
     let most = 0
-    const s = await hostile(t, { files: { '/srv/d/': {}, ...files }, maxSessions, opened: (now) => (most = Math.max(most, now)) })
+    // 채널마다 하나씩이면 동시에 열린 파일 수가 곧 채널 수다
+    const s = await hostile(t, { files: { '/srv/d/': {}, ...files }, maxSessions, opened: (now) => (most = Math.max(most, now)) }, { filesPerChannel: 1 })
     const [line] = await s.get(['/srv/d'])
     assert.deepEqual([line!.state, line!.filesDone, most], ['done', 5, expected], `${maxSessions}`)
+  }
+})
+
+test('작은 파일은 한 채널에서 겹쳐 받고, 조각 자리를 다 쓰는 큰 파일은 혼자 받는다', async (t) => {
+  const small = Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`/srv/d/${n}`, { data: Buffer.alloc(8, 1) }]))
+  const big = Object.fromEntries(['a', 'b', 'c'].map((name) => [`/srv/d/${name}`, { data: Buffer.alloc(310, 1) }]))
+  for (const [files, expected] of [[small, 8], [big, 1]] as const) {
+    let most = 0
+    const s = await hostile(t, { files: { '/srv/d/': {}, ...files }, maxSessions: 2, opened: (now) => (most = Math.max(most, now)) }, { chunk: 10, parallel: 4 })
+    const [line] = await s.get(['/srv/d'])
+    assert.deepEqual([line!.state, line!.filesDone], ['done', Object.keys(files).length])
+    // 큰 것은 마지막 조각을 청한 뒤에 다음이 겹친다
+    if (expected === 1) assert.ok(most <= 2, `${most}`)
+    else assert.ok(most > 2 && most <= expected, `${most}`)
   }
 })
 

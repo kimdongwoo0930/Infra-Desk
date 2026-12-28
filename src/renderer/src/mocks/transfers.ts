@@ -43,6 +43,9 @@ export const transfers: TransferBridge = {
       .map((_, key) => ({ key, path: 'README.md', name: 'README.md', incoming: 'file', existing: 'file', canMerge: false, canOverwrite: true, suggested: 'README (1).md', there: { size: 1200, modifiedAt: Date.now() - 3 * DAY }, coming: { size: 1800, modifiedAt: Date.now() - DAY } }))
     return ok({ ticket: next.ticket, files: paths.length, bytes: 6_400_000, same, skipped: { links: 0, special: 0, badName: 0, denied: 0 } })
   },
+  // 예시에서는 올리지 않는다
+  lookUpload: async () => ({ ok: false, code: 'failed', message: '예시에서는 업로드하지 않아요' }),
+  pickUpload: async () => null,
   async lookCancel(serverId) {
     looks.delete(serverId)
   },

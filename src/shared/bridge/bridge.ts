@@ -106,6 +106,8 @@ export const INVOKE = {
   filesPaste: 'files:paste',
   filesPasteCancel: 'files:pasteCancel',
   transfersLook: 'transfers:look',
+  transfersLookUpload: 'transfers:lookUpload',
+  transfersPickUpload: 'transfers:pickUpload',
   transfersLookCancel: 'transfers:lookCancel',
   transfersStart: 'transfers:start',
   transfersCheckName: 'transfers:checkName',

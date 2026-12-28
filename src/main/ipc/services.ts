@@ -121,6 +121,7 @@ export function createServices(onSettings: () => void) {
   // 전송은 파일과 다른 연결을 쓴다. 큰 파일이 오가도 트리와 편집기가 기다리지 않는다
   const transfers = createTransfers({
     data,
+    log: commandLog,
     home: homeDir,
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal),
     holdAwake: () => {
@@ -143,6 +144,15 @@ export function createServices(onSettings: () => void) {
     onSettings()
     sendToWindows(EVENTS.settingsChanged, next)
     return folder
+  }
+
+  // 맥은 파일과 폴더를 한 창에서 고른다. Windows와 리눅스는 한 창에서 둘 다 안 된다
+  const pickUploadFiles = async (what: 'file' | 'folder'): Promise<string[] | null> => {
+    const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const kinds: ('openFile' | 'openDirectory')[] = platform().os === 'mac' ? ['openFile', 'openDirectory'] : [what === 'folder' ? 'openDirectory' : 'openFile']
+    const options: Electron.OpenDialogOptions = { title: '업로드할 것 고르기', properties: [...kinds, 'multiSelections', 'showHiddenFiles'] }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths
   }
 
   const leftovers = createLeftovers({
@@ -205,7 +215,7 @@ export function createServices(onSettings: () => void) {
   })
 
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean): void {
-    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder), ...screenChannels(screen) })
+    const all = (owner: number): Record<InvokeChannel, (...args: unknown[]) => unknown> => ({ ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles), ...screenChannels(screen) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')

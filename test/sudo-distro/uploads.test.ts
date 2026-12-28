@@ -1,0 +1,36 @@
+// 업로드의 덮어쓰기 글을 배포판의 /bin/sh(dash, busybox ash, bash)로. 컨테이너에서만 돈다. sudo는 쓰지 않는다
+import assert from 'node:assert/strict'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { replaceScript } from '../../src/main/commands/files/common/replace'
+import { ok } from '../helpers/files'
+import { tempDir } from '../helpers/temp'
+import { transfersAt } from '../transfer/setup'
+import { CI, linux, quote, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT } from './at'
+
+const skip = CI !== 'true' || !linux
+
+test('올려서 덮어써도 inode, 주인, 권한이 그대로다', { skip }, async (t) => {
+  root('rm -rf /srv/up && mkdir -p /srv/up && printf old > /srv/up/a && chmod 640 /srv/up/a && chown -R idplain /srv/up')
+  const before = root('stat -c "%i %U %a" /srv/up/a')
+  const s = await transfersAt(t, Number(SERVER_PORT), `[127.0.0.1]:${SERVER_PORT} ${SERVER_HOSTKEY}\n`, { kind: 'key-path', path: SERVER_KEY! }, {}, 'idplain')
+  const pc = realpathSync(tempDir())
+  mkdirSync(join(pc, 'd'))
+  writeFileSync(join(pc, 'a'), 'new content')
+  writeFileSync(join(pc, 'd', 'b'), 'b')
+  const look = ok(await s.transfers.lookUpload(s.id, '/srv/up', [join(pc, 'a'), join(pc, 'd')]))
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
+  const lines = await s.settled()
+  assert.deepEqual(lines.map((line) => [line.state, line.message]), [['done', undefined], ['done', undefined]])
+  assert.equal(root('stat -c "%i %U %a" /srv/up/a'), before)
+  assert.equal(root('cat /srv/up/a /srv/up/d/b; ls -A /srv/up'), 'new contentba\nd\n')
+})
+
+test('비운 뒤에 디스크가 꽉 차면 임시 파일이 온전히 남고, 묶음의 앞의 것은 된다', { skip }, () => {
+  // /small은 2MB짜리 tmpfs
+  root('rm -rf /small/r && mkdir /small/r && printf old > /small/r/a && printf old > /small/r/b && printf new > /small/r/ta && head -c 1500000 /dev/zero > /small/r/tb')
+  const script = replaceScript([{ temp: '/small/r/ta', target: '/small/r/a' }, { temp: '/small/r/tb', target: '/small/r/b' }, { temp: '/small/r/none', target: '/small/r/a' }], { start: 'S', done: 'D' })
+  assert.equal(root(`sh -c ${quote(script.script)} 2>/dev/null`), 'S\nD 0 0\nD 1 13\nD 2 10\n')
+  assert.equal(root('cat /small/r/a; echo; wc -c < /small/r/tb; ls /small/r'), 'new\n1500000\na\nb\ntb\n')
+})

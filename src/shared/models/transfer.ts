@@ -1,4 +1,4 @@
-// 전송(다운로드)의 모양. 화면에는 이 PC의 경로가 가지 않는다
+// 전송(다운로드, 업로드)의 모양. 화면에는 이 PC의 경로가 가지 않는다
 import type { Result } from './result'
 
 export type TransferState =
@@ -14,8 +14,8 @@ export type TransferState =
 export interface Transfer {
   id: number
   serverId: string
-  direction: 'download'
-  /** 이 PC에 생기는 이름 */
+  direction: 'download' | 'upload'
+  /** 받는 쪽(다운로드는 이 PC, 업로드는 서버)에 생기는 이름 */
   name: string
   isFolder: boolean
   files: number
@@ -24,11 +24,13 @@ export interface Transfer {
   bytesDone: number
   state: TransferState
   message?: string
+  /** 덮어쓰는 중. 취소해도 이 파일은 끝까지 한다 */
+  finishing?: true
   /** 폴더 안에서 건너뛴 것이 있을 때만 */
   skipped?: Skipped
 }
 
-/** 폴더 안에서 받지 않고 건너뛴 수 */
+/** 폴더 안에서 옮기지 않고 건너뛴 수 */
 export interface Skipped {
   links: number
   /** FIFO, 장치, 소켓 */
@@ -39,10 +41,10 @@ export interface Skipped {
   denied: number
 }
 
-/** 받는 폴더에 이미 있는 이름 하나 */
+/** 받는 쪽에 이미 있는 이름 하나 */
 export interface SameName {
   key: number
-  /** 받는 폴더 아래의 자리. 'a/b/c' */
+  /** 받는 폴더(다운로드는 이 PC, 업로드는 서버) 아래의 자리. 'a/b/c' */
   path: string
   name: string
   incoming: 'file' | 'dir'
@@ -54,7 +56,7 @@ export interface SameName {
   within?: number
   /** 이름 바꾸기의 처음 값 */
   suggested: string
-  /** 이 PC에 있는 것과 받을 것의 크기와 수정한 때(ms). 폴더의 크기는 0 */
+  /** 받는 쪽에 있는 것과 보낼 것의 크기와 수정한 때(ms). 폴더의 크기는 0 */
   there: { size: number; modifiedAt: number }
   coming: { size: number; modifiedAt: number }
 }
@@ -70,8 +72,12 @@ export interface DownloadLook {
 }
 
 export interface TransferBridge {
-  /** 고른 것과 폴더 안을 훑는다. 다음 단계는 ticket으로만 */
+  /** 서버에서 고른 것과 폴더 안을 훑는다(다운로드). 다음 단계는 ticket으로만 */
   look(serverId: string, paths: string[]): Promise<Result<DownloadLook>>
+  /** 이 PC의 파일(끌어 놓은 것)을 folder로 올릴 때. 경로는 preload가 꺼낸다. 다음 단계는 다운로드와 같다 */
+  lookUpload(serverId: string, folder: string, files: File[]): Promise<Result<DownloadLook>>
+  /** main이 띄운 창에서 올릴 것을 고른다. 그만두면 null. what은 Windows와 리눅스에서만 쓰인다(맥은 한 창에서 둘 다) */
+  pickUpload(serverId: string, folder: string, what: 'file' | 'folder'): Promise<Result<DownloadLook> | null>
   lookCancel(serverId: string): Promise<void>
   /** 같은 이름마다의 답. 돌려주는 것은 목록에 생긴 줄의 번호 */
   start(serverId: string, ticket: number, answers: NameAnswer[]): Promise<Result<number[]>>

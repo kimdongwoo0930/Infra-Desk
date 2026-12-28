@@ -2,9 +2,9 @@
 
 /** 한 번에 청하는 조각(byte). 패킷 하나(32KiB)에 머리말까지 담기게 조금 작게 둔다. 늘리면 서버가 큰 조각을 알리지 않을 때 요청이 두 번으로 나뉜다. 늘려도 같은 양을 청해 두면 먼 회선의 속도는 같다 */
 export const transferChunkBytes = 31 * 1024
-/** 파일 하나에서 받기를 한꺼번에 청하는 조각 수. SSH 채널의 받는 창(2MB)이 절반에서 다시 차서 32개(약 1MiB)를 넘겨도 빨라지지 않는다 */
+/** 채널 하나에서 받기를 한꺼번에 청하는 조각 수. 그 채널의 파일들이 나눠 쓴다. SSH 채널의 받는 창(2MB)이 절반에서 다시 차서 32개(약 1MiB)를 넘겨도 빨라지지 않는다 */
 export const transferReadParallel = 32
-/** 한 서버에서 동시에 받는 파일 수. 파일마다 채널 하나라 늘리면 먼 서버에서 그만큼 빨라지지만, 서버가 연결 하나에 주는 채널 수(보통 10) 안이어야 한다 */
+/** 한 서버에서 옮기는 데 쓰는 SFTP 채널 수. 늘리면 먼 서버에서 그만큼 빨라지지만, 서버가 연결 하나에 주는 채널 수(보통 10) 안이어야 한다 */
 export const transferFilesPerServer = 2
 /** 한 번에 고른 것과 그 안의 항목 수. 넘으면 시작하지 않는다. 늘리면 목록을 그만큼 메모리에 쥔다 */
 export const transferMaxEntries = 50_000
@@ -14,3 +14,13 @@ export const transferMaxDepth = 64
 export const transferUnknownMaxBytes = 64 * 1024 * 1024
 /** 진행을 화면에 알리는 가장 짧은 간격(ms). 줄이면 막대가 자주 움직이지만 화면이 그만큼 바빠진다 */
 export const transferNotifyMs = 250
+/** 채널 하나에서 동시에 옮기는 파일 수. 작은 파일이 많을 때 왕복을 겹친다. 늘리면 먼 서버에서 빨라지지만 열어 두는 파일이 그만큼 는다 */
+export const transferFilesPerChannel = 8
+/** 올리기를 한꺼번에 청해 두는 조각 수(연결 하나에서 모두 합쳐, 약 2MiB). config/ssh.ts의 unsentMaxBytes(8MiB)보다 넉넉히 작아야 연결이 끊기지 않는다 */
+export const transferUploadParallel = 64
+/** 덮어쓰기 명령 한 번에 옮겨 담는 파일 수와 경로 길이의 합(byte). 늘리면 왕복이 줄지만, 경로 길이는 서버의 인자 상한(128KB) 안이어야 한다 */
+export const replaceBatchMax = 50
+export const replaceBatchMaxPathBytes = 8 * 1024
+/** 덮어쓰기 명령을 기다리는 시간(ms): 이만큼에 옮겨 담는 크기를 아래 속도로 나눈 것을 더한다. 늘리면 느린 디스크를 더 기다린다 */
+export const replaceBaseMs = 60_000
+export const replaceMinBytesPerSecond = 5_000_000

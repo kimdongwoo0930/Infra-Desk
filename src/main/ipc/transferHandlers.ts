@@ -1,8 +1,10 @@
-// 화면이 전송에 보낸 값을 여기서 모두 검사한다. 이 PC의 경로를 받는 곳은 없다. Electron을 가져오지 않는다
+// 화면이 전송에 보낸 값을 여기서 모두 검사한다. 이 PC의 경로는 preload가 File에서 꺼낸 것(lookUpload)과
+// main의 고르기 창(pickUpload)에서만 온다. Electron을 가져오지 않는다
+import { basename, isAbsolute } from 'node:path'
 import { INVOKE } from '../../shared/bridge/bridge'
 import type { NameAnswer } from '../../shared/models/transfer'
 import { fail } from '../../shared/rules/serverRules'
-import { fileSelectionMax } from '../../shared/config/limits'
+import { fileSelectionMax, textMaxChars } from '../../shared/config/limits'
 import { isCleanPath } from '../../shared/rules/path'
 import { transferMaxEntries } from '../config/transfer'
 import type { Transfers } from '../ssh/transfer/transfers'
@@ -11,6 +13,9 @@ import { isId } from './validate'
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 const isItems = (paths: unknown): paths is string[] => Array.isArray(paths) && paths.length > 0 && paths.length <= fileSelectionMax && paths.every((path) => isCleanPath(path) && path !== '/')
+/** 이 PC의 절대 경로. 맨 위(/, C:\)는 올리지 않는다 */
+const isLocal = (paths: unknown): paths is string[] =>
+  Array.isArray(paths) && paths.length > 0 && paths.length <= fileSelectionMax && paths.every((path) => typeof path === 'string' && path.length <= textMaxChars && !path.includes('\0') && isAbsolute(path) && basename(path) !== '')
 const isNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
 const isAnswer = (value: unknown): value is NameAnswer => {
@@ -22,12 +27,23 @@ const isAnswer = (value: unknown): value is NameAnswer => {
 }
 const isAnswers = (value: unknown): value is NameAnswer[] => Array.isArray(value) && value.length <= transferMaxEntries && value.every(isAnswer)
 
-type Handled = Pick<Transfers, 'look' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal'>
+type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal'>
 
-export function createTransferHandlers(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>) {
+/** 올릴 것을 고르는 창. 그만두면 null */
+export type PickFiles = (what: 'file' | 'folder') => Promise<string[] | null>
+
+export function createTransferHandlers(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles) {
   const known = (id: unknown): id is string => isId(id) && data.servers.get(id) !== undefined
   return {
     look: (serverId: unknown, paths: unknown) => (known(serverId) && isItems(paths) ? transfers.look(serverId, paths) : invalid()),
+    lookUpload: (serverId: unknown, folder: unknown, paths: unknown) => (known(serverId) && isCleanPath(folder) && isLocal(paths) ? transfers.lookUpload(serverId, folder, paths) : invalid()),
+    async pickUpload(serverId: unknown, folder: unknown, what: unknown) {
+      // 창을 띄우기 전에 본다
+      if (!known(serverId) || !isCleanPath(folder) || (what !== 'file' && what !== 'folder')) return invalid()
+      const paths = await pickFiles(what)
+      if (!paths?.length) return null
+      return isLocal(paths) ? transfers.lookUpload(serverId, folder, paths) : fail('invalid-request', `한 번에 ${fileSelectionMax}개까지 올릴 수 있어요`)
+    },
     lookCancel: (serverId: unknown) => void (isId(serverId) && transfers.lookCancel(serverId)),
     start: (serverId: unknown, ticket: unknown, answers: unknown) => (known(serverId) && isNumber(ticket) && isAnswers(answers) ? transfers.start(serverId, ticket, answers) : invalid()),
     checkName: (serverId: unknown, ticket: unknown, key: unknown, name: unknown) =>
@@ -44,7 +60,7 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
 }
 
 /** ipcMain에 올리는 모양 */
-export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>) {
-  const h = createTransferHandlers(transfers, data, pickFolder)
-  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
+export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles) {
+  const h = createTransferHandlers(transfers, data, pickFolder, pickFiles)
+  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
 }

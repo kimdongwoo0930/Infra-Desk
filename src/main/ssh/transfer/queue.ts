@@ -7,12 +7,13 @@ import { fail } from '../../../shared/rules/serverRules'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
 import { sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
-import { transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
+import { transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
 import type { DataService } from '../../store/dataService'
 import { boundTo, sameBound, type Bound } from '../files/bound'
 import { createFileLinks, type FileLinksOptions } from '../files/links'
 import { FileError } from '../files/list'
 import type { Session } from '../files/session'
+import { createSlots, type Share, type Slots } from './slots'
 
 export interface FileContext {
   server: Server
@@ -23,7 +24,19 @@ export interface FileContext {
   progress(bytes: number): void
   /** 줄의 이름이 정해졌다(번호가 붙었을 수 있다) */
   named(name: string): void
+  /** 조각의 자리 */
+  slots: Share
+  /** 멈출 수 없는 단계(덮어쓰기)에 들어갔다·나왔다 */
+  finishing(on: boolean): void
 }
+
+/** 옮긴 뒤에 남은 일(덮어쓰기). 줄의 자리는 비우고 결과만 기다린다 */
+export interface Later {
+  later: Promise<void>
+}
+
+/** 취소했거나 멈춘 줄에도 꼭 알려야 하는 실패(서버에 남긴 파일이 있다) */
+export class Warned extends Error {}
 
 /** 목록의 한 줄이 할 일. 방향마다 만든다 */
 export interface Work {
@@ -33,9 +46,11 @@ export interface Work {
   skipped?: Skipped
   /** 파일마다의 크기 */
   sizes: number[]
+  /** 조각 자리를 나누는 단위(채널, 서버의 연결)와 수, 조각의 크기 */
+  slots: { per: 'channel' | 'server'; count: number; chunk: number }
   /** 받는 쪽의 폴더를 만든다. 줄에서 한 번, 파일보다 먼저 */
   folders(session: Session, signal: AbortSignal, named: (name: string) => void): Promise<void>
-  file(index: number, context: FileContext): Promise<void>
+  file(index: number, context: FileContext): Promise<void | Later>
   reason(error: unknown): string
   /** 폴더에서 몇 개만 실패했을 때 */
   failedMany(count: number, reason: string): string
@@ -68,6 +83,9 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   requestMs?: number
   notifyMs?: number
   filesPerServer?: number
+  filesPerChannel?: number
+  /** 채널이 열렸을 때와 닫기 전. 남긴 임시 파일을 지운다 */
+  tidy?: (server: Server, session: Session) => Promise<void>
 }
 
 export const DISCONNECTED = '연결이 끊겨서 멈췄어요'
@@ -85,6 +103,10 @@ interface Line {
   active: number
   failed: number
   firstReason?: string
+  /** 멈출 수 없는 단계에 있는 파일 수 */
+  finishing: number
+  warned?: string
+  warnings: number
   cancel: AbortController
   /** 폴더를 만드는 일. 처음 차례가 온 줄이 한 번 */
   folders?: Promise<void>
@@ -100,7 +122,7 @@ interface Look {
 
 const kindOf = (error: unknown): string | undefined => (typeof error === 'object' && error !== null ? (error as { kind?: string }).kind : undefined)
 
-export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer }: QueueOptions) {
+export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs: wakeProbeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
   const lines = new Map<number, Line>()
@@ -108,6 +130,10 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
   const looking = new Map<string, AbortController>()
   /** 서버마다 도는 줄의 수 */
   const lanes = new Map<string, number>()
+  /** 서버마다 쉬고 있는 줄을 깨우는 것 */
+  const wakers = new Map<string, Set<() => void>>()
+  /** 연결(서버)이 같이 쓰는 조각 자리 */
+  const shared = new Map<string, Slots>()
   let lastId = 0
   let lastTicket = 0
   let closed = false
@@ -128,7 +154,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     timer = setTimeout(tell, Math.max(0, wait))
   }
   function update(): void {
-    const busy = !closed && [...lines.values()].some(({ shown }) => shown.state === 'waiting' || shown.state === 'running')
+    const busy = !closed && [...lines.values()].some((line) => line.shown.state === 'waiting' || line.shown.state === 'running' || line.finishing > 0)
     if (busy) release ??= holdAwake()
     else if (release) {
       release()
@@ -154,27 +180,73 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     for (const line of lines.values()) if (line.server.id === serverId) stop(line, message)
   }
 
+  /** 파일이 하나 끝날 때마다. 남은 것이 없으면 줄의 끝을 정한다 */
   function finish(line: Line): void {
-    if (!open(line) || line.active > 0 || line.next < line.work.sizes.length) return
+    if (line.active > 0) return
+    const { shown } = line
+    if (line.warned) {
+      line.closed = true
+      shown.state = 'stopped'
+      shown.message = line.warnings > 1 ? `${line.warned} (이런 파일 ${line.warnings}개)` : line.warned
+      return update()
+    }
+    // 멈추거나 취소한 줄은 이미 정해졌다
+    if (shown.state !== 'running') return
+    if (line.cancel.signal.aborted) {
+      // 덮어쓰는 중에 취소했다. 그것이 마지막이었으면 다 된 것이다
+      shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled'
+      return update()
+    }
+    if (line.closed || line.next < line.work.sizes.length) return
     line.closed = true
-    if (line.failed === 0) line.shown.state = 'done'
+    if (line.failed === 0) shown.state = 'done'
     else {
-      line.shown.state = 'stopped'
-      line.shown.message = line.shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
+      shown.state = 'stopped'
+      shown.message = shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
     }
     update()
   }
 
-  /** 줄의 파일 하나를 옮긴다. 연결이 끊겼으면 false */
-  async function move(line: Line, index: number, session: Session): Promise<boolean> {
-    const size = line.work.sizes[index]!
-    const before = line.shown.bytesDone
+  /** 파일 하나의 실패. dead: 옮기던 채널이 망가졌다 */
+  function failed(line: Line, dead: boolean, error: unknown): void {
+    if (error instanceof Warned) {
+      line.warned ??= error.message
+      line.warnings++
+    } else if (line.cancel.signal.aborted) return
+    // finish()보다 먼저 멈춰야 '끝'이 되지 않는다
+    else if (dead || kindOf(error) === 'disconnected') stopServer(line.server.id, DISCONNECTED)
+    else {
+      line.failed++
+      line.firstReason ??= line.work.reason(error)
+    }
+  }
+
+  function end(line: Line): void {
+    line.active--
+    finish(line)
+  }
+
+  /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
+  async function move(line: Line, index: number, session: Session, share: Share): Promise<void> {
     let got = 0
+    /** 못 옮겼으면 막대에서 뺀다 */
+    const undo = (): void => void (line.shown.bytesDone -= got)
+    let held = false
+    const finishing = (on: boolean): void => {
+      if (on === held) return
+      held = on
+      line.finishing += on ? 1 : -1
+      if (line.finishing > 0) line.shown.finishing = true
+      else delete line.shown.finishing
+      update()
+    }
     try {
-      await line.work.file(index, {
+      const rest = await line.work.file(index, {
         server: line.server,
         session,
         signal: line.cancel.signal,
+        slots: share,
+        finishing,
         progress: (bytes) => {
           line.shown.bytesDone += bytes - got
           got = bytes
@@ -182,49 +254,52 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         },
         named: (name) => (line.shown.name = name)
       })
-      if (!line.cancel.signal.aborted) line.shown.filesDone++
+      if (rest) {
+        line.active++
+        void rest.later
+          .then(
+            // 취소한 뒤에 끝났어도 덮어쓴 것은 덮어쓴 것이다
+            () => void line.shown.filesDone++,
+            (error: unknown) => {
+              undo()
+              // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
+              failed(line, false, error)
+            }
+          )
+          .finally(() => {
+            finishing(false)
+            end(line)
+          })
+      } else if (!line.cancel.signal.aborted) line.shown.filesDone++
     } catch (error) {
-      line.shown.bytesDone = Math.max(before, line.shown.bytesDone - Math.min(got, size))
-      if (line.cancel.signal.aborted) return true
-      if (session.dead || kindOf(error) === 'disconnected') {
-        // finally의 finish()보다 먼저 멈춰야 '끝'이 되지 않는다
-        stopServer(line.server.id, DISCONNECTED)
-        return false
-      }
-      line.failed++
-      line.firstReason ??= line.work.reason(error)
+      undo()
+      failed(line, session.dead, error)
     }
-    return true
   }
 
-  /** 줄의 다음 일 하나. 연결이 끊겼으면 false */
-  async function step(line: Line, session: Session): Promise<boolean> {
+  /** 줄의 다음 일 하나. 첫 await 전에 차례와 조각 자리를 가져간다 */
+  function step(line: Line, session: Session, slots: Slots): Promise<void> {
     const index = line.next < line.work.sizes.length ? line.next++ : undefined
+    const share = slots.share(index === undefined ? 0 : Math.max(1, Math.ceil(line.work.sizes[index]! / line.work.slots.chunk)))
     line.active++
     line.shown.state = 'running'
     update()
-    try {
-      const now = data.servers.get(line.server.id)
-      if (!now || !sameBound(line.bound, boundTo(now))) {
-        stop(line, '서버 정보가 바뀌었어요')
-        return true
-      }
+    return (async () => {
       try {
-        await (line.folders ??= line.work.folders(session, line.cancel.signal, (name) => (line.shown.name = name)))
-      } catch (error) {
-        if (session.dead) {
-          stopServer(line.server.id, DISCONNECTED)
-          return false
+        const now = data.servers.get(line.server.id)
+        if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
+        try {
+          await (line.folders ??= line.work.folders(session, line.cancel.signal, (name) => (line.shown.name = name)))
+        } catch (error) {
+          if (session.dead) return stopServer(line.server.id, DISCONNECTED)
+          return stop(line, line.work.reason(error))
         }
-        stop(line, line.work.reason(error))
-        return true
+        if (index !== undefined && !line.cancel.signal.aborted) await move(line, index, session, share)
+      } finally {
+        share.done()
+        end(line)
       }
-      if (index === undefined || line.cancel.signal.aborted) return true
-      return await move(line, index, session)
-    } finally {
-      line.active--
-      finish(line)
-    }
+    })()
   }
 
   /** 서버의 줄을 정한 수까지 돌린다 */
@@ -232,6 +307,45 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     while (!closed && (lanes.get(serverId) ?? 0) < filesPerServer && nextLine(serverId)) {
       lanes.set(serverId, (lanes.get(serverId) ?? 0) + 1)
       void lane(serverId)
+    }
+  }
+
+  /** 채널 하나가 차례가 없을 때까지 옮긴다. 조각 자리가 남으면 파일을 겹쳐 돌린다 */
+  async function drain(serverId: string, session: Session): Promise<void> {
+    /** 이 채널만의 조각 자리 */
+    const own = new Map<string, Slots>()
+    const slotsFor = ({ work }: Line): Slots => {
+      const [map, key] = work.slots.per === 'server' ? [shared, serverId] : [own, work.direction]
+      let slots = map.get(key)
+      if (!slots) map.set(key, (slots = createSlots(work.slots.count)))
+      return slots
+    }
+    const running = new Set<Promise<void>>()
+    const watched = new Map<Slots, () => void>()
+    let poke = (): void => {}
+    const wake = (): void => poke()
+    const awake = wakers.get(serverId) ?? new Set()
+    wakers.set(serverId, awake.add(wake))
+    try {
+      for (;;) {
+        while (!closed && !session.dead && running.size < filesPerChannel) {
+          const line = nextLine(serverId)
+          if (!line) break
+          const slots = slotsFor(line)
+          if (!watched.has(slots)) watched.set(slots, slots.watch(wake))
+          if (running.size && !slots.room) break
+          const one: Promise<void> = step(line, session, slots).finally(() => {
+            running.delete(one)
+            wake()
+          })
+          running.add(one)
+        }
+        if (!running.size) return
+        await new Promise<void>((resolve) => (poke = resolve))
+      }
+    } finally {
+      awake.delete(wake)
+      for (const unwatch of watched.values()) unwatch()
     }
   }
 
@@ -256,11 +370,10 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         }
         const session = own ?? primary
         try {
-          for (let line = nextLine(serverId); line && !closed; line = nextLine(serverId)) {
-            // 첫 await 전에 차례를 가져간다
-            if (!(await step(line, session))) return
-            if (session.dead) return stopServer(serverId, DISCONNECTED)
-          }
+          await tidy?.(server, session)
+          await drain(serverId, session)
+          if (session.dead) stopServer(serverId, DISCONNECTED)
+          else await tidy?.(server, session)
         } finally {
           own?.drop()
         }
@@ -327,12 +440,15 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
         next: 0,
         active: 0,
         failed: 0,
+        finishing: 0,
+        warnings: 0,
         cancel: new AbortController(),
         closed: false
       })
       return id
     })
     update()
+    for (const wake of wakers.get(serverId) ?? []) wake()
     pump(serverId)
     return { ok: true, value: ids }
   }
@@ -342,8 +458,11 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     if (!line || (line.shown.state !== 'stopped' && !open(line))) return
     line.closed = true
     line.cancel.abort()
-    line.shown.state = 'cancelled'
-    delete line.shown.message
+    // 덮어쓰는 중이면 끝난 뒤에 finish가 정한다
+    if (!line.finishing) {
+      line.shown.state = 'cancelled'
+      delete line.shown.message
+    }
     update()
   }
 
@@ -363,7 +482,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     },
     remove(id: number): void {
       const line = lines.get(id)
-      if (!line || open(line)) return
+      if (!line || open(line) || line.finishing) return
       lines.delete(id)
       update()
     },
@@ -372,7 +491,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
       for (const line of [...lines.values()]) if (line.server.id === serverId && open(line)) cancel(line.shown.id)
     },
     clearDone(serverId: string): void {
-      for (const [id, line] of lines) if (line.server.id === serverId && !open(line)) lines.delete(id)
+      for (const [id, line] of lines) if (line.server.id === serverId && !open(line) && !line.finishing) lines.delete(id)
       update()
     },
     revealPath(id: number): string | undefined {
@@ -394,7 +513,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     },
     probe: (): void => links.probe(),
     /** 도는 줄의 수. 끄기 전에 묻는다 */
-    running: (): number => [...lines.values()].filter(open).length,
+    running: (): number => [...lines.values()].filter((line) => open(line) || line.finishing > 0).length,
+    uploading: (): boolean => [...lines.values()].some((line) => line.shown.direction === 'upload' && (open(line) || line.finishing > 0)),
     use: links.use,
     closeAll(): void {
       closed = true

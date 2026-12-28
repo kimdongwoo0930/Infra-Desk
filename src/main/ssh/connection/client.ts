@@ -57,6 +57,10 @@ export interface SftpChannel {
   unlink(path: string, done: SftpCallback<void>): void
   lstat(path: string, done: SftpCallback): void
   mkdir(path: string, done: SftpCallback<void>): void
+  mkdir(path: string, attrs: { mode: number }, done: SftpCallback<void>): void
+  futimes(handle: Buffer, atime: number, mtime: number, done: SftpCallback<void>): void
+  /** statvfs@openssh.com. 서버가 모르면 던진다 */
+  ext_openssh_statvfs(path: string, done: SftpCallback): void
   rmdir(path: string, done: SftpCallback<void>): void
   /** 이미 있으면 실패 */
   rename(from: string, to: string, done: SftpCallback<void>): void
