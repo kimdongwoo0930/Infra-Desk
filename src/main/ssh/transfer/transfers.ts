@@ -41,7 +41,14 @@ export function createTransfers(options: TransfersOptions) {
   const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session), dirty: (soon) => store?.changed(soon) })
   const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
   const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen, recorded: () => store?.flush() ?? Promise.resolve() }))
-  const { revealPath, reveal, use, useOpen, closeAll, look, stopServerLines, start, restore, saved, ...rest } = queue
+  const { revealPath, reveal, use, useOpen, useOnline, closeAll, look, stopServerLines, start, restore, saved, cancel, cancelAll, connected, ...rest } = queue
+
+  /** 그 서버에 남긴 것이 있고 연결돼 있으면 지금 치운다. 아니면 다음 전송 연결에서 */
+  async function sweep(serverId: string): Promise<void> {
+    const server = options.data.servers.get(serverId)
+    if (server && up.leftOn(serverId)) await useOnline(server, (session) => up.tidy(server, session))
+  }
+  const sweepLater = (serverId: string): void => void sweep(serverId).catch(() => {})
 
   /** 적어 둔 줄 하나를 되살린다. 이상한 것은 버린다. 남겨야 하는 이 PC의 임시 파일을 돌려준다 */
   async function revive({ line, paths, plan, adopt }: Restored): Promise<string[]> {
@@ -91,6 +98,20 @@ export function createTransfers(options: TransfersOptions) {
 
   return {
     ...rest,
+    cancel(id: number): void {
+      const serverId = queue.list().find((line) => line.id === id)?.serverId
+      cancel(id)
+      if (serverId) sweepLater(serverId)
+    },
+    cancelAll(serverId: string): void {
+      cancelAll(serverId)
+      sweepLater(serverId)
+    },
+    /** 조회 연결이 연결됐다. 끊겨서 멈춘 것을 이어 하고, 그사이 취소해 남은 것을 치운다 */
+    connected(serverId: string): void {
+      connected(serverId)
+      sweepLater(serverId)
+    },
     /** 되살린 줄의 번호와 겹치지 않게 다 읽은 뒤에 */
     start: async (...args: Parameters<typeof start>) => (await loaded, start(...args)),
     /** 적어 둔 것을 다 되살렸다 */
@@ -116,8 +137,7 @@ export function createTransfers(options: TransfersOptions) {
       const tidied = async (): Promise<void> => {
         await loaded
         await stopServerLines(serverId)
-        const server = options.data.servers.get(serverId)
-        if (server && up.leftOn(serverId)) await useOpen(server, (session) => up.tidy(server, session))
+        await sweep(serverId)
       }
       let timer: NodeJS.Timeout | undefined
       await Promise.race([tidied().catch(() => {}), new Promise<void>((resolve) => (timer = setTimeout(resolve, options.removeTidyMs ?? transferRemoveTidyMs)))])

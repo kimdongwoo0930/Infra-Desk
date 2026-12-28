@@ -884,6 +884,15 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     running: (): number => [...lines.values()].filter((line) => open(line) && line.shown.state !== 'asking' || line.finishing > 0).length,
     use: links.use,
     useOpen: links.useOpen,
+    /**
+     * 남긴 것을 치우는 일. 열린 전송 연결이 없어도 조회 연결이 돼 있는 서버에는 맺는다.
+     * 저절로 하는 연결이라 로그인 창은 뜨지 않는다
+     */
+    async useOnline<T>(server: Server, work: (session: Session) => Promise<T>): Promise<T> {
+      if (links.isOpen(server) || !online(server.id)) return links.useOpen(server, work)
+      quiet.add(server.id)
+      return links.use(server, work)
+    },
     closeAll(): void {
       closed = true
       clearTimeout(timer)
