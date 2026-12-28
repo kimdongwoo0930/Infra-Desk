@@ -429,3 +429,39 @@ test('덮어쓰기를 고른 뒤 서버의 파일이 바뀌면 덮지 않는다:
   await until(() => temps(s.there()).length === 0, '임시 파일이 지워짐')
   assert.equal(read(join(s.srv, 'queued')), 'old!')
 })
+
+test("'완료'를 알리는 그 자리에서 서버에 덮어쓰기의 임시 폴더가 없다", { skip }, async (t) => {
+  let srv = ''
+  /** '완료'가 처음 온 때 서버에 있던 임시 것. 시간에 기대지 않는다 */
+  const seen: Record<string, string[]> = {}
+  // 폴더를 치우는 왕복이 알림보다 오래 걸리게
+  const s = await ready(t, {
+    notifyMs: 0,
+    changed: (all) => {
+      for (const line of all) if (line.state === 'done') seen[line.id] ??= temps((readdirSync(srv, { recursive: true }) as string[]).sort())
+    }
+  }, { slow: { delayMs: 30 } })
+  srv = s.srv
+  // 덮어쓰기만 여럿 / 덮어쓰기와 늦게 끝나는 새 파일 / 덮어쓰기에 못 간 것(사라진 파일)이 마지막
+  for (const [name, fresh, gone] of [['many', 0, false], ['late', 6_000_000, false], ['gone', 0, true]] as const) {
+    const top = join(s.pc, name)
+    mkdirSync(top)
+    mkdirSync(join(s.srv, name))
+    for (let n = 0; n < 14; n++) {
+      s.write(join(top, `f${n}`), `new ${n}`)
+      s.write(join(s.srv, name, `f${n}`), 'old')
+    }
+    if (fresh) s.write(join(top, 'zz'), Buffer.alloc(fresh, 1))
+    if (gone) {
+      s.write(join(top, 'zz'), Buffer.alloc(3_000_000, 1))
+      s.write(join(s.srv, name, 'zz'), 'old')
+    }
+    const look = await s.look([top])
+    if (gone) unlinkSync(join(top, 'zz'))
+    const [id] = ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? 'merge' : 'overwrite' }))))
+    const line = (await s.settled()).find((one) => one.id === id)!
+    assert.equal(line.state, gone ? 'stopped' : 'done', `${name} ${line.message}`)
+    assert.deepEqual(temps(s.there()), [], name)
+    if (!gone) assert.deepEqual(seen[id!], [], name)
+  }
+})

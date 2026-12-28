@@ -27,8 +27,6 @@ export interface FileContext {
   trying(name: string): void
   /** 앞부분을 견주는 중 */
   checking(on: boolean): void
-  /** 이 파일 말고는 남은 것이 없다 */
-  last(): boolean
   /** 이 파일에서 지금까지 옮긴 양 */
   progress(bytes: number): void
   /** 이 파일이 훑은 것보다 이만큼 크다. 이 파일이 실패하면 되돌린다 */

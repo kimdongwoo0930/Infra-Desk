@@ -15,7 +15,7 @@ import { slowProxy, type Slow } from '../helpers/slow-proxy'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { tempDir } from '../helpers/temp'
 
-type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'changed' | 'home' | 'log'>>
+type Options = Partial<Omit<TransfersOptions, 'data' | 'connect' | 'home' | 'log'>>
 
 export async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
   const base = setup(t, [port], { enabled: false, ...(knownHosts && { knownHosts }) })
@@ -28,22 +28,26 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   const logged: string[] = []
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => base.home, agentSocket: () => undefined }
   const signLine = createSignLine()
+  const connect: TransfersOptions['connect'] = (to, signal) => userConnect({ data: base.data, stepOptions, signLine, hostKeyPassed: base.pool.hostKeyPassed, looked: () => {} }, to, signal)
   /** 같은 데이터로 하나 더. 앱을 다시 켠 것 */
   const reopen = (more: Options = {}) => createTransfers({
     data: base.data,
     log: { record: (entry) => void logged.push(entry.command) },
     home: () => base.home,
-    connect: (to, signal) => userConnect({ data: base.data, stepOptions, signLine, hostKeyPassed: base.pool.hostKeyPassed, looked: () => {} }, to, signal),
+    connect,
     holdAwake: () => {
       awake.held++
       awake.times++
       return () => void awake.held--
     },
     reveal: (path) => void shown.push(path),
-    changed: (all) => void told.push(all),
     notifyMs: 20,
     ...options,
-    ...more
+    ...more,
+    changed: (all) => {
+      told.push(all)
+      ;(more.changed ?? options.changed)?.(all)
+    }
   })
   const transfers = reopen()
   t.after(() => transfers.closeAll())
@@ -59,7 +63,7 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   }
   /** 받는 폴더의 모든 것(상대 경로). 남은 임시 파일을 본다 */
   const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort()
-  return { ...base, id, transfers, reopen, into, awake, shown, told, logged, settled, get, files }
+  return { ...base, id, connect, transfers, reopen, into, awake, shown, told, logged, settled, get, files }
 }
 
 /** 진짜 sshd. 서버는 상자 밖에 쓰지 못한다 */

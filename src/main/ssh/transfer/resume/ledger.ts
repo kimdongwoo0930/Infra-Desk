@@ -72,11 +72,6 @@ export class Ledger {
     return this.total - this.next + this.redo.size + this.busy.size + this.asks.size + this.failed.size
   }
 
-  /** 지금 옮기는 이 파일이 끝나면 줄이 끝난다 */
-  get closing(): boolean {
-    return !this.pending && this.busy.size === 1 && this.asks.size === 0
-  }
-
   take(): number | undefined {
     const [again] = this.redo
     const index = again ?? (this.next < this.total ? this.next++ : undefined)

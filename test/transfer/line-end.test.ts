@@ -1,0 +1,78 @@
+// 줄의 끝을 정하는 차례. 파일마다의 일은 꾸민 것이고 연결만 진짜(상자 sshd)다
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { createQueue, type Work } from '../../src/main/ssh/transfer/queue'
+import { Interrupted } from '../../src/main/ssh/transfer/resume/signals'
+import { ok } from '../helpers/files'
+import { skipBoxed } from '../helpers/boxed-sshd'
+import { until } from '../helpers/pool'
+import { boxed } from './setup'
+
+const fake = (name: string, file: Work['file'], ended: Work['ended']): Work => ({
+  direction: 'upload',
+  name,
+  isFolder: false,
+  sizes: [1],
+  slots: { per: 'server', count: 4, chunk: 1 },
+  folders: async () => {},
+  file,
+  where: () => name,
+  reason: () => '실패',
+  failedMany: () => '실패',
+  ended
+})
+
+/** 덮어쓰기에 들어간 줄(cover)과, 그 뒤에 끊겨서 모든 줄을 멈추게 하는 줄 */
+async function pausedWhileCovering(t: TestContext) {
+  const s = await boxed(t)
+  const queue = createQueue({ data: s.data, connect: s.connect, holdAwake: () => () => {}, reveal: () => {}, changed: () => {}, notifyMs: 0 })
+  t.after(() => queue.closeAll())
+  const cover = { done: () => {}, fail: (_: unknown) => {} }
+  let ended = 0
+  const send = async (work: Work): Promise<number> => {
+    const look = ok(await queue.look(s.id, async () => ({ ok: true, value: { value: { files: 1 } as never, checkName: async () => null, resolve: () => ({ ok: true, works: [work] }), room: async () => ({ ok: true, value: undefined }) } })))
+    return ok(await queue.start(s.id, look.ticket, []))[0]!
+  }
+  const id = await send(
+    fake(
+      'cover',
+      async (_, context) => {
+        context.finishing(true)
+        return { later: new Promise<void>((done, fail) => Object.assign(cover, { done, fail })) }
+      },
+      () => void ended++
+    )
+  )
+  const line = () => queue.list().find((one) => one.id === id)!
+  await until(() => line().finishing === true, '덮어쓰기에 들어감')
+  await send(fake('cut', async () => Promise.reject(Object.assign(new Error(), { kind: 'disconnected' })), undefined))
+  await until(() => line().state === 'paused', '멈춤')
+  assert.deepEqual([line().finishing, ended], [true, 0])
+  return { queue, id, cover, line, ended: () => ended }
+}
+
+test('멈춘 줄의 덮어쓰기가 다 끝났으면 멈춤이 아니라 완료다', { skip: skipBoxed }, async (t) => {
+  const s = await pausedWhileCovering(t)
+  s.cover.done()
+  await until(() => s.line().state === 'done', '완료')
+  assert.deepEqual([s.line().filesDone, s.line().finishing, s.line().auto, s.line().message, s.ended()], [1, undefined, undefined, undefined, 1])
+})
+
+test('멈춘 줄을 덮어쓰는 중에 취소하면, 다 덮였으면 완료', { skip: skipBoxed }, async (t) => {
+  const s = await pausedWhileCovering(t)
+  s.queue.cancel(s.id)
+  s.cover.done()
+  await until(() => s.line().state === 'done', '완료')
+  assert.equal(s.ended(), 1)
+})
+
+test('멈춘 줄을 덮어쓰는 중에 취소하면, 덮지 못했으면 취소', { skip: skipBoxed }, async (t) => {
+  const s = await pausedWhileCovering(t)
+  s.queue.cancel(s.id)
+  s.cover.fail(new Interrupted(false, '결과를 몰라요'))
+  await until(() => s.line().state === 'cancelled', '취소')
+  assert.deepEqual([s.line().auto, s.line().message, s.ended()], [undefined, undefined, 1])
+  // 다시 연결돼도 살아나지 않는다
+  s.queue.connected(s.line().serverId)
+  assert.equal(s.line().state, 'cancelled')
+})

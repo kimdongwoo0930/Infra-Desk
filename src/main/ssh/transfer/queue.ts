@@ -143,8 +143,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     timer = setTimeout(tell, Math.max(0, wait))
   }
   function update(): void {
-    const busy = !closed && [...lines.values()].some((line) => line.shown.state === 'waiting' || line.shown.state === 'running' || line.finishing > 0)
-    if (busy) release ??= holdAwake()
+    if (!closed && [...lines.values()].some(busy)) release ??= holdAwake()
     else if (release) {
       release()
       release = undefined
@@ -157,6 +156,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   const open = (line: Line): boolean => !line.closed && !line.cancel.signal.aborted
   /** 아직 끝나지 않은 줄. 멈춰 둔 것과 묻는 것도 */
   const unfinished = (line: Line): boolean => open(line) || line.shown.state === 'paused'
+  /** 돌고 있거나 마무리하는 중 */
+  const busy = (line: Line): boolean => line.shown.state === 'waiting' || line.shown.state === 'running' || line.finishing > 0
   const nextLine = (serverId: string): Line | undefined =>
     [...lines.values()].find((line) => line.server.id === serverId && open(line) && (line.ledger.pending || (line.work.sizes.length === 0 && line.active === 0 && line.shown.state === 'waiting')))
 
@@ -182,11 +183,32 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     grow(line, index, 0)
   }
 
-  /** 더 할 일도 도는 것도 없는 줄은 한 번 마무리한다 */
+  /** 줄의 일이 끝난 뒤의 마무리(임시 폴더 치우기)는 한 번 */
+  function tidyUp(line: Line): Promise<void> {
+    if (!line.ended) {
+      line.ended = Promise.resolve(line.work.ended?.(true)).catch(() => {})
+      line.waiting?.()
+    }
+    return line.ended
+  }
+  /** 더 할 일도 도는 것도 없는 줄은 마무리한다 */
   function wrapUp(line: Line): void {
-    if (line.ended || line.active > 0 || open(line) || line.shown.state === 'paused') return
-    line.ended = Promise.resolve(line.work.ended?.(true)).catch(() => {})
-    line.waiting?.()
+    if (line.active > 0 || open(line) || line.shown.state === 'paused') return
+    void tidyUp(line)
+  }
+  /** 끝 상태는 마무리한 뒤에 알린다. 화면이 '끝'을 보고 다시 읽을 때 임시 폴더가 없게 */
+  function conclude(line: Line, decide: () => void): void {
+    line.closed = true
+    const tell = (): void => {
+      decide()
+      dirty(true)
+      update()
+    }
+    const tidying = tidyUp(line)
+    if (!line.work.ended) return tell()
+    void tidying.then(() => {
+      if (!closed && lines.get(line.shown.id) === line) tell()
+    })
   }
 
   /** 남겨 둔 임시 파일을 버린다. 더는 이어 하지 않는 줄 */
@@ -271,19 +293,29 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
   function finish(line: Line): void {
     if (line.active > 0) return
     const { shown, ledger } = line
+    // 멈춘 줄도 남은 것 없이 다 끝났으면(덮어쓰기) 끝이다
+    if (shown.state === 'paused' && line.work.sizes.length > 0 && !ledger.pending && !ledger.asks.size) {
+      shown.state = 'running'
+      delete shown.auto
+      delete shown.message
+      delete line.again
+      // 멈춤 신호는 지난 것이다
+      line.cancel = new AbortController()
+      line.closed = false
+    }
     if (line.warned && !ledger.pending && shown.state !== 'paused') {
-      line.closed = true
-      shown.state = 'stopped'
-      shown.message = line.warnings > 1 ? `${line.warned} (이런 파일 ${line.warnings}개)` : line.warned
+      const warned = line.warnings > 1 ? `${line.warned} (이런 파일 ${line.warnings}개)` : line.warned
       discard(line)
-      return update()
+      return conclude(line, () => {
+        shown.state = 'stopped'
+        shown.message = warned
+      })
     }
     // 멈추거나 취소한 줄은 이미 정해졌다
     if (shown.state !== 'running' && !(shown.state === 'waiting' && !ledger.pending && line.work.sizes.length > 0)) return
     if (line.cancel.signal.aborted) {
       // 덮어쓰는 중에 취소했다. 그것이 마지막이었으면 다 된 것이다
-      shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled'
-      return update()
+      return conclude(line, () => (shown.state = shown.filesDone === shown.files ? 'done' : 'cancelled'))
     }
     if (line.closed || ledger.pending) return
     const asking = ledger.asking()
@@ -293,15 +325,14 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       dirty(true)
       return update()
     }
-    line.closed = true
-    if (line.failed === 0) shown.state = 'done'
-    else {
-      shown.state = 'stopped'
-      shown.message = shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
-      if (ledger.failed.size) shown.left = ledger.failed.size
-    }
-    dirty(true)
-    update()
+    conclude(line, () => {
+      if (line.failed === 0) shown.state = 'done'
+      else {
+        shown.state = 'stopped'
+        shown.message = shown.isFolder ? line.work.failedMany(line.failed, line.firstReason!) : line.firstReason
+        if (ledger.failed.size) shown.left = ledger.failed.size
+      }
+    })
   }
 
   /** 파일 하나가 못 끝났다. dead: 옮기던 채널이 망가졌다 */
@@ -400,7 +431,6 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
           else delete line.shown.checking
           notify()
         },
-        last: () => ledger.closing,
         progress: (bytes) => {
           const before = line.counted.get(index) ?? 0
           count(line, index, bytes)
@@ -646,11 +676,10 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     delete line.shown.ask
     delete line.shown.left
     delete line.shown.checking
-    // 덮어쓰는 중이면 끝난 뒤에 finish가 정한다
-    if (!line.finishing) {
-      line.shown.state = 'cancelled'
-      delete line.shown.message
-    }
+    delete line.again
+    delete line.shown.message
+    // 덮어쓰는 중이면(멈춘 줄도) 끝난 뒤에 finish가 정한다
+    line.shown.state = line.finishing ? 'running' : 'cancelled'
     discard(line)
     wrapUp(line)
     dirty(true)
@@ -726,7 +755,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     summary(): { busy: boolean; unfinished: boolean } {
       const all = [...lines.values()]
       return {
-        busy: all.some((line) => line.shown.state === 'waiting' || line.shown.state === 'running' || line.finishing > 0),
+        busy: all.some(busy),
         unfinished: all.some((line) => line.shown.state !== 'done' && line.shown.state !== 'cancelled')
       }
     },
@@ -737,7 +766,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     },
     remove(id: number): void {
       const line = lines.get(id)
-      if (!line || unfinished(line) || line.finishing) return
+      if (!line || unfinished(line) || busy(line)) return
       lines.delete(id)
       update()
     },
@@ -746,7 +775,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       for (const line of [...lines.values()]) if (line.server.id === serverId && unfinished(line)) cancel(line.shown.id)
     },
     clearDone(serverId: string): void {
-      for (const [id, line] of lines) if (line.server.id === serverId && !unfinished(line) && !line.finishing) lines.delete(id)
+      for (const [id, line] of lines) if (line.server.id === serverId && !unfinished(line) && !busy(line)) lines.delete(id)
       update()
     },
     revealPath(id: number): string | undefined {

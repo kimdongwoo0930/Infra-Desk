@@ -349,7 +349,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     const mine = new Set<string>()
     const own: OwnFolder = {}
     let owner: Server | undefined
-    /** 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
+    /** 줄의 일이 끝났다. 이 줄의 폴더를 치운다. 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
     async function clear(connected: boolean): Promise<void> {
       const made = holding
       holding = undefined
@@ -365,20 +365,8 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
     /** 다 올린 임시 파일로 덮는다 */
     function cover(context: FileContext, partial: Kept, target: string, expected: Stamp | undefined, began: boolean): Later {
       const { server, signal, finishing, interrupted } = context
-      /** 이 파일이 마지막이면 줄이 끝나기 전에 폴더를 치운다(트리를 다시 읽을 때 보이지 않게) */
-      const replaced = async (error?: unknown): Promise<void> => {
-        // 멈춘 것은 다시 할 것이다
-        if (error && paused(signal)) return
-        if (context.last()) await clear(!(error instanceof UploadError && error.kind === 'disconnected'))
-      }
       const sending = (): void => context.keep({ ...partial, replacing: true })
-      const later = replacer.add({ server, bound, temp: partial.temp, target, expected, size: partial.size, signal, finishing, own, sending, resumed: interrupted, ...(began && { began: true as const }) }).then(
-        () => replaced(),
-        async (error: unknown) => {
-          if (!(error instanceof AskError || error instanceof Interrupted)) await replaced(error)
-          throw error
-        }
-      )
+      const later = replacer.add({ server, bound, temp: partial.temp, target, expected, size: partial.size, signal, finishing, own, sending, resumed: interrupted, ...(began && { began: true as const }) })
       return { later }
     }
 
@@ -447,9 +435,6 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         let temp: string | undefined
         let handle: Buffer | undefined
         let sent = 0
-        /** 덮어쓰기 명령에 넘겼다. 아니면 여기서 남은 수를 줄인다 */
-        let handed = false
-        let ended: unknown
         /** 끊겼다 이어 하는 줄: 그 이름이 우리가 넣은 것이면 그 이름 */
         const arrived = async (ours: Stamp): Promise<string | undefined> => {
           if (!interrupted) return undefined
@@ -473,8 +458,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             if (left?.type === S_IFREG && (await stampAt(session, `${partial.temp}.began`)) && left.size === partial.size) {
               // 원래 파일을 비우기 시작했었다. 견주지 않고 다시 덮는다
               progress(partial.size)
-              handed = true
-              return cover(context, partial, target, undefined, true)
+                return cover(context, partial, target, undefined, true)
             }
             if (!left) {
               const now = await localAttrs(job.source.path, job.source.follow === true)
@@ -484,7 +468,6 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
                 if (theirs !== undefined && theirs === ours) {
                   progress(partial.size)
                   set(undefined)
-                  if (context.last()) await clear(true)
                   return
                 }
               }
@@ -558,7 +541,6 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
           set(whole)
           if (mode === 'overwrite') {
             temp = undefined
-            handed = true
             return cover(context, whole, target, expected, false)
           }
           const final = await place(session, temp!, folder, job.name, mode, context.trying)
@@ -571,11 +553,11 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
             // 덮어쓸 것이 바뀐 것은 올린 것을 둔다
             if (error.ask.kind === 'target') temp = undefined
             else set(undefined)
-            throw (ended = error)
+            throw error
           }
           if (error instanceof Interrupted) {
             temp = undefined
-            throw (ended = error)
+            throw error
           }
           if (stopped && partial && resumable(partial)) temp = undefined
           // 적게 옮긴 것은 임시 파일 없이 연 때의 값만. 덮다 만 것은 그대로
@@ -590,8 +572,6 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         } finally {
           if (handle) await session.closeHandle(handle).catch(() => {})
           if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
-          // 덮어쓰기에 가지 못한 것이 마지막이어도 줄이 끝나기 전에 폴더를 치운다. 다시 할 것은 둔다
-          if (job.mode === 'overwrite' && !handed && !paused(signal) && !(ended instanceof AskError || ended instanceof Interrupted) && context.last()) await clear(!session.dead)
         }
       },
       reason: reasonOf,
