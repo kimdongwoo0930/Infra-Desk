@@ -20,12 +20,13 @@ monaco.languages.registerCompletionItemProvider('*', {
     if (typed.length < completionLimits.min) return { suggestions: [], incomplete: true }
     const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: position.column - typed.length, endColumn: position.column }
     return {
-      suggestions: suggestions(around(model, position), typed, commonWords(pathOf(model)), completionLimits).map(({ word, common }) => ({
+      // 받은 차례로 보인다: 형식의 이름(자주 쓰는 차례), 그 뒤에 파일의 낱말
+      suggestions: suggestions(around(model, position), typed, commonWords(pathOf(model)), completionLimits).map(({ word, common }, index) => ({
         label: word,
         insertText: word,
         range,
         kind: common ? monaco.languages.CompletionItemKind.Keyword : monaco.languages.CompletionItemKind.Text,
-        sortText: `${common ? 0 : 1}${word}`
+        sortText: String(index).padStart(6, '0')
       }))
     }
   }
