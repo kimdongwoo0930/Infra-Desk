@@ -44,6 +44,8 @@ export interface Work {
   name: string
   isFolder: boolean
   skipped?: Skipped
+  /** 업로드만. 화면이 고른 서버의 폴더 */
+  folder?: string
   /** 파일마다의 크기 */
   sizes: number[]
   /** 조각 자리를 나누는 단위(채널, 서버의 연결)와 수, 조각의 크기 */
@@ -433,7 +435,7 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, idleMs,
     const ids = resolved.works.map((work) => {
       const id = ++lastId
       lines.set(id, {
-        shown: { id, serverId, direction: work.direction, name: work.name, isFolder: work.isFolder, files: work.sizes.length, filesDone: 0, bytes: work.sizes.reduce((all, size) => all + size, 0), bytesDone: 0, state: 'waiting', ...(work.skipped && { skipped: work.skipped }) },
+        shown: { id, serverId, direction: work.direction, name: work.name, isFolder: work.isFolder, files: work.sizes.length, filesDone: 0, bytes: work.sizes.reduce((all, size) => all + size, 0), bytesDone: 0, state: 'waiting', ...(work.skipped && { skipped: work.skipped }), ...(work.folder !== undefined && { folder: work.folder }) },
         server,
         bound: found.bound,
         work,

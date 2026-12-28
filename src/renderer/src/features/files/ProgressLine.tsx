@@ -1,18 +1,19 @@
 // 파일 패널 아래의 "복사하는 중" 한 줄
 import { Button } from '../../components/ui/Button'
-import { cancelDownloadLook, useTransfers } from '../transfer/store'
+import { wordsOf } from '../transfer/format'
+import { cancelTransferLook, useTransfers } from '../transfer/store'
 import { cancelLook, cancelPaste, useWork } from './store'
 
 export function ProgressLine({ serverId }: { serverId: string }) {
   const pasting = useWork((s) => s.pasting[serverId])
   const removing = useWork((s) => s.removing[serverId])
   const looking = useWork((s) => s.looking[serverId])
-  const receiving = useTransfers((s) => s.looking[serverId])
+  const moving = useTransfers((s) => s.looking[serverId])
   return (
     <>
       {[
         looking && { key: 'look', verb: '삭제할 것을 살펴보는 중', name: undefined, cancel: cancelLook },
-        receiving && { key: 'download', verb: '받을 것을 살펴보는 중', name: undefined, cancel: cancelDownloadLook },
+        moving && { key: moving, verb: `${wordsOf(moving).what}을 살펴보는 중`, name: undefined, cancel: cancelTransferLook },
         removing !== undefined && { key: 'remove', verb: '삭제하는 중', name: removing, cancel: undefined },
         pasting !== undefined && { key: 'paste', verb: '복사하는 중', name: pasting, cancel: cancelPaste }
       ].map(

@@ -8,3 +8,9 @@ export const transferSpeedAfterMs = 1000
 export const transferTickMs = 1000
 /** 목록에서 이만큼의 높이(px)를 넘으면 굴린다. 다섯 줄 */
 export const transferListMaxPx = 300
+/** 끌어 온 파일이 접힌 폴더 위에 이만큼(ms) 머물면 펼친다 */
+export const dropOpenFolderMs = 700
+/** 업로드가 끝난 뒤 트리를 다시 읽기 전에 이만큼(ms) 모은다. 여러 줄이 잇달아 끝나도 한 번만 읽게 */
+export const uploadRereadBatchMs = 200
+/** 취소했거나 멈춘 업로드는 서버의 임시 파일을 지우는 중일 수 있어 이만큼(ms) 뒤에 한 번 더 읽는다 */
+export const uploadRereadAgainMs = 1500

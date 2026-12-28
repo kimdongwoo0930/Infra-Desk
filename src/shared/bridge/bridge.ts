@@ -142,7 +142,8 @@ export const EVENTS = {
   terminal: 'terminal:event',
   /** 남아 있는 터미널의 알림 전부 */
   leftoversChanged: 'leftovers:changed',
-  transfersChanged: 'transfers:changed'
+  transfersChanged: 'transfers:changed',
+  transfersPicked: 'transfers:picked'
 } as const
 
 /** main의 저장소를 읽고 바꾼다. 비밀값을 돌려주는 함수는 없다 */

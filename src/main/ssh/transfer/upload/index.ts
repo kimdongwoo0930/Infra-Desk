@@ -166,10 +166,12 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
     timeoutMs: (bytes) => replaceBaseMs + Math.ceil((bytes / replaceMinBytesPerSecond) * 1000)
   })
 
-  function work(bound: Bound, root: string, item: Item<LocalNode>): Work {
+  function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>): Work {
     const windows = platform().os === 'windows'
     return {
       direction: 'upload',
+      // 링크인 폴더에 올렸어도 화면의 트리는 고른 경로로 안다
+      folder,
       name: item.name,
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
@@ -345,7 +347,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
               const resolved = resolveAnswers(planned, answers, there)
               if (!resolved.ok) return resolved
               growth = resolved.items.flatMap((item) => item.files).reduce((sum, file) => sum + (file.mode === 'overwrite' ? Math.max(0, file.source.size - (file.replaces ?? 0)) : 0), 0)
-              return { ok: true, works: resolved.items.map((item) => work(bound, real, item)) }
+              return { ok: true, works: resolved.items.map((item) => work(bound, real, folder, item)) }
             },
             async room(works, pending) {
               const need = works.reduce((sum, one) => sum + one.sizes.reduce((all, size) => all + size, 0), 0) + growth + pending

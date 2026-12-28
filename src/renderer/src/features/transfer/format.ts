@@ -3,6 +3,12 @@ import type { Skipped, Transfer } from '../../../../shared/models/transfer'
 import { transferSpeedAfterMs, transferSpeedWindowMs } from '../../config/transfer'
 import { sizeText } from '../editor/describe'
 
+/** 방향마다의 말 */
+export const wordsOf = (direction: Transfer['direction']) =>
+  direction === 'upload'
+    ? { noun: '업로드', what: '올릴 것', coming: '올릴', able: '올릴 수 있는', doing: '올리는 중', did: '올렸어요' }
+    : { noun: '다운로드', what: '받을 것', coming: '받을', able: '받을 수 있는', doing: '받는 중', did: '받았어요' }
+
 export const active = (t: Transfer): boolean => t.state === 'waiting' || t.state === 'scanning' || t.state === 'running'
 
 /** 0~100. 받는 동안 커진 파일도 100을 넘지 않는다. 크기를 모르면 파일 수로 */
@@ -57,11 +63,12 @@ const count = (n: number): string => n.toLocaleString('ko-KR')
 export function detailText(t: Transfer, speed: number | undefined): string {
   const files = t.isFolder ? `파일 ${count(t.filesDone)} / ${count(t.files)}` : undefined
   if (t.state === 'stopped') return t.message ?? '멈췄어요'
-  if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 받았어요` : '취소함'
+  if (t.state === 'cancelled') return t.isFolder && t.filesDone > 0 ? `취소함 · 파일 ${count(t.filesDone)}개는 ${wordsOf(t.direction).did}` : '취소함'
   if (t.state === 'done') return [sizeText(t.bytesDone), '끝', skippedText(t.skipped)].filter(Boolean).join(' · ')
   if (t.state !== 'running') return '기다리는 중'
+  if (t.finishing) return '서버에서 덮어쓰는 중'
   const left = speed && t.bytes > t.bytesDone ? `${durationText((t.bytes - t.bytesDone) / speed)} 남음` : undefined
-  return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || '받는 중'
+  return [files, speed === undefined ? undefined : `${sizeText(Math.round(speed))}/s`, left].filter(Boolean).join(' · ') || wordsOf(t.direction).doing
 }
 
 /** "1개 진행 중 · 1개 멈춤" */

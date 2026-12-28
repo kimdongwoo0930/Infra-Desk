@@ -26,6 +26,8 @@ export interface Transfer {
   message?: string
   /** 덮어쓰는 중. 취소해도 이 파일은 끝까지 한다 */
   finishing?: true
+  /** 업로드만. 올린 서버의 폴더(고른 것이 그 바로 아래에 생긴다) */
+  folder?: string
   /** 폴더 안에서 건너뛴 것이 있을 때만 */
   skipped?: Skipped
 }
@@ -78,6 +80,8 @@ export interface TransferBridge {
   lookUpload(serverId: string, folder: string, files: File[]): Promise<Result<DownloadLook>>
   /** main이 띄운 창에서 올릴 것을 고른다. 그만두면 null. what은 Windows와 리눅스에서만 쓰인다(맥은 한 창에서 둘 다) */
   pickUpload(serverId: string, folder: string, what: 'file' | 'folder'): Promise<Result<DownloadLook> | null>
+  /** pickUpload의 창에서 골랐다. 이제 살펴본다 */
+  onPicked(cb: (serverId: string) => void): () => void
   lookCancel(serverId: string): Promise<void>
   /** 같은 이름마다의 답. 돌려주는 것은 목록에 생긴 줄의 번호 */
   start(serverId: string, ticket: number, answers: NameAnswer[]): Promise<Result<number[]>>

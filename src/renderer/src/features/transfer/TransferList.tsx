@@ -1,12 +1,15 @@
 // 파일 패널 아래의 전송 목록. 고른 서버의 것만
-import { Check, FolderSearch, X } from 'lucide-react'
+import { Check, FolderSearch, FolderTree, X } from 'lucide-react'
 import { revealLabel } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { transferListMaxPx } from '../../config/transfer'
-import { active, detailText, summaryText } from './format'
+import { useFiles } from '../../stores/files'
+import { inside } from '../files/entries'
+import { active, detailText, summaryText, wordsOf } from './format'
 import { cancelAll, cancelTransfer, clearDone, removeTransfer, reveal, useTransfers, type Row } from './store'
+import { showInTree } from './uploaded'
 
 export function TransferList({ serverId }: { serverId: string }) {
   const all = useTransfers((s) => s.rows)
@@ -31,9 +34,17 @@ export function TransferList({ serverId }: { serverId: string }) {
   )
 }
 
+/** 트리의 맨 위 폴더 아래면 거기서부터, 아니면 전체 경로 */
+function placeText(folder: string, root: string | undefined): string {
+  if (!root || folder === root || !inside(folder, root)) return folder
+  return folder.slice(root === '/' ? 1 : root.length + 1)
+}
+
 function Line({ row }: { row: Row }) {
   const name = revealed(row.name)
-  const title = `다운로드 · ${name} → ${revealed(row.to)}`
+  const up = row.direction === 'upload'
+  const root = useFiles((s) => s.trees[row.serverId]?.root)
+  const title = `${wordsOf(row.direction).noun} · ${name} → ${revealed(up ? placeText(row.folder ?? '', root) : row.to)}`
   const busy = active(row)
   const stopped = row.state === 'stopped'
   const detail = detailText(row, row.speed)
@@ -51,7 +62,7 @@ function Line({ row }: { row: Row }) {
         )}
         <button
           type="button"
-          aria-label={`${name} ${busy ? '다운로드 취소' : '목록에서 지우기'}`}
+          aria-label={`${name} ${busy ? `${wordsOf(row.direction).noun} 취소` : '목록에서 지우기'}`}
           title={busy ? '취소' : '목록에서 지우기'}
           onClick={() => (busy ? cancelTransfer(row.id) : removeTransfer(row.id))}
           className="flex size-5 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
@@ -60,7 +71,7 @@ function Line({ row }: { row: Row }) {
         </button>
       </div>
       {(busy || stopped) && (
-        <div role="progressbar" aria-label={`${name} 다운로드`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.percent} className="h-1 overflow-hidden rounded-full bg-line">
+        <div role="progressbar" aria-label={`${name} ${wordsOf(row.direction).noun}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.percent} className="h-1 overflow-hidden rounded-full bg-line">
           <div className={cx('h-full rounded-full', stopped ? 'bg-danger' : 'bg-accent')} style={{ width: `${row.percent}%` }} />
         </div>
       )}
@@ -72,12 +83,12 @@ function Line({ row }: { row: Row }) {
           // 줄이 높아지지 않게 글 높이에 맞춘 단추
           <button
             type="button"
-            aria-label={revealLabel(window.api.os)}
-            title={revealLabel(window.api.os)}
-            onClick={() => void reveal(row.id)}
+            aria-label={up ? '트리에서 보기' : revealLabel(window.api.os)}
+            title={up ? '트리에서 보기' : revealLabel(window.api.os)}
+            onClick={() => void (up ? showInTree(row) : reveal(row.id))}
             className="-my-0.5 flex size-5 flex-none cursor-pointer items-center justify-center rounded-sm text-ink-muted hover:bg-surface-hover hover:text-ink"
           >
-            <FolderSearch className="size-3.5" />
+            {up ? <FolderTree className="size-3.5" /> : <FolderSearch className="size-3.5" />}
           </button>
         )}
       </div>

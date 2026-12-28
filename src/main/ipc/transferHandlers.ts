@@ -32,7 +32,7 @@ type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 
 /** 올릴 것을 고르는 창. 그만두면 null */
 export type PickFiles = (what: 'file' | 'folder') => Promise<string[] | null>
 
-export function createTransferHandlers(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles) {
+export function createTransferHandlers(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles, picked: (serverId: string) => void = () => {}) {
   const known = (id: unknown): id is string => isId(id) && data.servers.get(id) !== undefined
   return {
     look: (serverId: unknown, paths: unknown) => (known(serverId) && isItems(paths) ? transfers.look(serverId, paths) : invalid()),
@@ -42,6 +42,7 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
       if (!known(serverId) || !isCleanPath(folder) || (what !== 'file' && what !== 'folder')) return invalid()
       const paths = await pickFiles(what)
       if (!paths?.length) return null
+      picked(serverId)
       return isLocal(paths) ? transfers.lookUpload(serverId, folder, paths) : fail('invalid-request', `한 번에 ${fileSelectionMax}개까지 올릴 수 있어요`)
     },
     lookCancel: (serverId: unknown) => void (isId(serverId) && transfers.lookCancel(serverId)),
@@ -60,7 +61,7 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
 }
 
 /** ipcMain에 올리는 모양 */
-export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles) {
-  const h = createTransferHandlers(transfers, data, pickFolder, pickFiles)
+export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles, picked?: (serverId: string) => void) {
+  const h = createTransferHandlers(transfers, data, pickFolder, pickFiles, picked)
   return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
 }

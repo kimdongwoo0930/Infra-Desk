@@ -126,6 +126,7 @@ const transfers: TransferBridge = {
   clearDone: call(INVOKE.transfersClearDone),
   reveal: call(INVOKE.transfersReveal),
   pickFolder: call(INVOKE.transfersPickFolder),
+  onPicked: (cb) => listen(EVENTS.transfersPicked, cb),
   onChanged: (cb) => listen(EVENTS.transfersChanged, cb)
 }
 

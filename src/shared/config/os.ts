@@ -7,6 +7,12 @@ export function computerName(os: Os): string {
   return mac ? 'Mac' : 'PC'
 }
 
+/** "Finder" / "파일 탐색기" */
+export function fileManagerName(os: Os): string {
+  const mac = os === 'mac'
+  return mac ? 'Finder' : os === 'windows' ? '탐색기' : '파일 관리자'
+}
+
 /** 받은 것을 보이는 단추 */
 export function revealLabel(os: Os): string {
   const mac = os === 'mac'

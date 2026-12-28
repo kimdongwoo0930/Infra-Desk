@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2 } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2, Upload } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
@@ -19,7 +19,8 @@ import { baseName, closed, folderFor, isFolder } from '../features/files/entries
 import { NameInput } from '../features/files/NameInput'
 import { ProgressLine } from '../features/files/ProgressLine'
 import { askRemove, cancelEdit, copyItems, copyPaths, paste, startNew, startRename, useWork, type Edit } from '../features/files/store'
-import { download } from '../features/transfer/store'
+import { useTreeDrop } from '../features/transfer/fileDrop'
+import { download, pickAndUpload, uploadFiles } from '../features/transfer/store'
 import { TransferList } from '../features/transfer/TransferList'
 import { AdminAction } from '../features/sudo/AdminAction'
 import { useReturnFocus } from '../lib/focus'
@@ -115,7 +116,7 @@ export function FilePanel({ server, width }: { server: Server; width: number }) 
           ) : tree && rootError ? (
             <Failure text={rootError} code={rootFolder?.code} serverId={server.id} path={tree!.root} retry={() => refreshTree(server.id)} />
           ) : tree ? (
-            <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} />
+            <FileTree key={`tree:${server.id}`} serverId={server.id} tree={tree} connected={connected} />
           ) : (
             <Ghost />
           )}
@@ -285,7 +286,7 @@ function lookOf(entry: FileEntry, open: boolean): { icon: ReactNode; folder: boo
 }
 
 /** 줄 높이가 같아서 보이는 줄만 그린다 */
-function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
+function FileTree({ serverId, tree, connected }: { serverId: string; tree: Tree; connected: boolean }) {
   const showHidden = useData((s) => s.settings?.files.showHidden ?? true)
   const { root, folders, expanded } = tree
   /** 탭으로 열어 둔 파일 */
@@ -318,6 +319,9 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
   useEffect(() => cancelEdit, [])
   const [view, setView] = useState({ top: 0, height: 0 })
   const box = useRef<HTMLDivElement>(null)
+  const drop = useTreeDrop(serverId, tree, box, features.transfer && connected && Boolean(folders[root]?.entries), (folder, files) => void uploadFiles(serverId, folder, files))
+  /** 받을 폴더의 줄. 맨 위 폴더면 트리 전체라 줄이 없다 */
+  const dropRow = drop.folder === null || drop.folder === root ? -1 : rows.findIndex((row) => row.type === 'entry' && row.entry.path === drop.folder)
   /** 아직 안 그린 줄로 옮길 때, 그린 뒤에 포커스를 준다 */
   const wanted = useRef<number | null>(null)
   // Tab으로 들어올 자리는 하나. 색칠된 것이 먼저다: 마지막으로 있던 줄이 색칠 안에 없으면 고른 항목, 그다음 있던 줄이나 첫 항목
@@ -495,12 +499,16 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     ]
     // 무엇을 복사했는지 보이게
     const copied = pasteOff ? '' : ` · ${clip!.paths.length > 1 ? `${clip!.paths.length}개` : shortName(revealed(baseName(clip!.paths[0]!)))}`
+    const into = folderFor(tree, menuAt)
+    const up = (label: string, what: 'file' | 'folder'): MenuEntry => item(label, <Upload />, () => void pickAndUpload(serverId, into, what))
+    const uploads = !features.transfer ? [] : window.api.os === 'mac' ? [up('업로드', 'file')] : [up('파일 업로드', 'file'), up('폴더 업로드', 'folder')]
     const put = item(`붙여넣기${copied}`, <ClipboardPaste />, () => pasteInto(menuAt), { shortcut: keyText('filePaste'), tip: pasteOff })
-    if (!entry) return [put, ...make]
+    if (!entry) return [...uploads, put, ...make]
     const mac = window.api.os === 'mac'
     return [
       item('열기', <SquareArrowOutUpRight />, () => (isFolder(entry) ? activate(entry) : openEntry(entry)), { shortcut: mac ? '⏎' : 'Enter', tip: off ?? closed(entry) ?? one }),
       ...(features.transfer ? [item('다운로드', <Download />, () => void download(serverId, targets), { tip: off })] : []),
+      ...uploads,
       { type: 'separator' },
       item('복사', <Copy />, () => copyItems(serverId, targets), { shortcut: keyText('fileCopy'), tip: off }),
       { ...put, ...(off && { tip: off }) },
@@ -550,7 +558,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
     }
     if (row.type === 'new') {
       return (
-        <div key={row.key} style={{ ...at, paddingLeft: indent(row.level), zIndex: 10 }} className="flex items-center gap-1.5 pr-2">
+        <div key={row.key} data-nodrop style={{ ...at, paddingLeft: indent(row.level), zIndex: 10 }} className="flex items-center gap-1.5 pr-2">
           <span className="w-3 flex-none" />
           <span aria-hidden="true" className={cx('flex flex-none [&_svg]:size-3.5', row.kind === 'dir' ? 'text-accent' : 'text-ink-muted')}>
             {row.kind === 'dir' ? <Folder /> : <File />}
@@ -573,6 +581,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
       return (
         <p
           key={row.key}
+          data-folder={row.key.slice(row.key.indexOf(':') + 1)}
           title={row.text === NOISY_SHELL.message ? NOISY_SHELL.hint : row.text}
           className={cx('truncate pr-2 text-small leading-[28px]', row.type === 'error' ? 'text-danger' : 'text-ink-muted')}
           style={{ ...at, paddingLeft: indent(row.level) + 20 }}
@@ -595,6 +604,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         role="treeitem"
         data-row={index}
         data-path={entry.path}
+        data-nodrop={renaming === entry.path || undefined}
         aria-level={level}
         aria-posinset={row.position}
         aria-setsize={row.of}
@@ -655,7 +665,7 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         className={cx(
           'flex cursor-pointer items-center gap-1.5 rounded-sm pr-2 -outline-offset-2 select-none hover:bg-surface-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-selected:bg-surface-selected',
           (entry.name.startsWith('.') || entry.linkTo === 'broken') && 'text-ink-muted',
-          viewing === entry.path && 'bg-accent-soft shadow-[inset_0_0_0_1px_var(--id-accent)]'
+          (viewing === entry.path || drop.folder === entry.path) && 'bg-accent-soft shadow-[inset_0_0_0_1px_var(--id-accent)]'
         )}
       >
         <span className="flex w-3 flex-none text-ink-muted [&_svg]:size-3">{expandable && (open ? <ChevronDown /> : <ChevronRight />)}</span>
@@ -675,19 +685,25 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         )}
         {note && <span className="sr-only">, {note}</span>}
         {hint && <span className="sr-only">, {hint}</span>}
-        {opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">{edited.has(entry.path) ? '편집 중' : '열림'}</span>}
+        {drop.folder === entry.path && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">여기에 업로드</span>}
+        {drop.folder !== entry.path && opened.has(entry.path) && <span className="ml-auto flex-none pl-1 text-caption text-accent-ink">{edited.has(entry.path) ? '편집 중' : '열림'}</span>}
       </div>
     )
   }
 
+  /** 받을 폴더의 줄이 안 보이면(맨 위 폴더, 굴려서 벗어난 폴더) 아래에 적는다 */
+  const dropHidden = drop.folder !== null && (dropRow < 0 || (dropRow + 1) * treeRowPx <= view.top || dropRow * treeRowPx >= view.top + view.height)
+
   return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
     <ContextMenu entries={menu()}>
       <div
         ref={box}
+        {...drop.handlers}
         role="tree"
         aria-label="파일 트리"
         aria-multiselectable="true"
-        className="min-h-0 flex-1 overflow-auto px-1.5 py-2"
+        className={cx('min-h-0 flex-1 overflow-auto px-1.5 py-2', drop.folder === root && 'rounded-md shadow-[inset_0_0_0_1px_var(--id-accent)]')}
         onScroll={(event) => {
           const { scrollTop, clientHeight } = event.currentTarget
           scrolls.set(place, scrollTop)
@@ -701,6 +717,12 @@ function FileTree({ serverId, tree }: { serverId: string; tree: Tree }) {
         </div>
       </div>
     </ContextMenu>
+      {dropHidden && (
+        <p role="status" className="pointer-events-none absolute right-2 bottom-2 max-w-[calc(100%-1rem)] truncate rounded-md border border-accent bg-surface px-2 py-1 text-caption text-accent-ink">
+          {drop.folder === root ? '여기에 업로드' : `${revealed(baseName(drop.folder!))}에 업로드`}
+        </p>
+      )}
+    </div>
   )
 }
 

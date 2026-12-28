@@ -1,4 +1,4 @@
-// 예시의 다운로드: 실제로 받지 않고 진행만 흉내 낸다. 'README.md'는 같은 이름이 있는 것으로 한다
+// 예시의 전송: 실제로 옮기지 않고 진행만 흉내 낸다. 'README.md'는 같은 이름이 있는 것으로 한다
 import type { NameAnswer, SameName, Transfer, TransferBridge } from '../../../shared/models/transfer'
 import { delay, ok } from './store'
 import { DAY } from './timing'
@@ -6,7 +6,7 @@ import { DAY } from './timing'
 const TICK_MS = 250
 const rows = new Map<number, Transfer>()
 const watchers = new Set<(all: Transfer[]) => void>()
-const looks = new Map<string, { ticket: number; paths: string[] }>()
+const looks = new Map<string, { ticket: number; paths: string[]; folder?: string }>()
 let last = 0
 let ticket = 0
 let timer: ReturnType<typeof setInterval> | undefined
@@ -33,19 +33,30 @@ function step(): void {
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const isFolder = (name: string): boolean => !name.includes('.')
 
+/** folder가 있으면 업로드 */
+function looked(serverId: string, paths: string[], folder?: string) {
+  const next = { ticket: ++ticket, paths, folder }
+  looks.set(serverId, next)
+  const same: SameName[] = paths
+    .filter((path) => baseName(path) === 'README.md')
+    .map((_, key) => ({ key, path: 'README.md', name: 'README.md', incoming: 'file', existing: 'file', canMerge: false, canOverwrite: true, suggested: 'README (1).md', there: { size: 1200, modifiedAt: Date.now() - 3 * DAY }, coming: { size: 1800, modifiedAt: Date.now() - DAY } }))
+  return ok({ ticket: next.ticket, files: paths.length, bytes: 6_400_000, same, skipped: { links: 0, special: 0, badName: 0, denied: 0 } })
+}
+
 export const transfers: TransferBridge = {
   async look(serverId, paths) {
     await delay()
-    const next = { ticket: ++ticket, paths }
-    looks.set(serverId, next)
-    const same: SameName[] = paths
-      .filter((path) => baseName(path) === 'README.md')
-      .map((_, key) => ({ key, path: 'README.md', name: 'README.md', incoming: 'file', existing: 'file', canMerge: false, canOverwrite: true, suggested: 'README (1).md', there: { size: 1200, modifiedAt: Date.now() - 3 * DAY }, coming: { size: 1800, modifiedAt: Date.now() - DAY } }))
-    return ok({ ticket: next.ticket, files: paths.length, bytes: 6_400_000, same, skipped: { links: 0, special: 0, badName: 0, denied: 0 } })
+    return looked(serverId, paths)
   },
-  // 예시에서는 올리지 않는다
-  lookUpload: async () => ({ ok: false, code: 'failed', message: '예시에서는 업로드하지 않아요' }),
-  pickUpload: async () => null,
+  async lookUpload(serverId, folder, files) {
+    await delay()
+    return looked(serverId, files.map((file) => file.name), folder)
+  },
+  async pickUpload(serverId, folder) {
+    await delay()
+    return looked(serverId, ['logo.png', 'README.md'], folder)
+  },
+  onPicked: () => () => {},
   async lookCancel(serverId) {
     looks.delete(serverId)
   },
@@ -60,7 +71,7 @@ export const transfers: TransferBridge = {
       .map((name) => {
         const id = ++last
         const folder = isFolder(name)
-        rows.set(id, { id, serverId, direction: 'download', name, isFolder: folder, files: folder ? 340 : 1, filesDone: 0, bytes: 6_400_000, bytesDone: 0, state: 'waiting', ...(folder && { skipped: { links: 3, special: 0, badName: 0, denied: 0 } }) })
+        rows.set(id, { id, serverId, direction: look.folder === undefined ? 'download' : 'upload', ...(look.folder !== undefined && { folder: look.folder }), name, isFolder: folder, files: folder ? 340 : 1, filesDone: 0, bytes: 6_400_000, bytesDone: 0, state: 'waiting', ...(folder && { skipped: { links: 3, special: 0, badName: 0, denied: 0 } }) })
         return id
       })
     timer ??= setInterval(step, TICK_MS)

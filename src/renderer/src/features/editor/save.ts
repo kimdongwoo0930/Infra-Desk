@@ -189,6 +189,12 @@ export async function checkDoc(serverId: string, path: string): Promise<void> {
   patchDoc(key, { stale: state === 'same' ? undefined : state })
 }
 
+/** 앱이 방금 서버의 파일을 바꿨을 수 있다. 사이를 두지 않고 다시 견준다 */
+export function recheckDoc(serverId: string, path: string): void {
+  checkedAt.delete(docKey(serverId, path))
+  void checkDoc(serverId, path)
+}
+
 /** 탭을 닫아도 되는가. 고친 내용이 있으면 묻고, 저장하지 못하면 닫지 않는다 */
 export async function confirmCloseFile(serverId: string, path: string): Promise<boolean> {
   const key = docKey(serverId, path)

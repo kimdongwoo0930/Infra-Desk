@@ -1,11 +1,13 @@
-// 다운로드의 화면 상태와 순서: 살펴보기, 같은 이름 묻기, 시작, 목록. 받는 일은 모두 main이 한다
+// 전송(다운로드, 업로드)의 화면 상태와 순서: 살펴보기, 같은 이름 묻기, 시작, 목록. 옮기는 일은 모두 main이 한다
 import { create } from 'zustand'
-import type { NameAnswer, SameName, Transfer } from '../../../../shared/models/transfer'
+import type { DownloadLook, NameAnswer, SameName, Transfer } from '../../../../shared/models/transfer'
+import type { Result } from '../../../../shared/models/result'
 import { fileSelectionMax } from '../../../../shared/config/limits'
-import { computerName } from '../../../../shared/config/os'
+import { computerName, fileManagerName } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { removeLookNoticeMs } from '../../config/layout'
+import { serverLabel } from '../../lib/serverAddress'
 import { transferTickMs } from '../../config/transfer'
 import { useData } from '../../stores/data'
 import { notify, shortName } from '../../stores/notices'
@@ -14,20 +16,21 @@ import { sizeText } from '../editor/describe'
 import { askSameName, type Question } from '../sameName/store'
 import { useWork } from '../files/store'
 import { applied, bySetting, reached, restOf, type Do, type OnSameName } from './answers'
-import { active, percentOf, sampled, skippedText, speedOf, type Sample } from './format'
+import { active, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
+import { uploadEnded } from './uploaded'
 
 export interface Row extends Transfer {
   /** 뒤로 가지 않는다 */
   percent: number
   speed?: number
-  /** 받기 시작할 때의 다운로드 폴더 */
+  /** 다운로드만. 받기 시작할 때의 다운로드 폴더 */
   to: string
 }
 
 interface State {
   rows: Row[]
-  /** 살펴보는 것이 길어진 서버 */
-  looking: Record<string, true>
+  /** 살펴보는 것이 길어진 서버와 그 방향 */
+  looking: Record<string, Transfer['direction']>
 }
 
 export const useTransfers = create<State>()(() => ({ rows: [], looking: {} }))
@@ -65,12 +68,16 @@ function take(all: Transfer[], first = false): void {
       speeds.set(one.id, kept)
       speed = speedOf(kept.samples, kept.since)
     } else speeds.delete(one.id)
-    if (!first && (one.state === 'done' || one.state === 'stopped') && (!old || active(old)) && !watching(one.serverId)) {
+    /** 지금 끝났다 */
+    const ended = !first && !active(one) && (!old || active(old))
+    if (ended && one.direction === 'upload') uploadEnded(one)
+    if (ended && one.state !== 'cancelled' && !watching(one.serverId)) {
+      const verb = wordsOf(one.direction).noun
       const name = shortName(revealed(one.name))
       notify(
         one.state === 'done'
-          ? { tag: `transfer:${one.id}`, tone: 'success', title: '다운로드가 끝났어요', body: [name, skippedText(one.skipped)].filter(Boolean).join(' · ') }
-          : { tag: `transfer:${one.id}`, tone: 'warning', title: '다운로드가 멈췄어요', body: `${name}: ${one.message ?? ''}` }
+          ? { tag: `transfer:${one.id}`, tone: 'success', title: `${verb}가 끝났어요`, body: [name, skippedText(one.skipped)].filter(Boolean).join(' · ') }
+          : { tag: `transfer:${one.id}`, tone: 'warning', title: `${verb}가 멈췄어요`, body: `${name}: ${one.message ?? ''}` }
       )
     }
     return { ...one, percent: Math.max(old?.percent ?? 0, percentOf(one)), speed, to: folders.get(one.id)! }
@@ -112,46 +119,76 @@ export async function reveal(id: number): Promise<void> {
 
 // ── 시작 ──
 
-/** 서버마다 살펴보고 묻는 것은 하나 */
+/** 어디에서 어디로. folder는 다운로드면 이 PC의 다운로드 폴더, 업로드면 서버의 폴더 */
+interface Way {
+  direction: Transfer['direction']
+  folder: string
+}
+
+/** 서버마다 살펴보고 묻는 것은 하나씩. 앞의 것이 끝나면 다음 것 */
+const turns = new Map<string, Promise<unknown>>()
+/** 지금 차례의 것. 그만두면 지운다 */
 const preparing = new Map<string, object>()
+const downloading = new Set<string>()
 const hideLooking = (serverId: string): void => useTransfers.setState((s) => ({ looking: without(s.looking, serverId) }))
 
-export function cancelDownloadLook(serverId: string): void {
+export function cancelTransferLook(serverId: string): void {
   preparing.delete(serverId)
+  downloading.delete(serverId)
   hideLooking(serverId)
   useWork.setState((s) => ({ lookStopped: s.lookStopped + 1 }))
   void api.transfers.lookCancel(serverId).catch(() => {})
 }
 
-export async function download(serverId: string, paths: string[]): Promise<void> {
-  if (!paths.length || preparing.has(serverId)) return
-  if (paths.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 다운로드할 수 있어요`)
+type Look = (slowFrom: () => void) => Promise<Result<DownloadLook> | null>
+
+function inTurn(serverId: string, way: Way, look: Look): Promise<void> {
+  const next = (turns.get(serverId) ?? Promise.resolve()).then(() => go(serverId, way, look))
+  turns.set(
+    serverId,
+    next.catch(() => {})
+  )
+  return next
+}
+
+/** 살펴보고, 같은 이름을 묻고, 시작한다 */
+async function go(serverId: string, way: Way, find: Look): Promise<void> {
   const mine = {}
   preparing.set(serverId, mine)
   const current = (): boolean => preparing.get(serverId) === mine
-  const slow = setTimeout(() => current() && useTransfers.setState((s) => ({ looking: { ...s.looking, [serverId]: true as const } })), removeLookNoticeMs)
-  /** 받는 폴더의 글. 창과 목록에 적는다 */
-  const to = downloadDir()
+  let slow: ReturnType<typeof setTimeout> | undefined
+  const slowFrom = (): void => {
+    clearTimeout(slow)
+    slow = setTimeout(() => current() && useTransfers.setState((s) => ({ looking: { ...s.looking, [serverId]: way.direction } })), removeLookNoticeMs)
+  }
+  const words = wordsOf(way.direction)
   try {
-    const look = await api.transfers.look(serverId, paths)
+    const look = await find(slowFrom)
     clearTimeout(slow)
     hideLooking(serverId)
-    if (!current()) return
+    if (!current()) {
+      // 고르는 창이 뜬 채 그만둔 것
+      if (look?.ok) void api.transfers.lookCancel(serverId)
+      return
+    }
+    if (!look) return
     if (!look.ok) {
       if (look.code !== 'cancelled') warn(look.message)
       return
     }
     const { ticket, same, skipped } = look.value
-    const answers = await answerSame(serverId, ticket, to, same, current)
+    const answers = await answerSame(serverId, ticket, way, same, current)
     if (!answers) return void api.transfers.lookCancel(serverId)
     const started = await api.transfers.start(serverId, ticket, answers)
     if (!started.ok) return warn(started.message)
-    for (const id of started.value) folders.set(id, to)
-    // 먼저 온 알림의 줄에도
-    useTransfers.setState((s) => ({ rows: s.rows.map((row) => (started.value.includes(row.id) ? { ...row, to } : row)) }))
+    if (way.direction === 'download') {
+      for (const id of started.value) folders.set(id, way.folder)
+      // 먼저 온 알림의 줄에도
+      useTransfers.setState((s) => ({ rows: s.rows.map((row) => (started.value.includes(row.id) ? { ...row, to: way.folder } : row)) }))
+    }
     if (!started.value.length) {
-      const why = skippedText(skipped) ?? (answers.some((one) => one.do === 'skip') ? '같은 이름은 건너뛰었어요' : '받을 수 있는 파일이 아니에요')
-      warn('받을 것이 없어요', why)
+      const why = skippedText(skipped) ?? (answers.some((one) => one.do === 'skip') ? '같은 이름은 건너뛰었어요' : `${words.able} 파일이 아니에요`)
+      warn(`${words.what}이 없어요`, why)
     }
   } finally {
     clearTimeout(slow)
@@ -162,8 +199,52 @@ export async function download(serverId: string, paths: string[]): Promise<void>
   }
 }
 
+export async function download(serverId: string, paths: string[]): Promise<void> {
+  // 받을 것을 살펴보는 동안 또 누른 것은 흘린다
+  if (!paths.length || downloading.has(serverId)) return
+  if (paths.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 다운로드할 수 있어요`)
+  downloading.add(serverId)
+  const way: Way = { direction: 'download', folder: downloadDir() }
+  try {
+    await inTurn(serverId, way, (slowFrom) => {
+      slowFrom()
+      return api.transfers.look(serverId, paths)
+    })
+  } finally {
+    downloading.delete(serverId)
+  }
+}
+
+/** 끌어다 놓은 것 */
+export async function uploadFiles(serverId: string, folder: string, files: File[]): Promise<void> {
+  if (!files.length) return
+  if (files.length > fileSelectionMax) return warn(`한 번에 ${fileSelectionMax}개까지 올릴 수 있어요`)
+  await inTurn(serverId, { direction: 'upload', folder }, async (slowFrom) => {
+    slowFrom()
+    const look = await api.transfers.lookUpload(serverId, folder, files)
+    // 경로가 없는 것(사진 앱이나 메일에서 끌어온 것)
+    if (!look.ok && look.code === 'invalid-request') {
+      warn('이 파일은 바로 올릴 수 없어요', `${fileManagerName(window.api.os)}에 저장한 뒤 올려 주세요`)
+      return null
+    }
+    return look
+  })
+}
+
+/** 메뉴의 [업로드]: main이 고르는 창을 띄운다 */
+export async function pickAndUpload(serverId: string, folder: string, what: 'file' | 'folder'): Promise<void> {
+  await inTurn(serverId, { direction: 'upload', folder }, async (slowFrom) => {
+    const stop = api.transfers.onPicked((id) => id === serverId && slowFrom())
+    try {
+      return await api.transfers.pickUpload(serverId, folder, what)
+    } finally {
+      stop()
+    }
+  })
+}
+
 /** 설정대로 하고 남은 것은 묻는다. 모두 취소하면 undefined */
-async function answerSame(serverId: string, ticket: number, to: string, same: SameName[], current: () => boolean): Promise<NameAnswer[] | undefined> {
+async function answerSame(serverId: string, ticket: number, way: Way, same: SameName[], current: () => boolean): Promise<NameAnswer[] | undefined> {
   const answers = new Map<number, NameAnswer>()
   const setting = useData.getState().settings?.files.onSameName ?? 'ask'
   let forAll: Do | undefined
@@ -176,7 +257,7 @@ async function answerSame(serverId: string, ticket: number, to: string, same: Sa
     }
     // 창은 그 서버의 화면 위에
     selectServer(serverId)
-    const answer = await askSameName(question(serverId, ticket, to, same, index, answers, setting), current)
+    const answer = await askSameName(question(serverId, ticket, way, same, index, answers, setting), current)
     if (!answer || !current()) return undefined
     answers.set(one.key, answer.do === 'rename' ? { key: one.key, do: 'rename', name: answer.name } : { key: one.key, do: answer.do })
     if (answer.all) forAll = answer.do
@@ -184,29 +265,32 @@ async function answerSame(serverId: string, ticket: number, to: string, same: Sa
   return [...answers.values()]
 }
 
-function question(serverId: string, ticket: number, to: string, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName): Question {
+function question(serverId: string, ticket: number, way: Way, same: SameName[], index: number, answers: ReadonlyMap<number, NameAnswer>, setting: OnSameName): Question {
   const one = same[index]!
+  const up = way.direction === 'upload'
+  const words = wordsOf(way.direction)
   const computer = computerName(window.api.os)
+  const server = useData.getState().servers.find((s) => s.id === serverId)
   const folder = one.incoming === 'dir'
   const what = (kind: SameName['existing'], size: number): string => (kind === 'dir' ? '폴더' : kind === 'other' ? '링크·특수 파일' : sizeText(size))
   const options: Question['options'] = [
     one.canMerge
       ? { value: 'merge', label: '합치기', hint: '없는 파일은 넣고, 같은 이름의 파일은 다시 물어봐요' }
-      : { value: 'overwrite', label: '덮어쓰기', hint: one.canOverwrite ? `이 ${computer}의 파일을 받을 파일로 바꿔요` : folder || one.existing === 'dir' ? '폴더는 덮어쓰지 않아요' : '파일끼리만 덮어써요', off: !one.canOverwrite },
-    { value: 'skip', label: '건너뛰기', hint: '이 항목은 받지 않아요' },
-    { value: 'rename', label: '이름 바꿔서 다운로드', hint: '' }
+      : { value: 'overwrite', label: '덮어쓰기', hint: one.canOverwrite ? (up ? '서버 파일의 권한과 소유자는 그대로 둬요' : `이 ${computer}의 파일을 받을 파일로 바꿔요`) : folder || one.existing === 'dir' ? '폴더는 덮어쓰지 않아요' : '파일끼리만 덮어써요', off: !one.canOverwrite },
+    { value: 'skip', label: '건너뛰기', hint: `이 항목은 ${up ? '올리지' : '받지'} 않아요` },
+    { value: 'rename', label: `이름 바꿔서 ${words.noun}`, hint: '' }
   ]
   return {
     serverId,
     title: folder ? '같은 이름의 폴더가 있어요' : '같은 이름의 파일이 있어요',
-    place: `받는 폴더 · ${revealed(to)}`,
+    place: up ? `${server ? serverLabel(server) : ''} · 올릴 폴더 ${revealed(way.folder)}` : `받는 폴더 · ${revealed(way.folder)}`,
     path: one.path,
     note: same.length > 1 ? `같은 이름 ${same.length}개 중 ${index + 1}번째` : undefined,
-    there: { label: `이 ${computer}에 있는 것`, what: what(one.existing, one.there.size), modifiedAt: one.there.modifiedAt },
-    coming: { label: folder ? '받을 폴더' : '받을 파일', what: what(one.incoming, one.coming.size), modifiedAt: one.coming.modifiedAt },
+    there: { label: up ? '서버에 있는 것' : `이 ${computer}에 있는 것`, what: what(one.existing, one.there.size), modifiedAt: one.there.modifiedAt },
+    coming: { label: `${words.coming} ${folder ? '폴더' : '파일'}`, what: what(one.incoming, one.coming.size), modifiedAt: one.coming.modifiedAt },
     options,
     initial: one.canMerge ? 'merge' : 'rename',
-    rename: { suggested: one.suggested, isFolder: folder, verb: '받아요', check: (name) => api.transfers.checkName(serverId, ticket, one.key, name) },
+    rename: { suggested: one.suggested, isFolder: folder, verb: up ? '올려요' : '받아요', check: (name) => api.transfers.checkName(serverId, ticket, one.key, name) },
     rest: (choice) => restOf(same, index, answers, choice, setting),
     many: same.length > 1
   }

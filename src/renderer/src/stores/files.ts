@@ -282,6 +282,29 @@ export function toggleFolder(serverId: string, path: string): void {
   }
 }
 
+/** 그 폴더가 보이게 위를 차례로 펼치고, 아직 못 읽은 것은 읽는다 */
+export async function unfoldTo(serverId: string, folder: string): Promise<void> {
+  const tree = useFiles.getState().trees[serverId]
+  if (!tree) return
+  const chain: string[] = []
+  for (let at = folder; at !== tree.root && at !== '/'; at = parentOf(at)) chain.unshift(at)
+  change(serverId, (t) => ({ expanded: { ...t.expanded, ...Object.fromEntries(chain.map((path) => [path, true])) } }))
+  for (const path of chain) if (!useFiles.getState().trees[serverId]?.folders[path]?.entries) await readFolder(serverId, path)
+}
+
+/** 그 폴더 안이 바뀌었다. 보이는 것은 이전 값을 둔 채 다시 읽고, 접어 둔 것에 읽어 둔 것은 버려서 펼 때 다시 읽는다 */
+export function refreshInside(serverId: string, folder: string): void {
+  const tree = useFiles.getState().trees[serverId]
+  if (!tree) return
+  const within = (path: string): boolean => path === folder || path.startsWith(folder === '/' ? '/' : `${folder}/`)
+  const shown = shownFolders(tree)
+  change(serverId, (t) => ({ folders: Object.fromEntries(Object.entries(t.folders).filter(([path]) => !within(path) || shown.includes(path))) }))
+  void readMany(
+    serverId,
+    shown.filter((path) => within(path) && tree.folders[path])
+  )
+}
+
 export const selectPath = (serverId: string, path: string): void => change(serverId, () => ({ selected: path, picked: undefined, anchor: path }))
 
 /** 고른 것들. 메뉴와 단축키가 이것에 한다 */

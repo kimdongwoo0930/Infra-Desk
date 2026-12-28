@@ -26,7 +26,8 @@ test('업로드 IPC: 절대 경로와 개수, 서버 폴더를 보고, 고르기
   const sent: unknown[] = []
   const asked: string[] = []
   let picked: string[] | null = null
-  const h = createTransferHandlers({ lookUpload: (...args: unknown[]) => (sent.push(args), 'looked') } as never, data as never, async () => null, async (what) => (asked.push(what), picked))
+  const told: string[] = []
+  const h = createTransferHandlers({ lookUpload: (...args: unknown[]) => (sent.push(args), 'looked') } as never, data as never, async () => null, async (what) => (asked.push(what), picked), (serverId) => told.push(serverId))
   const refused = { ok: false, code: 'invalid-request', message: '요청이 올바르지 않아요' }
   const local = process.platform === 'win32' ? 'C:\\a' : '/a'
   const root = process.platform === 'win32' ? 'C:\\' : '/'
@@ -41,7 +42,8 @@ test('업로드 IPC: 절대 경로와 개수, 서버 폴더를 보고, 고르기
   assert.equal(await h.pickUpload('abc', '/srv', 'folder'), null)
   picked = [local]
   assert.equal(await h.pickUpload('abc', '/srv', 'file'), 'looked')
-  assert.deepEqual([asked, sent.length], [['folder', 'file'], 2])
+  // 고른 뒤에만 살펴본다고 알린다
+  assert.deepEqual([asked, sent.length, told], [['folder', 'file'], 2, ['abc']])
 })
 
 test('조각의 자리: 정한 수를 넘지 않고, 다 쓰지 못할 자리가 있을 때만 다음 파일', async () => {
