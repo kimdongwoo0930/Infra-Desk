@@ -1,6 +1,6 @@
 {
   "name": "infradesk-app",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "내 서버들을 한 화면에서 관리하는 데스크톱 앱",
   "main": "./out/main/index.js",
