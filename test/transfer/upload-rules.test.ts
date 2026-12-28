@@ -197,3 +197,18 @@ test('덮어쓰기 글(맥): 연 것이 그 이름의 파일이 아니면 아무
   assert.equal(execFileSync('/bin/sh', ['-c', swapped], { encoding: 'utf8' }), 'S\nD 0 11\n')
   assert.deepEqual([readFileSync(at('victim'), 'utf8'), readFileSync(at('tmp', 't'), 'utf8')], ['victim', 'new'])
 })
+
+test('이어 하기 IPC: 줄 번호와 답의 모양, 저장한 서버만', () => {
+  const data = { servers: { get: (id: string) => (id === 'abc' ? {} : undefined) } }
+  const called: unknown[][] = []
+  const h = createTransferHandlers({ resume: (...args: unknown[]) => void called.push(args), resumeAll: (...args: unknown[]) => void called.push(args) } as never, data as never, async () => null, async () => null)
+  for (const [id, answer] of [['1', undefined], [-1, undefined], [1.5, undefined], [1, 'both'], [1, {}], [1, true]]) h.resume(id, answer)
+  h.resumeAll('nope')
+  h.resumeAll(7)
+  assert.deepEqual(called, [])
+  h.resume(1, undefined)
+  h.resume(2, null)
+  h.resume(3, 'target')
+  h.resumeAll('abc')
+  assert.deepEqual(called, [[1, undefined], [2, undefined], [3, 'target'], ['abc']])
+})

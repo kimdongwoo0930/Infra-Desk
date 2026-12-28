@@ -149,3 +149,17 @@ test('사용자의 확인과 저절로 하는 연결이 차례를 같이 선다.
   await s.is(b.id, 'connected')
   assert.equal(agent.mostOpen, 1)
 })
+
+test('저절로 하는 전송의 로그인(quietConnect)도 승인되지 않으면 누르기 전까지 더 부탁하지 않는다', async (t) => {
+  const agent = await countingAgent(t, KEYS)
+  agent.mode = 'refuse'
+  const ssh = await server(t, { publicKeys: KEYS })
+  const s = setup(t, [ssh.port], { agentSocket: () => agent.path, enabled: false })
+  const saved = await s.save(s.draft(ssh.port, {}, agentAuth))
+  const login = () => s.pool.quietConnect(s.data.servers.get(saved.id)!, new AbortController().signal)
+  assert.equal((await login()).ok, false)
+  const asked = agent.signs
+  assert.ok(asked >= 1)
+  assert.equal((await login()).ok, false)
+  assert.equal(agent.signs, asked)
+})

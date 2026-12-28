@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test, type TestContext } from 'node:test'
@@ -131,4 +131,31 @@ test('이미 같은 파일이 있는데 이름 바꿔서 받다가 강제로 꺼
   assert.equal(sha(s.local('copy')), sha(s.at('big')))
   assert.deepEqual(s.files(), ['big', 'copy'])
   assert.ok(!existsSync(s.local('copy (2)')))
+})
+
+test('이어 할 때 받는 폴더가 없으면 말하고 멈춘 채로, 돌아오면 이어 받는다. 화면에는 이 PC의 경로가 가지 않는다', { skip }, async (t) => {
+  const { s, app, options } = await ready(t)
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const look = ok(await app.look(s.id, [s.at('big')]))
+  ok(await app.start(s.id, look.ticket, []))
+  await until(() => app.list()[0]!.bytesDone >= SIZE / 2, '반쯤')
+  app.closeAll()
+  await app.idle()
+  const away = `${s.into}-away`
+  renameSync(s.into, away)
+  const again = s.reopen(options)
+  t.after(() => again.closeAll())
+  await again.loaded
+  const [line] = again.list()
+  again.resume(line!.id)
+  await until(() => again.list()[0]!.message !== undefined, '까닭')
+  assert.deepEqual([again.list()[0]!.state, again.list()[0]!.auto], ['paused', undefined])
+  assert.match(again.list()[0]!.message!, /받는 폴더가 없어요/)
+  assert.ok(!JSON.stringify(again.list()).includes(s.into))
+  assert.deepEqual(again.summary(), { busy: false, unfinished: true })
+  renameSync(away, s.into)
+  again.resume(line!.id)
+  await until(() => again.list()[0]!.state === 'done', '다 받음', 20_000)
+  assert.deepEqual(again.summary(), { busy: false, unfinished: false })
+  assert.equal(sha(s.local('big')), sha(s.at('big')))
 })
