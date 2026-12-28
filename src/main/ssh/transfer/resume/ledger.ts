@@ -26,6 +26,8 @@ export interface Ask {
   kind: AskKind
   /** 물을 때 본 것. 답은 이것에 대한 것이다 */
   seen: Stamp
+  /** 덮어쓰다 멈춘 파일. 답하지 않고 취소하면 반쪽으로 남는다 */
+  began?: true
 }
 export interface Accepted {
   source?: Stamp
@@ -137,12 +139,11 @@ export class Ledger {
   }
 
   /** 먼저 물을 것의 종류와 그 수 */
-  asking(): { kind: AskKind; count: number } | undefined {
+  asking(): { kind: AskKind; count: number; began?: true } | undefined {
     const first = this.asks.values().next().value
     if (!first) return undefined
-    let count = 0
-    for (const ask of this.asks.values()) if (ask.kind === first.kind) count++
-    return { kind: first.kind, count }
+    const same = [...this.asks.values()].filter((ask) => ask.kind === first.kind)
+    return { kind: first.kind, count: same.length, ...(same.some((ask) => ask.began) && { began: true as const }) }
   }
 
   save(): LedgerState {

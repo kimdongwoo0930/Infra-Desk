@@ -42,9 +42,16 @@ export async function askSilent(show: ShowQuestion, reason: QuitReason, names: s
   return (await show(question(work.removes > 0 ? '삭제하는 중이에요' : '복사하는 중이에요', sentences.join('. '), leave))) === 1
 }
 
-/** 창이 없는데(맥) 끄려고 한다. 창을 새로 띄우지 않고 묻는다 */
-export async function askWindowless(show: ShowQuestion, { lines }: Work): Promise<'cancel' | 'stop' | 'wait'> {
-  const picked = await show(question(TRANSFER_TITLE, lines.some(holdsQuit) ? transferBody(lines) : '전송이 끝나면 끄려고 기다리는 중이에요', '멈추고 끄기', '전송 끝나면 끄기'))
+/** 창이 없는데(맥) 끄려고 한다. 창을 새로 띄우지 않고 묻는다. waiting: 전송이 끝나면 끄려고 기다리는 중 */
+export async function askWindowless(show: ShowQuestion, { lines, copies, removes }: Work, waiting = false): Promise<'cancel' | 'stop' | 'wait'> {
+  const sentences = workSentences(false, copies > 0, removes > 0)
+  const holds = lines.some(holdsQuit)
+  if (!holds && !waiting) {
+    const picked = await show(question(removes > 0 ? '삭제하는 중이에요' : '복사하는 중이에요', sentences.join('. '), '끄기'))
+    return picked === 1 ? 'stop' : 'cancel'
+  }
+  const body = holds ? transferBody(lines) : '전송이 끝나면 끄려고 기다리는 중이에요'
+  const picked = await show(question(TRANSFER_TITLE, [body, ...sentences].join('. '), '멈추고 끄기', '전송 끝나면 끄기'))
   return picked === 1 ? 'stop' : picked === 2 ? 'wait' : 'cancel'
 }
 
@@ -68,11 +75,11 @@ export function createWindowless(show: ShowQuestion, read: () => Work, drain: { 
     leaving: () => void (decided = true),
     blocks: () => {
       // 정리하는 동안에도 줄은 돌던 모양으로 남아 있다. 여기서 또 물으면 끝나지 않는다
-      if (decided || (!drain.waiting() && !read().lines.some(holdsQuit))) return false
+      if (decided || (!drain.waiting() && !busyFor('quit', 'mac', read()))) return false
       if (asking) return true
       asking = true
       drain.mark()
-      void askWindowless(show, read()).then((picked) => {
+      void askWindowless(show, read(), drain.waiting()).then((picked) => {
         asking = false
         if (picked === 'wait') return drain.start()
         if (picked !== 'stop') return

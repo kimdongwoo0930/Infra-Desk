@@ -40,15 +40,23 @@ async function answer(reason: QuitReason): Promise<void> {
   // 맥은 창을 닫아도 앱이 남아서 복사가 이어진다. 맥이 아니면 창을 닫는 것이 끄는 것이다
   const stopsWork = reason !== 'close' || window.api.os !== 'mac'
   const closing = reason === 'close'
-  const copying = stopsWork && Object.keys(useWork.getState().pasting).length > 0
-  const removing = stopsWork && Object.keys(useWork.getState().removing).length > 0
+  const running = (): { copying: boolean; removing: boolean } => ({
+    copying: stopsWork && Object.keys(useWork.getState().pasting).length > 0,
+    removing: stopsWork && Object.keys(useWork.getState().removing).length > 0
+  })
+  const { copying, removing } = running()
   // 로그아웃은 전송 때문에 막지 않는다. 눌러야 이어지는 것과 물음은 적어 뒀으니 묻지 않는다
   const transfers = stopsWork && reason !== 'logout' ? useTransfers.getState().rows.filter(holdsQuit) : []
   const works = workSentences(closing, copying, removing)
   if (files.length === 0 && works.length === 0 && transfers.length === 0) return window.api.answerQuit('proceed')
   asking = true
+  const leave = closing ? '닫기' : '끄기'
+  /** 복사·삭제만 남았을 때의 창 */
+  const askWork = async (sentences: string[]): Promise<void> => {
+    const stop = await choose({ title: closing ? '창을 닫을까요?' : '앱을 끌까요?', body: sentences.join('. '), choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
+    window.api.answerQuit(stop === 'stop' ? 'proceed' : 'cancel')
+  }
   try {
-    const leave = closing ? '닫기' : '끄기'
     // 저장 안 한 파일을 먼저 묻고, 전송은 따로 묻는다. 전송이 있으면 복사·삭제의 말은 그 창에 적는다
     if (files.length > 0) {
       const picked = await choose({
@@ -71,21 +79,25 @@ async function answer(reason: QuitReason): Promise<void> {
       }
       if (transfers.length === 0) return window.api.answerQuit('proceed')
     } else if (transfers.length === 0) {
-      const stop = await choose({ title: closing ? '창을 닫을까요?' : '앱을 끌까요?', body: works.join('. '), choices: [CANCEL, { id: 'stop', label: leave, variant: 'danger-outline' }] })
-      return window.api.answerQuit(stop === 'stop' ? 'proceed' : 'cancel')
+      return await askWork(works)
     }
     // 묻는 동안 끝났거나 실패했을 수 있다
     const rows = useTransfers.getState().rows
     const left = rows.filter(holdsQuit)
+    // 첫 창이 복사·삭제의 말을 이 다음으로 미뤘다. 지금 도는 것을 말한다
+    const now = running()
     if (left.length === 0) {
       // 못 끝낸 것이 있으면 말없이 끄지 않는다. main이 기다림을 풀면서 알린다
       const broke = transfers.some(({ id }) => rows.some((row) => row.id === id && row.state !== 'done' && row.state !== 'cancelled'))
-      return window.api.answerQuit(broke ? 'later' : 'proceed')
+      if (broke) return window.api.answerQuit('later')
+      const still = workSentences(closing, now.copying, now.removing)
+      if (still.length === 0) return window.api.answerQuit('proceed')
+      return await askWork(still)
     }
     // 맥이 아니면 창을 닫는 것이 끄는 것이라 "끄기"라고 한다
     const picked = await choose({
       title: TRANSFER_TITLE,
-      body: [transferBody(left), ...workSentences(false, copying, removing)].join('. '),
+      body: [transferBody(left), ...workSentences(false, now.copying, now.removing)].join('. '),
       choices: [CANCEL, { id: 'stop', label: '멈추고 끄기' }, { id: 'wait', label: '전송 끝나면 끄기', variant: 'primary' }]
     })
     window.api.answerQuit(picked === 'stop' ? 'proceed' : picked === 'wait' ? 'later' : 'cancel')

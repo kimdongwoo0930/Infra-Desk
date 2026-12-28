@@ -62,7 +62,7 @@ function partialOf(value: unknown): Kept | undefined {
 const askOf = (value: unknown): Ask | undefined => {
   if (!isRecord(value) || (value['kind'] !== 'source' && value['kind'] !== 'target')) return undefined
   const seen = stamp(value['seen'])
-  return seen && { kind: value['kind'], seen }
+  return seen && { kind: value['kind'], seen, ...(value['began'] === true && { began: true }) }
 }
 
 const acceptedOf = (value: unknown): Accepted | undefined => {

@@ -73,7 +73,7 @@ function fromText(t: Transfer): string {
 
 /** here: 이 컴퓨터를 부르는 말 */
 function askText(t: Transfer, here: string): string {
-  if (t.ask?.kind === 'target') return '멈춘 사이 덮어쓸 파일이 바뀌었어요'
+  if (t.ask?.kind === 'target') return t.ask.began ? '덮어쓰다 멈춘 파일이 그사이 바뀌었어요' : '멈춘 사이 덮어쓸 파일이 바뀌었어요'
   return `멈춘 사이 ${t.direction === 'upload' ? `이 ${here}의` : '서버의'} 파일이 바뀌었어요`
 }
 
@@ -87,7 +87,7 @@ export function detailText(t: Transfer, speed: number | undefined, here = comput
     if (t.auto) return `${t.message ?? '연결이 끊겨서 멈췄어요'} · ${fromText(t)}`
     return t.message ?? `멈춤 · ${fromText(t)}`
   }
-  if (t.state === 'asking') return t.ask && t.ask.count > 1 ? `바뀐 파일 ${count(t.ask.count)}개` : askText(t, here)
+  if (t.state === 'asking') return t.ask && t.ask.count > 1 ? `바뀐 파일 ${count(t.ask.count)}개${t.ask.began ? ' · 덮어쓰다 멈춘 파일이 있어요' : ''}` : askText(t, here)
   if (t.state !== 'running') return '기다리는 중'
   if (t.checking) return '앞부분을 확인하는 중'
   if (t.finishing) return '서버에서 덮어쓰는 중'

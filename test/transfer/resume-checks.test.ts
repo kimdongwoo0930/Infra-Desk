@@ -340,7 +340,7 @@ test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 
   await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   writeFileSync(s.at('conf'), 'restored by hand')
   await again(s)
-  assert.deepEqual([line(s).state, line(s).ask, readFileSync(s.at('conf'), 'utf8')], ['asking', { kind: 'target', count: 1 }, 'restored by hand'])
+  assert.deepEqual([line(s).state, line(s).ask, readFileSync(s.at('conf'), 'utf8')], ['asking', { kind: 'target', count: 1, began: true }, 'restored by hand'])
   await again(s, 'target')
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
   assert.equal(readFileSync(s.at('conf'), 'utf8'), readFileSync(local, 'utf8'))

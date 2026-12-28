@@ -91,3 +91,21 @@ test('저장 안 한 파일을 묻는 동안 전송이 끝나거나 실패하면
   }
   useDocs.setState({ docs: {} })
 })
+
+test('첫 창이 떠 있는 동안 전송만 끝나면, 그때 도는 복사·삭제를 다음 창으로 묻는다', async () => {
+  const { useWork } = (await load('features/files/store')) as { useWork: { setState(next: { pasting: Record<string, boolean>; removing: Record<string, boolean> }): void } }
+  useDocs.setState({ docs: { 's\0/a.txt': { dirty: true } } })
+  for (const [picked, answer] of [['stop', 'proceed'], ['cancel', 'cancel']] as const) {
+    useTransfers.setState({ rows: [row()] })
+    useWork.setState({ pasting: { s: true }, removing: {} })
+    await ask('quit')
+    useTransfers.setState({ rows: [row({ state: 'done' })] })
+    const next = await pick('discard')
+    assert.equal(next?.title, '앱을 끌까요?')
+    assert.match(next!.body, /복사하는 중이에요/)
+    assert.equal(await pick(picked), null)
+    assert.deepEqual(answers, ['seen', answer])
+  }
+  useWork.setState({ pasting: {}, removing: {} })
+  useDocs.setState({ docs: {} })
+})

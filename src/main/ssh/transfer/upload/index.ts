@@ -519,7 +519,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
               await session.unlink(began).catch(() => {})
               set({ ...partial, replacing: undefined })
               progress(partial.size)
-              throw new AskError({ kind: 'target', seen: { size: there.size, modifiedAt: there.modifiedAt } })
+              throw new AskError({ kind: 'target', seen: { size: there.size, modifiedAt: there.modifiedAt }, began: true })
             }
             if (!left) {
               const now = await localAttrs(job.source.path, job.source.follow === true)

@@ -60,6 +60,15 @@ test('창이 없으면 세 갈래로 묻는다', async () => {
   }
 })
 
+test('창이 없어도 복사·삭제만 돌면 묻는다', async () => {
+  const { asked, show } = windows(1)
+  assert.equal(await askWindowless(show, work([], 1, 1)), 'stop')
+  assert.deepEqual([asked[0]!.message, asked[0]!.buttons], ['삭제하는 중이에요', ['취소', '끄기']])
+  assert.match(asked[0]!.detail, /복사하는 중이에요.*삭제하는 중이에요/)
+  const gate = createWindowless(windows(0).show, () => work([], 1), { waiting: () => false, mark: () => {}, start: () => {} }, () => {})
+  assert.equal(gate.blocks(), true)
+})
+
 test('창이 없을 때: 옮기는 것이 있으면 한 번만 묻고, 정리를 시작한 뒤와 [멈추고 끄기] 뒤에는 묻지 않는다', async () => {
   const lines = work([line('running')])
   let quit = 0

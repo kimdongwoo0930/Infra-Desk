@@ -31,7 +31,7 @@ export interface Transfer {
   /** 'paused'에서 */
   auto?: true
   /** 'asking'에서. source: 보낼 파일이 바뀌었다, target: 덮어쓸 파일이 바뀌었다 */
-  ask?: { kind: 'source' | 'target'; count: number; /** 폴더에서만. 물은 파일의 자리 몇 개 */ places?: string[] }
+  ask?: { kind: 'source' | 'target'; count: number; /** 덮어쓰다 멈춘 파일이 있다 */ began?: true; /** 폴더에서만. 물은 파일의 자리 몇 개 */ places?: string[] }
   /** 'stopped'에서 다시 해 볼 수 있는 파일 수 */
   left?: number
   /** 이어 붙이기 전에 앞부분을 견주는 중 */

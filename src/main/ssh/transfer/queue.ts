@@ -369,6 +369,8 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
       note()
     } else if (signal.aborted) {
       if (signal.reason === PAUSE) later()
+      // 버릴 때(discard) 남긴 새 파일을 알 수 있게 도는 것에서 뺀다
+      else line.ledger.back(index)
     } else if (error instanceof AskError) {
       line.ledger.ask(index, error.ask)
       count(line, index, line.ledger.partials.get(index)?.mark ?? 0)
@@ -396,7 +398,17 @@ export function createQueue({ data, holdAwake, reveal, changed, connect, quietCo
     // 앱이 꺼진다. 임시 파일은 다음에 이어 하게 두고 줄의 끝을 정하지 않는다
     if (closed) return
     finish(line)
-    if (line.active === 0 && !unfinished(line)) discard(line)
+    if (line.active === 0 && !unfinished(line)) {
+      const before = line.warned
+      discard(line)
+      // 덮다 만 것을 확인하다가 취소·멈춘 줄은 새 파일이 있는 자리를 여기서 처음 안다
+      if (line.warned && !before && !busy(line)) {
+        line.shown.message = line.shown.state === 'stopped' && line.shown.message ? `${line.shown.message}. ${line.warned}` : line.warned
+        line.shown.state = 'stopped'
+        dirty(true)
+        update()
+      }
+    }
     wrapUp(line)
     if (line.again && line.active === 0 && line.shown.state === 'paused') restart(line)
   }

@@ -170,3 +170,36 @@ test('결과를 못 받은 뒤에 서버의 주소를 고쳐도, 앞의 글이 �
   assert.deepEqual([last.state, last.message], ['done', undefined])
   assert.equal(readFileSync(s.at('conf'), 'utf8'), 'B'.repeat(10))
 })
+
+// 덮다 만 줄은 앞의 덮어쓰기가 끝나기를 기다리는 동안 [취소]·서버 고치기가 올 수 있다. 새 파일이 있는 자리는 그래도 알린다
+for (const how of ['취소', '모두 취소', '서버 주소 고침'] as const) {
+  test(`덮다 만 줄을 확인하는 동안 ${how}해도 새 파일이 있는 자리를 알린다`, { skip: skipBoxed }, async (t) => {
+    const s = await boxed(t, { replaceWait: { pollMs: 100, maxMs: 8000 } }, { bin: true, slow: {} })
+    const slow = join(s.server.box, 'slow')
+    mkdirSync(join(s.server.box, 'bin'), { recursive: true })
+    writeFileSync(join(s.server.box, 'bin', 'cat'), `#!/bin/sh\n[ $# -eq 0 ] || exec /bin/cat "$@"\nif [ -e "${slow}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; while [ -e "${slow}" ]; do /bin/sleep 0.05; done; fi\nexec /bin/cat "$@"\n`, { mode: 0o755 })
+    const line = () => s.transfers.list().at(-1)!
+    writeFileSync(s.at('conf'), 'O'.repeat(5000))
+    writeFileSync(join(s.into, 'conf'), 'N'.repeat(5000))
+    writeFileSync(slow, '')
+    const look = ok(await s.transfers.lookUpload(s.id, s.at(), [join(s.into, 'conf')]))
+    ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
+    await until(() => statSync(s.at('conf')).size === 1000, '쓰는 중')
+    s.proxy!.cut()
+    await until(() => line().state === 'paused', '멈춤')
+    s.transfers.resume(line().id)
+    await until(() => line().state === 'running', '확인 중')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    if (how === '취소') s.transfers.cancel(line().id)
+    else if (how === '모두 취소') s.transfers.cancelAll(s.id)
+    else {
+      const { groupId, name, port, user, auth, source } = s.data.servers.get(s.id)!
+      assert.ok((await s.data.servers.update(s.id, { groupId, name, port, user, auth, source, host: 'localhost' })).ok)
+      s.transfers.serversChanged()
+    }
+    await until(() => line().state === 'stopped' && /새 파일/.test(line().message ?? ''), '새 파일의 자리', 10_000)
+    assert.match(line().message!, /\.infradesk-[0-9a-f]{24}/)
+    rmSync(slow)
+    await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  })
+}
