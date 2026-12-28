@@ -11,6 +11,7 @@ import { userConnect } from '../ssh/pool/userConnect'
 import { createServerFiles } from '../ssh/files/files'
 import { fileChannels } from './fileHandlers'
 import { createTransfers } from '../ssh/transfer/transfers'
+import { createAdmin } from '../ssh/admin/admin'
 import { transferChannels } from './transferHandlers'
 import { createLeftovers } from '../ssh/terminal/leftovers'
 import { createTerminals } from '../ssh/terminal/terminals'
@@ -112,10 +113,13 @@ export function createServices(onSettings: () => void) {
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
   })
 
+  // 파일과 전송이 같이 쓴다. 비밀번호의 기억과 지우는 때가 하나다
+  const admin = createAdmin({ sudo: sudoProgram(), log: commandLog })
+
   const files = createServerFiles({
     data,
     log: commandLog,
-    sudo: sudoProgram(),
+    admin,
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
 

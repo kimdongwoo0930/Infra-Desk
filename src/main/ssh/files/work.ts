@@ -12,12 +12,13 @@ import { removeCountMax } from '../../../shared/config/limits'
 import { PROTECTED_KEYS } from '../../config/protectedPaths'
 import { accessScript, batches, copyScript, countScript, discardScript, OP_EXIT, placeScript, readableScript, removeScript, sumsScript, uidScript, type OpMarks } from '../../commands/files/common/ops'
 import { isProtected } from '../../commands/files/common/protected'
-import { overwriteScript, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../commands/files/common/save'
+import { overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
 import { copyTreeMaxMs, removeCountMs, removeLookParallel, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
-import type { AdminWork } from './admin'
+import type { AdminWork } from '../admin/admin'
+import { resolveFolder } from '../admin/resolve'
 import { boundTo, sameBound } from './bound'
 import { attrsOf, FileError, listFolder, loginFolder, whole, type ListLimits } from './list'
 import { renameNew } from './rename'
@@ -347,20 +348,15 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     return admin.run(server, connection, (root) => work(rootHands(root), uid ?? 0))
   }
 
-  /**
-   * root로 손대기 전에: path가 든 폴더의 진짜 자리를 찾아 그 안의 path를 돌려준다. 가는 길의 링크와 폴더를 남이 바꿀 수 있으면
-   * 거절한다. root의 일은 모두 이것이 돌려준 경로로 한다
-   */
+  /** root로 손대기 전에: path가 든 폴더의 진짜 자리를 찾아 그 안의 path를 돌려준다(ssh/admin/resolve.ts) */
   async function rootPath(hands: Hands, uid: number, path: string, siblings: string[] = [], signal?: AbortSignal): Promise<string> {
-    const marks = newMarks()
-    const ran = await said(hands, resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인', siblings), marks, removeMs, signal)
+    const found = await resolveFolder(hands.run, path, { uid, siblings, signal, timeoutMs: removeMs })
     if (signal) haltLook(signal)
-    if (ran.exit === SAVE_EXIT.unsafeFolder) throw new WorkError('unsafe-folder', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
-    if (ran.exit === RESOLVE_GONE) throw gone()
-    if (!ran.done) throw new WorkError('failed', '하지 못했어요')
-    const parent = ran.out.slice(ran.out.indexOf(`${marks.start}\n`) + marks.start.length + 1, ran.out.lastIndexOf(`\n${marks.done}\n`))
-    // 글은 폴더 끝에 /를 붙여 찍는다. 그대로 이으면 //가 되어 서버가 말하는 경로와 글자로 달라진다
-    return joinPath(parent.slice(0, -1) || '/', baseName(path))
+    if ('path' in found) return found.path
+    if (found.failure === 'no-command') throw noCommand()
+    if (found.failure === 'unsafe-folder') throw new WorkError('unsafe-folder', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
+    if (found.failure === 'gone') throw gone()
+    throw new WorkError('failed', '하지 못했어요')
   }
 
   /**

@@ -5,12 +5,13 @@
 // 지울 때 쓰는 중이면 통로는 그 일이 끝난 뒤에 닫는다
 import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
+import { adminChannelIdleMs, adminIdleMs, adminMaxMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
 import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS } from '../../commands/files/common/admin'
 import { runScript, type CommandResult, type Script, type Target } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
-import { boundTo, sameBound, type Bound } from './bound'
-import { createSession, type Session } from './session'
+import { boundTo, sameBound, type Bound } from '../files/bound'
+import { createSession, type Session } from '../files/session'
 import { launch, SudoError } from './sudo'
 
 export interface Probe {
@@ -25,12 +26,13 @@ export interface AdminOptions {
   /** sudo의 이름이나 절대 경로. 시험은 늘 가짜의 절대 경로를 준다 */
   sudo: string
   log: Recorder
-  idleMs: number
-  maxMs: number
-  channelIdleMs: number
-  waitMs: number
-  noiseMaxBytes: number
-  requestMs: number
+  /** 아래는 시험에서 작은 값을 쓴다 */
+  idleMs?: number
+  maxMs?: number
+  channelIdleMs?: number
+  waitMs?: number
+  noiseMaxBytes?: number
+  requestMs?: number
 }
 
 export interface RootLimits {
@@ -66,7 +68,7 @@ interface Grant {
 
 const targetOf = (server: Server, connection: VerifiedConnection, log: Recorder): Target => ({ connection, server: { id: server.id, name: server.name }, log })
 
-export function createAdmin({ sudo, log, idleMs, maxMs, channelIdleMs, waitMs, noiseMaxBytes, requestMs }: AdminOptions) {
+export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxMs, channelIdleMs = adminChannelIdleMs, waitMs = sudoWaitMs, noiseMaxBytes = sudoNoiseMaxBytes, requestMs = sftpRequestTimeoutMs }: AdminOptions) {
   // 빈 이름으로 켜지 않는다. 시험이 빠뜨리면 이 컴퓨터의 sudo가 불릴 수 있다
   if (!sudo) throw new TypeError('sudo의 이름이 필요해요')
   const grants = new Map<string, Grant>()

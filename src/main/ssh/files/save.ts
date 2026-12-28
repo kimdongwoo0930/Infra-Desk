@@ -12,7 +12,7 @@ import { attrsOf, FileError, whole } from './list'
 import { BOM, decode, readCurrent, regular, type Attrs, type ReadLimits } from './read'
 import { renameNew } from './rename'
 import { SFTP_STATUS, SftpError, type Session } from './session'
-import { SudoError } from './sudo'
+import { SudoError } from '../admin/sudo'
 
 /** 마지막으로 본 서버의 모습. 그것과 다르면 덮어쓰기 전에 묻는다 */
 export interface Snapshot {

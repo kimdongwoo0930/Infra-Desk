@@ -1,0 +1,34 @@
+// root로 손대기 전에 path가 든 폴더의 진짜 자리를 찾는다. 가는 길의 링크와 폴더를 남이 바꿀 수 있으면 거절한다.
+// root의 일은 모두 이것이 돌려준 경로로 한다
+import { randomBytes } from 'node:crypto'
+import { joinPath } from '../../../shared/rules/path'
+import { RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../commands/files/common/save'
+import type { CommandResult, Script } from '../../commands/run'
+
+export type ResolveFailure = 'unsafe-folder' | 'gone' | 'no-command' | 'failed'
+
+export interface ResolveOptions {
+  /** 로그인한 사용자 */
+  uid: number
+  /** 같은 폴더의 다른 이름들 */
+  siblings?: string[]
+  signal?: AbortSignal
+  timeoutMs: number
+}
+
+export async function resolveFolder(
+  run: (script: Script, limits: { signal: AbortSignal; timeoutMs: number }) => Promise<CommandResult>,
+  path: string,
+  { uid, siblings = [], signal = new AbortController().signal, timeoutMs }: ResolveOptions
+): Promise<{ path: string } | { failure: ResolveFailure }> {
+  const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
+  const ran = await run(resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인', siblings), { signal, timeoutMs })
+  if (!ran.ok) return { failure: ran.code === 'refused' ? 'no-command' : 'failed' }
+  if (ran.exit !== null && !ran.stdout.includes(`${marks.start}\n`)) return { failure: 'no-command' }
+  if (ran.exit === SAVE_EXIT.unsafeFolder) return { failure: 'unsafe-folder' }
+  if (ran.exit === RESOLVE_GONE) return { failure: 'gone' }
+  if (ran.exit !== 0 || !ran.stdout.includes(`${marks.done}\n`)) return { failure: 'failed' }
+  const parent = ran.stdout.slice(ran.stdout.indexOf(`${marks.start}\n`) + marks.start.length + 1, ran.stdout.lastIndexOf(`\n${marks.done}\n`))
+  // 글은 폴더 끝에 /를 붙여 찍는다. 그대로 이으면 //가 되어 서버가 말하는 경로와 글자로 달라진다
+  return { path: joinPath(parent.slice(0, -1) || '/', path.slice(path.lastIndexOf('/') + 1)) }
+}

@@ -8,17 +8,18 @@ import { fail } from '../../../shared/rules/serverRules'
 import { isCleanPath } from '../../../shared/rules/path'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
-import { adminChannelIdleMs, adminIdleMs, adminMaxMs, fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
+import { fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
 import { runScript } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { DataService } from '../../store/dataService'
-import { createAdmin, type AdminWork } from './admin'
+import { createAdmin, type Admin, type AdminWork } from '../admin/admin'
+import { adminRoute } from '../admin/route'
 import { createFileWork } from './work'
 import { boundTo, sameBound, stillBound, type Bound } from './bound'
 import { createFileLinks, type FileLinksOptions } from './links'
-import { SudoError } from './sudo'
-import { attrsOf, FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
+import { SudoError } from '../admin/sudo'
+import { FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
 import { cksumInPieces } from './cksum'
 import { look, removeTemp, saveFile, SaveError, type SaveFailure, type Snapshot } from './save'
 import { BOM, readCurrent, readFile, readLimits, type ReadLimits } from './read'
@@ -74,8 +75,10 @@ export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   data: DataService
   /** 저장의 명령을 적는 곳 */
   log: Recorder
+  /** 전송과 같이 쓰는 것. 없으면 아래의 sudo로 만든다 */
+  admin?: Admin
   /** sudo의 이름이나 절대 경로. 시험은 늘 가짜의 절대 경로를 준다(이 컴퓨터의 sudo가 불리면 안 된다) */
-  sudo: string
+  sudo?: string
   /** 아래 셋은 시험에서 작은 값을 쓴다 */
   adminIdleMs?: number
   adminMaxMs?: number
@@ -126,10 +129,10 @@ interface Unsure {
   admin?: true
 }
 
-export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = adminIdleMs, adminMaxMs: longestMs = adminMaxMs, adminChannelIdleMs: channelMs = adminChannelIdleMs, sudoWaitMs: waitMs = sudoWaitMs, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, stopMs, uidMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberMs, adminMaxMs: longestMs, adminChannelIdleMs: channelMs, sudoWaitMs: waitMs, admin: given, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, stopMs, uidMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
-  const admin = createAdmin({ sudo, log, idleMs: rememberMs, maxMs: longestMs, channelIdleMs: channelMs, waitMs, noiseMaxBytes: sudoNoiseMaxBytes, requestMs })
+  const admin = given ?? createAdmin({ sudo, log, idleMs: rememberMs, maxMs: longestMs, channelIdleMs: channelMs, waitMs, requestMs })
 
   /** 아래 셋은 서버 id와 경로마다 하나 */
   const held = new Map<string, Held>()
@@ -166,27 +169,6 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
     for (const path of [...paths]) if (await removeTemp(session, path)) paths.delete(path)
   }
 
-  /** 맥은 자기 것이어도 몇 폴더를 원격 로그인에게 주지 않는다. 권한 비트는 있는데 거절되면 그것이다 */
-  async function ownedButDenied(session: Session, path: string, uid: number, write: boolean): Promise<boolean> {
-    const attrs = attrsOf(await session.stat(path).catch(() => undefined))
-    const mode = typeof attrs['mode'] === 'number' ? attrs['mode'] : 0
-    const need = (mode & 0o170000) === 0o040000 ? 0o500 : write ? 0o600 : 0o400
-    return attrs['uid'] === uid && (mode & need) === need
-  }
-
-  /** 권한이 없다는 답을 받은 뒤에 관리자 권한으로 어떻게 할 수 있는지. 안 되면 까닭을 던진다 */
-  async function adminRoute(server: Server, session: Session, connection: VerifiedConnection, path: string, write = false) {
-    // 명령을 돌릴 수 없는 계정은 관리자 권한도 없다
-    const probe = await admin.probe(server, connection).catch(() => {
-      throw new FileError('permission')
-    })
-    if (probe.uid === 0) throw new FileError('permission')
-    if (probe.mac && probe.uid !== undefined && (await ownedButDenied(session, path, probe.uid, write))) throw new FileError('mac-protected')
-    if (probe.sudo === 'none') throw new FileError('permission')
-    if (!probe.sftpServer) throw new FileError('no-admin')
-    return probe
-  }
-
   /** 관리자 통로에서 work를 돌린다. 남은 root의 임시 파일이 있으면 먼저 지운다(저절로 sudo를 부르지는 않는다) */
   const asRoot = <T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>, { passive = false, own }: { passive?: boolean; own?: string } = {}): Promise<T> =>
     admin.use(
@@ -207,7 +189,7 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
       return { value: await work(session), admin: false }
     } catch (error) {
       if (!(error instanceof FileError && error.kind === 'permission')) throw error
-      const probe = await adminRoute(server, session, connection, path)
+      const probe = await adminRoute(admin, server, session, connection, path)
       if (probe.sudo !== 'nopass' && !admin.ready(server, connection)) throw new FileError('need-admin')
       try {
         return { value: await asRoot(server, connection, (root) => work(root.session)), admin: true }
@@ -348,11 +330,11 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
           } catch (error) {
             // 권한이 없으면 관리자 권한으로 저장할 수 있는지 본다
             if (!(error instanceof SaveError && error.kind === 'permission')) throw error
-            await adminRoute(server, session, connection, known.real, true)
+            await adminRoute(admin, server, session, connection, known.real, true)
             throw new FileError('need-admin')
           }
         }
-        const probe = await adminRoute(server, session, connection, known.real, true)
+        const probe = await adminRoute(admin, server, session, connection, known.real, true)
         return asRoot(
           server,
           connection,
@@ -455,7 +437,7 @@ export function createServerFiles({ data, log, sudo, adminIdleMs: rememberMs = a
     stopMs,
     uidMs,
     admin: {
-      route: (server, session, connection, path) => adminRoute(server, session, connection, path, true),
+      route: (server, session, connection, path) => adminRoute(admin, server, session, connection, path, true),
       run: (server, connection, job) =>
         asRoot(server, connection, job).catch((error: unknown) => {
           throw error instanceof SudoError ? sudoFailure(error) : error

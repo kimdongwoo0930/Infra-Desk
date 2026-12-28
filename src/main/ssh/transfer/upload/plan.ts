@@ -5,9 +5,21 @@ import type { Bound } from '../../files/bound'
 import { isTempPath } from '../../files/save'
 import { isCount, isName, isRecord, isText, type Raw } from '../resume/check'
 import type { Partial as Kept } from '../resume/ledger'
+import type { Item } from '../names'
 import type { NodeCodec } from '../resume/planFile'
 import type { Unsure } from './overwrite'
 import type { LocalNode } from './scan'
+
+/** 디스크에 적어 두고 줄의 일을 다시 만드는 것 */
+export interface UploadPlan {
+  direction: 'upload'
+  /** 올릴 폴더의 진짜 경로 */
+  root: string
+  /** 화면이 고른 경로 */
+  folder: string
+  item: Item<LocalNode>
+  bound: Bound
+}
 
 const isLocal = (path: unknown): path is string => isText(path) && isAbsolute(path)
 
