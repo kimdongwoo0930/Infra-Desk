@@ -120,7 +120,8 @@ test('삭제: 번호는 한 번만. 그사이 종류가 바뀌면 지우지 않�
 test('지우지 않는 곳: /, 바로 아래, 로그인 폴더와 그 위', { skip }, async (t) => {
   const s = await practice(t)
   // SFTP의 로그인 폴더도 상자다. 맥에서만 그렇게 감싼다
-  for (const path of ['/', '/etc', '/Users', '/private', '/tmp', ...(mac ? [s.box, dirname(s.box)] : [])]) {
+  // / 바로 아래의 것은 그 OS에 있는 폴더로
+  for (const path of ['/', '/etc', '/usr', '/tmp', ...(mac ? ['/Users', '/private', s.box, dirname(s.box)] : ['/var', '/home'])]) {
     assert.equal(code(await s.work.removeLook(s.id, [path])), 'protected', path)
   }
   symlinkSync(dirname(s.box), s.at('up'))

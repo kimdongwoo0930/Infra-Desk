@@ -65,7 +65,8 @@ test('남이 ps를 보며 FIFO를 먼저 만들어도 root가 거기에 내용�
   assert.deepEqual(kinds, Array.from({ length: 20 }, () => 'saved'))
   // 다 쓰고 지우는 rm의 인자에는 이름이 보인다. 그때는 앱이 이미 만들어 쓴 뒤고 다시 쓰지 않는다. 그 밖에서 보이면 안 된다
   const seen = read('/tmp/idr-seen').split('\n').filter(Boolean)
-  assert.deepEqual(seen.filter((line) => !/^(\/usr)?(\/bin\/)?rm\t/.test(line)), [])
+  // coreutils가 한 파일인 배포판(Rocky)은 rm이 'coreutils --coreutils-prog-shebang=rm'으로 보인다
+  assert.deepEqual(seen.filter((line) => !/^(\/usr)?(\/bin\/)?(coreutils\t--coreutils-prog-shebang=)?rm\t/.test(line)), [])
   // 공격하는 쪽이 sudo의 명령 줄을 보기는 했고, 거기에 경로와 합계는 없다
   const lines = read('/tmp/idr-lines')
   assert.ok(lines.includes('infradesk-go-'), lines)
