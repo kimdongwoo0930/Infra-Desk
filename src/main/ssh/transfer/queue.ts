@@ -88,6 +88,10 @@ interface Line {
   folders?: Promise<void>
   /** 이어 하기 전에 볼 것(자리, 폴더)을 봐야 한다 */
   unready: boolean
+  /** 마지막으로 시작하거나 다시 돌린 때(차례의 번호) */
+  since: number
+  /** 그 뒤로 이 줄의 파일을 옮긴 연결 */
+  on?: VerifiedConnection
   /** 다 끝난 줄은 다시 고르지 않는다 */
   closed: boolean
   /** ended를 불렀다. 그 마무리가 끝나면 풀린다 */
@@ -130,6 +134,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   /** 연결(서버)이 같이 쓰는 조각 자리 */
   const shared = new Map<string, Slots>()
   let lastId = 0
+  /** 줄을 돌린 것과 채널(lane)이 생긴 것의 앞뒤 */
+  let turn = 0
   let lastTicket = 0
   let closed = false
   const retry = createRetry({ online, run: (serverId) => resumeAuto(serverId), delays: retryMs, resetBytes: retryResetBytes, resetMs: retryResetMs, busyMs: busyRetryMs })
@@ -262,10 +268,15 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     dirty(true)
     update()
   }
-  function pauseServer(serverId: string, busy = false): void {
+  /**
+   * from의 연결에 걸려 있던 줄만 멈춘다. 늦게 끝나는 채널이, 그 뒤에 다시 돌려 그 연결에서 돈 적 없는 줄을
+   * 말없이 멈추지 않게
+   */
+  function pauseServer(serverId: string, from: { since: number; connection?: VerifiedConnection }, busy = false): void {
     let any = false
     for (const line of lines.values()) {
       if (line.server.id !== serverId || !open(line) || !(line.ledger.pending || line.active > 0 || line.work.sizes.length === 0)) continue
+      if (line.since > from.since && (!from.connection || line.on !== from.connection)) continue
       any = true
       pause(line, true)
     }
@@ -280,6 +291,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     const now = data.servers.get(line.server.id)
     if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
     line.server = now
+    line.since = ++turn
+    delete line.on
     line.cancel = new AbortController()
     line.closed = false
     line.ended = undefined
@@ -361,7 +374,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   /** 파일 하나가 못 끝났다. dead: 옮기던 채널이 망가졌다 */
-  function failed(line: Line, index: number, signal: AbortSignal, dead: boolean, error: unknown): void {
+  function failed(line: Line, index: number, signal: AbortSignal, dead: boolean, error: unknown, from: { since: number; connection: VerifiedConnection }): void {
     const note = (): void => {
       if (line.shown.isFolder && (line.shown.failures?.length ?? 0) < transferFailuresKept) line.shown.failures = [...(line.shown.failures ?? []), line.work.where(index)]
     }
@@ -387,7 +400,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     // finish()보다 먼저 멈춰야 '끝'이 되지 않는다
     else if (dead || kindOf(error) === 'disconnected') {
       later()
-      pauseServer(line.server.id)
+      pauseServer(line.server.id, from)
     } else if (error instanceof Interrupted) {
       later()
       pause(line, true, error.message)
@@ -423,7 +436,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
-  async function move(line: Line, index: number, hands: Hands, share: Share): Promise<void> {
+  async function move(line: Line, index: number, hands: Hands, share: Share, from: { since: number; connection: VerifiedConnection }): Promise<void> {
     const { ledger, server } = line
     const { signal } = line.cancel
     const { session } = hands
@@ -487,21 +500,23 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
             // 취소한 뒤에 끝났어도 덮어쓴 것은 덮어쓴 것이다
             succeeded,
             // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
-            (error: unknown) => failed(line, index, signal, false, error)
+            (error: unknown) => failed(line, index, signal, false, error, from)
           )
           .finally(() => {
             finishing(false)
             end(line)
           })
       } else if (!signal.aborted) succeeded()
-      else failed(line, index, signal, false, undefined)
+      else failed(line, index, signal, false, undefined, from)
     } catch (error) {
-      failed(line, index, signal, session.dead, error)
+      failed(line, index, signal, session.dead, error, from)
     }
   }
 
   /** 줄의 다음 일 하나. 첫 await 전에 차례와 조각 자리를 가져간다 */
-  function step(line: Line, session: Session, connection: VerifiedConnection, slots: Slots): Promise<void> {
+  function step(line: Line, session: Session, connection: VerifiedConnection, slots: Slots, born: number): Promise<void> {
+    const from = { since: born, connection }
+    line.on = connection
     const index = line.ledger.take()
     const size = index === undefined ? 0 : line.work.sizes[index]! - (line.ledger.partials.get(index)?.mark ?? 0)
     const share = slots.share(index === undefined ? 0 : Math.max(1, Math.ceil(size / line.work.slots.chunk)))
@@ -518,11 +533,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           await (line.folders ??= prepare(line, hands, signal))
         } catch (error) {
           if (signal.aborted) return
-          if (session.dead) return pauseServer(line.server.id)
+          if (session.dead) return pauseServer(line.server.id, from)
           if (error instanceof NotReady) return pause(line, false, error.message)
           return stop(line, line.work.reason(error))
         }
-        if (index !== undefined && !signal.aborted) await move(line, index, hands, share)
+        if (index !== undefined && !signal.aborted) await move(line, index, hands, share, from)
       } finally {
         // 옮기지 않고 그만둔 것은 다음에 다시 한다
         if (index !== undefined && signal.reason === PAUSE) line.ledger.back(index)
@@ -551,7 +566,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   /** 채널 하나가 차례가 없을 때까지 옮긴다. 조각 자리가 남으면 파일을 겹쳐 돌린다 */
-  async function drain(serverId: string, session: Session, connection: VerifiedConnection): Promise<void> {
+  async function drain(serverId: string, session: Session, connection: VerifiedConnection, born: number): Promise<void> {
     /** 이 채널만의 조각 자리 */
     const own = new Map<string, Slots>()
     const slotsFor = ({ work }: Line): Slots => {
@@ -581,7 +596,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           const slots = slotsFor(line)
           if (!watched.has(slots)) watched.set(slots, slots.watch(wake))
           if (running.size && !slots.room) break
-          const one: Promise<void> = step(line, session, connection, slots).finally(() => {
+          const one: Promise<void> = step(line, session, connection, slots, born).finally(() => {
             running.delete(one)
             wake()
           })
@@ -605,10 +620,13 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       left = true
       lanes.set(serverId, lanes.get(serverId)! - 1)
     }
+    const born = turn
+    let on: VerifiedConnection | undefined
     try {
       const server = data.servers.get(serverId)
       if (!server) return stopServer(serverId, '서버를 찾을 수 없어요')
       await links.use(server, async (primary, connection) => {
+        on = connection
         quiet.delete(serverId)
         retry.attached(serverId)
         // 채널이 모자랐던 연결에서는 더 열지 않는다. 글을 돌릴 자리를 남긴다
@@ -621,8 +639,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         const session = own ?? primary
         try {
           await tidy?.(server, session)
-          await drain(serverId, session, connection)
-          if (session.dead) pauseServer(serverId)
+          await drain(serverId, session, connection, born)
+          if (session.dead) pauseServer(serverId, { since: born, connection })
           else await tidy?.(server, session)
         } finally {
           own?.drop()
@@ -632,7 +650,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       const kind = error instanceof FileError ? error.kind : undefined
       // 서버가 SFTP를 주지 않는 것은 다시 해도 같다
       if (kind === 'no-sftp' || kind === 'noisy') stopServer(serverId, '서버에 연결하지 못했어요')
-      else pauseServer(serverId)
+      else pauseServer(serverId, { since: born, connection: on })
     } finally {
       leave()
       // 끝나는 사이에 더해진 것
@@ -695,6 +713,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         warnings: 0,
         cancel: new AbortController(),
         unready: false,
+        since: ++turn,
         closed: false
       })
       return id
@@ -819,7 +838,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       const server = data.servers.get(saved.serverId)
       if (!server) return
       lastId = Math.max(lastId, saved.id)
-      const line: Line = { ...restoredLine(saved, work), server, work, active: 0, finishing: 0, warnings: 0, cancel: new AbortController(), unready: true, closed: false }
+      const line: Line = { ...restoredLine(saved, work), server, work, active: 0, finishing: 0, warnings: 0, cancel: new AbortController(), unready: true, since: 0, closed: false }
       line.cancel.abort(PAUSE)
       lines.set(saved.id, line)
       if (!sameBound(line.bound, boundTo(server))) stop(line, '서버 정보가 바뀌었어요')

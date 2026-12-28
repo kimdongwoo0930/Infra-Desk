@@ -130,7 +130,10 @@ test('폴더의 물음에는 어느 파일인지 같이 오고, 본 것과 수�
   for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE / 2))
   const look = ok(await s.transfers.look(s.id, [s.at('dir')]))
   ok(await s.transfers.start(s.id, look.ticket, []))
-  await cutAt(s, MB * 2)
+  // 두 파일 모두 이어 붙일 만큼(resumeMin) 넘게 받은 뒤에 끊는다. 모자란 파일은 묻지 않고 처음부터 한다
+  const all = (): string[] => (readdirSync(s.into, { recursive: true }) as string[]).filter((name) => name.endsWith('.part'))
+  await until(() => all().length === 2 && all().every((name) => statSync(join(s.into, name)).size > MB * 1.5), '둘 다 받는 중', 20_000)
+  await cutAt(s, MB * 3)
   for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE / 2 + 1))
   await again(s)
   assert.deepEqual([line(s).state, line(s).ask?.count, line(s).ask?.places?.sort()], ['asking', 2, ['a', 'b']])

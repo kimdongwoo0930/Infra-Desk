@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
@@ -13,7 +13,7 @@ const name = (n: number): string => `f${String(n).padStart(3, '0')}`
 
 /** 300개가 든 폴더를 덮어쓰다 끊고, 저절로 이어서 끝낸다 */
 async function cutFolderOverwrite(t: TestContext, how: 'cut' | 'silent', maxSessions?: number) {
-  const s = await boxed(t, { online: () => true, retryMs: [200], busyRetryMs: 300, replaceWait: { pollMs: 100, maxMs: 15_000 }, idleMs: () => 60_000 }, { bin: true, slow: { delayMs: 30 }, maxSessions })
+  const s = await boxed(t, { online: () => true, retryMs: [200], busyRetryMs: 300, replaceWait: { pollMs: 100, maxMs: 15_000 }, idleMs: () => 60_000 }, { bin: true, slow: { delayMs: maxSessions === undefined ? 30 : 5 }, maxSessions })
   const flag = join(s.server.box, 'slow')
   mkdirSync(join(s.server.box, 'bin'), { recursive: true })
   // 첫 덮어쓰기가 서버에서 잠깐 돈다
@@ -38,19 +38,22 @@ async function cutFolderOverwrite(t: TestContext, how: 'cut' | 'silent', maxSess
   return { s, line: line(), wrong }
 }
 
-test('300개 폴더를 덮어쓰다 끊기고 이어도, 모두 새 내용이 되고 묻거나 실패하지 않는다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
-  const { line, wrong } = await cutFolderOverwrite(t, 'cut')
-  assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
-})
-
-test('말없이 죽은 연결에서도 같다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
-  const { line, wrong } = await cutFolderOverwrite(t, 'silent')
-  assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
-})
-
-for (const max of [2, 3]) {
-  test(`채널을 ${max}개만 주는 서버에서도 끝까지 된다`, { skip: skipBoxed, timeout: 90_000 }, async (t) => {
-    const { line, wrong } = await cutFolderOverwrite(t, 'cut', max)
+// 저마다 자기 서버를 써서 나란히 돌린다
+describe('채널의 상한', { concurrency: true }, () => {
+  test('300개 폴더를 덮어쓰다 끊기고 이어도, 모두 새 내용이 되고 묻거나 실패하지 않는다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+    const { line, wrong } = await cutFolderOverwrite(t, 'cut')
     assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
   })
-}
+
+  test('말없이 죽은 연결에서도 같다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+    const { line, wrong } = await cutFolderOverwrite(t, 'silent')
+    assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
+  })
+
+  for (const max of [2, 3]) {
+    test(`채널을 ${max}개만 주는 서버에서도 끝까지 된다`, { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+      const { line, wrong } = await cutFolderOverwrite(t, 'cut', max)
+      assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
+    })
+  }
+})
