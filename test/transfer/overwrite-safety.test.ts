@@ -121,11 +121,14 @@ test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 �
     const look = ok(await s.transfers.lookUpload(s.id, s.at(), names.map((name) => join(s.into, name))))
     ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
   }
-  for (const name of ['first', 'second']) writeFileSync(s.at(name), 'old')
+  for (const name of ['gate', 'first', 'second']) writeFileSync(s.at(name), 'old')
   cat.on()
+  // 둘이 다 올라오는 때는 제각각이다. 앞의 덮어쓰기가 도는 동안 모아, 한 명령에 묶이게 한다
+  await send(['gate'], 'G'.repeat(3000))
+  await until(() => s.transfers.list()[0]?.finishing === true, '앞의 것을 덮는 중')
   await send(['first', 'second'], 'A'.repeat(3000))
   // 둘 다 명령에 들어간 뒤에 끊는다
-  await until(() => s.transfers.list().length === 2 && s.transfers.list().every((line) => line.finishing === true) && statSync(s.at('first')).size === 1000, '첫 파일을 쓰는 중')
+  await until(() => s.transfers.list().slice(1).every((line) => line.finishing === true) && statSync(s.at('first')).size === 1000, '첫 파일을 쓰는 중')
   s.proxy!.cut()
   await until(() => s.transfers.running() === 0, '끊김')
   cat.off()
