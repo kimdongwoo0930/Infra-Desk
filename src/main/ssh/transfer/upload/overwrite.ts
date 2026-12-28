@@ -23,6 +23,12 @@ export interface Replacing {
   size: number
   signal: AbortSignal
   finishing(on: boolean): void
+  /** 줄마다 하나. 임시 폴더가 한 번 거절되면 그 줄의 남은 덮어쓰기는 그 폴더를 다시 쓰지 않는다 */
+  own: OwnFolder
+}
+
+export interface OwnFolder {
+  spoiled?: true
 }
 
 export interface ReplacerOptions {
@@ -79,9 +85,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
         const going: Waiting[] = []
         for (const one of batch) {
           const changed = !now || !sameBound(one.item.bound, boundTo(now))
-          if (changed || one.item.signal.aborted) {
+          if (changed || one.item.signal.aborted || one.item.own.spoiled) {
             open.delete(one)
-            refuse(one, new UploadError(changed ? 'server-changed' : 'cancelled'))
+            refuse(one, new UploadError(changed ? 'server-changed' : one.item.signal.aborted ? 'cancelled' : 'folder'))
           } else going.push(one)
         }
         // 모아 두는 동안 바뀌었을 수 있다. 명령을 보내기 바로 앞에서 다시 본다
@@ -110,8 +116,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             const { temp } = one.item
             if (exit === 0) settle(one)
             else if (notRun || (exit !== undefined && UNTOUCHED_EXITS.includes(exit))) {
+              if (exit === REPLACE_EXIT.folder) one.item.own.spoiled = true
               drop(one.item)
-              const kind = notRun || exit === REPLACE_EXIT.noCompare ? 'no-shell' : exit === REPLACE_EXIT.notWritable ? 'not-writable' : exit === REPLACE_EXIT.target ? 'changed' : 'failed'
+              const kind = notRun || exit === REPLACE_EXIT.noCompare ? 'no-shell' : exit === REPLACE_EXIT.folder ? 'folder' : exit === REPLACE_EXIT.notWritable ? 'not-writable' : exit === REPLACE_EXIT.target ? 'changed' : 'failed'
               settle(one, new UploadError(session.dead ? 'disconnected' : kind))
             }
             // 여기부터는 임시 파일이 하나뿐인 온전한 새 내용일 수 있다. 지우지 않는다

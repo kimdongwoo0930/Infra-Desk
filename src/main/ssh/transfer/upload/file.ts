@@ -18,6 +18,7 @@ export type UploadFailure =
   | 'disk-full'
   | 'not-writable'
   | 'changed'
+  | 'folder'
   | 'no-shell'
   | 'server-changed'
   | 'failed'

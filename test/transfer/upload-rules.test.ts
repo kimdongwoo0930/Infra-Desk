@@ -123,7 +123,7 @@ test('덮어쓰기 글: 임시 폴더가 바꿔치기됐으면 비우기 전에 
       symlinkSync(at('secret'), join(theirs, 'x'))
       writeFileSync(join(theirs, 'y'), 'planted')
       renameSync(theirs, at(`moved${n}`))
-      assert.deepEqual(run(at(`moved${n}`, 'x'), at(`moved${n}`, 'y')).map((line) => line.split(' ')[2]), ['10', '10'], shell)
+      assert.deepEqual(run(at(`moved${n}`, 'x'), at(`moved${n}`, 'y')).map((line) => line.split(' ')[2]), ['15', '15'], shell)
     }
     // 폴더를 링크로 바꿨다: 남이 쓸 수 있는 곳, 그 이름이 없는 내 폴더, 파일, 없는 곳
     const open = folder('open', 0o777)
@@ -131,12 +131,12 @@ test('덮어쓰기 글: 임시 폴더가 바꿔치기됐으면 비우기 전에 
     symlinkSync(open, at('to-open'))
     symlinkSync(folder('private', 0o700), at('to-private'))
     symlinkSync(at('secret'), at('to-file'))
-    for (const name of ['to-open', 'to-private', 'to-file', 'none']) assert.deepEqual(run(at(name, 'x')), ['D 0 10'], `${shell} ${name}`)
+    for (const [name, exit] of [['to-open', 15], ['to-private', 10], ['to-file', 15], ['none', 15]] as const) assert.deepEqual(run(at(name, 'x')), [`D 0 ${exit}`], `${shell} ${name}`)
     assert.equal(readFileSync(at('target'), 'utf8'), 'old', shell)
 
     // 폴더가 여럿이면 못 들어간 것만 실패한다
     writeFileSync(join(folder('ours', 0o700), 'x'), 'new')
-    assert.deepEqual(run(at('none', 'x'), at('ours', 'x')), ['D 0 10', 'D 1 0'], shell)
+    assert.deepEqual(run(at('none', 'x'), at('ours', 'x')), ['D 0 15', 'D 1 0'], shell)
     assert.equal(readFileSync(at('target'), 'utf8'), 'new', shell)
     for (const name of ['target', 'secret']) rmSync(at(name))
   }

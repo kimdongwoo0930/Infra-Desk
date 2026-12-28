@@ -23,7 +23,7 @@ import { limited } from '../limit'
 import { checkRename, planNames, resolveAnswers, whereOf, type Existing, type FolderJob, type Item, type Place } from '../names'
 import { gigabytes, type Prepare, type Queue, type Work } from '../queue'
 import { stampOf, uploadError, UploadError, uploadFile, type UploadFailure } from './file'
-import { createReplacer } from './overwrite'
+import { createReplacer, type OwnFolder } from './overwrite'
 import { BadName, scanLocal, type LocalNode } from './scan'
 
 export interface UploadOptions {
@@ -55,6 +55,7 @@ const reasons = (pc: string): Record<UploadFailure | `local-${SourceFailure}`, s
   'disk-full': '서버의 디스크가 꽉 찼어요',
   'not-writable': '쓸 수 없는 파일이라 덮어쓰지 않았어요',
   changed: '그사이 파일이 바뀌어서 덮어쓰지 않았어요',
+  folder: '서버의 임시 폴더가 바뀌어서 덮어쓰지 않았어요',
   'no-shell': '이 서버에서는 덮어쓸 수 없어요',
   'server-changed': '서버 정보가 바뀌었어요',
   failed: '올리지 못했어요',
@@ -215,6 +216,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
     const windows = platform().os === 'windows'
     /** 처음 덮어쓸 때 한 번 */
     let holding: Promise<string> | undefined
+    const own: OwnFolder = {}
     let owner: Server | undefined
     /** 아직 덮어쓰지 않은 파일. 마지막 것이 끝나면 줄이 끝나기 전에 폴더를 치운다(트리를 다시 읽을 때 보이지 않게) */
     let waiting = item.files.filter((file) => file.mode === 'overwrite').length
@@ -282,8 +284,9 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
           const overwrite = mode === 'overwrite'
           if (overwrite) {
             owner = server
-            const own = await (holding ??= privateFolder(session, server, bound, root))
-            temp = joinPath(own, `infradesk-${randomBytes(12).toString('hex')}`)
+            if (own.spoiled) throw new UploadError('folder')
+            const made = await (holding ??= privateFolder(session, server, bound, root))
+            temp = joinPath(made, `infradesk-${randomBytes(12).toString('hex')}`)
           } else temp = tempName(folder)
           const size = await uploadFile({
             session,
@@ -299,7 +302,7 @@ export function createUploads({ data, use, log, chunk = transferChunkBytes, uplo
           })
           if (mode === 'overwrite') {
             kept = true
-            const later = replacer.add({ server, bound, temp, target, expected: job.replaces, size, signal, finishing }).then(
+            const later = replacer.add({ server, bound, temp, target, expected: job.replaces, size, signal, finishing, own }).then(
               () => replaced(),
               async (error: unknown) => {
                 await replaced(error)

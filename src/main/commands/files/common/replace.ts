@@ -15,11 +15,13 @@ export const REPLACE_EXIT = {
   /** 비운 뒤에 실패했다. 원래 파일은 일부만 있고 임시 파일이 남아 있다 */
   broken: 13,
   /** 서버에 견줄 것(cmp, cksum)이 없다 */
-  noCompare: 14
+  noCompare: 14,
+  /** 임시 폴더에 못 들어갔거나 우리가 만든 그대로가 아니다 */
+  folder: 15
 } as const
 
 /** 비우기 전의 실패: 원래 파일은 그대로다 */
-export const UNTOUCHED_EXITS: readonly number[] = [REPLACE_EXIT.noTemp, REPLACE_EXIT.target, REPLACE_EXIT.notWritable, REPLACE_EXIT.noCompare]
+export const UNTOUCHED_EXITS: readonly number[] = [REPLACE_EXIT.noTemp, REPLACE_EXIT.target, REPLACE_EXIT.notWritable, REPLACE_EXIT.noCompare, REPLACE_EXIT.folder]
 
 export interface Pair {
   temp: string
@@ -31,17 +33,13 @@ export interface Pair {
  * 임시 파일이 있는 폴더에 들어간다. 이름으로 다시 열면 폴더에 쓸 수 있는 남이 그 사이에 링크와 맞바꿀 수 있어서,
  * 들어간 뒤에는 상대 이름으로만 쓴다(폴더를 바꿔치기해도 들어간 곳은 그대로고, 그 안에는 나만 넣는다).
  * onlyMine은 주인만 봐서 모자라다: 내 것이지만 남이 쓸 수 있는 다른 폴더를 우리 이름으로 옮겨 놓을 수 있다.
- * 남의 쓰기 권한이 있는데 chmod가 먹으면 우리가 만든 것이 아니다. 안 먹으면 권한을 저장하지 않는 디스크(exFAT, CIFS)
+ * 남의 쓰기 권한이 있으면 우리가 만든 것이 아니다. 고쳐 보지 않고(chmod하면 남의 폴더의 권한을 바꾼다) 바로 거절한다
  */
 const ENTER = [
   'enter() {',
-  `cd -P -- "$1" 2>/dev/null || return ${REPLACE_EXIT.noTemp}`,
-  ...onlyMine(`return ${REPLACE_EXIT.noTemp}`, false),
-  'case $(ls -ld .) in',
-  '?????w*|????????w*)',
-  'chmod u=rwx,go= . 2>/dev/null',
-  `case $(ls -ld .) in ?????w*|????????w*) ;; *) return ${REPLACE_EXIT.noTemp};; esac;;`,
-  'esac',
+  `cd -P -- "$1" 2>/dev/null || return ${REPLACE_EXIT.folder}`,
+  ...onlyMine(`return ${REPLACE_EXIT.folder}`, false),
+  `case $(ls -ld .) in ?????w*|????????w*) return ${REPLACE_EXIT.folder};; esac`,
   '}'
 ]
 
