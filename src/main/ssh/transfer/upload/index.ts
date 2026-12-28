@@ -278,6 +278,9 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
         let temp: string | undefined
         let kept = false
         let sent = 0
+        /** 덮어쓰기 명령에 넘겼다. 아니면 여기서 남은 수를 줄인다 */
+        let handed = false
+        let ended: unknown
         try {
           let mode = job.mode
           if (mode === 'overwrite') {
@@ -314,6 +317,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
                 throw error
               }
             )
+            handed = true
             return { later }
           }
           const final = await place(session, temp, folder, job.name, mode)
@@ -324,11 +328,13 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
           // SFTP는 꽉 찬 것을 따로 알려주지 않는다. 남은 자리가 덜 보낸 것보다 적으면 그 때문이다(임시 파일을 지우기 전에 잰다)
           if (failure instanceof UploadError && failure.kind === 'failed') {
             const free = await serverFree(session, folder)
-            if (free === 0 || (free !== undefined && free < job.source.size - sent)) throw new UploadError('disk-full')
+            if (free === 0 || (free !== undefined && free < job.source.size - sent)) throw (ended = new UploadError('disk-full'))
           }
-          throw failure
+          throw (ended = failure)
         } finally {
           if (temp && !kept && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
+          // 덮어쓰기에 가지 못한 것이 마지막이어도 줄이 끝나기 전에 폴더를 치운다
+          if (job.mode === 'overwrite' && !handed) await replaced(ended)
         }
       },
       reason: reasonOf,

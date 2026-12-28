@@ -106,29 +106,40 @@ export function replaceScript(pairs: Pair[], marks: SaveMarks): Script {
     'rm -f "$1" "$1.began"',
     'return 0',
     '}',
-    // run: 이 폴더에서 덮어쓰는 셸의 pid. 결과를 못 받은 앱이 아직 도는지 본다(runningScript). 이 셸의 지금 폴더가
-    // 그 폴더여야 해서 하위 셸에서 들어가지 않는다
-    ...[...folders].flatMap(([dir, puts]) => [`enter ${shQuoted(dir)}; here=$?`, `[ "$here" != 0 ] || echo $$ 2>/dev/null > ./run || here=${REPLACE_EXIT.noTemp}`, ...puts, '[ "$here" != 0 ] || rm -f ./run'])
+    // run: 이 폴더의 것을 덮을 셸의 pid. 결과를 못 받은 앱이 아직 도는지 본다(runningScript). 뒤의 폴더도 지켜지게
+    // 덮기 시작하기 전에 모든 폴더에 적는다. 이 셸의 지금 폴더로 보므로 하위 셸에서 들어가지 않는다
+    ...[...folders.keys()].flatMap((dir, n) => [`d${n}=${shQuoted(dir)}`, `enter "$d${n}" 2>/dev/null && echo $$ 2>/dev/null > ./run`]),
+    ...[...folders.values()].flatMap((puts, n) => [
+      `enter "$d${n}"; here=$?; entered=$here`,
+      `[ "$here" != 0 ] || [ -s ./run ] || here=${REPLACE_EXIT.noTemp}`,
+      ...puts,
+      // 적다 만 빈 것도 지운다. 남으면 폴더를 치우지 못한다
+      '[ "$entered" != 0 ] || rm -f ./run'
+    ])
   ]
   return { label: '업로드 덮어쓰기', script: `${lines.join('\n')}\n`, requester: 'user', risk: 'change' }
 }
 
 /**
- * folder에서 덮어쓰던 셸이 끝났는지. 끝났으면 done을 찍는다. 끄지 않는다.
- * 그 pid가 있고 지금 폴더가 거기면 아직 돈다. /proc가 있는 곳은 같은 사용자의 살아 있는 셸이면 지금 폴더가 읽히므로,
- * 읽히지 않으면 끝난 것이다(거두지 않은 좀비에도 kill -0은 된다). /proc가 없는 곳만 지금 폴더를 못 보면 pid만 본다
+ * folder에 pid를 적은 덮어쓰기가 끝났는지. 끝났으면 done을 찍는다. 끄지 않는다.
+ * 그 pid가 있고 지금 폴더가 우리 임시 폴더 이름의 모양이면 아직 돈다(한 글이 폴더 여럿을 돈다). 경로 전체를 견주지
+ * 않는 것은 lsof가 LC_ALL=C에서 한글을 \\xed처럼 찍기 때문이다. /proc가 있는 곳은 같은 사용자의 살아 있는 셸이면
+ * 지금 폴더가 읽히므로, 읽히지 않으면 끝난 것이다(거두지 않은 좀비에도 kill -0은 된다). /proc가 없는 곳만 지금 폴더를
+ * 못 보면 pid만 본다
  */
 export function runningScript(folder: string, { done }: Pick<SaveMarks, 'done'>): Script {
   const lines = [
     `done=${shQuoted(done)}`,
     `cd -P -- ${shQuoted(folder)} 2>/dev/null || { printf '%s\\n' "$done"; exit 0; }`,
-    'p=; { read -r p < ./run; } 2>/dev/null',
+    // 남이 놓은 FIFO를 열고 멈추지 않게
+    'p=; if [ -f ./run ] && [ ! -L ./run ]; then { read -r p < ./run; } 2>/dev/null; fi',
     "case $p in ''|*[!0-9]*) p=;; esac",
     'if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',
-    'if [ -e /proc/self/cwd ]; then [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" != "$(pwd -P)" ] || exit 0',
+    'if [ -e /proc/self/cwd ]; then c=$(readlink "/proc/$p/cwd" 2>/dev/null)',
     'else l=$(command -v lsof) || l=/usr/sbin/lsof; c=$("$l" -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n \'s/^n//p\')',
-    '[ -n "$c" ] && [ "$c" != "$(pwd -P)" ] || exit 0',
+    '[ -n "$c" ] || exit 0',
     'fi',
+    `case \${c##*/} in .infradesk-${'?'.repeat(24)}) exit 0;; esac`,
     'fi',
     `printf '%s\\n' "$done"`
   ]

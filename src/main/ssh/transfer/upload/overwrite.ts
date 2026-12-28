@@ -49,7 +49,6 @@ export interface ReplacerOptions {
 
 /** 결과를 못 받은 덮어쓰기. 서버에서 아직 돌 수 있다 */
 interface Unsure {
-  bound: Bound
   /** 그 글이 일하던 임시 폴더 */
   folder: string
   target: string
@@ -94,7 +93,8 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     const wanted = new Set(going.map(({ item }) => item.target))
     const until = performance.now() + wait.maxMs
     for (;;) {
-      const earlier = (unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target) && sameBound(one.bound, going[0]!.item.bound))
+      // 끊긴 뒤 서버 정보를 고쳤어도 살핀다. 다른 서버면 그 난수 폴더가 없어서 바로 풀린다
+      const earlier = (unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target))
       for (const folder of new Set(earlier.map((one) => one.folder))) {
         const done = `infradesk-done-${randomBytes(12).toString('hex')}`
         const ran = await runScript({ connection, server: { id: server.id, name: server.name }, log }, runningScript(folder, { done }), { signal: closing.signal })
@@ -167,8 +167,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             }
             // 여기부터는 임시 파일이 하나뿐인 온전한 새 내용일 수 있다. 지우지 않는다
             else if (exit === undefined) {
-              const { bound, target } = one.item
-              unsure.set(server.id, [...(unsure.get(server.id) ?? []), { bound, folder: folderOf(temp), target }])
+              unsure.set(server.id, [...(unsure.get(server.id) ?? []), { folder: folderOf(temp), target: one.item.target }])
               settle(one, new Warned(`덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${temp}에 있어요`))
             }
             else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
