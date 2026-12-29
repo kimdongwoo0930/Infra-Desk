@@ -713,6 +713,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       line.unready = false
     }
     await line.work.folders(hands, signal, (name) => (line.shown.name = name))
+    // 파일이 없는 줄은 폴더에만 붙는다
+    if (line.work.marked) line.shown.marked = true
   }
 
   /** 서버의 줄을 정한 수까지 돌린다 */

@@ -63,7 +63,7 @@ export interface Placing {
    */
   server?: number
   onlyMine?: true
-  /** 이름을 주기 앞서 임시 파일에 할 일. 읽기 전용이 되기 전이다 */
+  /** 이름을 주기 앞서 임시 파일에 할 일. 읽기 전용이 되기 전이다. 던지면 이름을 주지 않는다 */
   mark?: (temp: string) => Promise<unknown>
   /** 번호가 붙은 이름을 주기 앞서 */
   trying?: (name: string) => void
@@ -74,7 +74,11 @@ export interface Placing {
 export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, server, onlyMine, mark, trying, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
   // 표시 없이 진짜 이름이 되는 틈이 없게. 덮어쓰기의 '바뀌었는지'를 보는 것보다도 앞이다
-  await mark?.(temp)
+  if (mark) {
+    await mark(temp)
+    // 느린 디스크에서는 몇 초다. 그사이 폴더가 링크로 바뀌었을 수 있다
+    await inside(root, folder)
+  }
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)
@@ -125,20 +129,24 @@ export async function place(root: string, temp: string, folder: string, name: st
 /**
  * 폴더를 만든다. merge: 이미 있으면 그 안에 넣고 권한은 두어 둔다. 링크나 파일이면 그만둔다.
  * 새로 만드는 것의 권한: 서버의 것(server)에 주인의 것을 더하고 umask를 거친다
+ * mark: 새로 만든 폴더에, 안을 채우기 전에 할 일. ours(앞에서 우리가 만든 것)면 이미 있어도 다시 한다.
  * 돌려주는 것은 쓸 폴더의 경로
  */
-export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false, server?: number): Promise<string> {
+export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false, server?: number, mark?: (path: string) => Promise<unknown>, ours = false): Promise<string> {
   await inside(root, parent)
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const path = join(parent, numbered(name, n, true))
     try {
       await mkdir(path, onlyMine ? 0o700 : server === undefined ? undefined : (server & 0o777) | 0o700)
+      await mark?.(path)
       return path
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw localError(error)
     }
     if (mode === 'merge') {
       if (!(await kindAt(path))?.isDirectory()) throw new LocalError('unsafe')
+      // 만들고 표시를 붙이기 전에 꺼졌을 수 있다
+      if (ours) await mark?.(path)
       return path
     }
     if (mode === 'fail') break

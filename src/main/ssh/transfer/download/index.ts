@@ -210,12 +210,16 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
       async folders(_hands, signal, named) {
         const redo = tried
         tried = true
+        // macOS는 앱(폴더)을 열 때 폴더의 표시를 본다
+        const mark = data.settings.get().files.markDownloads ? async (path: string) => void ((await marker(path)) && (made.marked = true)) : undefined
         for (const folder of item.folders) {
           if (signal.aborted) return
           // 이어 할 때는 앞에서 만든 그 폴더에
           const parent = folder.parent?.path ?? root
           const again = folder.path !== undefined
-          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, asRoot, folder.source.mode)
+          const reused = again || (redo && folder.parent !== undefined)
+          // 있던 폴더에 합치는 것은 우리가 만든 것이 아니다
+          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, reused ? 'merge' : folder.mode, asRoot, folder.source.mode, mark, reused && folder.mode !== 'merge')
           if (!folder.parent) {
             made.path = folder.path
             named(basename(folder.path))
@@ -330,7 +334,13 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           if (done) return finished(done)
           let marked = false
           // 설정은 끝나는 파일마다 본다
-          const mark = data.settings.get().files.markDownloads ? async (path: string) => void (marked = await marker(path)) : undefined
+          const mark = data.settings.get().files.markDownloads
+            ? async (path: string): Promise<void> => {
+                marked = await marker(path)
+                // 붙이는 동안 취소했거나 멈췄으면 이름을 주지 않는다
+                if (signal.aborted) throw new DownloadError('cancelled')
+              }
+            : undefined
           try {
             finished(await place(root, temp, folder, job.name, job.mode, { expected, server, ...(asRoot && { onlyMine: true }), mark, trying: context.trying }))
             if (marked) made.marked = true
