@@ -15,6 +15,10 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
   const open = new Set<Socket>()
   /** 건넨 양 */
   const moved = { up: 0, down: 0 }
+  /** 서버의 답만 버린다. 보낸 것은 닿는데 답을 잃는다 */
+  let muted = false
+  /** 서버의 답을 이만큼 더 늦춘다 */
+  let lagged = 0
   const pipe = (from: Socket, to: Socket, way: keyof typeof moved, speed?: number): void => {
     let free = performance.now()
     let last = Promise.resolve()
@@ -25,13 +29,13 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
       if (speed && held > 64 * 1024) from.pause()
       const arrived = performance.now()
       free = Math.max(free, arrived) + (speed ? (data.length / speed) * 1000 : 0)
-      const due = Math.max(arrived + delayMs, free)
+      const due = Math.max(arrived + delayMs + (way === 'down' ? lagged : 0), free)
       last = last.then(
         () =>
           new Promise<void>((done) => {
             const write = (): void => {
               held -= data.length
-              if (!to.destroyed) {
+              if (!to.destroyed && !(muted && way === 'down')) {
                 to.write(data)
                 moved[way] += data.length
               }
@@ -72,5 +76,7 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     cut()
     front.close()
   })
-  return { port: (front.address() as AddressInfo).port, cut, moved, freeze, accepted: (): number => accepted }
+  const mute = (on: boolean): void => void (muted = on)
+  const lag = (ms: number): void => void (lagged = ms)
+  return { mute, lag, port: (front.address() as AddressInfo).port, cut, moved, freeze, accepted: (): number => accepted }
 }

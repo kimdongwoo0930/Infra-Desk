@@ -77,6 +77,9 @@ export interface SftpChannel {
 /** sftp()가 실패한 까닭: SFTP가 시작하기 전에 SFTP가 아닌 글이 왔다. 셸 설정이 글을 찍는 서버다 */
 export const SFTP_NOISE = 'sftp-noise'
 
+/** channel()이 실패한 까닭: 연결이 끊겨 답을 못 받았다. 명령이 서버에서 돌고 있을 수 있다 */
+export const CHANNEL_LOST = 'channel-lost'
+
 /** 지문을 통과했고 서버의 서명까지 확인된 연결 */
 export interface VerifiedConnection {
   /** 한 번만 */
@@ -199,7 +202,8 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
         new Promise((resolve, reject) => {
           if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
           try {
-            client.exec(command, (error, channel) => (error ? reject(error) : resolve(channel)))
+            // ssh2는 끊기면 기다리던 것을 거절과 같은 말('Unable to exec')로 끝낸다. 'close'를 먼저 알리므로 그때 lost는 이미 있다
+            client.exec(command, (error, channel) => (error ? reject(lost ? new Error(CHANNEL_LOST) : error) : resolve(channel)))
           } catch (error) {
             reject(error)
           }

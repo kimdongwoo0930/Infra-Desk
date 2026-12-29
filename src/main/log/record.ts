@@ -16,7 +16,7 @@ export interface CommandEntry {
   label: string
   /** 서버에 보낸 글. 코드에 적힌 글과, 파일 명령에는 그 경로(8진수로 바꾸기 전의 글) */
   command: string
-  result: 'ok' | 'refused' | 'too-big' | 'timeout' | 'cancelled'
+  result: 'ok' | 'refused' | 'lost' | 'too-big' | 'timeout' | 'cancelled'
   /** result가 ok일 때. 서버가 알려주지 않으면 null */
   exit?: number | null
   ms: number
