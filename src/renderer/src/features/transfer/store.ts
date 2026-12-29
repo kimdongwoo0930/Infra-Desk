@@ -172,24 +172,27 @@ export function watchTransfers(): () => void {
   }
 }
 
-/** 창의 표에 적는 것: 업로드는 올릴 폴더, 다운로드는 줄의 이름(서버의 경로는 화면이 모른다) */
-const askLine = async (line: Transfer, must: boolean): Promise<boolean> =>
-  (await askTransfer(line.serverId, line.direction, { items: [line.direction === 'upload' ? (line.folder ?? '') : line.name], must })) === 'admin'
+/** 창의 표에 적는 것: 업로드는 올릴 폴더, 다운로드는 창이 맡는 줄들의 이름(서버의 경로는 화면이 모른다) */
+const askLine = async (line: Transfer, must: boolean, together: Transfer[] = [line]): Promise<boolean> =>
+  (await askTransfer(line.serverId, line.direction, { items: line.direction === 'upload' ? [line.folder ?? ''] : together.map((one) => one.name), must })) === 'admin'
 
 /** 창 한 번이 맡는 줄: 업로드는 폴더마다, 다운로드는 서버마다 */
 const coverKey = (line: Transfer): string => `${line.serverId}\0${line.direction}\0${line.direction === 'upload' ? line.folder : ''}`
 
-/** 줄 하나를 이어 한다. 앱이 창을 거치라고 하면 띄운다. false면 사용자가 창을 닫았다 */
-async function resumeLine(line: Transfer, answer?: 'source' | 'target', count?: number, covered?: Set<string>): Promise<boolean> {
-  if (!covered?.has(coverKey(line))) {
+/**
+ * 줄 하나를 이어 한다. 앱이 창을 거치라고 하면 띄운다. false면 사용자가 창을 닫았다.
+ * covered: 앞의 창이 맡은 줄. together: 창을 띄우면 그 창이 맡는 줄
+ */
+async function resumeLine(line: Transfer, answer?: 'source' | 'target', count?: number, covered?: Set<number>, together: Transfer[] = [line]): Promise<boolean> {
+  if (!covered?.has(line.id)) {
     const result = await api.transfers.resume(line.id, answer, count)
     if (result.ok) return true
     if (result.code !== 'need-admin') {
       warn(result.message)
       return true
     }
-    if (!(await askLine(line, true))) return false
-    covered?.add(coverKey(line))
+    if (!(await askLine(line, true, together))) return false
+    for (const one of together) covered?.add(one.id)
   }
   // 답은 창을 거친 뒤에도 그대로
   const result = await api.transfers.resume(line.id, answer, count, true)
@@ -232,11 +235,13 @@ export async function resumeAll(...serverIds: string[]): Promise<void> {
   try {
     await Promise.all(serverIds.map((serverId) => api.transfers.resumeAll(serverId)))
     const waiting = (all: Transfer[]): Transfer[] => all.filter((t) => serverIds.includes(t.serverId) && t.state === 'paused' && t.needsPassword)
-    const covered = new Set<string>()
-    for (const { id } of waiting(await api.transfers.list())) {
-      // 앞의 창이 떠 있는 동안 지웠거나 이어졌을 수 있다
-      const line = waiting(await api.transfers.list()).find((t) => t.id === id)
-      if (line && !(await resumeLine(line, undefined, undefined, covered))) return
+    const covered = new Set<number>()
+    const first = waiting(await api.transfers.list()).map((t) => t.id)
+    for (const id of first) {
+      // 앞의 창이 떠 있는 동안 지웠거나 이어졌을 수 있다. 그사이 새로 생긴 줄은 맡지 않는다
+      const now = waiting(await api.transfers.list()).filter((t) => first.includes(t.id))
+      const line = now.find((t) => t.id === id)
+      if (line && !(await resumeLine(line, undefined, undefined, covered, now.filter((t) => coverKey(t) === coverKey(line))))) return
     }
   } finally {
     resumingAll = false

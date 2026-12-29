@@ -41,9 +41,12 @@ export interface AsRoot {
  * "남이 쓸 수 있다"를 정하는 하나뿐인 셸 함수. open_to_others 권한글자(ls -ldn) gid 경로: 0이면 남이 쓸 수 있다.
  * 모르면 남이 쓸 수 있는 쪽이다. 부르는 글의 변수와 겹치지 않게 이름은 _로 시작한다. set -f 안에서 부른다.
  * - others 쓰기는 늘 남이 쓸 수 있다
+ * - 권한 글자를 못 읽었으면(10자보다 짧으면) 남이 쓸 수 있다
  * - 리눅스: 그룹 쓰기가 없으면 아니다(POSIX ACL의 쓰기는 mask로 그룹 자리에 보인다). 있으면 ACL(+)이 있거나 ls가 +를 찍는지
- *   모르면(busybox) 남이 쓸 수 있다. 로그인한 사용자 혼자 쓰는 그룹(우분투의 umask 0002)만 괜찮다
- * - 맥: 그룹 쓰기는 0(wheel)·80(admin)만 괜찮다. ACL의 allow에 쓰는 권한이 있으면 남이 쓸 수 있다
+ *   모르면(busybox) 남이 쓸 수 있다. 로그인한 사용자 혼자 쓰는 그룹(우분투의 umask 0002)만 괜찮다. 혼자인지는 구성원 칸과
+ *   계정·그룹의 전체 목록으로 본다(기본 그룹이 같은 계정은 구성원 칸에 없다). 그룹 0은 구성원 칸만 본다(RHEL의 operator 같은 계정)
+ * - 맥: 그룹 쓰기는 0(wheel)·80(admin)만 괜찮다. ACL의 allow에 쓰는 권한이 있으면 남이 쓸 수 있고, 이때는 _by_acl=1이다.
+ *   맥은 sticky보다 ACL의 delete_child를 먼저 볼 수 있어서 sticky여도 지나가지 않는다
  * - 그 밖: 그룹 쓰기는 0만. +가 있으면 남이 쓸 수 있다
  */
 export const othersRule = (uid: number): string[] => [
@@ -59,7 +62,12 @@ export const othersRule = (uid: number): string[] => [
   'IFS=,; for _x in $_members; do case $_x in root|"$_user") ;; *) unset IFS; return 1;; esac; done; unset IFS; return 0',
   'fi',
   '[ "$_primary" = "$_gid" ] && [ "$_gname" = "$_user" ] || return 1',
-  `case $_members in ''|"$_user") return 0;; esac; return 1`,
+  `case $_members in ''|"$_user") ;; *) return 1;; esac`,
+  // 목록을 못 받았거나 그 안에 내 줄이 없으면 다 받은 것이 아니다
+  '_all=$(getent passwd) && [ -n "$_all" ] || return 1',
+  `printf '%s\\n' "$_all" | awk -F: -v g="$_gid" -v u=${uid} '$3 == u { mine = 1 } $4 == g && $3 != u { other = 1 } END { exit !(mine && !other) }' || return 1`,
+  '_all=$(getent group) && [ -n "$_all" ] || return 1',
+  `printf '%s\\n' "$_all" | awk -F: -v g="$_gid" -v n="$_gname" '$3 == g { if (($1 "") == (n "")) mine = 1; else other = 1 } END { exit !(mine && !other) }'`,
   '}',
   'private_group() {',
   "case $1 in ''|*[!0-9]*) return 1;; esac",
@@ -77,6 +85,10 @@ export const othersRule = (uid: number): string[] => [
   'return 0',
   '}',
   'open_to_others() {',
+  '_by_acl=',
+  'case $1 in ??????????*) ;; *) return 0;; esac',
+  // 맥의 ACL은 권한 글자보다 먼저 본다. others 쓰기가 있는 sticky 폴더에 ACL도 있을 수 있다
+  'if [ "$_os" = Darwin ] && mac_acl_write "$3"; then _by_acl=1; return 0; fi',
   'case $1 in ????????w*) return 0;; esac',
   'case $_os in',
   'Linux)',
@@ -87,7 +99,7 @@ export const othersRule = (uid: number): string[] => [
   'return 0;;',
   'Darwin)',
   'case $1 in ?????w*) [ "$2" = 0 ] || [ "$2" = 80 ] || return 0;; esac',
-  'mac_acl_write "$3"; return;;',
+  'return 1;;',
   '*)',
   'case $1 in *+) return 0;; esac',
   'case $1 in ?????w*) [ "$2" = 0 ] || return 0;; esac',
@@ -110,6 +122,8 @@ const folderWalk = (uid: number): string[] => [
   // 진짜 경로에는 링크가 없다. 있으면 본 뒤에 바꿔 놓은 것이다
   `case $m in l*) exit ${SAVE_EXIT.unsafeFolder};; esac`,
   'if open_to_others "$m" "$g" "$p"; then',
+  // ACL로 연 곳은 sticky여도 안 된다
+  `[ -z "$_by_acl" ] || exit ${SAVE_EXIT.unsafeFolder}`,
   `case $m in ?????????[tT]*) ;; *) exit ${SAVE_EXIT.unsafeFolder};; esac`,
   `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
   'fi',

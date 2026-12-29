@@ -31,7 +31,8 @@ export function sweepScript({ folder, names, remove, own, uid }: Sweep, { start,
     // 없어진 것은 치운 것이다
     `cd -P -- "$d" 2>/dev/null || { if [ -e "$d" ] || [ -L "$d" ]; then exit ${REFUSED}; fi; ${finish}; exit 0; }`,
     ...(own
-      ? onlyMine(`exit ${REFUSED}`, true)
+      ? // 우리 이름이 링크로 바뀌었으면 들어간 곳의 이름이 다르다. 그 너머가 root의 0700 폴더일 수 있다
+        ['w=$(pwd -P)', `[ "\${w##*/}" = ${shQuoted(folder.slice(folder.lastIndexOf('/') + 1))} ] || exit ${REFUSED}`, ...onlyMine(`exit ${REFUSED}`, true)]
       : [...othersRule(uid), 'set -- $(ls -ldn .)', `{ [ "$3" = 0 ] || [ "$3" = ${uid} ]; } || exit ${REFUSED}`, `if open_to_others "$1" "$4" .; then exit ${REFUSED}; fi`]),
     ...(names.length ? [`rm -f -- ${names.map((name) => shQuoted(`./${name}`)).join(' ')} || exit ${REFUSED}`] : []),
     ...(remove ? [`cd / && rmdir -- "$d" 2>/dev/null || [ ! -e "$d" ] || exit ${REFUSED}`] : []),

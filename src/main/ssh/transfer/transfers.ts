@@ -80,7 +80,8 @@ export function createTransfers(options: TransfersOptions) {
     } else {
       const read = await readPlan(plan, localNode)
       const head = read && uploadHead(read.head)
-      if (!there || !read || !head || read.item.files.length !== line.files) return []
+      // 창이 말하는 폴더(state.json)와 올리는 폴더(계획)가 다르면 버린다
+      if (!there || !read || !head || head.folder !== line.folder || read.item.files.length !== line.files) return []
       if (!partials.every((partial) => uploadTemp(head.root, partial)) || !paths.every((path) => path === null || under(head.root, path))) return []
       work = up.restore({ direction: 'upload', ...head, item: read.item }, paths, line.admin === true)
     }
