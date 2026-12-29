@@ -301,7 +301,6 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
       })
     },
     settled,
-    /** 결과를 모르는 덮어쓰기. 적어 두었다가 다시 넣는다 */
     /** 치우기가 본다: 임시 폴더의 글이 아직 도는지 */
     overwriting(server: Server, session: Session, connection: VerifiedConnection): Overwriting {
       const hands = userHands(server, session, connection, log)
@@ -311,6 +310,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
         ended: (folder) => ask(server, hands, [folder]).then((running) => !running.size, () => false)
       }
     },
+    /** 결과를 모르는 덮어쓰기. 적어 두었다가 다시 넣는다 */
     unsure: (): [string, Unsure[]][] => [...unsure].filter(([, list]) => list.length),
     restore(saved: [string, Unsure[]][]): void {
       for (const [serverId, list] of saved) unsure.set(serverId, list)
