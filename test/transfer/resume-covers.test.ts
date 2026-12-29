@@ -125,16 +125,17 @@ test('셸이 없는 서버의 올리기는 답만 잃은 것을 올릴 때 적�
 })
 
 test('폴더의 물음에는 어느 파일인지 같이 오고, 본 것과 수가 다른 답은 받지 않고 다시 보인다', { skip }, async (t) => {
-  const s = await boxed(t, { ...options, filesPerServer: 2 }, { slow })
+  // 천천히 받고 파일을 크게: 한 파일이 늦게 시작해도 둘 다 도는 중인 때가 있다
+  const s = await boxed(t, { ...options, filesPerServer: 2 }, { slow: { downRate: 6 * MB } })
   mkdirSync(s.at('dir'))
-  for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE / 2))
+  for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE))
   const look = ok(await s.transfers.look(s.id, [s.at('dir')]))
   ok(await s.transfers.start(s.id, look.ticket, []))
   // 두 파일 모두 이어 붙일 만큼(resumeMin) 넘게 받은 뒤에 끊는다. 모자란 파일은 묻지 않고 처음부터 한다
   const all = (): string[] => (readdirSync(s.into, { recursive: true }) as string[]).filter((name) => name.endsWith('.part'))
-  await until(() => all().length === 2 && all().every((name) => statSync(join(s.into, name)).size > MB * 1.5), '둘 다 받는 중', 20_000)
-  await cutAt(s, MB * 3)
-  for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE / 2 + 1))
+  await until(() => all().length === 2 && all().every((name) => statSync(join(s.into, name)).size > MB * 3), '둘 다 받는 중', 30_000)
+  await cutAt(s, MB * 6)
+  for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE + 1))
   await again(s)
   assert.deepEqual([line(s).state, line(s).ask?.count, line(s).ask?.places?.sort()], ['asking', 2, ['a', 'b']])
   s.transfers.resume(line(s).id, 'source', 1)
