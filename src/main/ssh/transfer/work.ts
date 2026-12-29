@@ -22,6 +22,8 @@ export interface FileContext {
   accepted: Accepted | undefined
   /** 끊겼다 이어 하는 줄이다 */
   interrupted: boolean
+  /** 전에 잡았던 파일이다 */
+  again: boolean
   /** 지난번에 받는 쪽에 주려던 이름(번호가 붙은 것) */
   tried: string | undefined
   trying(name: string): void

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test, type TestContext } from 'node:test'
@@ -76,4 +76,43 @@ test('강제로 꺼지고 이어서 끝내면 남지 않는다', { skip: skipBox
   await last.exited
   assert.equal(last.end()?.end[0]?.state, 'done', `${last.errors()} ${JSON.stringify(last.end())}`)
   check()
+})
+
+test('만들기 앞서 적은 것만 남은 채 꺼져도, 그 뒤에 이름까지 받은 파일을 다시 올리지 않는다', { skip: skipBoxed, timeout: 60_000 }, async (t) => {
+  const s = await boxed(t, {}, { slow: { delayMs: 60, rate: MB } })
+  const from = join(s.into, 'photos')
+  mkdirSync(from)
+  for (let n = 0; n < 4; n++) writeFileSync(join(from, `f${n}`), randomBytes(60_000))
+  // 저장이 늦어 다음 저장이 오지 않는다
+  const options = { dataDir: s.dir, saveMs: 60_000, online: () => true, idleMs: () => 60_000 }
+  let app = s.reopen(options)
+  t.after(() => app.closeAll())
+  await app.loaded
+  const look = ok(await app.lookUpload(s.id, s.at(), [from]))
+  ok(await app.start(s.id, look.ticket, []))
+  const saved = join(s.dir, 'transfers')
+  const then = join(s.dir, 'then')
+  /** 만들기 앞서 적은 때: 옮기던 것이 있고 도중의 값은 없다 */
+  const making = (): boolean => {
+    try {
+      const state = JSON.parse(readFileSync(join(saved, 'state.json'), 'utf8'))
+      return state.left?.[0]?.[1]?.length > 0 && state.lines[0].ledger.partials.length === 0
+    } catch {
+      return false
+    }
+  }
+  await until(making, '만들기 전 저장', 20_000)
+  cpSync(saved, then, { recursive: true })
+  await until(() => app.list()[0]!.state === 'done', '끝', 30_000)
+  app.closeAll()
+  await app.idle()
+  rmSync(saved, { recursive: true })
+  cpSync(then, saved, { recursive: true })
+
+  app = s.reopen(options)
+  await app.loaded
+  app.resume(app.list()[0]!.id)
+  await until(() => !['waiting', 'running', 'paused'].includes(app.list()[0]!.state), '이어서', 30_000)
+  assert.deepEqual([app.list()[0]!.state, app.list()[0]!.message], ['done', undefined])
+  assert.deepEqual(readdirSync(s.at('photos')).sort(), ['f0', 'f1', 'f2', 'f3'])
 })

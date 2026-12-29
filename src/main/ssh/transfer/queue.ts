@@ -579,6 +579,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         },
         accepted: ledger.accepted.get(index),
         interrupted: ledger.interrupted,
+        again: ledger.again(index),
         tried: ledger.tried.get(index),
         trying: (name) => {
           ledger.tried.set(index, name)

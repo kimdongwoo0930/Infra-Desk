@@ -60,6 +60,8 @@ export class Ledger {
   readonly asks = new Map<number, Ask>()
   readonly accepted = new Map<number, Accepted>()
   readonly tried = new Map<number, string>()
+  /** 한 번 잡았다가 다시 잡은 것. 받는 쪽에 이미 만들었을 수 있는 것은 이것뿐이다(next 뒤의 것은 만든 적이 없다) */
+  private readonly retaken = new Set<number>()
   /** 끊겼다 이어 하는 줄. 받는 쪽에 있는 것이 우리가 넣은 것일 수 있다 */
   interrupted = false
 
@@ -80,12 +82,18 @@ export class Ledger {
     const [again] = this.redo
     const index = again ?? (this.next < this.total ? this.next++ : undefined)
     if (index === undefined) return undefined
+    if (again !== undefined) this.retaken.add(index)
     this.redo.delete(index)
     this.busy.add(index)
     return index
   }
 
+  again(index: number): boolean {
+    return this.retaken.has(index)
+  }
+
   done(index: number): void {
+    this.retaken.delete(index)
     this.busy.delete(index)
     this.partials.delete(index)
     this.accepted.delete(index)

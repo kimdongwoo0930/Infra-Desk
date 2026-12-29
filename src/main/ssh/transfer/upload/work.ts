@@ -187,7 +187,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         }
       },
       async file(index, context) {
-        const { server, session, signal, progress, named, slots, interrupted, accepted } = context
+        const { server, session, signal, progress, named, slots, interrupted, again: retaken, accepted } = context
         const job = item.files[index]!
         const folder = job.folder?.path ?? root
         const target = joinPath(folder, job.name)
@@ -265,11 +265,12 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
               if (!sameStamp(context.partial!, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
             } else set({ ...partial, replacing: undefined })
           }
-          // 이름을 주고 적기 전에 끊겼다
-          if (partial && !(partial.temp && (await stampAt(session, partial.temp)))) {
-            const name = await arrived(partial)
+          // 이름을 주고 적기 전에 끊겼다. 작은 파일은 만들기 앞서 적은 것에 도중의 값도 없어서, 이 PC의 것으로 견준다
+          const known = partial ?? (interrupted && retaken ? await localAttrs(job.source.path, job.source.follow === true).catch(() => undefined) : undefined)
+          if (known && !(partial?.temp && (await stampAt(session, partial.temp)))) {
+            const name = await arrived(known)
             if (name) {
-              progress(partial.size)
+              progress(known.size)
               return finished(name)
             }
           }
