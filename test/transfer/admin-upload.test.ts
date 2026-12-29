@@ -14,6 +14,7 @@ import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
+import { resumed } from './resume-setup'
 import { boxed } from './setup'
 
 const skip = skipBoxed || process.getuid?.() === 0
@@ -233,7 +234,7 @@ test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일�
   const moved = line().bytesDone
   await unlock()
   ok(s.transfers.resume(line().id, undefined, undefined, true))
-  await ended()
+  await resumed(s)
   assert.deepEqual([line().state, line().filesDone, line().bytesDone >= moved], ['done', 2, true])
   assert.ok(readFileSync(join(srv, 'top', 'kept')).equals(big))
   assert.deepEqual([statSync(join(srv, 'top', 'kept')).ino, modeOf(join(srv, 'top', 'kept'))], [inode, 0o640])
@@ -287,7 +288,7 @@ test('껐다 켠 관리자 줄은 비밀번호를 기억해도 창 없이 돌지
 })
 
 test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 멈춘다', { skip, timeout: 60_000 }, async (t) => {
-  const { s, admin, unlock, pc, srv, write, shut, line, ended, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 4 * MB } })
+  const { s, admin, unlock, pc, srv, write, shut, line, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 4 * MB } })
   mkdirSync(join(pc, 'top'))
   write(join(pc, 'top', 'big'), randomBytes(6 * MB))
   mkdirSync(join(srv, 'top'))
@@ -301,7 +302,7 @@ test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 �
   chmodSync(join(srv, 'top'), 0o777)
   if (!admin.silent(s.data.servers.get(s.id)!)) await unlock()
   s.transfers.resume(line().id, undefined, undefined, true)
-  await ended()
+  await resumed(s)
   assert.deepEqual([line().state, line().message], ['stopped', '남이 바꿀 수 있는 폴더(top)가 있어서 관리자 권한으로 하지 않았어요'])
   assert.equal(existsSync(join(srv, 'top', 'big')), false)
 })

@@ -8,6 +8,7 @@ import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { makeKey } from '../helpers/ssh-practice'
 import { tempDir } from '../helpers/temp'
+import { resumed } from './resume-setup'
 import { boxed } from './setup'
 
 const skip = process.platform === 'win32'
@@ -46,7 +47,7 @@ test('올리다 끊기면 멈춰 두고, 이어 올리면 올린 데부터 한�
   assert.deepEqual([line(s).state, line(s).auto], ['paused', true])
   const before = s.proxy!.moved.up
   s.transfers.resume(line(s).id)
-  await s.settled()
+  await resumed(s)
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
   assert.equal(sha(join(dest, 'big')), sha(local))
   assert.deepEqual(readdirSync(dest), ['big'])
@@ -60,7 +61,7 @@ test('덮어쓰다 올리는 중에 끊겨도 이어 올려 덮는다', { skip }
   await cutAt(s, SIZE / 2)
   const before = s.proxy!.moved.up
   s.transfers.resume(line(s).id)
-  await s.settled()
+  await resumed(s)
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
   assert.equal(sha(join(dest, 'big')), sha(local))
   assert.deepEqual(readdirSync(dest), ['big'])
@@ -75,7 +76,7 @@ test('받다 끊기면 이어 받고, 받은 것을 다시 받지 않는다', { 
   await cutAt(s, SIZE / 2)
   const before = s.proxy!.moved.down
   s.transfers.resume(line(s).id)
-  await s.settled()
+  await resumed(s)
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
   assert.equal(sha(s.local('big')), sha(s.at('big')))
   assert.deepEqual(s.files(), ['big'])
@@ -133,7 +134,7 @@ test('실패한 파일이 있는 줄은 그 파일만 다시 한다', { skip }, 
   // 다시 받았는지 보게, 이미 받은 것을 지운다
   rmSync(s.local('d', 'a'))
   s.transfers.resume(line(s).id)
-  await s.settled()
+  await resumed(s)
   assert.deepEqual([line(s).state, line(s).left, line(s).message, line(s).filesDone, line(s).bytesDone], ['done', undefined, undefined, 3, 3])
   assert.deepEqual(s.files(), ['d', 'd/b', 'd/c'])
 })

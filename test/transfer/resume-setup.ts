@@ -1,4 +1,5 @@
 // 끊었다 이어 하는 시험들이 같이 쓰는 것
+import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,11 +28,19 @@ export async function cutAt(s: Boxed, bytes: number): Promise<void> {
   await until(() => line(s).state === 'paused', '멈춤')
 }
 
+/**
+ * 이어 하게 한 것이 끝날 때까지. 멈춘 바로 뒤에 누르면 앞의 파일이 정리될 때까지 잠깐 '멈춤'으로 남아서,
+ * settled()는 그 틈에 돌아온다. 정말 다시 멈춘 것은 시간이 지나면 그때의 상태와 글로 실패한다
+ */
+export async function resumed(s: Boxed, ms = 20_000): Promise<void> {
+  await until(() => !['waiting', 'running', 'paused'].includes(line(s).state), '이어 한 것이 끝남', ms).catch(() => assert.fail(`이어 한 것이 끝나지 않았어요: ${line(s).state} ${line(s).message ?? ''}`))
+}
+
 /** 눌러서 이어 하고, 그동안 양쪽으로 건넌 양 */
 export async function again(s: Boxed, answer?: 'source' | 'target') {
   const before = { ...s.proxy!.moved }
   s.transfers.resume(line(s).id, answer)
-  await until(() => !['waiting', 'running', 'paused'].includes(line(s).state), `이어 한 것이 끝남(${line(s).state})`, 20_000)
+  await resumed(s)
   return { up: s.proxy!.moved.up - before.up, down: s.proxy!.moved.down - before.down }
 }
 

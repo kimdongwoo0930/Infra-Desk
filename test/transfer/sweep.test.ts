@@ -69,8 +69,12 @@ test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, tim
   const ours = (): string[] => readdirSync(s.at()).filter((name) => name.startsWith('.infradesk-'))
   assert.equal(ours().length, 1)
   online = true
-  s.transfers.connected(s.id)
-  await until(() => ours().length === 0, '치움', 10_000)
+  // 끊긴 파일의 정리가 끝나야 치울 것으로 적힌다. 그보다 먼저 온 연결은 지나가고 다음 연결 때 치운다
+  for (let n = 0; n < 20 && ours().length; n++) {
+    s.transfers.connected(s.id)
+    await new Promise((done) => setTimeout(done, 500))
+  }
+  assert.equal(ours().length, 0, '치움')
 })
 
 test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 그 폴더의 임시 파일을 치우지 않는다', { skip, timeout: 60_000 }, async (t) => {
