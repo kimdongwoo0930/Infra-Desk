@@ -1,7 +1,10 @@
-// 관리자 권한 업로드·다운로드의 순서: 창을 몇 번, 어느 차례로 띄우고 무엇을 부르는지. api만 가짜
+// 관리자 권한 업로드·다운로드의 순서: 창을 몇 번, 어느 차례로 띄우고 무엇을 부르는지. api만 가짜이고,
+// 화면이 보낸 값은 main의 진짜 검사(createFileHandlers, createTransferHandlers)를 지난다
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { beforeEach, test } from 'node:test'
+import { createFileHandlers } from '../../src/main/ipc/fileHandlers'
+import { createTransferHandlers } from '../../src/main/ipc/transferHandlers'
 import type { Result, Server } from '../../src/shared/models'
 import type { DownloadLook, Transfer } from '../../src/shared/models/transfer'
 
@@ -17,26 +20,45 @@ let locked = new Set<number>()
 const found = (ticket: number, more: Partial<DownloadLook> = {}): Result<DownloadLook> => ({ ok: true, value: { ticket, files: 1, bytes: 1, same: [], skipped: { links: 0, special: 0, badName: 0, denied: 0 }, ...more } })
 const needAdmin = { ok: false as const, code: 'need-admin', message: '', asked: 9 }
 
+/** sudoAsks가 이만큼은 실패한다 */
+let broken = 0
+
+const data = { servers: { get: (id: string) => (id === 's' ? ({ id } as Server) : undefined) } } as unknown as Parameters<typeof createFileHandlers>[1]
+const transfers = createTransferHandlers(
+  {
+    look: async (_id: string, paths: string[]) => (call('look', paths), looked),
+    lookUpload: async (_id: string, folder: string) => (call('lookUpload', folder), looked),
+    lookAsAdmin: async (_id: string, asked: number) => (call('lookAsAdmin', asked), found(2, { admin: true })),
+    lookCancel: () => call('lookCancel'),
+    start: async (_id: string, ticket: number) => (call('start', ticket), { ok: true, value: [ticket] }),
+    resume: (id: number, answer?: string, count?: number, asAdmin?: boolean) => {
+      call('resume', id, answer, count, asAdmin === true)
+      if (!asAdmin && locked.has(id)) return needAdmin
+      lines = lines.map((line) => (line.id === id ? { ...line, state: 'waiting', needsPassword: undefined } : line))
+      return { ok: true, value: true }
+    },
+    resumeAll: () => call('resumeAll'),
+    list: () => lines
+  } as unknown as Parameters<typeof createTransferHandlers>[0],
+  data,
+  async () => null,
+  async () => null
+)
+const files = createFileHandlers(
+  { sudoAsks: async () => (broken-- > 0 ? { ok: false, code: 'failed', message: '물을 수 없어요' } : { ok: true, value: asks }), unlockCancel: () => {} } as unknown as Parameters<typeof createFileHandlers>[0],
+  data
+)
+
+/** preload를 지난 것처럼 모두 약속을 돌려준다 */
+const invoked = <T extends object>(handlers: T): T => Object.fromEntries(Object.entries(handlers).map(([name, handler]) => [name, async (...args: unknown[]) => (handler as (...all: unknown[]) => unknown)(...args)])) as T
+
 Object.assign(globalThis, {
   window: { api: { os: 'mac' } },
   document: { activeElement: null, body: null },
   practice: {
-    transfers: {
-      look: async (_id: string, paths: string[]) => (call('look', paths), looked),
-      lookUpload: async (_id: string, folder: string) => (call('lookUpload', folder), looked),
-      lookAsAdmin: async (_id: string, asked: number) => (call('lookAsAdmin', asked), found(2, { admin: true })),
-      lookCancel: async () => call('lookCancel'),
-      start: async (_id: string, ticket: number) => (call('start', ticket), { ok: true, value: [ticket] }),
-      resume: async (id: number, answer?: string, count?: number, asAdmin?: boolean) => {
-        call('resume', id, answer, count, asAdmin === true)
-        if (!asAdmin && locked.has(id)) return needAdmin
-        lines = lines.map((line) => (line.id === id ? { ...line, state: 'waiting', needsPassword: undefined } : line))
-        return { ok: true, value: true }
-      },
-      resumeAll: async () => call('resumeAll'),
-      list: async () => lines
-    },
-    files: { sudoAsks: async () => ({ ok: true, value: asks }), unlockCancel: async () => {} }
+    // File을 이 PC의 경로로 바꾸는 것은 preload의 일이다
+    transfers: invoked({ ...transfers, lookUpload: (id: string, folder: string) => transfers.lookUpload(id, folder, ['/tmp/picked']) }),
+    files: invoked(files)
   }
 })
 const api = 'export const api = { transfers: globalThis.practice.transfers, files: globalThis.practice.files, groups: {} }; export const terminalSupport = null; export const features = { transfer: true }'
@@ -76,6 +98,7 @@ setNotifier((notice) => void notices.push(notice.title), () => {})
 beforeEach(() => {
   calls.length = 0
   notices.length = 0
+  broken = 0
   asks = { password: true, confirmed: false }
   locked = new Set()
   lines = []
@@ -174,6 +197,18 @@ test('[모두 이어서]의 다운로드 창 하나는 맡는 줄을 모두 보�
   await done
   assert.equal(window_(), null)
   assert.deepEqual(calls.filter(([name, , , , asAdmin]) => name === 'resume' && asAdmin).map(([, id]) => id), [1, 2])
+})
+
+test('[모두 이어서]는 창을 띄우지 못한 줄은 알리고 다음 줄로 간다', async () => {
+  lines = [paused(1, { direction: 'download', folder: undefined }), paused(2)]
+  locked = new Set([1, 2])
+  broken = 1
+  const done = resumeAll('s')
+  await settle()
+  assert.deepEqual([notices, window_()?.work], [['물을 수 없어요'], 'upload'])
+  window_()!.done(true)
+  await done
+  assert.deepEqual(calls.filter(([name, , , , asAdmin]) => name === 'resume' && asAdmin).map(([, id]) => id), [2])
 })
 
 test('[모두 이어서]의 창을 닫으면 거기서 그만둔다', async () => {

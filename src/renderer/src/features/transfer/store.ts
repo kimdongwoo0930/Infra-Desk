@@ -19,7 +19,7 @@ import { applied, bySetting, reached, restOf, toAsk, type Do, type OnSameName } 
 import { active, detailText, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
 import { uploadEnded } from './uploaded'
 import { showMacHow } from '../sudo/macHow'
-import { askTransfer } from '../sudo/ask'
+import { askTransfer, type TransferChoice } from '../sudo/ask'
 
 export interface Row extends Transfer {
   /** 뒤로 가지 않는다 */
@@ -173,8 +173,8 @@ export function watchTransfers(): () => void {
 }
 
 /** 창의 표에 적는 것: 업로드는 올릴 폴더, 다운로드는 창이 맡는 줄들의 이름(서버의 경로는 화면이 모른다) */
-const askLine = async (line: Transfer, must: boolean, together: Transfer[] = [line]): Promise<boolean> =>
-  (await askTransfer(line.serverId, line.direction, { items: line.direction === 'upload' ? [line.folder ?? ''] : together.map((one) => one.name), must })) === 'admin'
+const askLine = (line: Transfer, must: boolean, together: Transfer[] = [line], retry = false): Promise<TransferChoice> =>
+  askTransfer(line.serverId, line.direction, { items: line.direction === 'upload' ? [line.folder ?? ''] : together.map((one) => one.name), must, ...(retry && { retry }) })
 
 /** 창 한 번이 맡는 줄: 업로드는 폴더마다, 다운로드는 서버마다 */
 const coverKey = (line: Transfer): string => `${line.serverId}\0${line.direction}\0${line.direction === 'upload' ? line.folder : ''}`
@@ -191,7 +191,9 @@ async function resumeLine(line: Transfer, answer?: 'source' | 'target', count?: 
       warn(result.message)
       return true
     }
-    if (!(await askLine(line, true, together))) return false
+    const choice = await askLine(line, true, together)
+    // 창을 띄우지 못한 줄은 두고 다음 줄로 간다
+    if (choice !== 'admin') return choice !== 'closed'
     for (const one of together) covered?.add(one.id)
   }
   // 답은 창을 거친 뒤에도 그대로
@@ -218,7 +220,7 @@ export async function retryAsAdmin(line: Transfer): Promise<void> {
   if (resuming.has(line.id)) return
   resuming.add(line.id)
   try {
-    if (!(await askLine(line, false))) return
+    if ((await askLine(line, false, [line], true)) !== 'admin') return
     const result = await api.transfers.resume(line.id, undefined, undefined, true)
     if (!result.ok) warn(result.message)
   } finally {
@@ -348,7 +350,7 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
         if (!look.ok) drop()
       } else if (look.ok && look.value.needsAdmin) {
         const choice = await askTransfer(serverId, way.direction, { items, denied: look.value.skipped.denied })
-        if (choice === 'closed' || !current()) return drop()
+        if (choice === 'closed' || choice === 'failed' || !current()) return drop()
         if (choice === 'admin') {
           look = await asAdmin(look.value.ticket)
           if (!look.ok) drop()

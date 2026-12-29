@@ -24,7 +24,8 @@ export interface TransferTarget {
   must?: boolean
 }
 
-export type TransferChoice = 'admin' | 'without' | 'closed'
+/** failed: 창을 띄우지 못했다(알렸다). closed: 사용자가 닫았다 */
+export type TransferChoice = 'admin' | 'without' | 'closed' | 'failed'
 
 export type SudoAsk = {
   serverId: string
@@ -49,13 +50,17 @@ export const onUnlocked = (listener: (serverId: string) => void): void => void u
 
 let line: Promise<unknown> = Promise.resolve()
 
-function queued(serverId: string, path: string, save?: SaveTarget, work?: AdminVerb, transfer?: TransferTarget): Promise<boolean | 'without'> {
+type Answered = boolean | 'without' | 'failed'
+
+function queued(serverId: string, path: string, save?: SaveTarget, work?: AdminVerb, transfer?: TransferTarget): Promise<Answered> {
   const mine = line.then(async () => {
     // 만들기·이름·붙여넣기의 확인은 폴더마다, 저장은 파일마다. 삭제는 따로 창이 있어 비밀번호만 받는다
-    const asks = await api.files.sudoAsks(serverId, work && work !== 'delete' ? path : save?.path, Boolean(work))
+    // 다운로드는 확인한 폴더를 보지 않는다. 화면은 받을 것의 서버 경로를 모를 수 있어 넘기지 않는다
+    const at = work === 'download' ? undefined : work && work !== 'delete' ? path : save?.path
+    const asks = await api.files.sudoAsks(serverId, at, Boolean(work))
     if (!asks.ok) {
       notify({ tag: `sudo:${serverId}`, tone: 'warning', title: asks.message })
-      return false
+      return 'failed'
     }
     const { password, confirmed } = asks.value
     // 열기는 비밀번호가 필요 없으면(앞의 창에서 받았다) 그대로 간다
@@ -66,7 +71,7 @@ function queued(serverId: string, path: string, save?: SaveTarget, work?: AdminV
       if (open) for (const listener of unlocked) listener(serverId)
       return true
     }
-    return new Promise<boolean | 'without'>((resolve) => {
+    return new Promise<Answered>((resolve) => {
       useSudo.setState({
         asking: {
           serverId,
@@ -94,7 +99,7 @@ function queued(serverId: string, path: string, save?: SaveTarget, work?: AdminV
     })
   })
   line = mine.catch(() => {})
-  return mine.catch((): false => false)
+  return mine.catch((): 'failed' => 'failed')
 }
 
 const opening = new Map<string, Promise<boolean>>()
@@ -103,17 +108,19 @@ const opening = new Map<string, Promise<boolean>>()
 export function askOpen(serverId: string, path: string): Promise<boolean> {
   let waiting = opening.get(serverId)
   if (!waiting) {
-    waiting = queued(serverId, path).then(Boolean).finally(() => opening.delete(serverId))
+    waiting = queued(serverId, path)
+      .then((result) => result === true)
+      .finally(() => opening.delete(serverId))
     opening.set(serverId, waiting)
   }
   return waiting
 }
 
-export const askSave = (serverId: string, target: SaveTarget): Promise<boolean> => queued(serverId, target.path, target).then(Boolean)
+export const askSave = (serverId: string, target: SaveTarget): Promise<boolean> => queued(serverId, target.path, target).then((result) => result === true)
 
 /** 관리자 권한으로 만들기·이름 바꾸기·붙여넣기·삭제. at은 하는 폴더 */
-export const askWork = (serverId: string, work: WorkVerb, at: string): Promise<boolean> => queued(serverId, at, undefined, work).then(Boolean)
+export const askWork = (serverId: string, work: WorkVerb, at: string): Promise<boolean> => queued(serverId, at, undefined, work).then((result) => result === true)
 
 /** 관리자 권한으로 업로드·다운로드 */
 export const askTransfer = (serverId: string, direction: 'upload' | 'download', target: TransferTarget): Promise<TransferChoice> =>
-  queued(serverId, target.items[0] ?? '', undefined, direction, target).then((result) => (result === 'without' ? 'without' : result ? 'admin' : 'closed'))
+  queued(serverId, target.items[0] ?? '', undefined, direction, target).then((result) => (result === true ? 'admin' : result === false ? 'closed' : result))
