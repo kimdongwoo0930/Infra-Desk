@@ -22,6 +22,8 @@ export interface ShellSeen {
 export interface ShellPolicy {
   /** 주면 exec 채널을 이것이 받는다 */
   exec?: (command: string, channel: ssh2.ServerChannel) => void
+  /** true면 그 exec에는 답하지 않는다. 명령을 돌리는 것은 여기서 한다(받았다는 답을 잃은 것) */
+  swallow?: (command: string) => boolean
   /** 연결 하나에서 동시에 받는 셸 */
   perConnection?: number
   /** 셸이 열렸을 때. 없으면 받은 것을 그대로 돌려주고 'exit'에 끝낸다 */
@@ -52,7 +54,7 @@ export function feed(channel: ssh2.ServerChannel, child: ReturnType<typeof spawn
   })
 }
 
-export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0, exec }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
+export async function shellServer(t: TestContext, { perConnection = 10, run = echo, delayMs = 0, exec, swallow }: ShellPolicy = {}, policy: Policy = {}, hostKey?: KeyFile) {
   const shells: ShellSeen[] = []
   const open = new Map<ssh2.Connection, number>()
   const ssh = await server(t, {
@@ -65,6 +67,7 @@ export async function shellServer(t: TestContext, { perConnection = 10, run = ec
       // exec 채널도 셸과 같은 한도를 쓴다
       if (exec) {
         session.on('exec', (ok, _no, info) => {
+          if (swallow?.(info.command)) return
           open.set(connection, (open.get(connection) ?? 0) + 1)
           const channel = ok()
           channel.on('close', () => open.set(connection, open.get(connection)! - 1)).on('error', () => {})

@@ -203,6 +203,17 @@ test('이름이 그렇게 시작하는 다른 세션은 끝내지 않는다', sk
   assert.ok(ssh.sessions().includes(`${name}-mine`), `${ssh.sessions()}`)
 })
 
+test('새 세션을 만드는 명령의 답이 오기 전에 탭을 닫으면, 남은 세션을 끝낼 것으로 적는다', skip, async (t) => {
+  const { ssh, s, saved } = await start(t, {}, { unanswered: (command) => command.includes('new-session') })
+  const info = s.terminals.create(OWNER, saved.id, 80, 24)!
+  const opening = s.terminals.start(OWNER, info.id)
+  await until(() => ssh.sessions().length === 1, '서버에 세션')
+  s.terminals.close(OWNER, info.id)
+  await opening
+  await until(() => s.data.terminal.pendingEnds(saved.id).includes(ssh.sessions()[0]!), '적음')
+  assert.equal(s.recorded.find((entry) => entry.command.includes('new-session'))?.result, 'lost')
+})
+
 test('새 탭을 여는 중에 ×해도 세션이 남지 않는다', skip, async (t) => {
   const { ssh, s, saved } = await start(t)
   for (const ms of [0, 30, 60, 120, 250]) {

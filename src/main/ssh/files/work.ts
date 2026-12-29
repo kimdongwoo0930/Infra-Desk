@@ -1,7 +1,6 @@
 // 파일 작업: 새로 만들기, 이름 바꾸기, 삭제, 복사. 로그인한 사용자의 권한으로 하고, 안 되면 사용자가 그러라고 한 때만 관리자 권한으로.
 // 화면이 준 종류는 믿지 않고 그때그때 lstat으로 본다. 삭제는 세어 본 번호로만, 한 번만 한다
 import { randomBytes } from 'node:crypto'
-import type { ClientChannel } from 'ssh2'
 import type { ItemKind, PasteInfo, PasteLook, PasteMode, RemoveCount, Removed, RemoveItem, RemoveLook, Renamed } from '../../../shared/models/files'
 import type { Result } from '../../../shared/models/result'
 import type { Server } from '../../../shared/models/server'
@@ -745,8 +744,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   async function copy(target: Target, from: string, temp: string, item: string, signal: AbortSignal): Promise<void> {
     halt(signal)
     const marks = newMarks()
-    const channel: ClientChannel | undefined = await openStdinScript(target, copyScript(from, temp, item, marks), sftpOpenTimeoutMs)
-    if (!channel) {
+    const channel = await openStdinScript(target, copyScript(from, temp, item, marks), sftpOpenTimeoutMs)
+    if (typeof channel === 'string') {
       halt(signal)
       throw noCommand()
     }

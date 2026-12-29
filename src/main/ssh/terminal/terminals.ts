@@ -134,7 +134,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       const { cols, rows } = terminal.size
       const target = { connection, server: logTarget(server), log: stepOptions.log }
       const channel = await openCommandChannel(target, openCommand(found.os, session, cols, rows), terminalOpenTimeoutMs)
-      if (!channel) return 'failed'
+      if (typeof channel === 'string') {
+        // 답을 못 받은 것은 서버에서 만들어졌을 수 있다. 아직 표시가 없어서 적어 두지 않으면 남는다
+        if (channel !== 'refused' && !terminal.session) void data.terminal.addPendingEnd(server.id, session)
+        return 'failed'
+      }
       const live = createTmuxSession(channel, {
         session,
         pc: data.terminal.pcId(),

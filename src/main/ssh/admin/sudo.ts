@@ -51,7 +51,7 @@ export async function launch<T>(
 ): Promise<{ value: T; asked: boolean }> {
   const marks = newMarks()
   const channel = await openStdinScript(target, script(sudo, marks), waitMs)
-  if (!channel) throw new SudoError('failed')
+  if (typeof channel === 'string') throw new SudoError('failed')
   return new Promise((resolve, reject) => {
     let out = Buffer.alloc(0)
     let err = Buffer.alloc(0)

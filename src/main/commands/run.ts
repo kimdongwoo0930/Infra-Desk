@@ -151,34 +151,31 @@ function send(
   })
 }
 
-/**
- * 열어 두고 쓰는 명령(tmux 제어 모드)의 채널을 연다. 채널로 오가는 글은 기록하지 않는다.
- * 서버가 받지 않거나 시간 안에 답이 없으면 undefined
- */
+/** 열지 못한 까닭. 'refused'만 서버에서 돌지 않은 것이 확실하다 */
+export type OpenFailure = 'refused' | 'lost' | 'timeout'
+
+/** 열어 두고 쓰는 명령(tmux 제어 모드)의 채널을 연다. 채널로 오가는 글은 기록하지 않는다 */
 export function openCommandChannel(
   { connection, server, log }: Target,
   { text, label, requester, risk }: Command,
   timeoutMs: number,
   written = text
-): Promise<ClientChannel | undefined> {
+): Promise<ClientChannel | OpenFailure> {
   const began = performance.now()
   return new Promise((resolve) => {
     let done = false
-    const finish = (channel: ClientChannel | undefined, result: 'ok' | 'refused' | 'timeout'): void => {
-      if (done) return void channel?.close()
+    const finish = (opened: ClientChannel | OpenFailure): void => {
+      if (done) return void (typeof opened !== 'string' && opened.close())
       done = true
       clearTimeout(timer)
-      log.record({ server, requester, risk, label, command: written, result, ms: Math.round(performance.now() - began) })
-      resolve(channel)
+      log.record({ server, requester, risk, label, command: written, result: typeof opened === 'string' ? opened : 'ok', ms: Math.round(performance.now() - began) })
+      resolve(opened)
     }
-    const timer = setTimeout(() => finish(undefined, 'timeout'), timeoutMs)
-    connection.channel(text).then(
-      (channel) => finish(channel, 'ok'),
-      () => finish(undefined, 'refused')
-    )
+    const timer = setTimeout(() => finish('timeout'), timeoutMs)
+    connection.channel(text).then(finish, (error: unknown) => finish(error instanceof Error && error.message === CHANNEL_LOST ? 'lost' : 'refused'))
   })
 }
 
 /** 표준 입력을 열어 두는 글(stdinScriptLine)의 채널. 기록에는 script만 남고 채널로 오가는 것(비밀번호, 파일)은 남지 않는다 */
-export const openStdinScript = (target: Target, { script, logged, ...rest }: Script, timeoutMs: number): Promise<ClientChannel | undefined> =>
+export const openStdinScript = (target: Target, { script, logged, ...rest }: Script, timeoutMs: number): Promise<ClientChannel | OpenFailure> =>
   openCommandChannel(target, { ...rest, text: stdinScriptLine(script) }, timeoutMs, logged ?? script)
