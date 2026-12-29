@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { skipBoxed } from '../helpers/boxed-sshd'
-import { code, ok } from '../helpers/files'
+import { boxedSshd, skipBoxed } from '../helpers/boxed-sshd'
+import { code, filesAt, ok } from '../helpers/files'
+import { slowProxy } from '../helpers/slow-proxy'
 import { practice } from '../helpers/work'
 import { fakeCommand } from '../helpers/fake-command'
 
@@ -162,4 +164,55 @@ test('명령을 막은 계정은 빈 폴더와 파일만 지운다', { skip: ski
   assert.deepEqual([result.removed, result.failed.map((one) => one.message)], [[s.at('empty'), s.at('file')], ['이 서버에서는 할 수 없어요']])
   assert.ok(existsSync(s.at('full', 'a')))
   assert.equal(code(await s.work.paste(s.id, s.at('full', 'a'), s.dir, 'new')), 'no-command')
+})
+
+test('파일이 많은 폴더를 지우는 중에 끊기면 끝을 모른다고 하고, 다시 붙어 읽은 목록이 서버와 같고, 고른 것 밖은 그대로다', { skip }, async (t) => {
+  const server = await boxedSshd(t, { bin: true })
+  const proxy = await slowProxy(t, server.port)
+  const made = await filesAt(t, proxy.port, { knownHosts: `[127.0.0.1]:${proxy.port} ${server.host.line}\n` }, { kind: 'key-path', path: server.key.path }, userInfo().username)
+  const { files } = made
+  const id = made.saved.id
+  const dir = join(server.box, 'work')
+  const at = (...names: string[]): string => join(dir, ...names)
+  const names = Array.from({ length: 300 }, (_, i) => `f${String(i).padStart(3, '0')}`)
+  for (const folder of ['doomed', 'doomed-2', 'keep', 'later']) mkdirSync(at(folder), { recursive: true })
+  for (const name of names) writeFileSync(at('doomed', name), name)
+  for (const path of ['doomed-2/x', 'keep/precious', 'later/y', 'doomed.txt']) writeFileSync(at(path), path)
+  symlinkSync(at('keep'), at('doomed', 'link'))
+  // 절반(f000~f199)을 지운 자리에서 go가 생길 때까지 붙잡는 rm
+  const [go, held] = [join(server.box, 'go'), join(server.box, 'held')]
+  mkdirSync(join(server.box, 'bin'))
+  fakeCommand(join(server.box, 'bin', 'rm'), `[ "$1 $3" = '-rf ./doomed' ] || exec /bin/rm "$@"\n/bin/rm -f ./doomed/f0* ./doomed/f1*\n: > '${held}'\ni=0; while [ ! -e '${go}' ] && [ $i -lt 1200 ]; do /bin/sleep 0.05; i=$((i + 1)); done\nexec /bin/rm "$@"\n`)
+  t.after(() => existsSync(server.box) && writeFileSync(go, ''))
+  const until = async (seen: () => boolean, message: string): Promise<void> => {
+    for (let i = 0; i < 1200 && !seen(); i++) await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.ok(seen(), message)
+  }
+  /** 다시 붙어 읽은 이름이 서버의 것과 같은지 보고 돌려준다 */
+  const listed = async (folder: string): Promise<string[]> => {
+    const seen = ok(await files.list(id, folder)).entries.map((entry) => entry.name).sort()
+    assert.deepEqual(seen, readdirSync(folder).sort())
+    return seen
+  }
+  const untouched = (): void => {
+    for (const path of ['doomed-2/x', 'keep/precious', 'later/y', 'doomed.txt']) assert.equal(readFileSync(at(path), 'utf8'), path)
+  }
+
+  const look = ok(await files.work.removeLook(id, [at('doomed'), at('later')]))
+  const removing = files.work.remove(id, look.ticket)
+  await until(() => existsSync(held), '지우는 중에 붙잡지 못했어요')
+  proxy.cut()
+  const result = await removing
+  assert.deepEqual([code(result), !result.ok && result.message], ['unknown', '삭제가 끝났는지 확인하지 못했어요'])
+
+  // 다시 붙으면 반쯤 지운 그대로 보인다
+  assert.deepEqual(await listed(dir), ['doomed', 'doomed-2', 'doomed.txt', 'keep', 'later'])
+  assert.deepEqual(await listed(at('doomed')), [...names.slice(200), 'link'])
+  untouched()
+
+  // 서버는 시작한 것을 마저 지운다. 뒤에 고른 것은 손대지 않는다
+  writeFileSync(go, '')
+  await until(() => !existsSync(at('doomed')), '서버가 마저 지우지 않았어요')
+  assert.deepEqual(await listed(dir), ['doomed-2', 'doomed.txt', 'keep', 'later'])
+  untouched()
 })
