@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { platform } from '../../src/main/system/platform'
 import { localName } from '../../src/shared/rules/localName'
-import { code, ok } from '../helpers/files'
+import { code, ok, STATUS } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { hostile } from './setup'
 
@@ -148,16 +148,47 @@ test('채널은 정한 수만큼 쓴다. 서버가 채널을 더 주지 않아�
 
 test('작은 파일은 한 채널에서 겹쳐 받고, 조각 자리를 다 쓰는 큰 파일은 혼자 받는다', async (t) => {
   const small = Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`/srv/d/${n}`, { data: Buffer.alloc(8, 1) }]))
-  const big = Object.fromEntries(['a', 'b', 'c'].map((name) => [`/srv/d/${name}`, { data: Buffer.alloc(310, 1) }]))
-  for (const [files, expected] of [[small, 8], [big, 1]] as const) {
-    let most = 0
-    const s = await hostile(t, { files: { '/srv/d/': {}, ...files }, maxSessions: 2, opened: (now) => (most = Math.max(most, now)) }, { chunk: 10, parallel: 4 })
-    const [line] = await s.get(['/srv/d'])
-    assert.deepEqual([line!.state, line!.filesDone], ['done', Object.keys(files).length])
-    // 큰 것은 마지막 조각을 청한 뒤에 다음이 겹친다
-    if (expected === 1) assert.ok(most <= 2, `${most}`)
-    else assert.ok(most > 2 && most <= expected, `${most}`)
-  }
+  let most = 0
+  const few = await hostile(t, { files: { '/srv/d/': {}, ...small }, maxSessions: 2, opened: (now) => (most = Math.max(most, now)) }, { chunk: 10, parallel: 4 })
+  const [done] = await few.get(['/srv/d'])
+  assert.deepEqual([done!.state, done!.filesDone], ['done', 20])
+  assert.ok(most > 2 && most <= 8, `${most}`)
+
+  // 지키는 것은 열린 손잡이의 수가 아니다(닫기가 늦으면 는다). 청해 둔 조각의 수다
+  const big = Buffer.alloc(310, 1)
+  const files = Object.fromEntries(['a', 'b', 'c'].map((name) => [`/srv/d/${name}`, { data: big }]))
+  /** 열린 파일마다 청한 곳 */
+  const asked = new Map<string, number>()
+  let waiting = 0
+  let peak = 0
+  /** 새 파일이 열릴 때 앞의 파일들에 아직 청하지 않은 조각 */
+  let left = 0
+  const s = await hostile(
+    t,
+    {
+      files: { '/srv/d/': {}, ...files },
+      maxSessions: 2,
+      opened: (_now, path) => {
+        left = Math.max(left, [...asked.values()].reduce((sum, end) => sum + Math.max(0, Math.ceil((big.length - end) / 10)), 0))
+        asked.set(path, 0)
+      },
+      read: (sftp, id, offset, length, _connection, path) => {
+        asked.set(path, Math.max(asked.get(path) ?? 0, offset + length))
+        peak = Math.max(peak, ++waiting)
+        setTimeout(() => {
+          waiting--
+          if (offset >= big.length) sftp.status(id, STATUS.EOF)
+          else sftp.data(id, big.subarray(offset, offset + length))
+        }, 2)
+        return true
+      }
+    },
+    { chunk: 10, parallel: 4 }
+  )
+  const [line] = await s.get(['/srv/d'])
+  assert.deepEqual([line!.state, line!.filesDone], ['done', 3])
+  assert.ok(peak <= 4, `답하지 않은 청 ${peak}`)
+  assert.ok(left < 4, `앞의 파일에 남은 조각 ${left}`)
 })
 
 test('받는 중에 서버를 고치면 멈추고, 지우면 목록에서 뺀다', async (t) => {

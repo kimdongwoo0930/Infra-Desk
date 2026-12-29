@@ -83,12 +83,12 @@ export interface Fake {
   /** 폴더의 목록에 그대로 더할 이름 */
   extra?: string[]
   /** READ에 답하는 법을 바꾼다. true를 돌려주면 여기서 끝 */
-  read?: (sftp: ServerSftp, request: number, offset: number, length: number, connection: ssh2.Connection) => boolean
+  read?: (sftp: ServerSftp, request: number, offset: number, length: number, connection: ssh2.Connection, path: string) => boolean
   /** 목록이 끝나지 않는다 */
   endless?: boolean
   maxSessions?: number
   /** 파일을 열 때와 닫을 때. 동시에 받는 수를 센다 */
-  opened?: (now: number) => void
+  opened?: (now: number, path: string) => void
 }
 
 /** 꾸민 서버. /srv 아래에 files가 있다 */
@@ -119,7 +119,7 @@ export async function hostile(t: TestContext, fake: Fake, options: Options = {})
       sftp.on('STAT', stat)
       sftp.on('OPENDIR', open)
       sftp.on('OPEN', (id, path) => {
-        fake.opened?.(++reading)
+        fake.opened?.(++reading, path)
         files.add(`h${next}`)
         open(id, path)
       })
@@ -144,7 +144,7 @@ export async function hostile(t: TestContext, fake: Fake, options: Options = {})
         sftp.name(id, names.map((filename) => ({ filename, longname: '', attrs: attrsAt(`${folder}/${filename}`) })))
       })
       sftp.on('READ', (id, handle, offset, length) => {
-        if (fake.read?.(sftp, id, offset, length, connection)) return
+        if (fake.read?.(sftp, id, offset, length, connection, handles.get(String(handle))!)) return
         const data = fake.files[handles.get(String(handle))!]?.data ?? Buffer.alloc(0)
         if (offset >= data.length) return void sftp.status(id, STATUS.EOF)
         sftp.data(id, data.subarray(offset, offset + length))
