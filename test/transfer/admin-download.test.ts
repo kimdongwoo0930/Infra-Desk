@@ -63,7 +63,8 @@ test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, �
   const lines = await s.settled()
   assert.deepEqual(lines.map((one) => [one.state, one.admin]), [['done', true], ['done', true]])
   assert.equal(readFileSync(s.local('locked'), 'utf8'), 'secret locked')
-  assert.deepEqual([modeOf(s.local('open')), modeOf(s.local('locked'))], [0o600, 0o600])
+  // 가짜 sudo가 u+r만 풀어서 서버의 권한이 0400이다
+  assert.deepEqual([modeOf(s.local('open')), modeOf(s.local('locked'))], [0o600, 0o400])
 })
 
 test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리자로, 폴더는 나만', { skip, timeout: 60_000 }, async (t) => {
@@ -74,13 +75,17 @@ test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리�
   const free = await rooted(t, 'nopasswd')
   mkdirSync(free.s.at('dir'))
   writeFileSync(free.s.at('dir', 'in'), 'in', { mode: 0o644 })
+  for (const [name, bits] of [['run', 0o755], ['read', 0o440]] as const) {
+    writeFileSync(free.s.at('dir', name), name)
+    chmodSync(free.s.at('dir', name), bits)
+  }
   mkdirSync(free.s.at('dir', 'shut'), { mode: 0 })
   free.undo.push(() => restore(free.s.at('dir', 'shut'), 0o700))
   const look = ok(await free.s.transfers.look(free.s.id, [free.s.at('dir')]))
   assert.deepEqual([look.admin, look.needsAdmin], [true, undefined])
   ok(await free.s.transfers.start(free.s.id, look.ticket, []))
   await free.ended()
-  assert.deepEqual([free.line().state, free.modeOf(free.s.local('dir')), free.modeOf(free.s.local('dir', 'in'))], ['done', 0o700, 0o600])
+  assert.deepEqual([free.line().state, ...['', 'in', 'run', 'read'].map((name) => free.modeOf(free.s.local('dir', name)))], ['done', 0o700, 0o600, 0o700, 0o400])
 })
 
 test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파일만 다시 받는다', { skip, timeout: 60_000 }, async (t) => {
@@ -102,7 +107,7 @@ test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파�
   s.transfers.resume(line().id, undefined, undefined, true)
   await ended()
   assert.deepEqual([line().state, line().admin, line().canAdmin, line().filesDone], ['done', true, undefined, 2])
-  assert.equal(modeOf(s.local('dir', 'locked')), 0o600)
+  assert.equal(modeOf(s.local('dir', 'locked')), 0o400)
 })
 
 test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로를 놓아, 쉬는 시간이 지나면 비밀번호를 잊는다', { skip, timeout: 90_000 }, async (t) => {

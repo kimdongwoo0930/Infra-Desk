@@ -9,11 +9,12 @@ import type { RemoteNode } from './scan'
 export const PART_NAME = /^\.infradesk-[0-9a-f]{24}\.part$/
 
 export const remoteNode: NodeCodec<RemoteNode> = {
-  write: ({ name, path, kind, size, modifiedAt, follow }) => ({ name, path, kind, size, modifiedAt, follow }),
+  write: ({ name, path, kind, size, modifiedAt, follow, mode }) => ({ name, path, kind, size, modifiedAt, follow, mode }),
   read(raw) {
-    const { name, path, kind, size, modifiedAt, follow } = raw
+    const { name, path, kind, size, modifiedAt, follow, mode } = raw
     if (!isName(name) || !isServerPath(path) || (kind !== 'file' && kind !== 'dir') || !isCount(size) || !isCount(modifiedAt)) return undefined
-    return { name, path, kind, size, modifiedAt, ...(follow === true && { follow }), children: [] }
+    if (mode !== undefined && !(isCount(mode) && mode <= 0o777)) return undefined
+    return { name, path, kind, size, modifiedAt, ...(follow === true && { follow }), ...(mode !== undefined && { mode }), children: [] }
   }
 }
 

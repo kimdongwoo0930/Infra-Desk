@@ -212,7 +212,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           // 이어 할 때는 앞에서 만든 그 폴더에
           const parent = folder.parent?.path ?? root
           const again = folder.path !== undefined
-          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, asRoot)
+          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, asRoot, folder.source.mode)
           if (!folder.parent) {
             made.path = folder.path
             named(basename(folder.path))
@@ -230,7 +230,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
         /** 다 쓰지 않았거나 지울 임시 파일 */
         let temp: string | undefined
         /** 서버의 파일을 연 때의 것 */
-        let opened: { size: number; modifiedAt: number; restricted: boolean } | undefined
+        let opened: { size: number; modifiedAt: number; mode?: number } | undefined
         /** 크기를 모르는 파일에서 받은 양 */
         let unsizedBytes = 0
         const finished = (final: string): void => {
@@ -289,10 +289,11 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
             async begin(found) {
               opened = found
               const now = { size: found.size, modifiedAt: found.modifiedAt }
+              const bits = found.mode !== undefined && { mode: found.mode }
               if (partial) {
                 const begun = await again(context, root, job.source.path, found, partial)
                 if (begun) {
-                  set({ ...partial, size: begun.size, modifiedAt: begun.modifiedAt })
+                  set({ ...partial, size: begun.size, modifiedAt: begun.modifiedAt, ...bits })
                   return begun
                 }
               } else if (accepted?.source && !sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: now })
@@ -303,7 +304,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
                 return () => void temps.delete(path)
               })
               temp = fresh.path
-              if (found.size > 0) set({ temp: fresh.path, mark: 0, ...now, uid: (await fresh.file.stat()).uid, ...(found.restricted && { restricted: true }) })
+              if (found.size > 0) set({ temp: fresh.path, mark: 0, ...now, uid: (await fresh.file.stat()).uid, ...bits })
               else set(undefined)
               return { ...fresh, from: 0, ...now }
             },
@@ -318,14 +319,14 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
             }
           })
           if (signal.aborted) return
-          // 관리자 권한으로 받은 것은 서버에서 폴더가 막고 있었을 수 있다. 늘 나만 읽게
-          const restricted = asRoot || partial?.restricted === true || opened?.restricted === true
+          // 방금 연 때의 권한이 먼저다. restricted는 앞의 판이 적은 '주인만 읽던 파일'
+          const server = partial?.restricted ? 0o600 : (opened?.mode ?? partial?.mode)
           const sent: Stamp = partial ?? opened!
           if (partial) set({ ...partial, mark: partial.size })
           const done = await arrived(sent, () => fileHash(temp!, sent.size, signal))
           if (done) return finished(done)
           try {
-            finished(await place(root, temp, folder, job.name, job.mode, { expected, restricted, ...(asRoot && { onlyMine: true }), trying: context.trying }))
+            finished(await place(root, temp, folder, job.name, job.mode, { expected, server, ...(asRoot && { onlyMine: true }), trying: context.trying }))
           } catch (error) {
             if (!(error instanceof LocalError && error.kind === 'changed') || !partial) throw error
             const there = await stampAt(join(folder, job.name))

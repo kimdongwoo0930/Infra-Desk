@@ -66,8 +66,8 @@ export interface Opened {
   size: number
   /** ms */
   modifiedAt: number
-  /** 서버에서 주인만 읽고 쓰는 파일이다(그룹과 남의 권한이 없다) */
-  restricted: boolean
+  /** 서버 파일의 권한(0~0777). setuid 같은 것은 뺀다. 서버가 알려 주지 않으면 없다 */
+  mode?: number
   /** 연 서버 파일에서 position부터 length까지 읽는다. 그만큼 없으면 받은 수가 적다 */
   read(buffer: Buffer, length: number, position: number): Promise<number>
 }
@@ -110,7 +110,8 @@ export async function downloadFile(job: Download): Promise<string> {
   try {
     const attrs = await session.fstat(handle).catch((error: unknown) => Promise.reject(remoteError(error)))
     if (!regular(attrs)) throw new DownloadError('not-regular')
-    const restricted = (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) === 0
+    const said = attrsOf(attrs)['mode']
+    const mode = typeof said === 'number' ? whole(said, 0xffff) & 0o777 : undefined
     const found = whole(attrsOf(attrs)['size'], Number.MAX_SAFE_INTEGER)
     const changed = whole(attrsOf(attrs)['mtime'], 0xffffffff)
     /** 0이면 파일 끝 */
@@ -129,7 +130,7 @@ export async function downloadFile(job: Download): Promise<string> {
     const begun = await begin({
       size: found,
       modifiedAt: changed * 1000,
-      restricted,
+      ...(mode !== undefined && { mode }),
       async read(buffer, length, position) {
         let at = 0
         while (at < length) {

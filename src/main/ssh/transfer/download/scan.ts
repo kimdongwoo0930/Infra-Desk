@@ -18,6 +18,8 @@ export interface RemoteNode {
   follow?: true
   /** 직접 고른 파일: 읽을 권한이 없다 */
   locked?: true
+  /** 폴더에만: 서버의 권한(0~0777). 새로 만들 때 쓴다 */
+  mode?: number
   /** 고른 폴더에만: 그 안에서 건너뛴 수 */
   skipped?: Skipped
   children: RemoteNode[]
@@ -80,7 +82,7 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
       else if (entry.kind === 'other') skipped.special++
       else if (entry.unopenable || !isServerPath(entry.path)) skipped.badName++
       else {
-        const child: RemoteNode = { name: entry.name, path: entry.path, kind: entry.kind, size: entry.kind === 'file' ? entry.size : 0, modifiedAt: entry.modifiedAt, children: [] }
+        const child: RemoteNode = { name: entry.name, path: entry.path, kind: entry.kind, size: entry.kind === 'file' ? entry.size : 0, modifiedAt: entry.modifiedAt, ...(entry.kind === 'dir' && { mode: entry.mode & 0o777 }), children: [] }
         inner.push(
           child.kind !== 'dir'
             ? Promise.resolve(child)
@@ -138,6 +140,7 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
       size: type === S_IFDIR ? 0 : whole(attrs['size'], Number.MAX_SAFE_INTEGER),
       modifiedAt: whole(attrs['mtime'], 0xffffffff) * 1000,
       ...(follow && { follow: true as const }),
+      ...(type === S_IFDIR && { mode: whole(attrs['mode'], 0xffff) & 0o777 }),
       children: []
     }
     if (node.kind === 'dir') {

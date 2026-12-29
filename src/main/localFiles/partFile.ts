@@ -44,15 +44,24 @@ const permit = async (temp: string, mode: number): Promise<void> => {
   if (platform().hasFileModes) await chmod(temp, mode).catch(() => {})
 }
 
+/** 읽을 수 있는 자리에는 실행도. 0644 → 0755, 0600 → 0700 */
+const widest = (base: number): number => base | ((base & 0o444) >> 2)
+
 /**
- * 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로.
- * 권한: 덮어쓰면 있던 파일의 것(실행 비트도 그대로), 새 파일은 보통의 것이고 restricted(서버에서 주인만 읽던 것)면 나만
+ * 받은 파일의 권한. 서버의 것을 따르되 allowed보다 넓히지 않고, 주인은 늘 읽는다.
+ * onlyMine(관리자 권한으로 받은 것)은 주인의 것만
  */
+const received = (server: number, allowed: number, onlyMine?: true): number => ((server & allowed) | 0o400) & (onlyMine ? 0o700 : 0o777)
+
+/** 임시 파일에 이름을 준다. 돌려주는 것은 생긴 경로 */
 export interface Placing {
   /** 덮어쓰기: 같은 이름 창에서 보여 준 것 */
   expected?: Stamp
-  restricted?: boolean
-  /** 덮어쓰는 파일도 나만 읽게 */
+  /**
+   * 서버 파일의 권한(0~0777). 새 파일은 이 PC의 umask보다, 덮어쓰면 있던 파일보다 남에게 더 열지 않는다.
+   * 모르면 새 파일은 나만, 덮어쓰면 있던 파일의 것
+   */
+  server?: number
   onlyMine?: true
   /** 번호가 붙은 이름을 주기 앞서 */
   trying?: (name: string) => void
@@ -60,14 +69,15 @@ export interface Placing {
   move?: typeof rename
 }
 
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, onlyMine, trying, move = rename }: Placing = {}): Promise<string> {
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, server, onlyMine, trying, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)
     if (there) {
       if (!there.isFile()) throw new LocalError('not-file')
-      await permit(temp, onlyMine ? 0o600 : there.mode & 0o777)
+      const before = there.mode & 0o777
+      await permit(temp, server === undefined ? (onlyMine ? 0o600 : before) : received(server, widest(before) | 0o700, onlyMine))
       // 바꿔 넣기 바로 앞에서 본다
       const now = expected && (await kindAt(target))
       if (expected && now && changedSince(expected, { size: now.size, modifiedAt: Math.floor(now.mtimeMs) })) throw new LocalError('changed')
@@ -97,7 +107,7 @@ export async function place(root: string, temp: string, folder: string, name: st
       continue
     }
     try {
-      await permit(temp, restricted ? 0o600 : usual)
+      await permit(temp, server === undefined ? 0o600 : received(server, widest(usual), onlyMine))
       await replaceFile(temp, target, move)
       return target
     } catch (error) {
@@ -109,15 +119,16 @@ export async function place(root: string, temp: string, folder: string, name: st
 }
 
 /**
- * 폴더를 만든다. merge: 이미 있으면 그 안에 넣는다. 링크나 파일이면 그만둔다.
+ * 폴더를 만든다. merge: 이미 있으면 그 안에 넣고 권한은 두어 둔다. 링크나 파일이면 그만둔다.
+ * 새로 만드는 것의 권한: 서버의 것(server)에 주인의 것을 더하고 umask를 거친다
  * 돌려주는 것은 쓸 폴더의 경로
  */
-export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false): Promise<string> {
+export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false, server?: number): Promise<string> {
   await inside(root, parent)
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const path = join(parent, numbered(name, n, true))
     try {
-      await mkdir(path, onlyMine ? 0o700 : undefined)
+      await mkdir(path, onlyMine ? 0o700 : server === undefined ? undefined : (server & 0o777) | 0o700)
       return path
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw localError(error)

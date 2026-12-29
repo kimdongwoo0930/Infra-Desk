@@ -18,7 +18,7 @@ const PC = computerName(platform().os)
 
 const skip = skipBoxed
 
-test('큰 파일, 빈 파일, 작은 파일 여럿, 깊은 폴더를 받는다. 수정한 때는 서버 것, 실행 권한은 없다', { skip }, async (t) => {
+test('큰 파일, 빈 파일, 작은 파일 여럿, 깊은 폴더를 받는다. 수정한 때와 실행 권한은 서버 것', { skip }, async (t) => {
   const s = await boxed(t)
   const big = randomBytes(5_000_003)
   writeFileSync(s.at('big.sh'), big)
@@ -43,7 +43,7 @@ test('큰 파일, 빈 파일, 작은 파일 여럿, 깊은 폴더를 받는다. 
   assert.ok(lines.every((l) => l.bytes === l.bytesDone))
   assert.ok(readFileSync(s.local('big.sh')).equals(big))
   assert.equal(statSync(s.local('big.sh')).mtimeMs, 1_600_000_000_000)
-  assert.equal(statSync(s.local('big.sh')).mode & 0o111, 0)
+  assert.equal(statSync(s.local('big.sh')).mode & 0o100, platform().hasFileModes ? 0o100 : 0)
   assert.equal(readFileSync(s.local('empty')).length, 0)
   assert.equal(readFileSync(s.local('many', 'f77'), 'utf8'), '77\n')
   assert.equal(readFileSync(s.local('tree', ...deep, 'leaf'), 'utf8'), 'leaf')
@@ -235,7 +235,7 @@ test('폴더의 줄은 그 안에서 건너뛴 수를 갖고, 한 줄씩 지운�
   assert.deepEqual(s.transfers.list().map((line) => line.name), ['one'])
 })
 
-test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있던 파일의 것', { skip: skip || process.platform === 'win32' }, async (t) => {
+test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있던 파일보다 남에게 더 열지 않는다', { skip: skip || process.platform === 'win32' }, async (t) => {
   const s = await boxed(t)
   const mode = (path: string): number => statSync(path).mode & 0o777
   const make = (path: string, bits: number): void => {
@@ -250,6 +250,7 @@ test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있�
   /** 이 PC에서 새 파일이 보통 갖는 권한 */
   writeFileSync(s.local('usual'), '')
   const usual = mode(s.local('usual'))
+  const allowed = usual | ((usual & 0o444) >> 2)
 
   const names = ['secret', 'script', 'shared', 'open', 'kept', 'tool', 'folder']
   const paths = names.map((name) => s.at(name))
@@ -260,7 +261,7 @@ test('권한: 주인만 읽는 것은 받아서도 그렇고, 덮어쓰면 있�
   assert.ok(lines.every((line) => line.state === 'done'))
   assert.deepEqual(
     ['secret', 'script', 'folder/key', 'shared', 'open', 'kept', 'tool'].map((name) => mode(s.local(name))),
-    [0o600, 0o600, 0o600, usual, usual, 0o660, 0o750]
+    [0o600, 0o700 & allowed, 0o400, 0o640 & allowed, 0o755 & allowed, 0o640, 0o600]
   )
 })
 
