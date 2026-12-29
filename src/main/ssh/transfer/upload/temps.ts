@@ -56,11 +56,39 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
   const orphans = new Map<string, Map<string, Bound>>()
   let keep = new Set<string>()
 
+  /**
+   * 해 봤는데 지워지지 않은 것(남긴 새 파일이 든 폴더, 남이 같은 이름으로 만든 것). 이번 실행 동안은 이것 때문에
+   * 로그인하지 않는다. 다른 일로 붙었을 때는 다시 해 본다
+   */
+  const stuck = new Set<string>()
+  const stuckKey = (serverId: string, path: string): string => `${serverId}\0${path}`
+
+  const ours = async (session: Session, folder: string): Promise<boolean> => {
+    const attrs = await session.lstat(folder)
+    return typeOf(attrs) === S_IFDIR && (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) === 0
+  }
+
+  /**
+   * 다 쓴 폴더를 지운다. 덮는 글이 서버에서 죽었으면 run이 남아 있다: 끝난 것을 확인하고 지운다.
+   * 'running'은 아직 도는 것이라 다음에 다시 한다
+   */
+  async function removeSpent(session: Session, folder: string, overwriting: Overwriting): Promise<boolean | 'running'> {
+    if (await removeFolder(session, folder)) return true
+    const run = joinPath(folder, 'run')
+    try {
+      if (!(await ours(session, folder)) || !(await session.lstat(run))) return false
+    } catch {
+      return false
+    }
+    if (!(await overwriting.ended(folder))) return 'running'
+    await session.unlink(run).catch(() => {})
+    return removeFolder(session, folder)
+  }
+
   /** 우리만 들어가는 그 폴더에서, 적어 둔 것이 아닌 우리 임시 파일만. .began이 있으면 하나뿐인 새 내용일 수 있어 둔다 */
   async function sweepOrphans(session: Session, folder: string, overwriting: Overwriting): Promise<boolean> {
     try {
-      const attrs = await session.lstat(folder)
-      if (typeOf(attrs) !== S_IFDIR || (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) !== 0) return true
+      if (!(await ours(session, folder))) return true
       const { entries, truncated } = await listFolder(session, folder, { entries: transferMaxEntries, ms: folderReadMaxMs, links: 0 })
       const names = new Set(entries.map((entry) => entry.name))
       // run은 덮는 글이 남긴 것. 아직 돌면 그 글이 덮을 임시 파일이 여기 있다
@@ -80,13 +108,18 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
 
   /** rooted: session이 root의 것이면 root가 만든 것만, 아니면 사용자가 만든 것만 지운다 */
   async function tidy(server: Server, session: Session, overwriting: Overwriting, rooted = false): Promise<void> {
-    const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean>): Promise<void> => {
-      for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && Boolean(bound.admin) === rooted && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
+    const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean | 'running'>): Promise<void> => {
+      for (const [path, bound] of [...(paths ?? [])]) {
+        if (session.dead || Boolean(bound.admin) !== rooted || !sameBound(bound, boundTo(server))) continue
+        const removed = await remove(path)
+        if (removed === true) paths!.delete(path)
+        else if (removed === false && !session.dead) stuck.add(stuckKey(server.id, path))
+      }
     }
     // 파일 먼저, 그다음 빈 폴더
-    await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting))
+    await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting).then((all) => all || 'running'))
     await each(left.get(server.id), (path) => removeTemp(session, path))
-    await each(spent.get(server.id), (path) => removeFolder(session, path))
+    await each(spent.get(server.id), (path) => removeSpent(session, path, overwriting))
   }
 
   /**
@@ -127,10 +160,10 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     spend: (serverId: string, path: string, bound: Bound): void => note(spent, serverId, path, bound),
     tidy,
     privateFolder,
-    /** 그 서버에 지금 치울 수 있는 것이 있다. 주소나 지문이 바뀐 것은 세지 않는다(그것 때문에 로그인하지 않는다) */
+    /** 그 서버에 지금 치울 수 있는 것이 있다. 주소나 지문이 바뀐 것은 세지 않는다(그것 때문에 로그인하지 않는다). 지워지지 않던 것도 */
     leftOn(server: Server, rooted = false): boolean {
       const now = boundTo(server)
-      return [left, spent, orphans].some((map) => [...(map.get(server.id)?.values() ?? [])].some((bound) => Boolean(bound.admin) === rooted && sameBound(bound, now)))
+      return [left, spent, orphans].some((map) => [...(map.get(server.id) ?? [])].some(([path, bound]) => Boolean(bound.admin) === rooted && sameBound(bound, now) && !stuck.has(stuckKey(server.id, path))))
     },
     /** 적어 둘 것. 지운 서버의 것은 뺀다 */
     kept(): Pick<KeptTemps, 'left' | 'spent' | 'using'> {

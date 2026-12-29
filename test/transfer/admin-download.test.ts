@@ -108,7 +108,7 @@ test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파�
 test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로를 놓아, 쉬는 시간이 지나면 비밀번호를 잊는다', { skip, timeout: 90_000 }, async (t) => {
   const MB = 1024 * 1024
   for (const cut of [false, true]) {
-    const { s, admin, unlock, secret, opens, undo } = await rooted(t, 'password', { options: { retryMs: [60_000], filesPerServer: 1, filesPerChannel: 1 }, extra: { slow: { downRate: 6 * MB } }, idle: 1500 })
+    const { s, admin, unlock, opens, undo } = await rooted(t, 'password', { options: { retryMs: [60_000], filesPerServer: 1, filesPerChannel: 1 }, extra: { slow: { downRate: 6 * MB } }, idle: 1500 })
     const get = (id: number) => s.transfers.list().find((one) => one.id === id)!
     const started = async (look: { ok: boolean }): Promise<number> => ok(await s.transfers.start(s.id, ok(look as Awaited<ReturnType<typeof s.transfers.look>>).ticket, []))[0]!
     // 첫 줄: 하나가 막혀 실패한다. 다시 하면 차례를 먼저 가져간다

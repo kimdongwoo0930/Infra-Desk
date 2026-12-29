@@ -1,9 +1,10 @@
 // 이어 하지 않는 줄의 임시 파일은 서버가 연결돼 있으면 바로 치운다. 상자 서버와 임시 폴더만
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { boundTo } from '../../src/main/ssh/files/bound'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { tempDir } from '../helpers/temp'
@@ -155,4 +156,38 @@ test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
   assert.equal(s.proxy!.accepted(), before)
+})
+
+test('지워지지 않는 임시 폴더 때문에 연결될 때마다 로그인하지 않는다. 죽은 글의 run은 지우고, 남긴 새 파일은 둔다', { skip, timeout: 90_000 }, async (t) => {
+  const s = await boxed(t, {}, { slow: {} })
+  const folder = (n: string, files: Record<string, string>): string => {
+    const path = s.at(`.infradesk-${n.repeat(24)}`)
+    mkdirSync(path, { mode: 0o700 })
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(path, name), content)
+    return path
+  }
+  const newFile = `infradesk-${'e'.repeat(24)}`
+  for (const [what, files, gone] of [
+    ['남긴 새 파일', { [newFile]: 'new', [`${newFile}.began`]: '' }, false],
+    // 없는 pid
+    ['죽은 글', { run: '999999\n' }, true]
+  ] as const) {
+    const path = folder(gone ? 'b' : 'a', files)
+    const dir = tempDir()
+    mkdirSync(join(dir, 'transfers'))
+    const spent = [[s.id, [[path, boundTo(s.data.servers.get(s.id)!)]]]]
+    writeFileSync(join(dir, 'transfers', 'state.json'), JSON.stringify({ version: 1, left: [], spent, using: [], unsure: [], parts: [], lines: [] }))
+    const app = s.reopen({ dataDir: dir, online: () => true, idleMs: () => 50 })
+    t.after(() => app.closeAll())
+    await app.loaded
+    const before = s.proxy!.accepted()
+    for (let n = 0; n < 5; n++) {
+      app.connected(s.id)
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    }
+    assert.equal(s.proxy!.accepted() - before, 1, what)
+    assert.equal(existsSync(path), !gone, what)
+    if (!gone) assert.equal(readFileSync(join(path, newFile), 'utf8'), 'new')
+    app.closeAll()
+  }
 })
