@@ -45,11 +45,15 @@ export function useToasts() {
   const dismissTag = useCallback((tag: string) => {
     setToasts((all) => (all.some((t) => t.tag === tag) ? all.filter((t) => t.tag !== tag) : all))
   }, [])
+  /** id를 그대로 둬서 같은 알림의 글만 바뀐다 */
+  const update = useCallback((tag: string, changes: Partial<Omit<ToastData, 'id'>>) => {
+    setToasts((all) => (all.some((t) => t.tag === tag) ? all.map((t) => (t.tag === tag ? { ...t, ...changes } : t)) : all))
+  }, [])
   /** 다른 화면으로 옮기면 성공 알림은 볼 일이 끝났다 */
   const clearSuccess = useCallback(() => {
     setToasts((all) => (all.some((t) => t.tone === 'success') ? all.filter((t) => t.tone !== 'success') : all))
   }, [])
-  return { toasts, push, dismiss, dismissTag, clearSuccess }
+  return { toasts, push, dismiss, dismissTag, update, clearSuccess }
 }
 
 /** 자리는 부모가 정한다. 확인 창의 막(z-40)보다 아래에 둔다. 최신이 아래. 넘친 오래된 것은 접어 두고 자리가 나면 다시 보여준다 */

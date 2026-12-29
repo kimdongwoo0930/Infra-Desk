@@ -33,7 +33,7 @@ interface Notice {
   body?: string
   actions?: { label: string; onClick(): void }[]
 }
-const { setNotifier } = (await load('stores/notices')) as { setNotifier(show: (notice: Notice) => void, close: (tag: string) => void): void }
+const { setNotifier } = (await load('stores/notices')) as { setNotifier(show: (notice: Notice) => void, close: (tag: string) => void, update?: (tag: string, notice: Notice) => void): void }
 const { useUi } = (await load('stores/ui')) as { useUi: { getState(): { view: { kind: string; serverId?: string } } } }
 
 const line = (more: Partial<Transfer> = {}): Transfer => ({ id: 1, serverId: 's', direction: 'upload', name: 'dump.sql', isFolder: false, files: 1, filesDone: 0, bytes: 100, bytesDone: 41, state: 'paused', ...more })
@@ -94,11 +94,20 @@ test('켤 때의 멈춘 줄은 하나로 알리고, [모두 이어서]는 서버
 
 test('켤 때의 알림은 센 줄을 모두 이어 했거나 취소했으면 닫힌다', () => {
   const closed: string[] = []
-  setNotifier(() => {}, (tag) => void closed.push(tag))
-  const three = [line(), line({ id: 2 }), line({ id: 3, serverId: 't' })]
+  const updated: [string, Notice][] = []
+  setNotifier(() => assert.fail('새 알림으로 다시 띄우지 않는다'), (tag) => void closed.push(tag), (tag, notice) => void updated.push([tag, notice]))
+  const three = [line(), line({ id: 2 }), line({ id: 3, serverId: 't', name: 'last' })]
   changed(three)
-  changed([line({ state: 'running' }), line({ id: 2, state: 'cancelled' }), three[2]!])
+  assert.equal(updated.length, 0)
+  const left = [line({ state: 'running' }), line({ id: 2, state: 'cancelled' }), three[2]!]
+  changed(left)
+  changed(left)
   assert.ok(!closed.includes('transfer-restored'))
+  // 남은 것으로 제목과 글과 [모두 이어서]가 바뀐다
+  assert.deepEqual(updated.map(([tag, notice]) => [tag, notice.title, notice.body]), [['transfer-restored', '멈춘 전송이 1개 있어요', ' · last']])
+  const before = resumed.length
+  updated[0]![1].actions![0]!.onClick()
+  assert.deepEqual(resumed.slice(before), [['t']])
   changed([line({ state: 'running' }), line({ id: 3, serverId: 't', state: 'waiting' })])
   assert.equal(closed.filter((tag) => tag === 'transfer-restored').length, 1)
 })

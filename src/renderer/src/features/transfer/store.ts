@@ -10,7 +10,7 @@ import { removeLookNoticeMs } from '../../config/layout'
 import { serverLabel } from '../../lib/serverAddress'
 import { transferTickMs } from '../../config/transfer'
 import { changeSettings, useData } from '../../stores/data'
-import { closeNotices, notify, shortName } from '../../stores/notices'
+import { closeNotices, notify, shortName, updateNotice } from '../../stores/notices'
 import { openSettings, selectServer, showSettings, useUi } from '../../stores/ui'
 import { sizeText } from '../editor/describe'
 import { askSameName, type Question } from '../sameName/store'
@@ -121,14 +121,34 @@ function tick(): void {
   timer = setTimeout(() => take(useTransfers.getState().rows), transferTickMs)
 }
 
-/** 켤 때의 알림에 센 줄 */
+/** 켤 때의 알림에 센 줄과, 알림이 지금 말하는 줄 */
 let restoredIds: number[] = []
+let restoredSaid = ''
 
-/** 모두 이어 했거나 취소했으면 알림도 닫는다 */
+function restoredNotice(lines: Transfer[]) {
+  const one = lines[0]!
+  const server = useData.getState().servers.find((s) => s.id === one.serverId)?.name ?? ''
+  const servers = [...new Set(lines.map((line) => line.serverId))]
+  return {
+    title: `멈춘 전송이 ${lines.length}개 있어요`,
+    body: `${server} · ${shortName(revealed(one.name))}${lines.length > 1 ? ` 외 ${lines.length - 1}개` : ''}`,
+    actions: [{ label: '모두 이어서', onClick: () => void resumeAll(...servers) }, viewAction(one.serverId)]
+  }
+}
+
+/** 이어 했거나 취소한 줄은 알림에서 뺀다. 하나도 안 남으면 알림도 닫는다 */
 function settleRestored(rows: Transfer[]): void {
-  if (!restoredIds.length || rows.some((row) => row.state === 'paused' && restoredIds.includes(row.id))) return
-  restoredIds = []
-  closeNotices('transfer-restored')
+  if (!restoredIds.length) return
+  const left = restoredIds.flatMap((id) => rows.find((row) => row.id === id && row.state === 'paused') ?? [])
+  if (!left.length) {
+    restoredIds = []
+    closeNotices('transfer-restored')
+    return
+  }
+  const said = left.map((line) => line.id).join()
+  if (said === restoredSaid) return
+  restoredSaid = said
+  updateNotice('transfer-restored', restoredNotice(left))
 }
 
 /** 켰을 때 멈춘 줄이 있으면 하나로 알린다. 저절로 시작하지 않는다. 서버 이름을 읽은 뒤에 */
@@ -136,8 +156,7 @@ function tellRestored(restored: Transfer[]): void {
   // 서버 이름을 기다리는 동안 이어 했거나 지운 것은 뺀다
   const rows = useTransfers.getState().rows
   const lines = rows.length ? restored.filter((line) => rows.some((row) => row.id === line.id && row.state === 'paused')) : restored
-  const [one] = lines
-  if (!one) return
+  if (!lines.length) return
   if (!useData.getState().loaded) {
     const stop = useData.subscribe((data) => {
       if (!data.loaded) return
@@ -146,16 +165,9 @@ function tellRestored(restored: Transfer[]): void {
     })
     return
   }
-  const server = useData.getState().servers.find((s) => s.id === one.serverId)?.name ?? ''
-  const servers = [...new Set(lines.map((line) => line.serverId))]
   restoredIds = lines.map((line) => line.id)
-  notify({
-    tag: 'transfer-restored',
-    tone: 'warning',
-    title: `멈춘 전송이 ${lines.length}개 있어요`,
-    body: `${server} · ${shortName(revealed(one.name))}${lines.length > 1 ? ` 외 ${lines.length - 1}개` : ''}`,
-    actions: [{ label: '모두 이어서', onClick: () => void resumeAll(...servers) }, viewAction(one.serverId)]
-  })
+  restoredSaid = restoredIds.join()
+  notify({ tag: 'transfer-restored', tone: 'warning', ...restoredNotice(lines) })
 }
 
 export function watchTransfers(): () => void {
