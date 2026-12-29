@@ -173,6 +173,8 @@ export interface Overwrite {
   /** 마지막으로 본 내용과 새 내용의 cksum 값("CRC 크기") */
   expected: string
   next: string
+  /** 덮는 셸이 pid를 적는 곳. 앱이 먼저 만들어 둔다. 결과를 못 받았을 때 아직 도는지 본다(savingScript) */
+  run?: string
   /** temp와 backup이 상대 이름일 때 그 폴더 */
   within?: string
 }
@@ -184,17 +186,19 @@ const masked = (script: Script, sums: string[]): Script => ({ ...script, logged:
  * cat > 원래 는 먼저 파일을 비운다. 디스크가 꽉 차면 빈 파일이 남아서, 비우기 전에 원래 내용을 옮겨 두고
  * 쓴 것이 새 내용과 다르면 되돌린다. 제대로 끝나면(저장, 되돌림) 임시 파일 둘을 지운다
  */
-export function overwriteScript({ temp, target, backup, expected, next, within }: Overwrite, marks: SaveMarks, root?: AsRoot): Script {
+export function overwriteScript({ temp, target, backup, expected, next, run, within }: Overwrite, marks: SaveMarks, root?: AsRoot): Script {
+  // pid를 적은 것은 원래 내용의 사본과 함께만 지운다. 그것만 없으면 savingScript가 사본을 빈 것으로 보고 지울 수 있다
+  const tidy = run === undefined ? 'rm -f "$from" "$kept"' : 'rm -f "$from" "$kept" "$run"'
   const write = (file: string): string[] => [
     `now=$(cksum <&4) && [ -n "$now" ] || exit ${SAVE_EXIT.noCksum}`,
     `[ "$now" = ${shQuoted(expected)} ] || exit ${SAVE_EXIT.changed}`,
     `${ours('"$kept"')} || exit ${SAVE_EXIT.noBackup}`,
     `if ! cat < ${file} > "$kept" || ! ${same('"$kept"', expected)}; then rm -f "$kept"; exit ${SAVE_EXIT.noBackup}; fi`,
     `if cat <&3 > ${file} && ${same(file, next)}; then`,
-    'rm -f "$from" "$kept"',
+    tidy,
     written(marks, file),
     `elif cat < "$kept" > ${file} && ${same(file, expected)}; then`,
-    'rm -f "$from" "$kept"',
+    tidy,
     `exit ${SAVE_EXIT.restored}`,
     `else exit ${SAVE_EXIT.broken}`,
     'fi'
@@ -213,21 +217,25 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     `can_empty && ${ours('"$kept"')} || exit ${SAVE_EXIT.noBackup}`,
     `if ! cat <&6 > "$kept" || ! ${same('"$kept"', expected)}; then rm -f "$kept"; exit ${SAVE_EXIT.noBackup}; fi`,
     `if empty 5 && cat <&3 >&5 && [ "$(cksum <&7)" = ${shQuoted(next)} ]; then`,
-    'rm -f "$from" "$kept"',
+    tidy,
     `printf '%s %s\\n' ${shQuoted(marks.done)} ${shQuoted(next)}`,
     `elif empty 8 && cat < "$kept" >&8 && [ "$(cksum <&9)" = ${shQuoted(expected)} ]; then`,
-    'rm -f "$from" "$kept"',
+    tidy,
     `exit ${SAVE_EXIT.restored}`,
     `else exit ${SAVE_EXIT.broken}`,
     'fi'
   ]
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
-    ...names({ from: temp, to: target, kept: backup }),
+    // 끊겨도 시작한 것은 끝까지 한다. 중간에 멈추면 원래 파일이 반쪽이다
+    "trap '' HUP PIPE",
+    ...names({ from: temp, to: target, kept: backup, ...(run !== undefined && { run }) }),
     // 남이 쓸 수 있는 곳에 둔 것은 나만 들어가는 폴더 안의 것을 상대 이름으로 쓴다. 폴더를 바꿔치기해도 들어간 곳은 그대로다
     ...(within === undefined ? [] : [`cd -P -- ${shQuoted(within)} || exit ${SAVE_EXIT.noTemp}`, ...onlyMine(`exit ${SAVE_EXIT.noTemp}`, root !== undefined)]),
     `[ -r "$from" ] && [ -f "$from" ] && [ ! -L "$from" ] || exit ${SAVE_EXIT.noTemp}`,
     `exec 3< "$from" || exit ${SAVE_EXIT.noTemp}`,
+    // 원래 내용을 옮기기 전에 적는다. 3번으로 새 내용을 연 채라 pid를 다시 쓴 남의 것과 헷갈리지 않는다
+    ...(run === undefined ? [] : [`${ours('"$run"')} && { printf '%s\\n' $$ > "$run"; } 2>/dev/null || exit ${SAVE_EXIT.noBackup}`]),
     `[ -f "$to" ] && [ ! -L "$to" ] || exit ${SAVE_EXIT.target}`,
     `[ -r "$to" ] || exit ${SAVE_EXIT.noCksum}`,
     // 여기서부터는 이름이 아니라 연 파일을 본다. 남이 쓸 수 있는 폴더에서는 위의 검사 뒤에 링크로 바꿔 놓을 수 있다
@@ -242,6 +250,39 @@ export function overwriteScript({ temp, target, backup, expected, next, within }
     'fi'
   ])
   return masked(script, [expected, next])
+}
+
+/**
+ * run에 pid를 적은 저장의 글이 끝났는지. 끝났으면 done을 찍는다. 끄지 않는다. root의 글은 root로만 묻는다.
+ * 그 pid가 있고 3번으로 그 글의 임시 파일(이름이 난수)을 열고 있으면 아직 돈다. /proc가 없는 곳은 lsof로 보고,
+ * 아무것도 못 보면 도는 것으로 본다. 아직 pid를 적기 전이면 사본 자리를 먼저 없애고 다시 읽는다: 글은 pid를 적은 뒤에
+ * 사본 자리를 보므로, 뒤늦게 시작해도 원래 파일에 손대지 않고 끝난다
+ */
+export function savingScript({ run, temp, backup }: { run: string; temp: string; backup: string }, { done }: Pick<SaveMarks, 'done'>): Script {
+  const name = temp.slice(temp.lastIndexOf('/') + 1)
+  const lines = [
+    `done=${shQuoted(done)}`,
+    ...names({ run, kept: backup }),
+    // 남이 놓은 FIFO를 열고 멈추지 않게
+    'peek() {',
+    'p=; if [ -f "$run" ] && [ ! -L "$run" ]; then { read -r p < "$run"; } 2>/dev/null; fi',
+    "case $p in ''|*[!0-9]*) p=;; esac",
+    '}',
+    'peek',
+    'if [ -z "$p" ]; then',
+    '[ -s "$kept" ] || { rm -f "$kept" 2>/dev/null; [ ! -e "$kept" ] || exit 0; }',
+    'peek',
+    'fi',
+    'if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',
+    'if [ -e /proc/self/fd/0 ]; then f=$(readlink "/proc/$p/fd/3" 2>/dev/null)',
+    'else l=$(command -v lsof) || l=/usr/sbin/lsof; f=$("$l" -a -p "$p" -d cwd,3 -Fn 2>/dev/null | sed -n \'s/^n//p\')',
+    '[ -n "$f" ] || exit 0',
+    'fi',
+    `case $f in *${shQuoted(`/${name}`)}*) exit 0;; esac`,
+    'fi',
+    `printf '%s\\n' "$done"`
+  ]
+  return { label: '저장 확인', script: `${lines.join('\n')}\n`, requester: 'user', risk: 'read' }
 }
 
 /**

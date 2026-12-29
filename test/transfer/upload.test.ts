@@ -215,6 +215,31 @@ test('비운 뒤에 실패하면 임시 파일을 남기고 어디 있는지 알
   assert.ok(existsSync(kept))
 })
 
+test('편집기가 저장 중인 파일은 끝나기를 기다렸다가 덮고, 끝내 안 끝나면 덮지 않는다', { skip }, async (t) => {
+  let asks = 0
+  let busy = 2
+  const editing = {
+    holds: () => true,
+    writing: async (_server: unknown, _asker: unknown, targets: Iterable<string>) => (asks++, new Set(asks <= busy ? targets : []))
+  }
+  // 보낸 뒤에도 잡고 있다고 답하면 보내지 않는다
+  let held = false
+  const s = await ready(t, { replaceWait: { pollMs: 50, maxMs: 300 }, editing: { ...editing, holds: () => held || asks === 0 } })
+  s.write(join(s.srv, 'a'), 'old')
+  s.write(join(s.pc, 'a'), 'new')
+  const [waited] = await s.up([join(s.pc, 'a')], overwriteAll)
+  assert.deepEqual([waited!.state, read(join(s.srv, 'a')), asks], ['done', 'new', 3])
+  s.write(join(s.srv, 'a'), 'old')
+  asks = 0
+  busy = Infinity
+  const lines = await s.up([join(s.pc, 'a')], overwriteAll)
+  assert.deepEqual([lines.at(-1)!.message, read(join(s.srv, 'a'))], ['앞의 덮어쓰기가 서버에서 아직 끝나지 않았어요', 'old'])
+  held = true
+  busy = 0
+  const after = await s.up([join(s.pc, 'a')], overwriteAll)
+  assert.deepEqual([after.at(-1)!.message, read(join(s.srv, 'a'))], ['앞의 덮어쓰기가 서버에서 아직 끝나지 않았어요', 'old'])
+})
+
 test('덮어쓰는 중에 취소하면 그 파일은 끝까지 하고, 아직 차례가 아닌 것은 하지 않는다', { skip }, async (t) => {
   const s = await ready(t, {}, { bin: true })
   const cat = fakeCat(s.server.box)

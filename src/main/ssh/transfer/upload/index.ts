@@ -10,7 +10,7 @@ import type { Admin } from '../../admin/admin'
 import type { ScanLimits } from '../download/scan'
 import { userHands, type Hands } from '../hands'
 import type { Queue, Work } from '../queue'
-import { createReplacer } from './overwrite'
+import { createReplacer, type Editing } from './overwrite'
 import type { KeptTemps, UploadPlan } from './plan'
 import { createPrepare } from './prepare'
 import { createRecheck } from './recheck'
@@ -29,6 +29,8 @@ export interface UploadOptions {
   admin?: Admin
   /** 적어 둘 것이 디스크에 남을 때까지 */
   recorded?: () => Promise<void>
+  /** 편집기가 같은 파일을 저장하는 중인지 */
+  editing?: Editing
   /** 아래는 시험에서 작은 값을 쓴다 */
   chunk?: number
   uploadParallel?: number
@@ -42,7 +44,7 @@ export interface UploadOptions {
   resumeTail?: number
 }
 
-export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, recorded = () => Promise.resolve(), admin }: UploadOptions) {
+export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, recorded = () => Promise.resolve(), admin, editing }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   const temps = createTemps(data, recorded)
   const { leftOn } = temps
@@ -51,6 +53,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
 
   const replacer = createReplacer({
     recorded,
+    editing,
     use: useOpen,
     data,
     log,

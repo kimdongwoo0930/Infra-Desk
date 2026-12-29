@@ -100,6 +100,13 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
   function run(line: string, channel: ssh2.ServerChannel, connection: ssh2.Connection): void {
     const octal = /^printf '((?:\\[0-7]{3})+)' \| env LC_ALL=C \/bin\/sh$/.exec(line)![1]!
     const script = Buffer.from(octal.split('\\').slice(1).map((n) => parseInt(n, 8))).toString('utf8')
+    // 저장 확인: 앞의 글은 끝났다고 답한다
+    const asked = /^done='([^']+)'$/m.exec(script)
+    if (asked) {
+      channel.write(`${asked[1]}\n`)
+      channel.exit(0)
+      return void channel.end()
+    }
     scripts.push(script)
     const temp = /^from='([^']+)'$/m.exec(script)![1]!
     const target = /^to='([^']+)'$/m.exec(script)![1]!
@@ -112,7 +119,7 @@ async function fake(t: TestContext, faults: Faults = {}, options: FilesOptions =
     const backup = /^kept='([^']+)'$/m.exec(script)![1]!
     const end = (status: number): void => {
       // 제대로 끝나면(저장, 되돌림) 스크립트가 임시 파일을 지운다
-      if (status === 0 || status === 17) disk.delete(temp), disk.delete(backup)
+      if (status === 0 || status === 17) disk.delete(temp), disk.delete(backup), disk.delete(/^run='([^']+)'$/m.exec(script)![1]!)
       if (status === 0) channel.write(`${done} ${cksum(disk.get(target)!)}\n`)
       channel.exit(status)
       channel.end()
@@ -207,9 +214,9 @@ test('답이 없으면, 임시 파일을 남기고 어디 있는지 알린다', 
   const s = await fake(t, { copy: 'silent' })
   const result = await s.save(await s.open())
   assert.equal(code(result), 'unknown')
-  // 새 내용의 임시 파일과, 앱이 먼저 만들어 둔 사본 자리
+  // 새 내용의 임시 파일과, 앱이 먼저 만들어 둔 사본 자리와 pid를 적을 자리
   const left = s.temps()
-  assert.equal(left.length, 2)
+  assert.equal(left.length, 3)
   const temp = left.find((path) => s.content(path) === NEW)
   assert.ok(!result.ok && result.message === `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${temp}에 있어요`)
   // 다음에 연결해도 지우지 않는다
@@ -264,7 +271,7 @@ test('같은 파일을 저장하는 중에는 또 저장하지 않는다', async
 })
 
 test('원래 파일이 그대로인 번호는 임시 파일을 지우고, 되돌리지 못했거나 모르는 번호는 남긴다', async (t) => {
-  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [13, 'broken', 2], [2, 'unknown', 2]] as const) {
+  for (const [exit, expected, kept] of [[10, 'upload', 0], [11, 'not-file', 0], [12, 'ok', 0], [14, 'no-cksum', 0], [16, 'untouched', 0], [17, 'untouched', 0], [13, 'broken', 2], [2, 'unknown', 3]] as const) {
     t.diagnostic(`exit ${exit}`)
     const s = await fake(t, { exit })
     const result = await s.save(await s.open())

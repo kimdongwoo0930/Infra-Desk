@@ -39,6 +39,8 @@ export type SaveFailure =
   /** 되돌리지도 못해 원래 파일이 일부만 남았다 */
   | 'broken'
   | 'unsafe-folder'
+  /** 앞의 저장이 서버에서 아직 돈다. 손대지 않았다 */
+  | 'busy'
   | 'disconnected'
   | 'unknown'
 
@@ -48,11 +50,14 @@ export class SaveError extends Error {
   readonly temp?: string
   /** 원래 내용을 옮겨 둔 곳. 'unknown'이면 있을 수도 있다 */
   readonly backup?: string
-  constructor(kind: SaveFailure, temp?: string, backup?: string) {
+  /** 'unknown'일 때 글이 pid를 적은 곳 */
+  readonly run?: string
+  constructor(kind: SaveFailure, temp?: string, backup?: string, run?: string) {
     super(kind)
     this.kind = kind
     this.temp = temp
     this.backup = backup
+    this.run = run
   }
 }
 
@@ -328,12 +333,15 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
     if (seen.cksum === undefined) return await compare(job)
     const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
     const written = await cksumInPieces(bytes)
-    const name = `infradesk-${randomBytes(12).toString('hex')}`
-    // 임시 파일 옆에 사본을
-    const side = made.path.replace(/[0-9a-f]{24}$/, name.slice(-24))
-    if (!(await reserve(job, side))) throw new SaveError('untouched')
-    spare.push(side)
-    const script = overwriteScript({ temp: made.path, target: path, backup: side, expected: seen.cksum, next: written }, marks, root)
+    // 임시 파일 옆에 사본을 둘 곳과 pid를 적을 곳을. 왕복이 늘지 않게 같이 만든다
+    const beside = (): string => made.path.replace(/[0-9a-f]{24}$/, randomBytes(12).toString('hex'))
+    const side = beside()
+    const pid = beside()
+    spare.push(side, pid)
+    const reserved = await Promise.allSettled([reserve(job, side), reserve(job, pid)])
+    for (const one of reserved) if (one.status === 'rejected') throw one.reason
+    if (reserved.some((one) => one.status === 'fulfilled' && !one.value)) throw new SaveError('untouched')
+    const script = overwriteScript({ temp: made.path, target: path, backup: side, expected: seen.cksum, next: written, run: pid }, marks, root)
     const sent = spare
     for (const file of sent) temps.keep(file)
     spare = []
@@ -355,7 +363,10 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
       const seenNow = after?.size === bytes.length ? after : undefined
       return { kind: 'saved', uid: seenNow?.uid, snapshot: { size: bytes.length, modifiedAt: seenNow?.modifiedAt ?? 0, mode: seenNow?.mode ?? seen.mode, cksum: written } }
     }
-    if (exit === SAVE_EXIT.broken) throw new SaveError('broken', made.path, side)
+    if (exit === SAVE_EXIT.broken) {
+      spare = [pid]
+      throw new SaveError('broken', made.path, side)
+    }
     // 원래 파일이 그대로인 것
     if (exit !== null && UNTOUCHED.includes(exit)) {
       spare = sent
@@ -370,7 +381,7 @@ export async function saveFile(job: SaveJob): Promise<Saved> {
       }
       return await compare(job)
     }
-    throw new SaveError('unknown', made.path, side)
+    throw new SaveError('unknown', made.path, side, pid)
   } catch (error) {
     if (error instanceof SaveError || error instanceof SudoError) throw error
     if (statusOf(error) === SFTP_STATUS.permissionDenied) throw new SaveError('permission')

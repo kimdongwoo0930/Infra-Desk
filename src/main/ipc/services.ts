@@ -120,6 +120,8 @@ export function createServices(onSettings: () => void) {
     data,
     log: commandLog,
     admin,
+    // 편집기의 저장과 업로드의 덮어쓰기가 같은 파일을 같이 쓰지 않게 서로 묻는다
+    uploading: (server, asker, target) => transfers.uploading(server, asker, target),
     connect: (server, signal) => userConnect({ data, stepOptions, signLine, hostKeyPassed: pool.hostKeyPassed, looked: pool.lookAgain }, server, signal)
   })
 
@@ -128,6 +130,7 @@ export function createServices(onSettings: () => void) {
     data,
     admin,
     log: commandLog,
+    editing: files,
     home: homeDir,
     // 못 끝낸 전송을 적어 두었다가 다음에 켰을 때 "멈춤"으로 보인다
     dataDir: app.getPath('userData'),

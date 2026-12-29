@@ -4,10 +4,12 @@ import type { FileList, FileState, OpenedFile, SaveOutcome, SudoAsks } from '../
 import type { Server } from '../../../shared/models/server'
 import type { Result } from '../../../shared/models/result'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fail } from '../../../shared/rules/serverRules'
 import { isCleanPath } from '../../../shared/rules/path'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
+import { replaceWaitMaxMs, replaceWaitPollMs } from '../../config/transfer'
 import { fileSnapshotsMax, settleEveryMs, settleRetries, sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
 import { runScript } from '../../commands/run'
 import type { Recorder } from '../../log/record'
@@ -21,6 +23,7 @@ import { createFileLinks, type FileLinksOptions } from './links'
 import { SudoError } from '../admin/sudo'
 import { FileError, listFolder, loginFolder, type FileFailure, type ListLimits } from './list'
 import { cksumInPieces } from './cksum'
+import { stillRunning, type Asker, type Writing } from './earlier'
 import { look, removeTemp, saveFile, SaveError, type SaveFailure, type Snapshot } from './save'
 import { BOM, readCurrent, readFile, readLimits, type ReadLimits } from './read'
 import type { Session } from './session'
@@ -68,7 +71,8 @@ const SAVE_MESSAGES: Record<Exclude<SaveFailure, 'unknown' | 'broken'>, string> 
   untouched: '저장하지 못했어요. 서버의 파일은 그대로예요. 디스크가 꽉 찼을 수 있어요',
   'no-create': '이 폴더에 쓸 권한이 없어요',
   'unsafe-folder': '남이 바꿀 수 있는 폴더라서 관리자 권한으로 저장하지 않았어요',
-  disconnected: '연결이 끊겨서 저장하지 못했어요. 서버의 파일은 그대로예요'
+  disconnected: '연결이 끊겨서 저장하지 못했어요. 서버의 파일은 그대로예요',
+  busy: '앞의 저장이 서버에서 아직 끝나지 않았어요. 잠시 뒤에 다시 저장해 주세요'
 }
 
 export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
@@ -100,6 +104,10 @@ export interface ServerFilesOptions extends Pick<FileLinksOptions, 'connect'> {
   settleEveryMs?: number
   /** 시험에서 작은 값을 쓴다 */
   readLimits?: Partial<ReadLimits>
+  /** 앞의 저장이나 덮어쓰기를 기다리는 간격과 시간 */
+  saveWait?: { pollMs: number; maxMs: number }
+  /** 업로드가 그 파일을 덮는 중이거나 끝을 모르는지 */
+  uploading?: (server: Server, asker: Asker, target: string) => Promise<boolean>
 }
 
 /** 읽어서 화면에 보낸 파일 하나 */
@@ -118,18 +126,15 @@ interface Held {
   offer?: { ticket: number; snapshot: Snapshot }
 }
 
-/** 끝을 모르고 끝난 저장. temp에 새 내용이 있다 */
-interface Unsure {
-  temp: string
+/** 끝을 모르고 끝난 저장. temp에 새 내용이 있다. admin의 것은 관리자 통로로만 지운다 */
+interface Unsure extends Writing {
+  /** 덮던 파일의 실제 경로 */
+  real: string
   cksum: string
-  /** 원래 내용의 사본이 남았을 수 있는 곳 */
-  backup?: string
   bound: Bound
-  /** root의 것이라 관리자 통로로만 지운다 */
-  admin?: true
 }
 
-export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberMs, adminMaxMs: longestMs, adminChannelIdleMs: channelMs, sudoWaitMs: waitMs, admin: given, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, stopMs, uidMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller }: ServerFilesOptions) {
+export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberMs, adminMaxMs: longestMs, adminChannelIdleMs: channelMs, sudoWaitMs: waitMs, admin: given, connect, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, probeMs = wakeProbeMs, limits, copyMs, countMs, stopMs, uidMs, settleEveryMs: settleMs = settleEveryMs, readLimits: smaller, saveWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, uploading }: ServerFilesOptions) {
   const links = createFileLinks({ connect, openMs, requestMs, probeMs, idleMs: idleMs ?? (() => data.settings.get().servers.idleCloseMin * minuteMs) })
 
   const admin = given ?? createAdmin({ sudo, log, idleMs: rememberMs, maxMs: longestMs, channelIdleMs: channelMs, waitMs, requestMs })
@@ -139,6 +144,8 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
   const reading = new Map<string, { cancel: AbortController; progress?: { got: number; total: number } }>()
   const saving = new Map<string, AbortController>()
   const unsure = new Map<string, Unsure[]>()
+  /** 지금 저장하는 파일. 서버 id와 실제 경로. 링크로 연 탭과 원래의 탭은 같은 파일이다 */
+  const going = new Set<string>()
   /** 서버마다 지금 확인하는 비밀번호. 창을 닫으면 지운다 */
   const unlocking = new Map<string, symbol>()
   /** 서버마다 아직 못 지운 임시 파일. 앱이 켜져 있는 동안 기억했다가 다음 연결에서 지운다 */
@@ -254,12 +261,40 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
   }
 
   /** 제대로 저장했으면 앞서 남겨 둔 사본은 필요 없다 */
-  async function forgetUnsure(serverId: string, key: string, bound: Bound, session: Session): Promise<void> {
-    for (const entry of unsure.get(key) ?? []) {
-      if (!sameBound(entry.bound, bound)) continue
-      for (const path of [entry.temp, entry.backup]) if (path && !(await removeTemp(session, path))) temporaries(serverId, entry.admin ? rootLeftover : leftover).add(path)
+  /** 그 서버에서 real을 덮던, 끝을 모르는 저장 */
+  const earlierOf = (serverId: string, real: string): Unsure[] => [...unsure].flatMap(([key, list]) => (key.startsWith(`${serverId}\0`) ? list.filter((entry) => entry.real === real) : []))
+
+  /** 앞의 저장과 업로드의 덮어쓰기가 끝날 때까지 기다린다. 끝내 아니면 false */
+  async function quiet(server: Server, real: string, asker: Asker, signal: AbortSignal, { pollMs, maxMs }: { pollMs: number; maxMs: number }): Promise<boolean> {
+    const until = performance.now() + maxMs
+    for (;;) {
+      let running = false
+      for (const entry of earlierOf(server.id, real)) if (await stillRunning(entry, asker, signal)) running = true
+      if (uploading && (await uploading(server, asker, real))) running = true
+      if (!running) return true
+      if (signal.aborted || performance.now() >= until) return false
+      await delay(pollMs, undefined, { signal }).catch(() => {})
     }
-    unsure.delete(key)
+  }
+
+  /** 앞에 저장하려던 내용 그대로면 내 저장이다. 그것을 본 것으로 친다 */
+  async function ownContent(session: Session, real: string, earlier: Unsure[], seen: Snapshot, limits: ReadLimits): Promise<Snapshot> {
+    const bytes = await readCurrent(session, real, limits, new AbortController().signal).then((read) => read.bytes, () => undefined)
+    const sum = bytes && (await cksumInPieces(bytes))
+    return bytes && sum && earlier.some((entry) => entry.cksum === sum) ? { size: bytes.length, modifiedAt: seen.modifiedAt, mode: seen.mode, cksum: sum } : seen
+  }
+
+  async function forgetUnsure(serverId: string, real: string, bound: Bound, session: Session): Promise<void> {
+    for (const [key, list] of [...unsure]) {
+      if (!key.startsWith(`${serverId}\0`)) continue
+      for (const entry of list) {
+        if (entry.real !== real || !sameBound(entry.bound, bound)) continue
+        for (const path of [entry.temp, entry.backup, entry.run]) if (path && !(await removeTemp(session, path))) temporaries(serverId, entry.admin ? rootLeftover : leftover).add(path)
+      }
+      const rest = list.filter((entry) => entry.real !== real)
+      if (rest.length) unsure.set(key, rest)
+      else unsure.delete(key)
+    }
   }
 
   const outcome = (saved: { snapshot: Snapshot; uid?: number }, ticket: number): SaveOutcome => ({
@@ -278,7 +313,8 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     const offered = known?.offer?.ticket === ticket ? known.offer : undefined
     if (!server || !known || !known.whole || (known.ticket !== ticket && !offered)) return fail('stale', '다시 읽은 뒤에 저장해 주세요')
     if (!stillBound(known.bound, server)) return fail('server-changed', '서버 정보가 바뀌어서 저장하지 않았어요')
-    if (saving.has(key)) return fail('busy', '저장 중이에요')
+    const file = openedKey(serverId, known.real)
+    if (saving.has(key) || going.has(file)) return fail('busy', '저장 중이에요')
     // 짝 없는 서로게이트는 UTF-8로 옮기면 다른 글자가 된다
     if (/\p{Cs}/u.test(text)) return fail('bad-text', '저장할 수 없는 글자가 있어요')
     const maxMB = data.settings.get().files.editMaxMB
@@ -293,6 +329,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
 
     const cancel = new AbortController()
     saving.set(key, cancel)
+    going.add(file)
     delete known.offer
     const temps = temporaries(serverId, asAdmin ? rootLeftover : leftover)
     const kept: string[] = []
@@ -302,13 +339,16 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
         started = true
         const target = { connection, server: { id: server.id, name: server.name }, log }
         const write = async (using: Session, run: AdminWork['run'], root?: { uid?: number }) => {
+        const earlier = earlierOf(serverId, known.real)
+        if (!(await quiet(server, known.real, { run, root }, cancel.signal, saveWait))) throw new SaveError('busy')
+        const seen = offered?.snapshot ?? known.snapshot
         const result = await saveFile({
           session: using,
           run,
           root,
           path: known.real,
           bytes,
-          seen: offered?.snapshot ?? known.snapshot,
+          seen: earlier.length ? await ownContent(using, known.real, earlier, seen, { ...readLimits(max), ...smaller }) : seen,
           limits: { ...readLimits(max), ...smaller },
           signal: cancel.signal,
           copyMs,
@@ -321,11 +361,13 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
             }
           }
         })
-        if (result.kind === 'saved') await forgetUnsure(serverId, key, known.bound, using)
+        if (result.kind === 'saved') await forgetUnsure(serverId, known.real, known.bound, using)
         return result
         }
         if (!asAdmin) {
           try {
+            // 앞의 저장이 root의 것이면 root로만 물을 수 있다
+            if (earlierOf(serverId, known.real).some((entry) => entry.admin && !entry.ended)) throw new SaveError('permission')
             return await write(session, (script, limits) => runScript(target, script, limits))
           } catch (error) {
             // 권한이 없으면 관리자 권한으로 저장할 수 있는지 본다
@@ -356,9 +398,11 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       if (error instanceof SaveError) {
         // 둘 다 남긴다. 저절로 지우지 않는다
         if (error.kind === 'broken') return fail('broken', `저장하다 실패해서 서버의 파일이 일부만 남았어요. 원래 내용은 서버의 ${error.backup}에, 새 내용은 ${error.temp}에 있어요`)
+        // 손대지 않고 기다리다 만 것이라 덮어쓰겠다는 답은 다시 쓸 수 있다
+        if (error.kind === 'busy') known.offer = offered
         if (error.kind !== 'unknown') return fail(error.kind, SAVE_MESSAGES[error.kind])
         const sum = await cksumInPieces(bytes)
-        unsure.set(key, [...(unsure.get(key) ?? []), { temp: error.temp!, ...(error.backup && { backup: error.backup }), cksum: sum, bound: known.bound, ...(asAdmin && { admin: true as const }) }])
+        unsure.set(key, [...(unsure.get(key) ?? []), { real: known.real, temp: error.temp!, ...(error.backup && { backup: error.backup }), ...(error.run && { run: error.run }), cksum: sum, bound: known.bound, ...(asAdmin && { admin: true as const }) }])
         return fail('unknown', `저장이 끝났는지 확인하지 못했어요. 새 내용은 서버의 ${error.temp}에 있어요`)
       }
       // 명령을 보낸 뒤의 일은 saveFile이 unknown으로 알린다. 여기는 그 전이다
@@ -368,6 +412,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       return fail('disconnected', started ? SAVE_MESSAGES.upload : SAVE_MESSAGES.disconnected)
     } finally {
       saving.delete(key)
+      going.delete(file)
     }
   }
 
@@ -383,7 +428,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     if (!server || !known || !last || !stillBound(last.bound, server) || !sameBound(last.bound, known.bound) || saving.has(key)) return null
     const max = data.settings.get().files.editMaxMB * 1024 * 1024
     const result = await ask(serverId, async (session, connection) => {
-      const look = async (using: Session) => {
+      const look = async (using: Session, asker: Asker) => {
         let read = await readCurrent(using, known.real, { ...readLimits(max), ...smaller }, new AbortController().signal)
         let sum = read.bytes && (await cksumInPieces(read.bytes))
         // 옛것도 새것도 아니면 서버에서 아직 쓰는 중일 수 있다. 몇 번 더 본다
@@ -394,13 +439,16 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
         }
         const { attrs, bytes } = read
         if (!bytes || sum !== last.cksum || held.get(key) !== known) return null
-        await forgetUnsure(serverId, key, last.bound, using)
+        // 견주는 중인 글의 사본을 지우면, 그 글이 되돌릴 때 원래 파일이 빈다
+        if (!(await quiet(server, known.real, asker, new AbortController().signal, { pollMs: settleMs, maxMs: settleRetries * settleMs }))) return null
+        await forgetUnsure(serverId, known.real, last.bound, using)
         const snapshot: Snapshot = { size: bytes.length, modifiedAt: attrs.modifiedAt, mode: attrs.mode, cksum: last.cksum }
         return outcome({ snapshot, uid: attrs.uid }, hold(key, { ...known, offer: undefined, snapshot }))
       }
       // 저절로 하는 것이라 비밀번호를 묻지 않는다
-      if (!known.admin && !last.admin) return look(session)
-      return admin.ready(server, connection) ? asRoot(server, connection, (root) => look(root.session), { passive: true }) : null
+      const target = { connection, server: { id: server.id, name: server.name }, log }
+      if (!known.admin && !last.admin) return look(session, { run: (script, limits) => runScript(target, script, limits) })
+      return admin.ready(server, connection) ? asRoot(server, connection, (root) => look(root.session, { run: root.run, root: true }), { passive: true }) : null
     })
     return result.ok ? result.value : null
   }
@@ -462,6 +510,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
         }
       }
       for (const [key, value] of held) if (key.startsWith(`${serverId}\0`)) value.real = rebase(value.real, realFrom, realTo)
+      for (const [key, list] of unsure) if (key.startsWith(`${serverId}\0`)) for (const entry of list) entry.real = rebase(entry.real, realFrom, realTo)
     }
   })
 
@@ -470,6 +519,17 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     read,
     save,
     settle,
+    /** 업로드가 보낸 뒤에 다시 본다: targets를 지금 저장하는 중이거나 끝을 모른다 */
+    holds: (serverId: string, target: string): boolean => going.has(openedKey(serverId, target)) || earlierOf(serverId, target).some((entry) => entry.run !== undefined && !entry.ended),
+    /** targets 가운데 저장하는 중이거나 저장의 글이 아직 도는 것. 업로드가 덮기 앞에 묻는다 */
+    async writing(server: Server, asker: Asker, targets: Iterable<string>): Promise<Set<string>> {
+      const busy = new Set<string>()
+      for (const target of targets) {
+        if (going.has(openedKey(server.id, target))) busy.add(target)
+        else for (const entry of earlierOf(server.id, target)) if (await stillRunning(entry, asker, new AbortController().signal)) busy.add(target)
+      }
+      return busy
+    },
     check,
     /** 읽는 중인 파일에서 지금까지 받은 양 */
     progress: (serverId: string, path: string): { got: number; total: number } | null => reading.get(openedKey(serverId, path))?.progress ?? null,

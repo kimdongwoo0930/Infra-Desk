@@ -110,6 +110,8 @@ export function createTransfers(options: TransfersOptions) {
 
   return {
     ...rest,
+    /** 편집기가 저장 앞에 묻는다: 그 파일을 덮는 중인지 */
+    uploading: up.replacer.writing,
     cancel(id: number): void {
       const serverId = queue.list().find((line) => line.id === id)?.serverId
       cancel(id)

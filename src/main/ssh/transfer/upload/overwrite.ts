@@ -13,6 +13,7 @@ import { boundTo, sameBound, type Bound } from '../../files/bound'
 import type { Session } from '../../files/session'
 import { S_IFREG } from '../download/scan'
 import { userHands, type Hands } from '../hands'
+import type { Asker } from '../../files/earlier'
 import { Warned, type Queue } from '../queue'
 import { AskError, Interrupted, paused } from '../resume/signals'
 import { stampOf, UploadError } from './file'
@@ -59,6 +60,15 @@ export interface ReplacerOptions {
   recorded(): Promise<void>
   /** 앞의 덮어쓰기를 기다리는 간격과 시간 */
   wait: { pollMs: number; maxMs: number }
+  /** 편집기가 같은 파일을 저장하는 중이거나 끝을 모르는지 */
+  editing?: Editing
+}
+
+export interface Editing {
+  /** targets 가운데 저장의 글이 아직 도는 것 */
+  writing(server: Server, asker: Asker, targets: Iterable<string>): Promise<Set<string>>
+  /** 묻지 않고: 저장하는 중이거나 끝을 모른다 */
+  holds(serverId: string, target: string): boolean
 }
 
 export const BUSY = '앞의 덮어쓰기가 서버에서 끝나기를 기다려요'
@@ -78,11 +88,13 @@ interface Waiting {
   failed: (error: Error) => void
 }
 
-export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBytes, timeoutMs, wait, recorded }: ReplacerOptions) {
+export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBytes, timeoutMs, wait, recorded, editing }: ReplacerOptions) {
   const queues = new Map<string, Waiting[]>()
   const running = new Set<string>()
   const closing = new AbortController()
   const unsure = new Map<string, Unsure[]>()
+  /** unsure 가운데 지금 보내서 답을 기다리는 것. 아직 pid를 적기 전일 수 있어 서버에 묻지 않는다 */
+  const flying = new Set<Unsure>()
   const folderOf = (temp: string): string => temp.slice(0, temp.lastIndexOf('/')) || '/'
 
   /** 앞에서부터 정한 수와 경로 길이까지. 한 글은 사용자의 것만이거나 root의 것만이다 */
@@ -110,7 +122,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
 
   /** 같은 폴더를 지금 묻고 있으면 그 답을 같이 쓴다. 파일마다 묻지 않는다 */
   const asking = new Map<string, Promise<boolean>>()
-  function ended(serverId: string, hands: Hands, folder: string): Promise<boolean> {
+  function ended(serverId: string, hands: Asker, folder: string): Promise<boolean> {
     const key = `${serverId}\0${folder}`
     let answer = asking.get(key)
     if (!answer) {
@@ -131,7 +143,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   }
 
   /** folders에서 덮던 글이 끝났는지 한 번 묻고, 끝난 것은 잊는다 */
-  async function ask(server: Server, hands: Hands, folders: Iterable<string>): Promise<Set<string>> {
+  async function ask(server: Server, hands: Asker, folders: Iterable<string>): Promise<Set<string>> {
     const running = new Set<string>()
     for (const folder of new Set(folders)) {
       // root의 폴더는 사용자가 들어가지 못해 '없으니 끝났다'로 보인다. root로 물을 수 없으면 아직 도는 것으로 본다
@@ -163,6 +175,8 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
       const earlier = (unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target))
       await ask(server, hands, earlier.map((one) => one.folder))
       const left = new Set((unsure.get(server.id) ?? []).filter((one) => wanted.has(one.target)).map((one) => one.target))
+      // 편집기가 저장하는 중인 파일도 기다린다
+      for (const target of (await editing?.writing(server, hands, wanted)) ?? []) left.add(target)
       const stopped = closing.signal.aborted || going.every(({ item }) => item.signal.aborted)
       if (!left.size || stopped || performance.now() >= until) return left
       await delay(wait.pollMs, undefined, { signal: closing.signal }).catch(() => {})
@@ -191,7 +205,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           } else going.push(one)
         }
         const hands = rooted ?? userHands(server, session, connection, log)
-        if (going.length && unsure.get(server.id)?.length) {
+        if (going.length && (unsure.get(server.id)?.length || going.some(({ item }) => editing?.holds(server.id, item.target)))) {
           const busy = await stillWriting(server, hands, going)
           going.splice(0, going.length, ...going.filter((one) => {
             if (!busy.has(one.item.target)) return true
@@ -222,18 +236,23 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             one.item.sending?.()
             const entry: Unsure = { folder: folderOf(one.item.temp), target: one.item.target, ...(rooted && { admin: true as const }) }
             unsure.set(server.id, [...(unsure.get(server.id) ?? []), entry])
+            flying.add(entry)
             return entry
           })
           // 적기 전에 강제로 꺼지면, 다시 켠 앱이 서버에서 도는 덮어쓰기를 모른다. 묶음마다 한 번
           await recorded()
           for (let n = going.length - 1; n >= 0; n--) {
             const one = going[n]!
-            if (!one.item.signal.aborted && !closing.signal.aborted) continue
+            const cancelled = one.item.signal.aborted || closing.signal.aborted
+            // 적는 사이에 편집기가 저장을 시작했으면 보내지 않는다
+            if (!cancelled && !editing?.holds(server.id, one.item.target)) continue
             forget(server.id, sent[n]!)
+            flying.delete(sent[n]!)
             going.splice(n, 1)
             sent.splice(n, 1)
             open.delete(one)
-            refuse(one, new UploadError('cancelled'), paused(one.item.signal))
+            if (!cancelled && one.item.resumed) refuse(one, new Interrupted(true, BUSY), true)
+            else refuse(one, new UploadError(cancelled ? 'cancelled' : 'busy'), paused(one.item.signal))
           }
           if (!going.length) return
           const script = replaceScript(going.map(({ item }) => ({ temp: item.temp, target: item.target })), marks)
@@ -242,6 +261,8 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             // 채널이 없어 보내지 못했다. 서버에서 도는 것이 없다
             for (const one of sent) forget(server.id, one)
             throw error
+          }).finally(() => {
+            for (const one of sent) flying.delete(one)
           })
           const out = ran.ok ? ran.stdout.split('\n') : []
           // 명령을 받지 않았거나 글이 시작하지 않고 끝났다(sftp만 되는 계정)
@@ -310,6 +331,12 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
       })
     },
     settled,
+    /** 편집기가 저장 앞에 묻는다: target을 덮는 중이거나 덮던 글이 아직 도는지 */
+    async writing(server: Server, asker: Asker, target: string): Promise<boolean> {
+      const earlier = (unsure.get(server.id) ?? []).filter((one) => one.target === target)
+      if (earlier.some((one) => flying.has(one))) return true
+      return (await ask(server, asker, earlier.map((one) => one.folder))).size > 0
+    },
     /** 치우기가 본다: 임시 폴더의 글이 아직 도는지 */
     overwriting(server: Server, hands: Hands): Overwriting {
       return {
