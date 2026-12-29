@@ -17,11 +17,13 @@ export const tmuxPath = dirs.map((dir) => dir && join(dir, 'tmux')).find((path):
 export const noTmux = process.platform === 'win32' || !tmuxPath ? 'tmux가 없어요' : false
 export const tmuxVersion = tmuxPath ? execFileSync(tmuxPath, ['-V']).toString().trim() : ''
 
-export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '/bin/bash', path, rewrite = (command: string) => command, unanswered }: { perConnection?: number; shell?: string; path?: string; rewrite?: (command: string) => string; unanswered?: (command: string) => boolean } = {}) {
+export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '/bin/bash', path, rewrite = (command: string) => command, unanswered, lang = 'en_US.UTF-8' }: { perConnection?: number; shell?: string; path?: string; rewrite?: (command: string) => string; unanswered?: (command: string) => boolean; lang?: string } = {}) {
   // 유닉스 소켓의 경로는 100자 남짓까지라 /tmp에 만든다
   const home = mkdtempSync('/tmp/idt-')
   writeFileSync(join(home, '.bash_profile'), "PS1='P> '\nexport BASH_SILENCE_DEPRECATION_WARNING=1\n")
-  const env = { HOME: home, TMUX_TMPDIR: home, SHELL: shell, PATH: path ?? `${join(tmuxPath!, '..')}:/usr/bin:/bin:/usr/sbin:/sbin`, LANG: 'en_US.UTF-8' }
+  // zsh는 시작 파일이 하나도 없으면 처음 쓰는 사람의 메뉴를 띄워 글쇠를 기다리고, 배포판의 /etc/zshrc는 물을 수 있다
+  writeFileSync(join(home, '.zshenv'), "unsetopt global_rcs\nPS1='P> '\n")
+  const env = { HOME: home, TMUX_TMPDIR: home, SHELL: shell, PATH: path ?? `${tmuxPath ? `${join(tmuxPath, '..')}:` : ''}/usr/bin:/bin:/usr/sbin:/sbin`, LANG: lang }
   const commands: string[] = []
   const running = new Set<ReturnType<typeof spawn>>()
 
@@ -53,10 +55,10 @@ export async function tmuxServer(t: TestContext, { perConnection = 10, shell = '
     return true
   }
 
-  const ssh = await shellServer(t, { perConnection, run: realShell('en_US.UTF-8', true, path), exec, ...(unanswered && { swallow }) })
+  const ssh = await shellServer(t, { perConnection, run: realShell(lang, true, path), exec, ...(unanswered && { swallow }) })
 
   /** 시험에서 서버 쪽을 직접 본다 */
-  const tmux = (...args: string[]): string => spawnSync(tmuxPath!, ['-L', 'infradesk', ...args], { env, encoding: 'utf8' }).stdout
+  const tmux = (...args: string[]): string => (tmuxPath ? spawnSync(tmuxPath, ['-L', 'infradesk', ...args], { env, encoding: 'utf8' }).stdout : '')
   const sessions = (): string[] => tmux('list-sessions', '-F', '#{session_name}').split('\n').filter(Boolean)
 
   t.after(async () => {
