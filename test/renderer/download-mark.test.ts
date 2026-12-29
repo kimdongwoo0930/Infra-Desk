@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { DEFAULT_SETTINGS } from '../../src/shared/config/settings'
 import type { Transfer } from '../../src/shared/models/transfer'
 
 let claimed = 0
@@ -22,11 +23,12 @@ registerHooks({
 const load = (name: string) => import(`../../src/renderer/src/${name}.ts`)
 const { watchTransfers } = (await load('features/transfer/store')) as { watchTransfers(): () => void }
 const { useData } = (await load('stores/data')) as { useData: { setState(next: object): void } }
-const { setNotifier } = (await load('stores/notices')) as { setNotifier(show: (notice: { title: string; body?: string; actions?: { label: string; onClick(): void }[] }) => void, close: () => void): void }
+const { setNotifier } = (await load('stores/notices')) as { setNotifier(show: (notice: { title: string; tone: string; body?: string; actions?: { label: string; onClick(): void }[] }) => void, close: (tag: string) => void): void }
 const { useUi } = (await load('stores/ui')) as { useUi: { getState(): { view: { kind: string; section?: string } } } }
-const { ITEMS } = (await load('features/settings/items')) as { ITEMS: { id: string }[] }
+const { ITEMS, search } = (await load('features/settings/items')) as { ITEMS: { id: string }[]; search(query: string, context: object): { id: string }[] }
 const notices: Parameters<Parameters<typeof setNotifier>[0]>[0][] = []
-setNotifier((notice) => void notices.push(notice), () => {})
+const closed: string[] = []
+setNotifier((notice) => void notices.push(notice), (tag) => void closed.push(tag))
 
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 const on = (markDownloads: boolean): void => useData.setState({ settings: { files: { markDownloads, downloadDir: '/x' }, general: { rightPanel: true } } })
@@ -53,7 +55,11 @@ test('표시를 붙여 받은 줄이 처음 끝났을 때 한 번만 알리고, 
   assert.equal(told().length, 1)
   assert.equal(told()[0]!.body, '앱이나 스크립트를 열 때 macOS가 확인해요. 설정에서 끌 수 있어요')
   assert.equal(told()[0]!.actions![0]!.label, '설정 열기')
+  // success는 4초 뒤와 화면을 옮길 때 저절로 닫힌다
+  assert.equal(told()[0]!.tone, 'info')
+  assert.deepEqual(search('quarantine', { settings: DEFAULT_SETTINGS, servers: [], keys: [], usage: null, app: null }).map((item) => item.id), ['markDownloads'])
   told()[0]!.actions![0]!.onClick()
+  assert.deepEqual(closed, ['download-mark'])
   assert.deepEqual([useUi.getState().view.kind, useUi.getState().view.section], ['settings', 'files'])
   assert.ok(ITEMS.some((item) => item.id === 'markDownloads'))
   stop()

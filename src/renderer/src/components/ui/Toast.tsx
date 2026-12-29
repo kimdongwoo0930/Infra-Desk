@@ -155,7 +155,7 @@ function Toast({
       </span>
       <div className="min-w-0 flex-1 break-words">
         <p className="pt-1 text-body-strong break-keep">{toast.title}</p>
-        {toast.body && <p className="mt-0.5 text-small text-ink-secondary">{toast.body}</p>}
+        {toast.body && <p className="mt-0.5 text-small break-keep text-ink-secondary">{toast.body}</p>}
         {toast.actions && (
           <div className="mt-2 flex gap-2">
             {toast.actions.slice(0, toastMaxActions).map((action) => (

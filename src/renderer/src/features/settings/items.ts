@@ -66,6 +66,8 @@ export interface Item {
   description?: Text
   /** 묶음 맨 아래 글 */
   footer?: string
+  /** 화면에는 없고 찾을 때만 보는 낱말 */
+  words?: string
   control: Control
   /** 분류와 따로 기능이 필요한 설정(확인 창). 분류 전체의 것은 off.ts에 */
   needs?: keyof Features
@@ -137,7 +139,7 @@ export const ITEMS: Item[] = [
   { ...item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'folder', key: 'files.downloadDir' }), needs: 'transfer' },
   // 표시는 macOS의 것이라 맥에서만 보이고 찾아진다
   ...(window.api.os === 'mac'
-    ? [{ ...item('files', '전송', 'markDownloads', '"인터넷에서 받음" 표시', '받은 앱이나 스크립트를 열 때 macOS가 확인해요', toggle('files.markDownloads')), needs: 'transfer' as const }]
+    ? [{ ...item('files', '전송', 'markDownloads', '"인터넷에서 받음" 표시', '받은 앱이나 스크립트를 열 때 macOS가 확인해요', toggle('files.markDownloads')), needs: 'transfer' as const, words: 'quarantine' }]
     : []),
   { ...item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·다운로드·붙여넣기에서 같은 이름을 만나면', {
     kind: 'select',
@@ -220,7 +222,7 @@ export function search(query: string, context: Context): Item[] {
   const needle = squash(query)
   return ITEMS.filter((it) => {
     const section = SECTIONS.find((s) => s.id === it.section)?.label ?? ''
-    return [text(it.name, context), text(it.description, context), it.group, section, ...choices(it, context)].some(
+    return [text(it.name, context), text(it.description, context), it.group, section, it.words ?? '', ...choices(it, context)].some(
       (value) => squash(value).includes(needle)
     )
   })

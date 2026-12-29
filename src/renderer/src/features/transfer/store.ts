@@ -80,10 +80,11 @@ async function tellMarked(): Promise<void> {
   if (!useData.getState().settings?.files.markDownloads || !(await api.screen.claimMarkNotice())) return
   notify({
     tag: 'download-mark',
-    tone: 'success',
+    // 한 번만 뜨는 것이라 닫거나 누를 때까지 남긴다. success는 저절로 닫힌다
+    tone: 'info',
     title: '받은 파일에 "인터넷에서 받음" 표시를 붙였어요',
     body: '앱이나 스크립트를 열 때 macOS가 확인해요. 설정에서 끌 수 있어요',
-    actions: [{ label: '설정 열기', onClick: openFileSettings }]
+    actions: [{ label: '설정 열기', onClick: () => (closeNotices('download-mark'), openFileSettings()) }]
   })
 }
 
