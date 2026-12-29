@@ -776,7 +776,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         on = connection
         if (!watchedConnections.has(connection)) {
           watchedConnections.add(connection)
-          connection.onClose(() => void died.set(connection, turn))
+          connection.onClose(() => {
+            died.set(connection, turn)
+            // 도는 일이 끝나기를 기다리지 않고 멈춘다. 하나가 매달리면 서버의 줄이 모두 '전송 중'으로 남는다
+            if (!closed) pauseServer(serverId, fromOf(connection, born))
+          })
         }
         quiet.delete(serverId)
         retry.attached(serverId)

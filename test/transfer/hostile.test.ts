@@ -67,8 +67,9 @@ test('답이 멈춘 파일: 취소는 곧 듣고 임시 파일이 남지 않는�
 test('답이 멈추면 시간이 지나 멈춰 둔다', async (t) => {
   const s = await hostile(t, { files: { '/srv/big': { data } }, read: () => true }, { requestMs: 300 })
   const [line] = await s.get(['/srv/big'])
-  assert.deepEqual([line!.state, line!.auto], ['paused', true])
-  assert.deepEqual([s.files(), s.awake.held], [[], 0])
+  assert.deepEqual([line!.state, line!.auto, s.awake.held], ['paused', true, 0])
+  // 연결이 닫히는 대로 멈춤을 보인다. 임시 파일은 그 파일의 일이 끝나며 지운다
+  await until(() => s.files().length === 0, '임시 파일이 지워짐')
 })
 
 test('받는 중에 끊기면 그 서버의 것이 모두 멈춰 두고 적게 받은 임시 파일은 없다. 조회 연결이 없으면 스스로 붙지 않는다', async (t) => {
