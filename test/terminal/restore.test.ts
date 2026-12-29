@@ -292,3 +292,14 @@ test('터미널 연결이 끊겼어도 조회 연결이 살아 있으면 ×할 �
   s.terminals.close(OWNER, info.id)
   await until(() => ssh.sessions().length === 0, '바로 끝남')
 })
+
+test('"인터넷에서 받음" 표시의 알림은 한 번만이고, 껐다 켜도, 화면을 적거나 비워도 남는다', async () => {
+  const dir = tempDir()
+  writeFileSync(join(dir, 'screen.json'), JSON.stringify({ version: 1, view: 'a', servers: {} }))
+  const first = createScreenData(dir, () => assert.fail('알릴 것이 없다'))
+  assert.deepEqual([first.claimMarkNotice(), first.claimMarkNotice()], [true, false])
+  assert.deepEqual(first.get(), { view: 'a', servers: {} })
+  first.save({ view: 'b', servers: {} })
+  await first.clear()
+  assert.equal(createScreenData(dir, () => assert.fail('알릴 것이 없다')).claimMarkNotice(), false)
+})

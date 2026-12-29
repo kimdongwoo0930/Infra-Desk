@@ -11,6 +11,7 @@ import { resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderPara
 import { entriesIn, freeBytes, infoOf, LocalError, localError, openFolder, type LocalFailure } from '../../../localFiles/downloadFolder'
 import { createPart, makeFolder, place, removePart } from '../../../localFiles/partFile'
 import { headHash } from '../../../localFiles/hash'
+import { createMarker, type Marker } from '../../../localFiles/quarantine'
 import { openSource } from '../../../localFiles/source'
 import { expandPath } from '../../../system/paths'
 import { platform } from '../../../system/platform'
@@ -51,6 +52,8 @@ export interface DownloadOptions {
   scanLimits?: Partial<ScanLimits>
   free?: (folder: string) => Promise<number>
   makePart?: typeof createPart
+  /** 받은 파일에 "인터넷에서 받음" 표시를 붙인다. 시험에서 바꿔 끼운다 */
+  marker?: Marker
   /** 관리자 권한. 없으면 지금 계정으로만 */
   admin?: Admin
 }
@@ -166,7 +169,7 @@ async function openKept(partial: Kept): Promise<FileHandle | undefined> {
   return undefined
 }
 
-export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart, admin }: DownloadOptions) {
+export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart, marker = createMarker(), admin }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
   const temps = new Map<string, { root: string; keeps: () => boolean }>()
@@ -325,8 +328,12 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           if (partial) set({ ...partial, mark: partial.size })
           const done = await arrived(sent, () => fileHash(temp!, sent.size, signal))
           if (done) return finished(done)
+          let marked = false
+          // 설정은 끝나는 파일마다 본다
+          const mark = data.settings.get().files.markDownloads ? async (path: string) => void (marked = await marker(path)) : undefined
           try {
-            finished(await place(root, temp, folder, job.name, job.mode, { expected, server, ...(asRoot && { onlyMine: true }), trying: context.trying }))
+            finished(await place(root, temp, folder, job.name, job.mode, { expected, server, ...(asRoot && { onlyMine: true }), mark, trying: context.trying }))
+            if (marked) made.marked = true
           } catch (error) {
             if (!(error instanceof LocalError && error.kind === 'changed') || !partial) throw error
             const there = await stampAt(join(folder, job.name))

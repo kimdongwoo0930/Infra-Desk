@@ -65,7 +65,8 @@ export const api: InfraDeskApi = {
   screen: {
     restore: () => window.api.screen.restore(),
     save: (layout) => window.api.screen.save(layout),
-    opening: (key, on) => window.api.screen.opening(key, on)
+    opening: (key, on) => window.api.screen.opening(key, on),
+    claimMarkNotice: () => window.api.screen.claimMarkNotice()
   },
   servers: {
     list: listServers,

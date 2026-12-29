@@ -40,7 +40,7 @@ export function createScreenHandlers(data: DataService) {
     if (layout) data.screen.save(layout)
   }
 
-  return { restore, save, opening: data.screen.mark }
+  return { restore, save, opening: data.screen.mark, claimMarkNotice: data.screen.claimMarkNotice }
 }
 
 export type ScreenHandlers = ReturnType<typeof createScreenHandlers>
@@ -50,5 +50,6 @@ export const screenChannels = (h: ScreenHandlers) =>
   ({
     [INVOKE.screenRestore]: h.restore,
     [INVOKE.screenSave]: h.save,
-    [INVOKE.screenOpening]: h.opening
+    [INVOKE.screenOpening]: h.opening,
+    [INVOKE.screenMarkNotice]: h.claimMarkNotice
   }) satisfies Record<string, (...args: unknown[]) => unknown>

@@ -163,7 +163,8 @@ const leftovers: LeftoverBridge = {
 const screen: ScreenBridge = {
   restore: call(INVOKE.screenRestore),
   save: call(INVOKE.screenSave),
-  opening: call(INVOKE.screenOpening)
+  opening: call(INVOKE.screenOpening),
+  claimMarkNotice: call(INVOKE.screenMarkNotice)
 }
 
 // renderer에 허용할 것만 여기에 더한다

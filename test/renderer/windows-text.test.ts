@@ -21,6 +21,8 @@ const ALLOWED: [string, string, string][] = [
   ['commands/pc/unix/keys.ts', 'chmod 600', '맥과 리눅스에서만 고른다'],
   ['commands/server/mac/facts.ts', 'isMacOs', '서버가 맥인지 가리는 것. 화면의 글이 아니다'],
   ['shared/config/os.ts', 'mac ?', '맥의 글'],
+  ['features/settings/items.ts', "'markDownloads'", '맥에서만 넣는 설정'],
+  ['features/transfer/store.ts', '열 때 macOS가 확인해요', '맥에서 표시를 붙였을 때만 뜨는 알림'],
   ['features/settings/items.ts', 'MODIFIERS', '찾기가 두 모양을 같이 보게'],
   ['features/settings/items.ts', '[⌘⌥⇧]', '찾기가 두 모양을 같이 보게'],
   ['shared/config/os.ts', "? '비밀번호와 키 암호는 macOS 키체인에만", '맥의 글'],

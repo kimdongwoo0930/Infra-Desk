@@ -5,6 +5,7 @@ import { platform } from '../../system/platform'
 import * as linuxKeys from './linux/keys'
 import * as linuxTailscale from './linux/tailscale'
 import * as macKeys from './mac/keys'
+import * as macQuarantine from './mac/quarantine'
 import * as macTailscale from './mac/tailscale'
 import * as windowsKeys from './windows/keys'
 import * as windowsTailscale from './windows/tailscale'
@@ -31,6 +32,10 @@ export const convertCommand = (path: string, extra = ''): string | undefined => 
 
 export const rewriteTodo = (command: string | undefined): string =>
   `이 명령은 키 파일을 고쳐 써요. 먼저 파일을 복사해 두고 ${command ?? 'ssh-keygen -p -f 파일'} 를 실행해 주세요`
+
+/** 받은 파일에 "인터넷에서 받음" 표시를 붙이는 명령. 맥이 아니면 없다 */
+export const markDownloadCommand = (path: string, seconds: number, id: string, os: Os = platform().os): { file: string; args: string[] } | undefined =>
+  os === 'mac' ? macQuarantine.markCommand(path, macQuarantine.quarantineValue(seconds, id)) : undefined
 
 /**
  * known_hosts에서 이 주소의 줄을 지우는 명령. 앱이 읽는 파일은 ~/.ssh/known_hosts 하나고 ssh-keygen -R도 거기를 고친다.

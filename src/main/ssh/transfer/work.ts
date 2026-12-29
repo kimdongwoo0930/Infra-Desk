@@ -81,6 +81,8 @@ export interface Work {
   failedMany(count: number, reason: string): string
   /** 줄의 일이 모두 끝났다(다 됐든 멈췄든 취소했든). connected: 끊겨서 멈춘 것이 아니다 */
   ended?(connected: boolean): void | Promise<void>
+  /** 받은 파일에 "인터넷에서 받음" 표시를 붙인 적이 있다 */
+  marked?: true
   /** 받은 것이 생긴 자리. 보이기에 쓴다 */
   path?: string
   /** 이어 하기 전에. 할 수 없으면 까닭(남은 양이 들어갈 자리, 받는 폴더) */

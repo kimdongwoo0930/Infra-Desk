@@ -135,6 +135,10 @@ export const ITEMS: Item[] = [
   item('files', '트리', 'showHidden', '숨김 파일 보이기', '.으로 시작하는 파일과 폴더', toggle('files.showHidden')),
   { ...item('files', '에디터', 'editMax', '편집할 수 있는 크기', '넘으면 앞뒤 일부만 읽기 전용으로 보여줘요', count('files.editMaxMB', 'MB')), needs: 'editor' },
   { ...item('files', '전송', 'downloadDir', '다운로드 폴더', (c) => c.settings.files.downloadDir, { kind: 'folder', key: 'files.downloadDir' }), needs: 'transfer' },
+  // 표시는 macOS의 것이라 맥에서만 보이고 찾아진다
+  ...(window.api.os === 'mac'
+    ? [{ ...item('files', '전송', 'markDownloads', '"인터넷에서 받음" 표시', '받은 앱이나 스크립트를 열 때 macOS가 확인해요', toggle('files.markDownloads')), needs: 'transfer' as const }]
+    : []),
   { ...item('files', '전송', 'sameName', '같은 이름이 있을 때', '업로드·다운로드·붙여넣기에서 같은 이름을 만나면', {
     kind: 'select',
     key: 'files.onSameName',

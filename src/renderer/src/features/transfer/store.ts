@@ -70,6 +70,23 @@ const viewAction = (serverId: string) => ({ label: '보기', onClick: () => show
 /** 사람이 골라야 이어지는 줄 */
 const stuck = (t: Transfer): boolean => t.state === 'asking' || (t.state === 'paused' && !t.auto)
 
+function openFileSettings(): void {
+  openSettings()
+  showSettings('files')
+}
+
+/** 받은 파일에 표시를 붙인다는 것과 끄는 곳을 한 번만 알린다. 그사이 껐으면 다음에 */
+async function tellMarked(): Promise<void> {
+  if (!useData.getState().settings?.files.markDownloads || !(await api.screen.claimMarkNotice())) return
+  notify({
+    tag: 'download-mark',
+    tone: 'success',
+    title: '받은 파일에 "인터넷에서 받음" 표시를 붙였어요',
+    body: '앱이나 스크립트를 열 때 macOS가 확인해요. 설정에서 끌 수 있어요',
+    actions: [{ label: '설정 열기', onClick: openFileSettings }]
+  })
+}
+
 /** 처음 받은 목록의 끝난 줄은 알리지 않는다 */
 function take(all: Transfer[], first = false): void {
   const before = new Map(useTransfers.getState().rows.map((row) => [row.id, row]))
@@ -89,6 +106,7 @@ function take(all: Transfer[], first = false): void {
     // 묻는 동안에도 올라간 것은 트리에 보인다
     const asked = !first && one.state === 'asking' && old?.state !== 'asking'
     if ((ended || asked) && one.direction === 'upload') uploadEnded(one)
+    if (ended && one.marked && one.state !== 'cancelled') void tellMarked()
     if (old && stuck(old) && !stuck(one)) closeNotices(`transfer:${one.id}`)
     // 되살린 줄(까닭 없는 멈춤)은 켤 때 한꺼번에 알린다
     if (!first && stuck(one) && !(old && stuck(old)) && (one.state === 'asking' || one.message !== undefined) && !watching(one.serverId)) {
@@ -319,11 +337,7 @@ function inTurn(serverId: string, way: Way, look: Look, picked?: string): Promis
 function refused(code: string, message: string): void {
   if (code === 'mac-protected') return notify({ tag: 'transfer', tone: 'warning', title: message, actions: [{ label: '여는 방법', onClick: showMacHow }] })
   if (code !== 'folder-missing') return warn(message)
-  const open = (): void => {
-    openSettings()
-    showSettings('files')
-  }
-  notify({ tag: 'transfer', tone: 'warning', title: message, actions: [{ label: '설정 열기', onClick: open }] })
+  notify({ tag: 'transfer', tone: 'warning', title: message, actions: [{ label: '설정 열기', onClick: openFileSettings }] })
 }
 
 /** 살펴보고, 같은 이름을 묻고, 시작한다 */

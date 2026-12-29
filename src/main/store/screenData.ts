@@ -47,11 +47,17 @@ export function parseLayout(raw: unknown): ScreenLayout | null {
   return { view: isKey(view) ? view : null, servers }
 }
 
+/** screen.json의 내용. markTold는 화면이 보내는 모양에 들지 않는다 */
+type Saved = ScreenLayout & { /** '"인터넷에서 받음" 표시를 붙였어요'를 알렸다 */ markTold?: true }
+
 export function createScreenData(dir: string, report: Report, write?: WriteText, delayMs = screenWriteDelayMs) {
-  const doc = new JsonDoc<ScreenLayout>({
+  const doc = new JsonDoc<Saved>({
     path: join(dir, 'screen.json'),
     version: 1,
-    parse: (raw: Raw) => parseLayout(raw),
+    parse: (raw: Raw) => {
+      const layout = parseLayout(raw)
+      return layout && { ...layout, ...(raw['markTold'] === true && { markTold: true as const }) }
+    },
     serialize: (data) => data,
     fallback: empty,
     write
@@ -72,7 +78,9 @@ export function createScreenData(dir: string, report: Report, write?: WriteText,
   }
 
   /** 폴더를 펼칠 때마다 쓰지 않게 잠깐 모아서 적는다. 앱을 끌 때는 idle()이 바로 적는다 */
-  function save(next: ScreenLayout): void {
+  function save(layout: ScreenLayout): void {
+    // 화면의 모양을 바꾸거나 비워도 알린 것은 남는다
+    const next: Saved = { ...layout, ...(now.markTold && { markTold: true as const }) }
     if (JSON.stringify(next) === JSON.stringify(now)) return
     now = next
     timer ??= setTimeout(flush, delayMs)
@@ -103,9 +111,22 @@ export function createScreenData(dir: string, report: Report, write?: WriteText,
     return queue.idle()
   }
 
+  /** 처음이면 true. 알렸다고 바로 적는다 */
+  function claimMarkNotice(): boolean {
+    if (now.markTold) return false
+    now = { ...now, markTold: true }
+    timer ??= setTimeout(flush, delayMs)
+    flush()
+    return true
+  }
+
   return {
-    get: (): ScreenLayout => structuredClone(now),
+    get: (): ScreenLayout => {
+      const { markTold: _told, ...layout } = now
+      return structuredClone(layout)
+    },
     save,
+    claimMarkNotice,
     mark,
     opening: (): string[] => [...opening],
     clear: (): Promise<void> => {

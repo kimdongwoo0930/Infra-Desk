@@ -570,6 +570,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     }
     const succeeded = (): void => {
       line.shown.filesDone++
+      if (line.work.marked) line.shown.marked = true
       line.counted.delete(index)
       line.grown.delete(index)
       ledger.done(index)

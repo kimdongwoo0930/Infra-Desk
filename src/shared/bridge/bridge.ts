@@ -127,6 +127,7 @@ export const INVOKE = {
   screenRestore: 'screen:restore',
   screenSave: 'screen:save',
   screenOpening: 'screen:opening',
+  screenMarkNotice: 'screen:mark-notice',
   leftoversList: 'terminal:leftovers',
   leftoversEnd: 'terminal:leftovers-end'
 } as const
@@ -296,6 +297,8 @@ export interface ScreenBridge {
   save(layout: ScreenLayout): Promise<void>
   /** 파일을 그리기 시작할 때 true, 살아 있는 것을 보면 false */
   opening(key: string, on: boolean): Promise<void>
+  /** '"인터넷에서 받음" 표시를 붙였어요'를 띄워도 되는지. 한 번만 true */
+  claimMarkNotice(): Promise<boolean>
 }
 
 /** 서버에 남아 아직 돌고 있는 터미널. 세션 이름은 화면에 오지 않는다 */

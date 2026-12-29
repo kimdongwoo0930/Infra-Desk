@@ -22,6 +22,8 @@ export const transferUnknownTotalBytes = 256 * 1024 * 1024
 export const transferReserveBytes = 500 * 1000 * 1000
 /** 크기를 모르는 파일을 받을 때 남은 공간을 다시 보는 간격(byte) */
 export const transferSpaceCheckBytes = 16 * 1024 * 1024
+/** 받은 파일에 "인터넷에서 받음" 표시를 붙이는 명령을 기다리는 시간(ms). 늘리면 느린 디스크를 더 기다리고, 그동안 그 파일은 이름을 얻지 못한다 */
+export const markTimeoutMs = 5000
 /** 줄마다 기억하는 실패한 파일의 수 */
 export const transferFailuresKept = 10
 /** 서버를 목록에서 지울 때 그 서버에 남긴 임시 파일을 지우려고 기다리는 가장 긴 시간(ms) */

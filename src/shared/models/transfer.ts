@@ -40,6 +40,8 @@ export interface Transfer {
   failures?: string[]
   /** message가 말하는 폴더의 전체 경로 */
   place?: string
+  /** 다운로드: 이번에 켠 동안 받은 파일에 "인터넷에서 받음" 표시를 붙였다 */
+  marked?: true
   /** 관리자 권한으로 옮기는 줄 */
   admin?: true
   /** 'stopped': 권한이 없어 못 옮긴 것을 관리자 권한으로 다시 할 수 있다 */

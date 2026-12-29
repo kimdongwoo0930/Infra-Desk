@@ -120,7 +120,7 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   const dir = tempDir()
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 1 }))
   assert.equal(open(dir).problems.length, 0)
-  assert.equal(file(dir).version, 3)
+  assert.equal(file(dir).version, 4)
   assert.equal(existsSync(join(dir, 'settings.json.v1.backup')), true)
 
   writeFileSync(join(dir, 'settings.json'), '{')
@@ -166,9 +166,32 @@ test('연결 신호 간격이 없던 파일은 기본값으로 채우고 다른 
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  assert.deepEqual(store.get(), { ...old, version: 3, servers: { ...old.servers, keepaliveSec: 30 } })
+  assert.deepEqual(store.get(), { ...old, version: 4, servers: { ...old.servers, keepaliveSec: 30 } })
   assert.equal(file(dir).servers.keepaliveSec, 30)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v2.backup'), 'utf8')).version, 2)
+})
+
+test('0.0.3의 설정 파일을 열면 받은 파일의 표시만 켠 채로 더해지고 다른 값은 모두 남는다. 바꾸기 전 파일을 남긴다', () => {
+  const dir = tempDir()
+  // 0.0.3이 적는 모양 그대로, 모두 기본값이 아닌 값
+  const old = {
+    version: 3,
+    general: { theme: 'light', leftPanel: false, rightPanel: false, leftWidth: 333, rightWidth: 444, restoreSession: false, updateCheckHours: 12 },
+    servers: { checkTimeoutSec: 25, idleCloseMin: 9, retryMaxMin: 40, keepaliveSec: 90 },
+    terminal: { fontSizePx: 18, useTmux: false, cleanupHours: 48, suggestTmux: false },
+    files: { showHidden: false, editMaxMB: 33, downloadDir: '/tmp/받는 곳', onSameName: 'rename' },
+    monitoring: { normalMin: 3, watchingSec: 9, keepDays: 30 },
+    containers: { refreshSec: 9, logLines: 900, maskEnv: false },
+    confirm: { closeTerminal: false, closeUnsaved: false, stopContainer: false, composeRedeploy: false },
+    data: { keepLogDays: 90 }
+  }
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
+  const { store, problems } = open(dir)
+  assert.equal(problems.length, 0)
+  const now = { ...old, version: 4, files: { ...old.files, markDownloads: true } }
+  assert.deepEqual(store.get(), now)
+  assert.deepEqual(file(dir), now)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v3.backup'), 'utf8')).version, 3)
 })
 
 test('연결 신호 간격은 10초에서 300초', async () => {

@@ -63,14 +63,18 @@ export interface Placing {
    */
   server?: number
   onlyMine?: true
+  /** 이름을 주기 앞서 임시 파일에 할 일. 읽기 전용이 되기 전이다 */
+  mark?: (temp: string) => Promise<unknown>
   /** 번호가 붙은 이름을 주기 앞서 */
   trying?: (name: string) => void
   /** 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
   move?: typeof rename
 }
 
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, server, onlyMine, trying, move = rename }: Placing = {}): Promise<string> {
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, server, onlyMine, mark, trying, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
+  // 표시 없이 진짜 이름이 되는 틈이 없게. 덮어쓰기의 '바뀌었는지'를 보는 것보다도 앞이다
+  await mark?.(temp)
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)

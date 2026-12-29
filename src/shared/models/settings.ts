@@ -2,7 +2,7 @@ import type { ThemeName } from '../bridge/bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {
-  version: 3
+  version: 4
   general: {
     theme: ThemeName | null // null이면 첫 실행 화면
     leftPanel: boolean
@@ -18,6 +18,8 @@ export interface Settings {
     showHidden: boolean
     editMaxMB: number
     downloadDir: string
+    /** 맥에서만. 받은 파일에 "인터넷에서 받음" 표시를 붙인다 */
+    markDownloads: boolean
     onSameName: 'ask' | 'overwrite' | 'skip' | 'rename'
   }
   monitoring: { normalMin: number; watchingSec: number; keepDays: number }

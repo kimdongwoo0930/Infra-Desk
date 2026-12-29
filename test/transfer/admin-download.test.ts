@@ -1,6 +1,7 @@
 // 관리자 권한 다운로드. 가짜 sudo의 절대 경로와 상자 서버, 임시 폴더만. 가짜라 권한은 안 오르므로,
 // '비밀번호가 맞으면 읽을 수 있게 된다'를 sudo가 시작하기 전에 권한을 풀어 흉내 낸다
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
@@ -86,6 +87,8 @@ test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리�
   ok(await free.s.transfers.start(free.s.id, look.ticket, []))
   await free.ended()
   assert.deepEqual([free.line().state, ...['', 'in', 'run', 'read'].map((name) => free.modeOf(free.s.local('dir', name)))], ['done', 0o700, 0o600, 0o700, 0o400])
+  // 읽기 전용이 된 것에도 "인터넷에서 받음" 표시가 있다
+  if (process.platform === 'darwin') assert.match(spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', free.s.local('dir', 'read')], { encoding: 'utf8' }).stdout, /^0081;/)
 })
 
 test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파일만 다시 받는다', { skip, timeout: 60_000 }, async (t) => {
