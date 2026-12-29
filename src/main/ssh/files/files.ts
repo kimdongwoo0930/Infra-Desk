@@ -260,7 +260,6 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     return temps
   }
 
-  /** 제대로 저장했으면 앞서 남겨 둔 사본은 필요 없다 */
   /** 그 서버에서 real을 덮던, 끝을 모르는 저장 */
   const earlierOf = (serverId: string, real: string): Unsure[] => [...unsure].flatMap(([key, list]) => (key.startsWith(`${serverId}\0`) ? list.filter((entry) => entry.real === real) : []))
 
@@ -284,6 +283,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     return bytes && sum && earlier.some((entry) => entry.cksum === sum) ? { size: bytes.length, modifiedAt: seen.modifiedAt, mode: seen.mode, cksum: sum } : seen
   }
 
+  /** 제대로 저장했으면 앞서 남겨 둔 사본은 필요 없다 */
   async function forgetUnsure(serverId: string, real: string, bound: Bound, session: Session): Promise<void> {
     for (const [key, list] of [...unsure]) {
       if (!key.startsWith(`${serverId}\0`)) continue
