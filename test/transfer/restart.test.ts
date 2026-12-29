@@ -211,7 +211,8 @@ test('적을 것이 없는 채로 끄면 저장을 세우지 않는다. 옮기�
   await app.idle()
   assert.equal(await quit(app), false)
 
-  const again = s.reopen(options)
+  // 옮기는 중이어도 디스크가 지금과 같으면 세우지 않는다. 처음에 적은 뒤로는 끌 때까지 적지 않게 해서 늘 적을 것이 있게 한다
+  const again = s.reopen({ ...options, saveMs: 60_000 })
   t.after(() => again.closeAll())
   await again.loaded
   await again.idle()
@@ -220,6 +221,9 @@ test('적을 것이 없는 채로 끄면 저장을 세우지 않는다. 옮기�
   ok(await again.start(s.id, big.ticket, []))
   await until(() => again.list()[0]!.bytesDone >= SIZE / 4, '얼마쯤')
   assert.equal(await quit(again), true)
+  const { lines } = JSON.parse(state()) as { lines: { bytesDone: number }[] }
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0]!.bytesDone >= SIZE / 4, String(lines[0]!.bytesDone))
 })
 
 test('올리던 줄의 적어 둔 폴더가 계획의 폴더와 다르면 그 줄을 버린다', { skip }, async (t) => {
