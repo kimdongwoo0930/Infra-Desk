@@ -5,6 +5,8 @@ export interface Bound {
   address: string
   /** 처음 연결하며 적기 전일 수 있다 */
   fingerprint?: string
+  /** 적어 둔 서버의 임시 파일에만: root가 만든 것. root만 지운다 */
+  admin?: true
 }
 export const boundTo = (server: Server): Bound => ({ address: [server.host, server.port, server.user].join('\0'), fingerprint: server.hostKey?.fingerprint })
 /** then의 지문이 아직 없었으면 주소와 사용자만 본다 */

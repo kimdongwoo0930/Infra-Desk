@@ -78,9 +78,10 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     }
   }
 
-  async function tidy(server: Server, session: Session, overwriting: Overwriting): Promise<void> {
+  /** rooted: session이 root의 것이면 root가 만든 것만, 아니면 사용자가 만든 것만 지운다 */
+  async function tidy(server: Server, session: Session, overwriting: Overwriting, rooted = false): Promise<void> {
     const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean>): Promise<void> => {
-      for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
+      for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && Boolean(bound.admin) === rooted && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
     }
     // 파일 먼저, 그다음 빈 폴더
     await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting))
@@ -127,9 +128,9 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     tidy,
     privateFolder,
     /** 그 서버에 지금 치울 수 있는 것이 있다. 주소나 지문이 바뀐 것은 세지 않는다(그것 때문에 로그인하지 않는다) */
-    leftOn(server: Server): boolean {
+    leftOn(server: Server, rooted = false): boolean {
       const now = boundTo(server)
-      return [left, spent, orphans].some((map) => [...(map.get(server.id)?.values() ?? [])].some((bound) => sameBound(bound, now)))
+      return [left, spent, orphans].some((map) => [...(map.get(server.id)?.values() ?? [])].some((bound) => Boolean(bound.admin) === rooted && sameBound(bound, now)))
     },
     /** 적어 둘 것. 지운 서버의 것은 뺀다 */
     kept(): Pick<KeptTemps, 'left' | 'spent' | 'using'> {

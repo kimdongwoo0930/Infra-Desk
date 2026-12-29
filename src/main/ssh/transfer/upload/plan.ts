@@ -64,11 +64,11 @@ export function keptTemps(raw: Raw): KeptTemps {
     })
   const temp = (pair: unknown): [string, Bound] | undefined => {
     if (!Array.isArray(pair) || !isCleanPath(pair[0]) || !isTempPath(pair[0]) || !isRecord(pair[1])) return undefined
-    const { address, fingerprint } = pair[1]
+    const { address, fingerprint, admin } = pair[1]
     if (typeof address !== 'string' || address.length > 1024 || (fingerprint !== undefined && !isText(fingerprint, 256))) return undefined
-    return [pair[0], { address, fingerprint }]
+    return [pair[0], { address, fingerprint, ...(admin === true && { admin }) }]
   }
   const unsure = (one: unknown): Unsure | undefined =>
-    isRecord(one) && isCleanPath(one['folder']) && isTempPath(one['folder']) && isCleanPath(one['target']) ? { folder: one['folder'], target: one['target'] } : undefined
+    isRecord(one) && isCleanPath(one['folder']) && isTempPath(one['folder']) && isCleanPath(one['target']) ? { folder: one['folder'], target: one['target'], ...(one['admin'] === true && { admin: true as const }) } : undefined
   return { left: each(raw['left'], temp), spent: each(raw['spent'], temp), using: each(raw['using'], temp), unsure: each(raw['unsure'], unsure) }
 }

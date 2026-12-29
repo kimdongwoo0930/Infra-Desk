@@ -50,7 +50,8 @@ export interface ReplacerOptions {
   /** 지워야 하는 임시 파일을 적는다 */
   drop(item: Replacing): void
   /** 적어 둔 것을 지운다 */
-  tidy(server: Server, session: Session, connection: VerifiedConnection): Promise<void>
+  /** root를 주면 root가 만든 것을, 아니면 session(사용자)으로 사용자가 만든 것을 치운다 */
+  tidy(server: Server, session: Session, connection: VerifiedConnection, root?: Hands): Promise<void>
   maxPairs: number
   maxPathBytes: number
   timeoutMs(bytes: number): number
@@ -67,6 +68,8 @@ export interface Unsure {
   /** 그 글이 일하던 임시 폴더 */
   folder: string
   target: string
+  /** root의 글. root만 끝났는지 물을 수 있다 */
+  admin?: true
 }
 
 interface Waiting {
@@ -82,11 +85,12 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   const unsure = new Map<string, Unsure[]>()
   const folderOf = (temp: string): string => temp.slice(0, temp.lastIndexOf('/')) || '/'
 
-  /** 앞에서부터 정한 수와 경로 길이까지 */
+  /** 앞에서부터 정한 수와 경로 길이까지. 한 글은 사용자의 것만이거나 root의 것만이다 */
   function batchOf(queue: Waiting[]): Waiting[] {
     let bytes = 0
     let count = 0
-    while (count < queue.length && count < maxPairs) {
+    const rooted = Boolean(queue[0]?.item.hands.root)
+    while (count < queue.length && count < maxPairs && Boolean(queue[count]!.item.hands.root) === rooted) {
       bytes += Buffer.byteLength(queue[count]!.item.temp) + Buffer.byteLength(queue[count]!.item.target)
       if (count > 0 && bytes > maxPathBytes) break
       count++
@@ -130,7 +134,9 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   async function ask(server: Server, hands: Hands, folders: Iterable<string>): Promise<Set<string>> {
     const running = new Set<string>()
     for (const folder of new Set(folders)) {
-      if (!(await ended(server.id, hands, folder))) running.add(folder)
+      // root의 폴더는 사용자가 들어가지 못해 '없으니 끝났다'로 보인다. root로 물을 수 없으면 아직 도는 것으로 본다
+      const rooted = unsure.get(server.id)?.some((one) => one.folder === folder && one.admin)
+      if ((rooted && !hands.root) || !(await ended(server.id, hands, folder))) running.add(folder)
     }
     return running
   }
@@ -165,13 +171,16 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
 
   async function run(server: Server, batch: Waiting[]): Promise<void> {
     const open = new Set(batch)
+    /** 관리자 줄의 묶음은 그 줄이 붙든 root의 손으로 한다 */
+    const rooted = batch[0]!.item.hands.root ? batch[0]!.item.hands : undefined
     const settle = (one: Waiting, error?: Error): void => {
       open.delete(one)
       if (error) one.failed(error)
       else one.done()
     }
     try {
-      await use(server, async (session, connection) => {
+      await use(server, async (mine, connection) => {
+        const session = rooted?.session ?? mine
         const now = data.servers.get(server.id)
         const going: Waiting[] = []
         for (const one of batch) {
@@ -181,7 +190,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             refuse(one, new UploadError(changed ? 'server-changed' : one.item.signal.aborted ? 'cancelled' : 'folder'), paused(one.item.signal))
           } else going.push(one)
         }
-        const hands = userHands(server, session, connection, log)
+        const hands = rooted ?? userHands(server, session, connection, log)
         if (going.length && unsure.get(server.id)?.length) {
           const busy = await stillWriting(server, hands, going)
           going.splice(0, going.length, ...going.filter((one) => {
@@ -211,7 +220,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
           const sent = going.map((one) => {
             one.item.finishing(true)
             one.item.sending?.()
-            const entry: Unsure = { folder: folderOf(one.item.temp), target: one.item.target }
+            const entry: Unsure = { folder: folderOf(one.item.temp), target: one.item.target, ...(rooted && { admin: true as const }) }
             unsure.set(server.id, [...(unsure.get(server.id) ?? []), entry])
             return entry
           })
@@ -260,7 +269,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             } else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
           }
         }
-        await tidy(server, session, connection)
+        await tidy(server, mine, connection, rooted)
       })
     } catch (error) {
       // 열린 연결이나 채널이 없다. 시작하지 않은 것이다
@@ -302,8 +311,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     },
     settled,
     /** 치우기가 본다: 임시 폴더의 글이 아직 도는지 */
-    overwriting(server: Server, session: Session, connection: VerifiedConnection): Overwriting {
-      const hands = userHands(server, session, connection, log)
+    overwriting(server: Server, hands: Hands): Overwriting {
       return {
         unsure: (folder) => Boolean(unsure.get(server.id)?.some((one) => one.folder === folder)),
         // 채널이 없거나 끊겨 못 물으면 이번에는 치우지 않는다. 치우기가 전송을 멈추지 않는다

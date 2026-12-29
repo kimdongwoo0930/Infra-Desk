@@ -18,6 +18,9 @@ export type UploadFailure =
   | 'unsafe'
   | 'disk-full'
   | 'not-writable'
+  /** 관리자: 남이 바꿀 수 있는 폴더, 덮어쓰지 않는 파일 */
+  | 'admin-folder'
+  | 'protected'
   | 'changed'
   | 'folder'
   | 'busy'
@@ -27,9 +30,12 @@ export type UploadFailure =
 
 export class UploadError extends Error {
   readonly kind: UploadFailure
-  constructor(kind: UploadFailure) {
+  /** 'admin-folder': 합치려던 폴더의 이름. 올릴 폴더 자체면 없다 */
+  readonly folder?: string
+  constructor(kind: UploadFailure, folder?: string) {
     super(kind)
     this.kind = kind
+    this.folder = folder
   }
 }
 

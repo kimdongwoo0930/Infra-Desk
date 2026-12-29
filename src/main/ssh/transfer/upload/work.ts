@@ -10,7 +10,7 @@ import { platform } from '../../../system/platform'
 import type { Bound } from '../../files/bound'
 import { attrsOf } from '../../files/list'
 import { isTempPath, removeTemp } from '../../files/save'
-import { S_IFREG, type ScanLimits } from '../download/scan'
+import { S_IFDIR, S_IFREG, type ScanLimits } from '../download/scan'
 import { limited } from '../limit'
 import { whereOf, type Item } from '../names'
 import { gigabytes, type FileContext, type Later, type Queue, type Work } from '../queue'
@@ -20,6 +20,8 @@ import { AskError, Interrupted, paused } from '../resume/signals'
 import { looksSent, sameStamp } from '../resume/verify'
 import { uploadError, UploadError, uploadFile } from './file'
 import { BUSY, type createReplacer, type OwnFolder } from './overwrite'
+import { onlyOurs, protectedTargets, rootFolder } from './rooted'
+import type { Hands } from '../hands'
 import { reasonOf } from './reasons'
 import type { Recheck } from './recheck'
 import { baseName, byDepth, makeFolder, parentOf, place, stampAt, tempName, type freeOn } from './remote'
@@ -37,14 +39,16 @@ export interface WorkDeps {
   replacer: ReturnType<typeof createReplacer>
   temps: Temps
   recheck: Recheck
+  /** 사용자가 만든 것을 치운다 */
+  tidy(server: Server, session: Session, connection: VerifiedConnection): Promise<void>
 }
 
-export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck }: WorkDeps) {
+export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck, tidy }: WorkDeps) {
   const { resumable, again, halfWritten, localHash } = recheck
   const { remember, privateFolder } = temps
-  const tidy = (server: Server, session: Session, connection: VerifiedConnection): Promise<void> => temps.tidy(server, session, replacer.overwriting(server, session, connection))
 
-  function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>, restored?: (string | null)[]): Work {
+  function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>, elevated: boolean, restored?: (string | null)[]): Work {
+    let asRoot = elevated
     const windows = platform().os === 'windows'
     const plan: UploadPlan = { direction: 'upload', root, folder, item, bound }
     restored?.forEach((path, n) => {
@@ -52,31 +56,60 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
     })
     /** 폴더를 한 번 만들어 봤다. 다시 만들 때는 안의 것이 있을 수 있다 */
     let tried = restored !== undefined
-    /** 처음 덮어쓸 때 한 번 */
-    let holding: Promise<string> | undefined
-    /** 이 줄의 임시 파일을 둔 나만 들어가는 폴더. 끝나면 치운다 */
-    const mine = new Set<string>()
+    /** 처음 덮어쓸 때 한 번. 사용자의 것과 root의 것은 따로다(남의 폴더에는 들어가지 않는다) */
+    const holding = new Map<boolean, Promise<string>>()
+    /** 이 줄의 임시 파일을 둔 나만 들어가는 폴더와 root의 것인지. 끝나면 치운다 */
+    const mine = new Map<string, boolean>()
+    /** 관리자 줄이 덮지 않는 파일의 번호 */
+    let denied = new Set<number>()
+    /** 서버에 남긴 것을 적을 때. root가 만든 것은 root가 치운다 */
+    const made = (rooted: boolean): Bound => (rooted ? { ...bound, admin: true } : bound)
     const own: OwnFolder = {}
     let owner: Server | undefined
     /** 이 줄이 쓰는 폴더 */
-    const hold = (server: Server, path: string): void => {
+    const hold = (server: Server, path: string, rooted: boolean): void => {
       owner = server
-      mine.add(path)
-      temps.use(server.id, path, bound)
+      mine.set(path, rooted)
+      temps.use(server.id, path, made(rooted))
     }
     /** 줄의 일이 끝났다. 이 줄의 폴더를 치운다. 끊긴 것은 저절로 다시 붙지 않는다. 다음 연결에서 지운다 */
     async function clear(connected: boolean): Promise<void> {
-      const made = holding
-      holding = undefined
-      const path = await made?.catch(() => undefined)
-      if (path) mine.add(path)
+      const making = [...holding]
+      holding.clear()
+      for (const [rooted, one] of making) {
+        const path = await one.catch(() => undefined)
+        if (path) mine.set(path, rooted)
+      }
       const server = owner
       if (!server || !mine.size) return
       // 비어 있지 않으면(남긴 새 파일) 지워지지 않는다
-      for (const one of mine) {
-        temps.done(server.id, one, bound)
-      }
+      for (const [one, rooted] of mine) temps.done(server.id, one, made(rooted))
+      // root의 것은 여기서 지우지 않는다. 줄이 통로를 놓기 전에 지운다
       if (connected) await useOpen(server, (session, connection) => tidy(server, session, connection)).catch(() => {})
+    }
+
+    /**
+     * 관리자 줄이 만들기 전에: 올릴 폴더와 합칠(이미 있는) 폴더를 남이 바꿀 수 없는지 모두 본다. 하나라도 걸리면
+     * 아무것도 만들지 않는다. 덮지 않는 파일도 여기서 가려 둔다
+     */
+    async function checkAsRoot(hands: Hands, signal: AbortSignal): Promise<void> {
+      if ((await rootFolder(hands, root, signal)) !== root) throw new UploadError('folder-gone')
+      /** 있을 수 있는 폴더의 자리. 새로 만드는 폴더 아래는 아직 없다 */
+      const there = new Map<Item<LocalNode>['folders'][number], string>()
+      for (const level of byDepth(item.folders)) {
+        for (const one of level) {
+          const parent = one.parent ? there.get(one.parent) : root
+          const path = one.path ?? (parent !== undefined && (one.mode === 'merge' || (tried && one.parent)) ? joinPath(parent, one.name) : undefined)
+          if (path === undefined || (await stampAt(hands.session, path))?.type !== S_IFDIR) continue
+          if (!(await onlyOurs(hands.session, path, hands.root!.uid))) throw new UploadError('admin-folder', one.name)
+          there.set(one, path)
+        }
+      }
+      const targets = item.files.flatMap((file, index) => {
+        const folderPath = file.folder ? there.get(file.folder) : root
+        return file.mode === 'overwrite' && folderPath !== undefined ? [{ index, path: joinPath(folderPath, file.name) }] : []
+      })
+      denied = await protectedTargets(hands, targets, signal)
     }
 
     /** 다 올린 임시 파일로 덮는다 */
@@ -96,6 +129,9 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
       ...(item.skipped && { skipped: item.skipped }),
       sizes: item.files.map((file) => file.source.size),
       plan,
+      ...(asRoot && { admin: true as const }),
+      elevate: () => void (asRoot = true),
+      denied: (error) => error instanceof UploadError && (error.kind === 'permission' || error.kind === 'not-writable'),
       folderPaths: () => item.folders.map((made) => made.path ?? null),
       ended: clear,
       where: (index) => whereOf(item, index),
@@ -114,12 +150,16 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         // 덮다 만 것은 하나뿐인 온전한 새 파일일 수 있다
         if (partial.replacing) return `덮어쓴 결과를 받지 못했어요. 파일을 확인해 주세요. 새 파일이 남아 있으면 서버의 ${partial.temp}에 있어요`
         if (!partial.temp) return
-        remember(server.id, partial.temp, bound)
         const parent = parentOf(partial.temp)
-        if (isTempPath(parent)) temps.spend(server.id, parent, bound)
+        const rooted = mine.get(parent) ?? asRoot
+        remember(server.id, partial.temp, made(rooted))
+        if (isTempPath(parent)) temps.spend(server.id, parent, made(rooted))
         void useOpen(server, (session, connection) => tidy(server, session, connection)).catch(() => {})
       },
-      async folders({ session }, signal, named) {
+      async folders(hands, signal, named) {
+        const { session } = hands
+        // 아무것도 만들기 전에 모두 본다. 이어 할 때마다 다시
+        if (hands.root) await checkAsRoot(hands, signal)
         const making = limited(limits.parallel)
         let failed = false
         const redo = tried
@@ -131,7 +171,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
               making(async () => {
                 if (signal.aborted || failed) return
                 // scp처럼 이 PC의 권한으로 만들고 서버의 umask가 깎는다
-                const mode = windows ? 0o777 : (folder.source.mode & 0o777) | 0o700
+                const mode = (windows ? 0o777 : (folder.source.mode & 0o777) | 0o700) & (hands.root ? 0o755 : 0o777)
                 const parent = folder.parent?.path ?? root
                 // 지난번에 만든 이름이 있으면 그 폴더에. 안의 것은 만들고 답을 못 받았을 수 있다
                 const again = folder.path !== undefined
@@ -158,7 +198,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         /** 덜 올렸거나 지울 임시 파일 */
         let temp: string | undefined
         /** 만들기 앞서 적어 둔 새 임시 파일의 이름을 뺀다 */
-        let made: (() => void) | undefined
+        let created: (() => void) | undefined
         /** 이어 올리려고 확인해 둔 것. uploadFile에 넘기면 비운다 */
         let kept: { handle: Buffer; local: SourceFile } | undefined
         let sent = 0
@@ -181,7 +221,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         try {
           if (partial?.replacing) {
             const inside = parentOf(partial.temp)
-            hold(server, inside)
+            hold(server, inside, context.hands.root !== undefined)
             if (!(await replacer.settled(server, context.hands, inside, signal))) {
               if (signal.aborted) return
               throw new Interrupted(true, BUSY)
@@ -244,12 +284,13 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
           if (overwrite) {
             owner = server
             if (own.spoiled) throw new UploadError('folder')
+            if (context.hands.root && denied.has(index)) throw new UploadError('protected')
           }
           if (partial) {
             temp = partial.temp || undefined
             // 덮어쓰기의 임시 파일인지는 놓인 곳이 말한다
             const guarded = isTempPath(parentOf(partial.temp))
-            if (guarded) hold(server, parentOf(partial.temp))
+            if (guarded) hold(server, parentOf(partial.temp), context.hands.root !== undefined)
             kept = await again(context, job.source, partial, guarded)
             if (kept) {
               // 앞부분이 같으니 지금 파일 전체를 올린다
@@ -268,18 +309,27 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             const now = await localAttrs(job.source.path, job.source.follow === true)
             if (!sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
           }
-          if (!kept) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
+          const rooted = context.hands.root !== undefined
+          /** root가 새로 만드는 것에는 남의 쓰기를 주지 않는다 */
+          const allowed = rooted ? 0o755 : 0o777
+          if (!kept) {
+            if (overwrite) {
+              let folderOfTemps = holding.get(rooted)
+              if (!folderOfTemps) holding.set(rooted, (folderOfTemps = privateFolder(session, server, made(rooted), root)))
+              temp = joinPath(await folderOfTemps, `infradesk-${randomBytes(12).toString('hex')}`)
+            } else temp = tempName(folder)
+          }
           // 덮어쓰기의 것은 적어 둔 폴더 안이라 다음에 찾는다
-          if (!kept && !overwrite) made = await temps.making(server.id, temp!, bound)
+          if (!kept && !overwrite) created = await temps.making(server.id, temp!, made(rooted))
           // 덮어쓸 것이 없어져 새 파일이 됐다. 0600인 임시 파일을 새로 올릴 때처럼. 여기서는 umask가 안 걸려서 남의 쓰기는 뺀다
           const restore = job.mode === 'overwrite' && !overwrite ? (windows ? 0o644 : (job.source.mode & 0o755) | 0o600) : partial?.mode
-          const resume = kept && partial ? { ...kept, from: partial.mark, ...(restore !== undefined && { mode: restore }) } : undefined
+          const resume = kept && partial ? { ...kept, from: partial.mark, ...(restore !== undefined && { mode: restore & allowed }) } : undefined
           kept = undefined
           const size = await uploadFile({
             session,
             source: job.source,
             temp: temp!,
-            mode: overwrite ? 0o600 : windows ? 0o666 : (job.source.mode & 0o777) | 0o600,
+            mode: overwrite ? 0o600 : (windows ? 0o666 : (job.source.mode & 0o777) | 0o600) & allowed,
             private: overwrite,
             signal,
             chunk,
@@ -337,8 +387,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             await session.closeHandle(kept.handle).catch(() => {})
             await kept.local.close()
           }
-          if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
-          made?.()
+          if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, made(context.hands.root !== undefined))
+          created?.()
         }
       },
       reason: reasonOf,

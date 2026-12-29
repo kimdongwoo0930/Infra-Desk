@@ -9,6 +9,7 @@ import { below, downloadRoot, downloadTemp, remoteNode } from './download/plan'
 import { createQueue, type QueueOptions, type Work } from './queue'
 import { readPlan, writePlan } from './resume/planFile'
 import { createStore, type Restored } from './resume/store'
+import { adminHands } from './hands'
 import { createUploads, type UploadOptions, type UploadPlan } from './upload'
 import { keptTemps, localNode, under, uploadHead, uploadTemp } from './upload/plan'
 import { transferRemoveTidyMs } from '../../config/transfer'
@@ -38,15 +39,25 @@ export function createTransfers(options: TransfersOptions) {
           saveMs: options.saveMs,
           snapshot: () => ({ lines: queue.saved(), extras: { ...uploads!.kept(), parts: downloads.parts() } })
         })
-  const queue = createQueue({ ...options, tidy: (server, session, connection) => uploads!.tidy(server, session, connection), dirty: (soon) => store?.changed(soon) })
+  const queue = createQueue({ ...options, tidy: (server, session, connection, root) => uploads!.tidy(server, session, connection, root), dirty: (soon) => store?.changed(soon) })
   const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
   const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen, recorded: () => store?.flush() ?? Promise.resolve() }))
   const { revealPath, reveal, use, useOpen, useOnline, closeAll, look, stopServerLines, start, restore, saved, cancel, cancelAll, connected, ...rest } = queue
 
   /** 그 서버에 남긴 것이 있고 연결돼 있으면 지금 치운다. 아니면 다음 전송 연결에서 */
-  async function sweep(serverId: string): Promise<void> {
+  async function sweep(serverId: string, removing = false): Promise<void> {
     const server = options.data.servers.get(serverId)
-    if (server && up.leftOn(server)) await useOnline(server, (session, connection) => up.tidy(server, session, connection))
+    if (!server) return
+    if (up.leftOn(server)) await useOnline(server, (session, connection) => up.tidy(server, session, connection))
+    const { admin } = options
+    // root가 만든 것은 묻지 않고 할 수 있을 때만 지운다. 서버를 지울 때가 아니면 이미 열린 통로로만
+    if (!admin || !up.leftOn(server, true) || (removing && !admin.silent(server))) return
+    await (removing ? useOnline : useOpen)(server, async (session, connection) => {
+      if (!removing && !admin.isOpen(server, connection)) return
+      const { uid } = await admin.probe(server, connection)
+      const home = String(await session.realpath('.'))
+      if (uid !== undefined) await admin.use(server, connection, (work) => up.tidy(server, session, connection, adminHands(work, uid, home)), { passive: true })
+    })
   }
   const sweepLater = (serverId: string): void => void sweep(serverId).catch(() => {})
 
@@ -71,7 +82,7 @@ export function createTransfers(options: TransfersOptions) {
       const head = read && uploadHead(read.head)
       if (!there || !read || !head || read.item.files.length !== line.files) return []
       if (!partials.every((partial) => uploadTemp(head.root, partial)) || !paths.every((path) => path === null || under(head.root, path))) return []
-      work = up.restore({ direction: 'upload', ...head, item: read.item }, paths)
+      work = up.restore({ direction: 'upload', ...head, item: read.item }, paths, line.admin === true)
     }
     adopt(work)
     restore(line, work)
@@ -137,7 +148,7 @@ export function createTransfers(options: TransfersOptions) {
       const tidied = async (): Promise<void> => {
         await loaded
         await stopServerLines(serverId)
-        await sweep(serverId)
+        await sweep(serverId, true)
       }
       let timer: NodeJS.Timeout | undefined
       await Promise.race([tidied().catch(() => {}), new Promise<void>((resolve) => (timer = setTimeout(resolve, options.removeTidyMs ?? transferRemoveTidyMs)))])

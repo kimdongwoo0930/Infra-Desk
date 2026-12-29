@@ -45,7 +45,7 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   filesPerServer?: number
   filesPerChannel?: number
   /** 채널이 열렸을 때와 닫기 전. 남긴 임시 파일을 지운다 */
-  tidy?: (server: Server, session: Session, connection: VerifiedConnection) => Promise<void>
+  tidy?: (server: Server, session: Session, connection: VerifiedConnection, root?: Hands) => Promise<void>
   /** 저절로 하는 로그인. 없으면 connect */
   quietConnect?: QueueOptions['connect']
   /** 조회 연결이 연결돼 있다. 아니면 스스로 다시 하지 않는다 */
@@ -310,7 +310,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     if (!held) return
     delete line.root
     void held.hands.then(
-      (hands) => hands.release(),
+      async (hands) => {
+        // root가 만든 것은 root만 지운다. 통로를 놓기 전에 치운다
+        if (!closed && !hands.session.dead) await tidy?.(line.server, hands.session, held.connection, hands).catch(() => {})
+        hands.release()
+      },
       () => {}
     )
   }
@@ -620,7 +624,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           if (!admin) return stop(line, '관리자 권한으로 열지 못했어요')
           if (line.root?.connection !== connection) {
             releaseRoot(line)
-            line.root = { connection, hands: rootHands(admin, now, connection) }
+            line.root = { connection, hands: rootHands(admin, now, connection, session) }
           }
           const held = line.root
           try {
@@ -640,6 +644,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           if (signal.aborted) return
           if (session.dead) return pauseServer(line.server.id, from)
           if (error instanceof NotReady) return pause(line, false, error.message)
+          if (error instanceof NeedPassword) return needPassword(line)
           return stop(line, line.work.reason(error))
         }
         if (index !== undefined && !signal.aborted) await move(line, index, hands, share, from)
