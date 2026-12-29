@@ -27,7 +27,7 @@ const isAnswer = (value: unknown): value is NameAnswer => {
 }
 const isAnswers = (value: unknown): value is NameAnswer[] => Array.isArray(value) && value.length <= transferMaxEntries && value.every(isAnswer)
 
-type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll' | 'takeRestored' | 'picking'>
+type Handled = Pick<Transfers, 'look' | 'lookUpload' | 'lookCancel' | 'start' | 'checkName' | 'list' | 'cancel' | 'remove' | 'cancelAll' | 'clearDone' | 'reveal' | 'resume' | 'resumeAll' | 'takeRestored' | 'picking' | 'lookAsAdmin'>
 
 /** 올릴 것을 고르는 창. 그만두면 null */
 export type PickFiles = (what: 'file' | 'folder') => Promise<string[] | null>
@@ -60,12 +60,14 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
     remove: (id: unknown) => void (isNumber(id) && transfers.remove(id)),
     cancel: (id: unknown) => void (isNumber(id) && transfers.cancel(id)),
     cancelAll: (serverId: unknown) => void (isId(serverId) && transfers.cancelAll(serverId)),
-    resume: (id: unknown, answer: unknown, count: unknown) => {
-      if (!isNumber(id)) return
-      if (answer === undefined || answer === null) return transfers.resume(id)
+    resume: (id: unknown, answer: unknown, count: unknown, asAdmin?: unknown) => {
+      if (!isNumber(id)) return invalid()
+      const admin = asAdmin === true ? ([true] as const) : ([] as const)
+      if (answer === undefined || answer === null) return admin.length ? transfers.resume(id, undefined, undefined, true) : transfers.resume(id)
       // 답에는 보고 답한 물음의 수가 있어야 한다
-      if ((answer === 'source' || answer === 'target') && isNumber(count)) transfers.resume(id, answer, count)
+      return (answer === 'source' || answer === 'target') && isNumber(count) ? transfers.resume(id, answer, count, ...admin) : invalid()
     },
+    lookAsAdmin: (serverId: unknown) => (known(serverId) ? transfers.lookAsAdmin(serverId) : invalid()),
     takeRestored: () => transfers.takeRestored(),
     resumeAll: (serverId: unknown) => void (known(serverId) && transfers.resumeAll(serverId)),
     clearDone: (serverId: unknown) => void (isId(serverId) && transfers.clearDone(serverId)),
@@ -78,5 +80,5 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
 /** ipcMain에 올리는 모양 */
 export function transferChannels(transfers: Handled, data: Pick<DataService, 'servers'>, pickFolder: () => Promise<string | null>, pickFiles: PickFiles, picked?: (serverId: string) => void) {
   const h = createTransferHandlers(transfers, data, pickFolder, pickFiles, picked)
-  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersTakeRestored]: h.takeRestored, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersResume]: h.resume, [INVOKE.transfersResumeAll]: h.resumeAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
+  return { [INVOKE.transfersLook]: h.look, [INVOKE.transfersLookUpload]: h.lookUpload, [INVOKE.transfersPickUpload]: h.pickUpload, [INVOKE.transfersLookCancel]: h.lookCancel, [INVOKE.transfersStart]: h.start, [INVOKE.transfersCheckName]: h.checkName, [INVOKE.transfersList]: h.list, [INVOKE.transfersTakeRestored]: h.takeRestored, [INVOKE.transfersRemove]: h.remove, [INVOKE.transfersCancel]: h.cancel, [INVOKE.transfersCancelAll]: h.cancelAll, [INVOKE.transfersResume]: h.resume, [INVOKE.transfersLookAsAdmin]: h.lookAsAdmin, [INVOKE.transfersResumeAll]: h.resumeAll, [INVOKE.transfersClearDone]: h.clearDone, [INVOKE.transfersReveal]: h.reveal, [INVOKE.transfersPickFolder]: h.pickFolder } satisfies Record<string, (...args: unknown[]) => unknown>
 }

@@ -88,6 +88,8 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
   const grants = new Map<string, Grant>()
   /** 연결마다 한 번만 본다 */
   const probes = new WeakMap<VerifiedConnection, Promise<Probe>>()
+  /** 서버마다 마지막으로 본 것이 '묻지 않는 sudo'였는지 */
+  const nopass = new Set<string>()
 
   async function look(server: Server, connection: VerifiedConnection): Promise<Probe> {
     const ran = await runScript(targetOf(server, connection, log), probeScript(sudo), { signal: new AbortController().signal, timeoutMs: waitMs })
@@ -107,7 +109,11 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
   function probe(server: Server, connection: VerifiedConnection): Promise<Probe> {
     let found = probes.get(connection)
     if (!found) {
-      found = look(server, connection)
+      found = look(server, connection).then((seen) => {
+        if (seen.sudo === 'nopass') nopass.add(server.id)
+        else nopass.delete(server.id)
+        return seen
+      })
       probes.set(connection, found)
       found.catch(() => probes.delete(connection))
     }
@@ -307,6 +313,8 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
 
   return {
     probe,
+    /** 비밀번호를 묻지 않고 할 수 있다고 알고 있다. 연결 없이 답한다 */
+    silent: (server: Server): boolean => nopass.has(server.id) || Boolean(current(server)?.password),
     isConfirmed,
     /** 사용자가 창에서 이 파일의 저장을 확인했다. 처음 확인한 때부터 센다 */
     confirm(serverId: string, path: string): void {

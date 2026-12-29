@@ -117,6 +117,7 @@ export const INVOKE = {
   transfersCancel: 'transfers:cancel',
   transfersCancelAll: 'transfers:cancelAll',
   transfersResume: 'transfers:resume',
+  transfersLookAsAdmin: 'transfers:lookAsAdmin',
   transfersResumeAll: 'transfers:resumeAll',
   transfersClearDone: 'transfers:clearDone',
   transfersReveal: 'transfers:reveal',

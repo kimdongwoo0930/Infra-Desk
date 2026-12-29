@@ -16,6 +16,8 @@ export interface RemoteNode {
   modifiedAt: number
   /** 직접 고른 링크: 열 때 따라간다 */
   follow?: true
+  /** 직접 고른 파일: 읽을 권한이 없다 */
+  locked?: true
   /** 고른 폴더에만: 그 안에서 건너뛴 수 */
   skipped?: Skipped
   children: RemoteNode[]
@@ -24,6 +26,10 @@ export interface RemoteNode {
 export interface Scanned {
   roots: RemoteNode[]
   skipped: Skipped
+  /** 직접 고른 것 가운데 권한이 없어 보지 못한 수 */
+  refused: number
+  /** 권한에 막힌 첫 자리 */
+  deniedAt?: string
 }
 
 export interface ScanLimits {
@@ -45,9 +51,14 @@ const failureOf = (error: unknown): FileError => {
   return new FileError(status === SFTP_STATUS.noSuchFile ? 'not-found' : status === SFTP_STATUS.permissionDenied ? 'permission' : 'failed')
 }
 
-export async function scan(session: Session, paths: string[], limits: ScanLimits, signal: AbortSignal): Promise<Scanned> {
+const denied = (error: unknown): boolean => (error instanceof FileError ? error.kind === 'permission' : error instanceof SftpError && error.status === SFTP_STATUS.permissionDenied)
+
+/** probe: 직접 고른 것이 권한에 막혀도 던지지 않고 센다. 고른 파일은 열어 보고 읽을 수 있는지 본다 */
+export async function scan(session: Session, paths: string[], limits: ScanLimits, signal: AbortSignal, probe = false): Promise<Scanned> {
   const skipped: Skipped = { links: 0, special: 0, badName: 0, denied: 0 }
   let count = 0
+  let refused = 0
+  let deniedAt: string | undefined
 
   const reading = limited(limits.parallel)
   /** 한 곳이 실패하면 남은 폴더는 읽지 않는다 */
@@ -77,6 +88,7 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
                 () => child,
                 (error: unknown) => {
                   if (error instanceof FileError && error.kind === 'permission') {
+                    deniedAt ??= child.path
                     skipped.denied++
                     return undefined
                   }
@@ -94,7 +106,14 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
   const roots: RemoteNode[] = []
   for (const path of paths) {
     if (signal.aborted) throw new FileError('cancelled')
-    let attrs = attrsOf(await session.lstat(path).catch((error: unknown) => Promise.reject(failureOf(error))))
+    const refuse = (error: unknown): undefined => {
+      if (!probe || !denied(error)) throw failureOf(error)
+      deniedAt ??= path
+      refused++
+    }
+    const found = await session.lstat(path).catch(refuse)
+    if (found === undefined) continue
+    let attrs = attrsOf(found)
     let follow = false
     if ((whole(attrs['mode'], 0xffff) & S_IFMT) === S_IFLNK) {
       follow = true
@@ -123,11 +142,29 @@ export async function scan(session: Session, paths: string[], limits: ScanLimits
     }
     if (node.kind === 'dir') {
       const before = { ...skipped }
-      await folder(node, 1)
+      try {
+        await folder(node, 1)
+      } catch (error) {
+        // 권한이 아닌 것(너무 많음, 취소)은 그대로
+        if (!probe || !denied(error)) throw error
+        refuse(error)
+        continue
+      }
       const own: Skipped = { links: skipped.links - before.links, special: skipped.special - before.special, badName: skipped.badName - before.badName, denied: skipped.denied - before.denied }
       if (Object.values(own).some(Boolean)) node.skipped = own
     }
+    else if (probe) {
+      try {
+        const handle = await session.openRead(path)
+        if (Buffer.isBuffer(handle)) await session.closeHandle(handle)
+      } catch (error) {
+        if (denied(error)) {
+          node.locked = true
+          deniedAt ??= path
+        }
+      }
+    }
     roots.push(node)
   }
-  return { roots, skipped }
+  return { roots, skipped, refused, ...(deniedAt !== undefined && { deniedAt }) }
 }

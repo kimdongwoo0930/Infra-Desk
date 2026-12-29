@@ -65,7 +65,7 @@ export function createTransfers(options: TransfersOptions) {
         for (const partial of partials) await removeKeptPart(root, partial.temp)
         return []
       }
-      work = downloads.restore({ direction: 'download', root, item: read.item }, paths)
+      work = downloads.restore({ direction: 'download', root, item: read.item }, paths, line.admin === true)
     } else {
       const read = await readPlan(plan, localNode)
       const head = read && uploadHead(read.head)

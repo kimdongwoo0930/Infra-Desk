@@ -126,6 +126,7 @@ const transfers: TransferBridge = {
   cancel: call(INVOKE.transfersCancel),
   cancelAll: call(INVOKE.transfersCancelAll),
   resume: call(INVOKE.transfersResume),
+  lookAsAdmin: call(INVOKE.transfersLookAsAdmin),
   resumeAll: call(INVOKE.transfersResumeAll),
   clearDone: call(INVOKE.transfersClearDone),
   reveal: call(INVOKE.transfersReveal),

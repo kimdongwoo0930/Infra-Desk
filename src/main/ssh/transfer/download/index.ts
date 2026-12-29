@@ -16,7 +16,6 @@ import { expandPath } from '../../../system/paths'
 import { platform } from '../../../system/platform'
 import type { DataService } from '../../../store/dataService'
 import { FileError } from '../../files/list'
-import type { Session } from '../../files/session'
 import { checkRename, planNames, resolveAnswers, whereOf, type Item, type Place } from '../names'
 import { gigabytes, type FileContext, type Prepare, type Queue, type Work } from '../queue'
 import type { Recorder } from '../../../log/record'
@@ -27,7 +26,10 @@ import { AskError, paused, Interrupted } from '../resume/signals'
 import { looksSent, sameStamp, verify } from '../resume/verify'
 import { PART_NAME } from './plan'
 import { DownloadError, downloadFile, type Begun, type DownloadFailure, type Opened } from './file'
-import { scan, TooMany, type RemoteNode, type ScanLimits } from './scan'
+import { scan, TooMany, type RemoteNode, type Scanned, type ScanLimits } from './scan'
+import type { Admin } from '../../admin/admin'
+import { adminRoute } from '../../admin/route'
+import { SudoError } from '../../admin/sudo'
 
 export interface DownloadOptions {
   data: DataService
@@ -49,6 +51,8 @@ export interface DownloadOptions {
   scanLimits?: Partial<ScanLimits>
   free?: (folder: string) => Promise<number>
   makePart?: typeof createPart
+  /** 관리자 권한. 없으면 지금 계정으로만 */
+  admin?: Admin
 }
 
 const FOLDER_MESSAGES: Record<'folder-missing' | 'folder-denied', string> = {
@@ -145,12 +149,13 @@ async function openKept(partial: Kept): Promise<FileHandle | undefined> {
   return undefined
 }
 
-export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart }: DownloadOptions) {
+export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, keepParts = false, home, chunk = transferChunkBytes, parallel = transferReadParallel, unknownMax = transferUnknownMaxBytes, unknownTotal = transferUnknownTotalBytes, reserve = transferReserveBytes, spaceCheck = transferSpaceCheckBytes, scanLimits, free = freeBytes, makePart = createPart, admin }: DownloadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   /** 임시 파일마다 이어 받을 수 있는지. 앱이 꺼질 때 못 이을 것은 지운다 */
   const temps = new Map<string, { root: string; keeps: () => boolean }>()
 
-  function work(root: string, item: Item<RemoteNode>, restored?: (string | null)[]): Work {
+  function work(root: string, item: Item<RemoteNode>, elevated: boolean, restored?: (string | null)[]): Work {
+    let asRoot = elevated
     restored?.forEach((path, n) => {
       if (path !== null && item.folders[n]) item.folders[n].path = path
     })
@@ -164,6 +169,9 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
       name: item.name,
       isFolder: item.isFolder,
       ...(item.skipped && { skipped: item.skipped }),
+      ...(asRoot && { admin: true as const }),
+      elevate: () => void (asRoot = true),
+      denied: (error) => (error instanceof DownloadError || error instanceof LocalError ? error.kind === 'permission' : false),
       sizes: item.files.map((file) => file.source.size),
       slots: { per: 'channel', count: parallel, chunk },
       plan,
@@ -187,7 +195,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           // 이어 할 때는 앞에서 만든 그 폴더에
           const parent = folder.parent?.path ?? root
           const again = folder.path !== undefined
-          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode)
+          folder.path = await makeFolder(root, parent, again ? basename(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, asRoot)
           if (!folder.parent) {
             made.path = folder.path
             named(basename(folder.path))
@@ -293,13 +301,14 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
             }
           })
           if (signal.aborted) return
-          const restricted = partial?.restricted === true || opened?.restricted === true
+          // 관리자 권한으로 받은 것은 서버에서 폴더가 막고 있었을 수 있다. 늘 나만 읽게
+          const restricted = asRoot || partial?.restricted === true || opened?.restricted === true
           const sent: Stamp = partial ?? opened!
           if (partial) set({ ...partial, mark: partial.size })
           const done = await arrived(sent, () => fileHash(temp!, sent.size, signal))
           if (done) return finished(done)
           try {
-            finished(await place(root, temp, folder, job.name, job.mode, { expected, restricted, trying: context.trying }))
+            finished(await place(root, temp, folder, job.name, job.mode, { expected, restricted, ...(asRoot && { onlyMine: true }), trying: context.trying }))
           } catch (error) {
             if (!(error instanceof LocalError && error.kind === 'changed') || !partial) throw error
             const there = await stampAt(join(folder, job.name))
@@ -381,9 +390,40 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
     }
   }
 
+  /**
+   * 고른 것을 훑는다. 권한에 막힌 것이 있으면, 묻지 않고 할 수 있는 서버는 처음부터 root로 다시 훑고
+   * 비밀번호가 필요하면 읽을 수 있는 것만 주며 needsAdmin을 붙인다. 관리자 권한을 못 쓰는 서버는 그대로
+   */
+  async function look(server: Server, paths: string[], signal: AbortSignal, asAdmin: boolean): Promise<{ scanned: Scanned; admin?: true; needsAdmin?: true }> {
+    return use(server, async (session, connection) => {
+      const asRoot = async (): Promise<{ scanned: Scanned; admin: true }> => {
+        if (!admin) throw new FileError('permission')
+        try {
+          return { scanned: await admin.use(server, connection, (root) => scan(root.session, paths, limits, signal, true)), admin: true }
+        } catch (error) {
+          if (!(error instanceof SudoError)) throw error
+          throw new FileError(error.kind === 'need-password' || error.kind === 'wrong' ? 'need-admin' : 'no-admin')
+        }
+      }
+      if (asAdmin) return asRoot()
+      const scanned = await scan(session, paths, limits, signal, admin !== undefined)
+      if (!admin || scanned.deniedAt === undefined) return { scanned }
+      const probe = await adminRoute(admin, server, session, connection, scanned.deniedAt).catch(() => undefined)
+      if (!probe) {
+        if (scanned.refused) throw new FileError('permission')
+        return { scanned }
+      }
+      if (probe.sudo === 'nopass' || admin.ready(server, connection)) return asRoot()
+      const readable = scanned.roots.filter((node) => !node.locked)
+      if (!readable.length) throw new FileError('need-admin')
+      const locked = scanned.roots.length - readable.length + scanned.refused
+      return { scanned: { ...scanned, roots: readable, skipped: { ...scanned.skipped, denied: scanned.skipped.denied + locked } }, needsAdmin: true }
+    })
+  }
+
   const prepare =
     (paths: string[]): Prepare =>
-    async (server: Server, signal: AbortSignal) => {
+    async (server: Server, signal: AbortSignal, asAdmin = false) => {
       try {
         let root: string
         try {
@@ -394,7 +434,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
           const code = localError(error).kind === 'folder-denied' ? 'folder-denied' : 'folder-missing'
           return fail(code, FOLDER_MESSAGES[code])
         }
-        const scanned = await use(server, (session: Session) => scan(session, [...new Set(paths)], limits, signal))
+        const { scanned, admin: asRoot, needsAdmin } = await look(server, [...new Set(paths)], signal, asAdmin)
         const at = localPlace(platform().os)
         const { planned, same } = await planNames(root, scanned.roots, at)
         let files = 0
@@ -410,11 +450,11 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
         return {
           ok: true,
           value: {
-            value: { files, bytes, same, skipped: scanned.skipped },
+            value: { files, bytes, same, skipped: scanned.skipped, ...(asRoot && { admin: asRoot }), ...(needsAdmin && { needsAdmin }) },
             checkName: (key, name) => checkRename(planned, key, name, at).catch((error: unknown) => reasonOf(error)),
             resolve(answers) {
               const resolved = resolveAnswers(planned, answers, at)
-              return resolved.ok ? { ok: true, works: resolved.items.map((item) => work(root, item)) } : resolved
+              return resolved.ok ? { ok: true, works: resolved.items.map((item) => work(root, item, asRoot === true)) } : resolved
             },
             async room(works, pending) {
               const need = works.reduce((sum, one) => sum + one.sizes.reduce((all, size) => all + size, 0), 0)
@@ -433,7 +473,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
         if (error instanceof TooMany) return fail('too-many', '파일이 너무 많거나 폴더를 읽는 데 너무 오래 걸려요. 나눠서 받아 주세요')
         if (error instanceof LocalError) return fail(error.kind, reasonOf(error))
         const kind = error instanceof FileError ? error.kind : 'failed'
-        if (kind === 'permission') return fail('permission', reasons(computerName(platform().os)).permission)
+        if (kind === 'permission' || kind === 'need-admin' || kind === 'no-admin') return fail(kind === 'need-admin' ? 'need-admin' : 'permission', reasons(computerName(platform().os)).permission)
         if (kind === 'not-found') return fail('not-found', reasons(computerName(platform().os))['not-found'])
         if (kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
         return fail('failed', '서버의 파일을 읽지 못했어요')
@@ -442,7 +482,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
 
   return {
     prepare,
-    restore: (plan: DownloadPlan, paths: (string | null)[]): Work => work(plan.root, plan.item, paths),
+    restore: (plan: DownloadPlan, paths: (string | null)[], asRoot: boolean): Work => work(plan.root, plan.item, asRoot, paths),
     /** 지금 있는 임시 파일. 강제로 꺼지면 적어 둔 것만 지운다 */
     parts: (): [string, string][] => [...temps].map(([path, { root }]) => [root, path]),
     closeAll(): void {

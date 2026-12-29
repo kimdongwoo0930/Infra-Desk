@@ -16,13 +16,15 @@ import { FileError } from '../files/list'
 import type { Session } from '../files/session'
 import { createSlots, type Share, type Slots } from './slots'
 import type { Recorder } from '../../log/record'
+import type { Admin } from '../admin/admin'
+import { SudoError } from '../admin/sudo'
 import { shortOfChannels } from './channels'
-import { userHands, type Hands } from './hands'
+import { rootHands, userHands, type Hands, type RootHands } from './hands'
 import { Ledger, type AskKind } from './resume/ledger'
 import { createRetry } from './resume/retry'
 import { restoredLine, savedLine, UNKNOWN_REASON, type SavedLine } from './resume/saved'
 import { Warned, type Prepare, type Looked, type Work } from './work'
-import { AskError, Interrupted, PAUSE } from './resume/signals'
+import { AskError, Interrupted, NEED_PASSWORD, NeedPassword, PAUSE } from './resume/signals'
 
 export * from './work'
 export type { SavedLine }
@@ -54,6 +56,8 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   busyRetryMs?: number
   /** 적어 둘 것이 바뀌었다. soon: 곧 적는다 */
   dirty?: (soon: boolean) => void
+  /** 관리자 권한. 없으면 관리자 줄이 없다 */
+  admin?: Admin
 }
 
 export const DISCONNECTED = '연결이 끊겨서 멈췄어요'
@@ -92,6 +96,14 @@ interface Line {
   since: number
   /** 그 뒤로 이 줄의 파일을 옮긴 연결 */
   on?: VerifiedConnection
+  /** 관리자 권한으로 옮긴다 */
+  admin?: true
+  /** 디스크에서 읽은 관리자 줄. 창을 거치기 전에는 돌지 않는다 */
+  restored?: true
+  /** 관리자 줄이 도는 동안 붙든 통로. 그 연결의 것 */
+  root?: { connection: VerifiedConnection; hands: Promise<RootHands> }
+  /** 권한이 없어 못 옮긴 것이 있고 관리자 권한을 쓸 수 있다 */
+  elevatable?: true
   /** 다 끝난 줄은 다시 고르지 않는다 */
   closed: boolean
   /** ended를 불렀다. 그 마무리가 끝나면 풀린다 */
@@ -110,7 +122,7 @@ interface Look {
 
 const kindOf = (error: unknown): string | undefined => (typeof error === 'object' && error !== null ? (error as { kind?: string }).kind : undefined)
 
-export function createQueue({ data, log, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy }: QueueOptions) {
+export function createQueue({ data, log, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy, admin }: QueueOptions) {
   /** 다음에 맺는 연결이 저절로 하는 것인 서버 */
   const quiet = new Set<string>()
   const links = createFileLinks({
@@ -125,6 +137,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   const lines = new Map<number, Line>()
   const looks = new Map<string, Look>()
   const looking = new Map<string, AbortController>()
+  /** 권한에 막혀 관리자 권한으로 다시 볼 수 있는, 마지막으로 고른 것. 창에서 고른 경로는 화면에 없다 */
+  const blocked = new Map<string, { bound: Bound; prepare: Prepare }>()
   /** 올릴 것을 고르는 OS 창이 떠 있는 것 */
   const picking = new Set<{ serverId: string }>()
   /** 서버마다 도는 줄의 수 */
@@ -268,6 +282,34 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     dirty(true)
     update()
   }
+  function needPassword(line: Line): void {
+    pause(line, false, NEED_PASSWORD)
+    if (line.shown.state !== 'paused') return
+    line.shown.needsPassword = true
+    update()
+  }
+  /** 관리자 통로를 열지 못했다 */
+  function refusedAdmin(line: Line, error: unknown): void {
+    const kind = error instanceof SudoError ? error.kind : 'failed'
+    if (kind === 'need-password' || kind === 'wrong') return needPassword(line)
+    stop(line, kind === 'unusable' ? '이 서버의 sudo는 앱에서 쓸 수 없어요' : '관리자 권한으로 열지 못했어요')
+  }
+  function releaseRoot(line: Line): void {
+    const held = line.root
+    if (!held) return
+    delete line.root
+    void held.hands.then(
+      (hands) => hands.release(),
+      () => {}
+    )
+  }
+  /** 권한에 막힌 것이 있으면 관리자 권한을 쓸 수 있는 서버인지 본다 */
+  async function couldElevate(line: Line, connection: VerifiedConnection, error: unknown): Promise<void> {
+    if (!admin || line.admin || line.elevatable || !line.work.denied?.(error)) return
+    const probe = await admin.probe(line.server, connection).catch(() => undefined)
+    if (probe && probe.sudo !== 'none' && probe.sftpServer && probe.uid !== 0) line.elevatable = true
+  }
+
   /**
    * from의 연결에 걸려 있던 줄만 멈춘다. 늦게 끝나는 채널이, 그 뒤에 다시 돌려 그 연결에서 돈 적 없는 줄을
    * 말없이 멈추지 않게
@@ -284,6 +326,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   /** 멈춘 줄을 다시 돌린다 */
+  /** 사용자가 창을 거치지 않고는 다시 돌리지 않는다 */
+  const mustAsk = (line: Line): boolean =>
+    Boolean(line.admin) && (!admin || Boolean(line.restored) || !admin.silent(line.server) || (line.shown.direction === 'upload' && !admin.isConfirmed(line.server.id, `dir:${line.shown.folder}`)))
+
   function restart(line: Line): void {
     // 앞의 파일들이 아직 정리 중이다. 끝나면 돌린다
     if (line.active > 0) return void (line.again = true)
@@ -303,6 +349,9 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.message
     delete line.shown.left
     delete line.shown.before
+    delete line.shown.needsPassword
+    delete line.shown.canAdmin
+    line.ledger.unlock()
     // 옮기던 것은 다시 할 것이다
     update()
     for (const wake of wakers.get(line.server.id) ?? []) wake()
@@ -314,6 +363,14 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   function resumeAuto(serverId: string): void {
     for (const line of lines.values()) {
       if (line.server.id !== serverId || line.shown.state !== 'paused' || !line.shown.auto) continue
+      // 관리자 줄은 묻지 않고 할 수 있을 때만 저절로
+      if (line.admin && !admin?.silent(line.server)) {
+        delete line.shown.auto
+        line.shown.message = NEED_PASSWORD
+        line.shown.needsPassword = true
+        update()
+        continue
+      }
       // 저절로 이어 할 줄이 있을 때만. restart가 연결을 시작하기 전에
       quiet.add(serverId)
       restart(line)
@@ -325,7 +382,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     if (line.active > 0) return
     const { shown, ledger } = line
     // 멈춘 줄도 남은 것 없이 다 끝났으면(덮어쓰기) 끝이다
-    if (shown.state === 'paused' && line.work.sizes.length > 0 && !ledger.pending && !ledger.asks.size) {
+    if (shown.state === 'paused' && line.work.sizes.length > 0 && !ledger.pending && !ledger.asks.size && !ledger.locked.size) {
       shown.state = 'running'
       delete shown.auto
       delete shown.message
@@ -355,6 +412,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       })
     }
     if (line.closed || ledger.pending) return
+    // 남은 것이 비밀번호가 있어야 하는 것뿐이다
+    if (ledger.locked.size) return needPassword(line)
     const asking = askOf(line)
     if (asking) {
       shown.state = 'asking'
@@ -369,6 +428,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         const reason = line.firstReason ?? UNKNOWN_REASON
         shown.message = shown.isFolder ? line.work.failedMany(line.failed, reason) : reason
         if (ledger.failed.size) shown.left = ledger.failed.size
+        if (ledger.failed.size && line.elevatable) shown.canAdmin = true
       }
     })
   }
@@ -401,6 +461,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     else if (dead || kindOf(error) === 'disconnected') {
       later()
       pauseServer(line.server.id, from)
+    } else if (error instanceof NeedPassword) {
+      // 나머지 파일은 계속한다. 이것만 남으면 finish가 멈춘다
+      line.ledger.lock(index)
+      count(line, index, line.ledger.partials.get(index)?.mark ?? 0)
     } else if (error instanceof Interrupted) {
       later()
       pause(line, true, error.message)
@@ -432,6 +496,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       }
     }
     wrapUp(line)
+    if (line.active === 0 && !(open(line) && line.ledger.pending)) releaseRoot(line)
     if (line.again && line.active === 0 && line.shown.state === 'paused') restart(line)
   }
 
@@ -500,7 +565,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
             // 취소한 뒤에 끝났어도 덮어쓴 것은 덮어쓴 것이다
             succeeded,
             // 그때는 옮기던 채널이 닫힌 뒤일 수 있다
-            (error: unknown) => failed(line, index, signal, false, error, from)
+            async (error: unknown) => {
+              await couldElevate(line, from.connection, error)
+              failed(line, index, signal, false, error, from)
+            }
           )
           .finally(() => {
             finishing(false)
@@ -509,6 +577,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       } else if (!signal.aborted) succeeded()
       else failed(line, index, signal, false, undefined, from)
     } catch (error) {
+      await couldElevate(line, from.connection, error)
       failed(line, index, signal, session.dead, error, from)
     }
   }
@@ -528,7 +597,26 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       try {
         const now = data.servers.get(line.server.id)
         if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
-        const hands = userHands(now, session, connection, log)
+        let hands: Hands
+        if (!line.admin) hands = userHands(now, session, connection, log)
+        else {
+          if (!admin) return stop(line, '관리자 권한으로 열지 못했어요')
+          if (line.root?.connection !== connection) {
+            releaseRoot(line)
+            line.root = { connection, hands: rootHands(admin, now, connection) }
+          }
+          const held = line.root
+          try {
+            hands = await held.hands
+          } catch (error) {
+            if (line.root === held) delete line.root
+            if (signal.aborted) return
+            if (session.dead) return pauseServer(line.server.id, from)
+            return refusedAdmin(line, error)
+          }
+          if (signal.aborted) return
+          if (hands.session.dead) return pauseServer(line.server.id, from)
+        }
         try {
           await (line.folders ??= prepare(line, hands, signal))
         } catch (error) {
@@ -569,8 +657,9 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   async function drain(serverId: string, session: Session, connection: VerifiedConnection, born: number): Promise<void> {
     /** 이 채널만의 조각 자리 */
     const own = new Map<string, Slots>()
-    const slotsFor = ({ work }: Line): Slots => {
-      const [map, key] = work.slots.per === 'server' ? [shared, serverId] : [own, work.direction]
+    const slotsFor = ({ work, admin: asRoot }: Line): Slots => {
+      // 관리자 통로는 서버의 줄들이 같이 쓴다
+      const [map, key] = work.slots.per === 'server' ? [shared, serverId] : asRoot ? [shared, `${serverId}\0root`] : [own, work.direction]
       let slots = map.get(key)
       if (!slots) map.set(key, (slots = createSlots(work.slots.count)))
       return slots
@@ -659,20 +748,22 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   // ---- 화면이 부르는 것 ----
-  async function look(serverId: string, prepare: Prepare): Promise<Result<DownloadLook>> {
+  async function look(serverId: string, prepare: Prepare, asAdmin = false): Promise<Result<DownloadLook>> {
     const server = data.servers.get(serverId)
     if (!server) return fail('failed', '서버를 찾을 수 없어요')
     looking.get(serverId)?.abort()
     const stopper = new AbortController()
     looking.set(serverId, stopper)
     looks.delete(serverId)
+    blocked.delete(serverId)
     const cancelled = fail('cancelled', '그만뒀어요')
     // 사용자가 누른 것이다
     quiet.delete(serverId)
     try {
       const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener('abort', () => reject(new FileError('cancelled')), { once: true }))
-      const prepared = await Promise.race([prepare(server, stopper.signal), aborted])
+      const prepared = await Promise.race([prepare(server, stopper.signal, asAdmin), aborted])
       if (stopper.signal.aborted) return cancelled
+      if (prepared.ok ? prepared.value.value.needsAdmin : prepared.code === 'need-admin') blocked.set(serverId, { bound: boundTo(server), prepare })
       if (!prepared.ok) return prepared
       const ticket = ++lastTicket
       looks.set(serverId, { ticket, bound: boundTo(server), looked: prepared.value })
@@ -697,13 +788,15 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     if (looks.get(serverId) !== found) return stale
     if (!room.ok) return room
     looks.delete(serverId)
+    blocked.delete(serverId)
     const ids = resolved.works.map((work) => {
       const id = ++lastId
       lines.set(id, {
-        shown: { id, serverId, direction: work.direction, name: work.name, isFolder: work.isFolder, files: work.sizes.length, filesDone: 0, bytes: work.sizes.reduce((all, size) => all + size, 0), bytesDone: 0, state: 'waiting', ...(work.skipped && { skipped: work.skipped }), ...(work.folder !== undefined && { folder: work.folder }) },
+        shown: { id, serverId, direction: work.direction, name: work.name, isFolder: work.isFolder, files: work.sizes.length, filesDone: 0, bytes: work.sizes.reduce((all, size) => all + size, 0), bytesDone: 0, state: 'waiting', ...(work.admin && { admin: true as const }), ...(work.skipped && { skipped: work.skipped }), ...(work.folder !== undefined && { folder: work.folder }) },
         server,
         bound: found.bound,
         work,
+        ...(work.admin && { admin: true as const }),
         ledger: new Ledger(work.sizes.length),
         counted: new Map(),
         grown: new Map(),
@@ -737,6 +830,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.ask
     delete line.shown.left
     delete line.shown.before
+    delete line.shown.needsPassword
+    delete line.shown.canAdmin
     delete line.shown.checking
     delete line.again
     delete line.shown.message
@@ -761,21 +856,39 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   /** 단추. 멈춘 줄을 이어 하거나, 실패한 파일을 다시 하거나, 물은 것에 답한다. count는 화면이 보고 답한 물음의 수 */
-  function resume(id: number, answer?: AskKind, count?: number): void {
+  /** asAdmin: 사용자가 창에서 관리자 권한으로 하겠다고 했다 */
+  function resume(id: number, answer?: AskKind, count?: number, asAdmin = false): Result<true> {
+    const done: Result<true> = { ok: true, value: true }
     const line = lines.get(id)
-    if (!line) return
+    if (!line) return done
     const { shown, ledger } = line
+    if (!asAdmin && mustAsk(line)) {
+      if (shown.state === 'paused') shown.needsPassword = true
+      update()
+      return fail('need-admin', '관리자 권한이 필요해요')
+    }
+    if (asAdmin) {
+      if (!line.admin) {
+        if (!shown.canAdmin) return done
+        line.work.elevate?.()
+        line.admin = true
+        shown.admin = true
+      }
+      delete line.restored
+      if (shown.direction === 'upload') admin?.confirm(line.server.id, `dir:${shown.folder}`)
+    }
     quiet.delete(line.server.id)
     retry.reset(line.server.id)
     if (answer) {
-      if (!open(line) && shown.state !== 'paused') return
+      if (!open(line) && shown.state !== 'paused') return done
       // 그사이에 물을 것이 늘었다. 보지 않은 파일까지 덮지 않게 다시 보인다
       const now = ledger.asking()
       if (count !== undefined && now && (now.kind !== answer || now.count !== count)) {
         shown.ask = askOf(line)!
-        return update()
+        update()
+        return done
       }
-      if (!ledger.answer(answer).length) return
+      if (!ledger.answer(answer).length) return done
       dirty(true)
       // 다른 파일이 도는 중이면 그 줄이 이어서 한다
       if (shown.state === 'running' || shown.state === 'waiting') {
@@ -783,13 +896,15 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         if (next) shown.ask = next
         else delete shown.ask
         for (const wake of wakers.get(line.server.id) ?? []) wake()
-        return update()
+        update()
+        return done
       }
       delete shown.ask
-      return restart(line)
+      restart(line)
+      return done
     }
-    if (shown.state === 'paused') return restart(line)
-    if (shown.state === 'stopped' && shown.left) {
+    if (shown.state === 'paused') restart(line)
+    else if (shown.state === 'stopped' && shown.left) {
       ledger.retryFailed()
       line.failed = 0
       line.firstReason = undefined
@@ -797,6 +912,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       shown.state = 'paused'
       restart(line)
     }
+    return done
   }
 
   return {
@@ -804,11 +920,20 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     lookCancel(serverId: string): void {
       looking.get(serverId)?.abort()
       looks.delete(serverId)
+      blocked.delete(serverId)
+    },
+    /** 사용자가 창에서 그러라고 했다. 권한에 막힌 마지막 것을 관리자 권한으로 다시 본다 */
+    async lookAsAdmin(serverId: string): Promise<Result<DownloadLook>> {
+      const found = blocked.get(serverId)
+      const server = data.servers.get(serverId)
+      if (!found || !server || !sameBound(found.bound, boundTo(server))) return fail('stale', '다시 골라 주세요')
+      return look(serverId, found.prepare, true)
     },
     /** 화면이 없어졌다. 살펴보는 것과 답을 기다리는 것은 답할 사람이 없다 */
     lookCancelAll(): void {
       for (const stopper of looking.values()) stopper.abort()
       looks.clear()
+      blocked.clear()
     },
     /** 고르는 창을 띄운다. 닫히면 돌려준 것을 부른다 */
     picking(serverId: string): () => void {

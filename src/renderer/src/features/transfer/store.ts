@@ -170,7 +170,9 @@ export function watchTransfers(): () => void {
   }
 }
 
-export const resumeTransfer = (id: number, answer?: 'source' | 'target', count?: number): void => void api.transfers.resume(id, answer, count)
+export const resumeTransfer = (id: number, answer?: 'source' | 'target', count?: number): void =>
+  // 관리자 비밀번호를 받는 창은 다음 조각이다
+  void api.transfers.resume(id, answer, count).then((result) => void (result.ok || warn('권한이 없어요')))
 export const resumeAll = (serverId: string): void => void api.transfers.resumeAll(serverId)
 export const cancelTransfer = (id: number): void => void api.transfers.cancel(id)
 export const removeTransfer = (id: number): void => void api.transfers.remove(id)

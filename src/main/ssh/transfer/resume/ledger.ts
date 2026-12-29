@@ -54,6 +54,8 @@ export class Ledger {
   /** 지금 옮기는 것 */
   private readonly busy = new Set<number>()
   readonly failed = new Set<number>()
+  /** 비밀번호가 없어 글을 못 돌린 것. 다시 돌릴 때까지 잡지 않는다 */
+  readonly locked = new Set<number>()
   readonly partials = new Map<number, Partial>()
   readonly asks = new Map<number, Ask>()
   readonly accepted = new Map<number, Accepted>()
@@ -71,7 +73,7 @@ export class Ledger {
   }
   /** 다 옮기지 못한 파일 수 */
   get unfinished(): number {
-    return this.total - this.next + this.redo.size + this.busy.size + this.asks.size + this.failed.size
+    return this.total - this.next + this.redo.size + this.busy.size + this.asks.size + this.failed.size + this.locked.size
   }
 
   take(): number | undefined {
@@ -102,6 +104,14 @@ export class Ledger {
     if (this.busy.delete(index)) this.redo.add(index)
   }
 
+  lock(index: number): void {
+    if (this.busy.delete(index)) this.locked.add(index)
+  }
+  unlock(): void {
+    for (const index of this.locked) this.redo.add(index)
+    this.locked.clear()
+  }
+
   /** 옮기는 중이 아닌 도중의 것을 꺼낸다. 물은 것도 버린다 */
   takeIdle(): Partial[] {
     const idle: Partial[] = []
@@ -111,6 +121,7 @@ export class Ledger {
       this.partials.delete(index)
     }
     this.asks.clear()
+    this.unlock()
     return idle
   }
 
@@ -150,7 +161,7 @@ export class Ledger {
     return {
       next: this.next,
       // 옮기던 것은 다시 할 것이다
-      redo: [...this.busy, ...this.redo],
+      redo: [...this.busy, ...this.redo, ...this.locked],
       failed: [...this.failed],
       partials: [...this.partials],
       asks: [...this.asks],

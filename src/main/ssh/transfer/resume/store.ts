@@ -129,6 +129,7 @@ function lineOf(value: unknown): { line: SavedLine; key: string; paths: (string 
       bytesDone: Math.min(bytesDone, bytes),
       grown,
       ledger,
+      ...(value['admin'] === true && { admin: true as const }),
       ...(reason !== undefined && { reason }),
       ...(failures.length && { failures })
     }

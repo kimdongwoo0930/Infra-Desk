@@ -19,6 +19,14 @@ export class Interrupted extends Error {
   }
 }
 
+/** 관리자의 글을 돌릴 비밀번호가 없다. 올려 둔 것은 두고, 비밀번호를 받은 뒤 이어 한다 */
+export class NeedPassword extends Interrupted {
+  constructor() {
+    super(false, NEED_PASSWORD)
+  }
+}
+export const NEED_PASSWORD = '관리자 비밀번호가 필요해요'
+
 /** 줄을 멈춘 까닭. 임시 파일을 지울지 가른다 */
 export const PAUSE = 'pause'
 /** 취소나 실패가 아니라 멈춰서 그만두는 것이다. 임시 파일을 둔다 */

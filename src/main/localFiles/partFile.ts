@@ -52,20 +52,22 @@ export interface Placing {
   /** 덮어쓰기: 같은 이름 창에서 보여 준 것 */
   expected?: Stamp
   restricted?: boolean
+  /** 덮어쓰는 파일도 나만 읽게 */
+  onlyMine?: true
   /** 번호가 붙은 이름을 주기 앞서 */
   trying?: (name: string) => void
   /** 시험에서 바꿔 끼운다. Windows에서 백신 등이 잡고 있으면 잠깐 뒤에 다시 한다(replaceFile) */
   move?: typeof rename
 }
 
-export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, trying, move = rename }: Placing = {}): Promise<string> {
+export async function place(root: string, temp: string, folder: string, name: string, mode: Taken | 'overwrite', { expected, restricted = false, onlyMine, trying, move = rename }: Placing = {}): Promise<string> {
   await inside(root, folder)
   if (mode === 'overwrite') {
     const target = join(folder, name)
     const there = await kindAt(target)
     if (there) {
       if (!there.isFile()) throw new LocalError('not-file')
-      await permit(temp, there.mode & 0o777)
+      await permit(temp, onlyMine ? 0o600 : there.mode & 0o777)
       // 바꿔 넣기 바로 앞에서 본다
       const now = expected && (await kindAt(target))
       if (expected && now && changedSince(expected, { size: now.size, modifiedAt: Math.floor(now.mtimeMs) })) throw new LocalError('changed')
@@ -110,12 +112,12 @@ export async function place(root: string, temp: string, folder: string, name: st
  * 폴더를 만든다. merge: 이미 있으면 그 안에 넣는다. 링크나 파일이면 그만둔다.
  * 돌려주는 것은 쓸 폴더의 경로
  */
-export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge'): Promise<string> {
+export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false): Promise<string> {
   await inside(root, parent)
   for (let n = 0; n < NUMBERS_MAX; n++) {
     const path = join(parent, numbered(name, n, true))
     try {
-      await mkdir(path)
+      await mkdir(path, onlyMine ? 0o700 : undefined)
       return path
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw localError(error)

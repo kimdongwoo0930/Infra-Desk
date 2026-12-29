@@ -126,6 +126,7 @@ export function createServices(onSettings: () => void) {
   // 전송은 파일과 다른 연결을 쓴다. 큰 파일이 오가도 트리와 편집기가 기다리지 않는다
   const transfers = createTransfers({
     data,
+    admin,
     log: commandLog,
     home: homeDir,
     // 못 끝낸 전송을 적어 두었다가 다음에 켰을 때 "멈춤"으로 보인다

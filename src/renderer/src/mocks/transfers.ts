@@ -102,9 +102,12 @@ export const transfers: TransferBridge = {
     if (row) row.state = 'cancelled'
     tell()
   },
+  async lookAsAdmin() {
+    return { ok: false, code: 'stale', message: '다시 골라 주세요' }
+  },
   async resume(id) {
     const row = rows.get(id)
-    if (!row) return
+    if (!row) return ok(true)
     row.state = 'waiting'
     delete row.auto
     delete row.ask
@@ -113,6 +116,7 @@ export const transfers: TransferBridge = {
     delete row.failures
     timer ??= setInterval(step, TICK_MS)
     tell()
+    return ok(true)
   },
   async resumeAll(serverId) {
     for (const row of [...rows.values()]) if (row.serverId === serverId && row.state === 'paused') await this.resume(row.id)

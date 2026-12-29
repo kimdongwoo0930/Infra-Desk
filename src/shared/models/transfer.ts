@@ -38,6 +38,12 @@ export interface Transfer {
   checking?: true
   /** 폴더에서 실패한 파일의 자리(줄 아래의 상대 경로). 앞의 몇 개만 */
   failures?: string[]
+  /** 관리자 권한으로 옮기는 줄 */
+  admin?: true
+  /** 'stopped': 권한이 없어 못 옮긴 것을 관리자 권한으로 다시 할 수 있다 */
+  canAdmin?: true
+  /** 'paused': 관리자 비밀번호를 받아야 이어 한다 */
+  needsPassword?: true
   /** 껐다 켠 '멈춤' 줄에서, 앞서 못 옮긴 파일의 수와 첫 까닭 */
   before?: { failed: number; reason: string }
   /** 덮어쓰는 중. 취소해도 이 파일은 끝까지 한다 */
@@ -87,6 +93,10 @@ export interface DownloadLook {
   bytes: number
   same: SameName[]
   skipped: Skipped
+  /** 관리자 권한으로 훑은 것 */
+  admin?: true
+  /** 권한에 막혀 뺀 것이 있고, 비밀번호를 받으면 그것도 받을 수 있다 */
+  needsAdmin?: true
 }
 
 export interface TransferBridge {
@@ -110,7 +120,13 @@ export interface TransferBridge {
   remove(id: number): Promise<void>
   cancel(id: number): Promise<void>
   /** 멈춘 줄을 이어 하거나('paused', left가 있는 'stopped'), 물은 것에 답한다('asking', count는 보고 답한 물음의 수). 답하지 않으려면 cancel */
-  resume(id: number, answer?: 'source' | 'target', count?: number): Promise<void>
+  /**
+   * 관리자 줄은 비밀번호가 필요하거나 올릴 폴더를 다시 확인해야 하면 'need-admin'. 창을 띄운 뒤 asAdmin으로 다시 부른다.
+   * canAdmin인 줄을 관리자로 바꾸는 것도 asAdmin
+   */
+  resume(id: number, answer?: 'source' | 'target', count?: number, asAdmin?: boolean): Promise<Result<true>>
+  /** 권한에 막혀 'need-admin'이나 needsAdmin으로 답한 마지막 것을 관리자 권한으로 다시 훑는다 */
+  lookAsAdmin(serverId: string): Promise<Result<DownloadLook>>
   resumeAll(serverId: string): Promise<void>
   cancelAll(serverId: string): Promise<void>
   clearDone(serverId: string): Promise<void>

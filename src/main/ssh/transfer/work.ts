@@ -57,6 +57,12 @@ export interface Work {
   skipped?: Skipped
   /** 업로드만. 화면이 고른 서버의 폴더 */
   folder?: string
+  /** 관리자 권한으로 옮긴다 */
+  admin?: true
+  /** 권한이 없어서 못 옮긴 것이다. 관리자 권한이면 될 수 있다 */
+  denied?(error: unknown): boolean
+  /** 이 줄을 관리자 권한으로 바꾼다. 못 하는 방향은 없다 */
+  elevate?(): void
   /** 파일마다의 크기 */
   sizes: number[]
   /** 조각 자리를 나누는 단위(채널, 서버의 연결)와 수, 조각의 크기 */
@@ -93,4 +99,5 @@ export interface Looked {
 }
 
 /** 고른 것을 훑는다. 실패는 던지지 않고 돌려준다 */
-export type Prepare = (server: Server, signal: AbortSignal) => Promise<Result<Looked>>
+/** asAdmin: 사용자가 관리자 권한으로 보겠다고 했다 */
+export type Prepare = (server: Server, signal: AbortSignal, asAdmin?: boolean) => Promise<Result<Looked>>

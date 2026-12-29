@@ -22,6 +22,8 @@ export interface SavedLine {
   bytesDone: number
   grown: [number, number][]
   ledger: LedgerState
+  /** 관리자 권한으로 옮기던 줄. 비밀번호나 기억한다는 것은 적지 않는다 */
+  admin?: true
   /** 못 옮긴 파일의 첫 까닭과 앞의 몇 자리 */
   reason?: string
   failures?: string[]
@@ -32,6 +34,7 @@ export const UNKNOWN_REASON = '까닭을 알 수 없어요'
 
 interface Kept {
   firstReason?: string
+  admin?: true
   shown: Transfer
   server: { id: string }
   bound: Bound
@@ -41,7 +44,7 @@ interface Kept {
   grown: Map<number, number>
 }
 
-export function savedLine({ shown, server, bound, fingerprint, ledger, counted, grown, firstReason }: Kept): SavedLine {
+export function savedLine({ shown, server, bound, fingerprint, ledger, counted, grown, firstReason, admin }: Kept): SavedLine {
   const state = ledger.save()
   // 도는 것은 다시 할 것이 되므로, 막대는 이어 붙일 데까지만
   let bytesDone = shown.bytesDone
@@ -63,6 +66,7 @@ export function savedLine({ shown, server, bound, fingerprint, ledger, counted, 
     bytesDone,
     grown: [...grown],
     ledger: state,
+    ...(admin && { admin }),
     ...(state.failed.length && firstReason !== undefined && { reason: firstReason }),
     ...(state.failed.length && shown.failures && { failures: shown.failures })
   }
@@ -81,6 +85,8 @@ export function restoredLine(saved: SavedLine, work: Work) {
     bytes: saved.bytes,
     bytesDone: saved.bytesDone,
     state: 'paused',
+    // 적어 둔 것만으로는 root가 쓰지 않는다. 창을 거친다
+    ...(saved.admin && { admin: true as const, needsPassword: true as const }),
     ...(ledger.failed.size && { before: { failed: ledger.failed.size, reason: saved.reason ?? UNKNOWN_REASON } }),
     ...(ledger.failed.size && saved.failures?.length && { failures: saved.failures }),
     ...(saved.skipped && { skipped: saved.skipped }),
@@ -94,6 +100,7 @@ export function restoredLine(saved: SavedLine, work: Work) {
     counted: new Map([...ledger.partials].map(([index, partial]) => [index, partial.mark])),
     grown: new Map(saved.grown),
     failed: ledger.failed.size,
+    ...(saved.admin && { admin: true as const, restored: true as const }),
     ...(saved.reason !== undefined && { firstReason: saved.reason })
   }
 }
