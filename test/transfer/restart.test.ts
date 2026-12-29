@@ -222,3 +222,24 @@ test('적을 것이 없는 채로 끄면 저장을 세우지 않는다. 옮기�
   assert.equal(await quit(again), true)
 })
 
+test('올리던 줄의 적어 둔 폴더가 계획의 폴더와 다르면 그 줄을 버린다', { skip }, async (t) => {
+  const { s, app, options, state } = await ready(t)
+  const local = join(tempDir(), 'big')
+  writeFileSync(local, randomBytes(SIZE))
+  const dest = join(s.server.box, 'dest')
+  mkdirSync(dest)
+  const look = ok(await app.lookUpload(s.id, dest, [local]))
+  ok(await app.start(s.id, look.ticket, []))
+  await until(() => app.list()[0]!.bytesDone >= SIZE / 4, '얼마쯤')
+  app.closeAll()
+  await app.idle()
+  const saved = JSON.parse(state()) as { lines: Record<string, unknown>[] }
+  assert.equal(saved.lines[0]!['folder'], dest)
+  saved.lines[0]!['folder'] = s.server.box
+  writeFileSync(join(s.dir, 'transfers', 'state.json'), JSON.stringify(saved))
+
+  const again = s.reopen(options)
+  t.after(() => again.closeAll())
+  await again.loaded
+  assert.deepEqual(again.list(), [])
+})

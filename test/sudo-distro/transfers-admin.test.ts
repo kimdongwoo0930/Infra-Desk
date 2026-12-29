@@ -125,6 +125,21 @@ test('내 그룹이 쓰는 내 폴더(0775) 안의 root 폴더에 올리고 만�
   assert.equal(root(`ls -A ${app}/data`), '')
 })
 
+test('내 그룹이 기본 그룹인 다른 계정이 있으면 그 그룹이 쓰는 내 폴더(0775) 안에는 올리지 않는다', { skip, timeout: 60_000 }, async (t) => {
+  const app = `${root('echo ~idadmin').trim()}/app`
+  root(`rm -rf ${app}; mkdir -p ${app}/data; chown idadmin:$(id -gn idadmin) ${app}; chmod 775 ${app}; chmod 755 ${app}/data`)
+  // 이 계정은 group의 구성원 칸에 없다. 다른 시험의 ~/app에 닿지 않게 끝나면 지운다
+  t.after(() => void root('userdel idr-peer 2>/dev/null || deluser idr-peer 2>/dev/null || :'))
+  root('if command -v useradd >/dev/null; then useradd -M -g "$(id -gn idadmin)" idr-peer; else adduser -D -H -G "$(id -gn idadmin)" idr-peer; fi')
+  assert.equal(root('id -g idr-peer'), root('id -g idadmin'))
+  const s = await ready(t)
+  writeFileSync(join(s.pc, 'page'), 'page')
+  assert.equal(code(await s.transfers.lookUpload(s.id, `${app}/data`, [join(s.pc, 'page')])), 'need-admin')
+  await s.unlock()
+  assert.equal(code(await s.transfers.lookAsAdmin(s.id)), 'permission')
+  assert.equal(root(`ls -A ${app}/data`), '')
+})
+
 test('덮어쓰는 중에 연결이 끊겨도 서버에서 끝까지 한다(sudo가 pty를 두어도)', { skip, timeout: 60_000 }, async (t) => {
   const s = await ready(t)
   // root의 글은 /usr/bin의 cat을 먼저 찾는다. 담기 전에 잠깐 멈추는 것으로 바꿔 둔다.

@@ -40,6 +40,14 @@ test('바꿔치기한 링크 너머가 나만 들어가는 폴더가 아니면 �
   assert.equal(existsSync(join(victim, 'run')), true)
 })
 
+test('우리 이름이 다른 나만 들어가는 폴더를 가리키는 링크로 바뀌었으면 아무것도 지우지 않는다', { skip }, () => {
+  const box = realpathSync(tempDir())
+  const victim = folder(join(box, 'root-only'), 0o700, 'run')
+  symlinkSync(victim, join(box, 'ours'))
+  assert.equal(sweep({ folder: join(box, 'ours'), names: ['run'], remove: true, own: true }), false)
+  assert.equal(existsSync(join(victim, 'run')), true)
+})
+
 test('올린 곳의 임시 파일: 남이 쓸 수 있는 폴더에서는 지우지 않는다', { skip }, () => {
   const box = realpathSync(tempDir())
   const closed = folder(join(box, 'closed'), 0o755, 'temp')

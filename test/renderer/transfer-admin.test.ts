@@ -162,6 +162,20 @@ test('[모두 이어서]는 묻지 않고 할 수 있는 것을 먼저 하고, �
   assert.deepEqual(calls.filter(([name, , , , asAdmin]) => name === 'resume' && asAdmin).map(([, id]) => id), [1, 2, 3])
 })
 
+test('[모두 이어서]의 다운로드 창 하나는 맡는 줄을 모두 보인다. 창이 뜬 뒤에 생긴 줄은 맡지 않는다', async () => {
+  const down = (id: number): Transfer => paused(id, { direction: 'download', folder: undefined })
+  lines = [down(1), down(2)]
+  locked = new Set([1, 2, 3])
+  const done = resumeAll('s')
+  await settle()
+  assert.deepEqual(window_()?.transfer?.items, ['n1', 'n2'])
+  lines = [...lines, down(3)]
+  window_()!.done(true)
+  await done
+  assert.equal(window_(), null)
+  assert.deepEqual(calls.filter(([name, , , , asAdmin]) => name === 'resume' && asAdmin).map(([, id]) => id), [1, 2])
+})
+
 test('[모두 이어서]의 창을 닫으면 거기서 그만둔다', async () => {
   lines = [paused(1), paused(2, { folder: '/srv' })]
   locked = new Set([1, 2])
