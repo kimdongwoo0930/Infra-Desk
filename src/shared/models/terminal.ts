@@ -47,14 +47,14 @@ export interface TerminalEnd {
 /**
  * mode: 어떻게 열렸는지. 그 셸의 첫 글보다 먼저 온다.
  * refill: 이어지는 data가 화면을 비우고 처음부터 다시 채운다 (다시 붙음, 밀린 출력을 건너뜀).
- * untyped: 새 셸에 넣기로 한 명령을 넣지 않았다
+ * untyped: 새 셸에 넣기로 한 명령을 넣지 않았다. command는 사용자가 복사해 직접 붙여넣어도 되는 것일 때만
  */
 export type TerminalEvent =
   | { id: string; type: 'mode'; mode: TerminalMode }
   | { id: string; type: 'data'; data: Uint8Array }
   | { id: string; type: 'refill' }
   | { id: string; type: 'install'; result: InstallResult }
-  | { id: string; type: 'untyped' }
+  | { id: string; type: 'untyped'; command?: string }
   | ({ id: string; type: 'end' } & TerminalEnd)
 
 /** 서버에 남아 아직 돌고 있는 터미널의 알림. 세션 이름은 화면에 주지 않고 main이 만든 번호만 준다 */
@@ -79,7 +79,7 @@ export interface TerminalSink {
   refill?(): void
   install?(result: InstallResult): void
   /** 넣기로 한 명령을 넣지 못했다. 그 셸이 묶음을 받는다고 알리지 않았다 */
-  untyped?(): void
+  untyped?(command?: string): void
 }
 
 /** 터미널 탭 하나와 셸 사이의 통로. 화면은 상대가 SSH인지 연습용 셸인지 모른다 */

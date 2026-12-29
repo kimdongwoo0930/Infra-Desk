@@ -136,6 +136,8 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   const installs: { id: string; result: string }[] = []
   /** 명령을 넣지 못했다고 알린 터미널 */
   const untyped: string[] = []
+  /** 그 알림에 실려 온 복사할 명령. 없으면 undefined */
+  const copyable: (string | undefined)[] = []
   /** before: 그때까지 받은 글 조각 수 */
   const modes: { id: string; mode: TerminalMode; before: number }[] = []
   const terminals = createTerminals({
@@ -157,7 +159,7 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
     send: (owner, event) => {
       if (event.type === 'end') return void ends.set(event.id, event)
       if (event.type === 'refill') return void refills.push(event.id)
-      if (event.type === 'untyped') return void untyped.push(event.id)
+      if (event.type === 'untyped') return void (untyped.push(event.id), copyable.push(event.command))
       if (event.type === 'mode') return void modes.push({ id: event.id, mode: event.mode, before: received.get(event.id)?.length ?? 0 })
       if (event.type === 'install') return void installs.push({ id: event.id, result: event.result })
       received.set(event.id, [...(received.get(event.id) ?? []), Buffer.from(event.data)])
@@ -179,5 +181,5 @@ export function screen(t: TestContext, ports: number[], options: ScreenOptions =
   }
   const shows = (id: string, wanted: string, ms = 5000) => until(() => text(id).includes(wanted), `화면의 ${JSON.stringify(wanted)}, 지금 ${JSON.stringify(text(id).slice(-300))}`, ms)
   const ended = (id: string) => until(() => ends.has(id), '끝남 알림')
-  return { ...base, terminals, received, ends, refills, modes, installs, untyped, state, add, open, text, bytes, shows, ended }
+  return { ...base, terminals, received, ends, refills, modes, installs, untyped, copyable, state, add, open, text, bytes, shows, ended }
 }

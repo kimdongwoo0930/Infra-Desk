@@ -159,7 +159,15 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             setBand('offer')
           }}
           onInstall={(result: InstallResult) => setBand((now) => (now === 'hidden' ? now : result))}
-          onUntyped={() => notify({ tag: `${tag}:untyped`, tone: 'warning', title: '이 셸에는 명령을 대신 넣을 수 없어요', body: '직접 입력해 주세요' })}
+          onUntyped={(command) =>
+            notify({
+              tag: `${tag}:untyped`,
+              tone: 'warning',
+              title: '이 셸에는 명령을 대신 넣을 수 없어요',
+              body: '직접 입력해 주세요',
+              ...(command && { actions: [{ label: '명령 복사', onClick: () => window.api.copyText(command) }] })
+            })
+          }
           onFullScreen={setFullScreen}
           focusAsked={focusAsked}
           active={active}

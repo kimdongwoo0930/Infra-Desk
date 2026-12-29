@@ -33,7 +33,7 @@ export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
   onMode(mode: TerminalMode): void
   onInstall(result: InstallResult): void
-  onUntyped(): void
+  onUntyped(command?: string): void
   /** vim 같은 전체 화면 프로그램이 뜨고 닫힐 때 */
   onFullScreen(full: boolean): void
   onEnd(end: TerminalEnd): void
@@ -240,8 +240,8 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, foc
           install: (result) => {
             if (live) events.current.onInstall(result)
           },
-          untyped: () => {
-            if (live) events.current.onUntyped()
+          untyped: (command) => {
+            if (live) events.current.onUntyped(command)
           },
           end: (end) => {
             if (!live) return

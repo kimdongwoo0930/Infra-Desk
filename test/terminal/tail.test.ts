@@ -125,6 +125,24 @@ test('로그인 중의 물음에는 아무것도 넣지 않고 알린 뒤, 탭�
   await until(() => s.got() === 'y', '친 글')
 })
 
+test('넣지 못한 알림에는 보이는 ASCII뿐인 명령만 복사할 수 있게 싣는다', async (t) => {
+  const s = await pretend(t, 'answer? ')
+  const handlers = createTerminalHandlers(s.terminals, OWNER)
+  const server = s.data.servers.list()[0]!
+  await until(() => s.untyped.length === 1, '알림', 10_000)
+  const cases = [
+    { path: "/var/log/it's ~a.log", admin: true, copy: true },
+    { path: '/var/log/한글.log', admin: false, copy: false },
+    { path: '/var/log/x\u{80000}.log', admin: false, copy: false }
+  ]
+  for (const [i, { path, admin, copy }] of cases.entries()) {
+    const info = handlers.create(server.id, 80, 24, { tab: i + 2, tail: { path, admin } }) as { id: string }
+    assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+    await until(() => s.untyped.includes(info.id), '알림', 10_000)
+    assert.equal(s.copyable.at(-1), copy ? tailCommand(path, admin) : undefined, path)
+  }
+})
+
 test('알린 셸에는 묶음으로 한 번 넣는다', async (t) => {
   const s = await pretend(t, `$ ${ON}`)
   await until(() => s.got() !== '', '넣음', 10_000)

@@ -343,7 +343,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         () => typePending(terminal, pending),
         () => {
           dropPending(terminal)
-          send(terminal.owner, { id: terminal.id, type: 'untyped' })
+          // 보이는 ASCII가 아닌 글자가 든 명령은 옛 bash에 붙여넣어도 그 글자를 글쇠로 읽는다. 복사하게 하지 않는다
+          send(terminal.owner, { id: terminal.id, type: 'untyped', ...(/^[\x20-\x7e]*$/.test(pending.command) && { command: pending.command }) })
         },
         typing
       )
