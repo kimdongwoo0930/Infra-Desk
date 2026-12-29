@@ -1,4 +1,4 @@
-// 사용자나 서버가 준 경로를 POSIX 셸에 글자 그대로 넘긴다. 화면에 복사해 줄 명령과 앱이 /bin/sh에 보내는 글이 같이 쓴다
+// 사용자나 서버가 준 경로를 셸에 글자 그대로 넘긴다. shQuoted는 앱이 /bin/sh에 보내는 글에, typedQuoted는 사용자의 셸이 읽는 글에 쓴다
 export const shQuoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
 
 /**

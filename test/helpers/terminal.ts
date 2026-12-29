@@ -94,8 +94,7 @@ export async function shellServer(t: TestContext, { perConnection = 10, run = ec
   return { ...ssh, shells, /** 시험 서버가 열렸다고 세는 채널 수 */ counted: (): number => [...open.values()].reduce((sum, count) => sum + count, 0) }
 }
 
-/** 임시 HOME의 진짜 bash를 PTY에 띄운다. 맥과 리눅스만 */
-/** shell은 bash나 zsh. 둘 다 시작 파일을 읽지 않는다(pty-bridge.py) */
+/** 임시 HOME의 진짜 bash(shell을 주면 그것, bash나 zsh)를 PTY에 띄운다. 시작 파일은 읽지 않는다(pty-bridge.py). 맥과 리눅스만 */
 export function realShell(lang = 'en_US.UTF-8', iutf8 = true, path?: string, shell?: string) {
   const home = tempDir()
   const bridge = fileURLToPath(new URL('./pty-bridge.py', import.meta.url))
