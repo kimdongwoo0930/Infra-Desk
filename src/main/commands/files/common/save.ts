@@ -277,6 +277,8 @@ export function savingScript({ run, temp, backup }: { run: string; temp: string;
     // 그 pid가 있는데 연 것을 볼 수 없으면 아직 도는 것으로 본다. 그사이 끝나서 없는 것은 끝난 것이다
     'if [ -e /proc/self/fd/0 ]; then [ -r "/proc/$p/fd" ] || ! kill -0 "$p" 2>/dev/null || exit 0',
     'f=$(readlink "/proc/$p/fd/3" 2>/dev/null)',
+    // 3번이 있는데 가리키는 곳만 못 읽는 것도 도는 것이다
+    '[ -n "$f" ] || [ ! -L "/proc/$p/fd/3" ] || exit 0',
     'else l=$(command -v lsof) || l=/usr/sbin/lsof; f=$("$l" -a -p "$p" -d cwd,3 -Fn 2>/dev/null | sed -n \'s/^n//p\')',
     '[ -n "$f" ] || exit 0',
     'fi',

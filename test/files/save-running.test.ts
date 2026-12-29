@@ -66,6 +66,10 @@ test('리눅스의 길: /proc/<pid>/fd/3이 가리키는 것을 본다', { skip:
   assert.equal(done(paths, script), true)
   symlinkSync(`${paths.temp} (deleted)`, link)
   assert.equal(done(paths, script), false)
+  // 3번은 있는데 가리키는 곳을 못 읽으면 아직 도는 것이다
+  const unreadable = script.replace('$(readlink ', '$(false ')
+  assert.notEqual(unreadable, script)
+  assert.equal(done(paths, unreadable), false)
   // pid는 있는데 연 것을 볼 수 없으면 아직 도는 것이다
   rmSync(join(proc, String(pid)), { recursive: true })
   assert.equal(done(paths, script), false)
