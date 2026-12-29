@@ -79,7 +79,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
 
   useEffect(() => {
     if (waiting) return
-    const from = { tab: tabNoOf(tabId), ...(started?.leftover && { key: started.leftover }), ...(started?.restored && { restored: true }) }
+    const from = { tab: tabNoOf(tabId), ...(started?.leftover && { key: started.leftover }), ...(started?.restored && { restored: true }), ...(started?.tail && { tail: started.tail }) }
     setChannel(channelOf(server.id, tabId, () => support.open(server.id, from, Boolean(started?.leftover || started?.tmux))))
     setWho(nameOf(useData.getState().servers.find((s) => s.id === server.id) ?? server))
     // 화면을 만들지 못한 탭은 그 까닭을 둔다

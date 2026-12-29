@@ -11,9 +11,10 @@ import type { TerminalEvent, TerminalInfo, TerminalMode, TerminalStart, TmuxInst
 import { openCommandChannel, runCommand } from '../../commands/run'
 import type { CommandEntry, Recorder } from '../../log/record'
 import { openShell, recordShell } from '../../commands/terminal/shell'
+import { createTyping, type TypingLimits } from './typing'
 import { endCommand, endedSessions, installKeys, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, tmuxRetryMs } from '../../config/terminal'
+import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, typeMaxWaitMs, typeQuietMs, typeReadyQuietMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -50,6 +51,9 @@ interface Terminal {
   ended?: boolean
   /** 화면의 탭 번호. 앱을 다시 켜면 이 번호로 되살린다 */
   tab?: number
+  /** 셸이 열리면 한 번 넣을 명령 */
+  pending?: { command: string; label: string }
+  typing?: ReturnType<typeof createTyping>
 }
 
 /** 연 것 */
@@ -81,9 +85,11 @@ export interface TerminalsOptions {
   connection?: (serverId: string) => VerifiedConnection | undefined
   /** tmux 설치를 입력한 뒤 확인하는 간격과 상한 */
   install?: { everyMs: number; waitMs: number }
+  /** 시험에서 작은 값을 쓴다 */
+  typing?: TypingLimits
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs } }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs }, typing = { readyQuietMs: typeReadyQuietMs, quietMs: typeQuietMs, maxMs: typeMaxWaitMs } }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -293,6 +299,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (reason === 'exit' && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     clearTimeout(terminal.settling)
     terminal.watching?.end()
+    terminal.typing?.stop()
     // 남은 글은 tmux가 있어야 풀린다
     output?.end()
     terminal.channel = terminal.input = terminal.link = terminal.tmux = undefined
@@ -311,7 +318,10 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     terminal.link = link
     const flow = createOutput(
       channel,
-      (bytes) => send(terminal.owner, { id: terminal.id, type: 'data', data: bytes }),
+      (bytes) => {
+        send(terminal.owner, { id: terminal.id, type: 'data', data: bytes })
+        terminal.typing?.saw(bytes)
+      },
       () => {
         // 쌓인 것은 화면에 보내지 않고 버린다
         flow.stop()
@@ -320,6 +330,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       opened ? { ...output, feed: false, pausable: opened.pausable } : output
     )
     terminal.output = flow
+    const pending = terminal.pending
+    if (pending) terminal.typing = createTyping(() => typePending(terminal, pending), typing)
     // 연결이 끊겨도 채널은 닫힌다. 잠깐 뒤에 연결이 살아 있는지 보고 가른다
     const closed = (): void => {
       if (terminal.channel !== channel) return
@@ -338,6 +350,15 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     channel.on('exit', (code: number | null) => (terminal.exitCode = code ?? undefined))
   }
 
+  /** 셸이 받을 때가 됐다. Enter는 누르지 않는다 */
+  function typePending(terminal: Terminal, pending: NonNullable<Terminal['pending']>): void {
+    const server = data.servers.get(terminal.serverId)
+    terminal.pending = terminal.typing = undefined
+    const keys = installKeys(pending.command)
+    if (!server || !(terminal.tmux ? terminal.tmux.write(keys) : terminal.input?.write(keys))) return
+    stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'read', label: pending.label, command: pending.command, result: 'ok', ms: 0 })
+  }
+
   function mine(owner: number, id: string): Terminal | undefined {
     const terminal = terminals.get(id)
     return terminal?.owner === owner ? terminal : undefined
@@ -349,6 +370,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     if (!holds(terminal.owner)) held?.(terminal.owner, false)
     clearTimeout(terminal.settling)
     terminal.watching?.end()
+    terminal.typing?.stop()
     terminal.output?.stop()
     const { channel } = terminal
     const close = (): void => {
@@ -383,6 +405,12 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       links.enter(serverId)
       held?.(owner, true)
       return { id, user: server.user, host: server.host }
+    },
+
+    /** 그 탭의 셸이 열리면 command를 넣는다. 명령은 main이 정한 것이다 */
+    typeWhenOpen(owner: number, id: string, command: string, label: string): void {
+      const terminal = mine(owner, id)
+      if (terminal && !terminal.started) terminal.pending = { command, label }
     },
 
     /** 한 번만. tmux로 열었던 탭은 끝난 뒤에 다시 부르면 같은 세션에 붙는다 */

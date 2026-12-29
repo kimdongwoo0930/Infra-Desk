@@ -72,6 +72,8 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
       const now = latest ?? (again ? size : undefined)
       if (now) void bridge.resize(mine, now.cols, now.rows)
       const result = await bridge.start(mine)
+      // 한 번 열렸으면 다시 열 때는 넣지 않는다
+      if (result.ok) from = { ...from, tail: undefined }
       if (!result.ok) {
         opening = undefined
         listeners.delete(mine)

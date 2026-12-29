@@ -1,9 +1,10 @@
 // 파일 탭 하나: 위에 경로와 저장, 가운데 편집기, 아래에 파일의 정보. 큰 파일은 읽기만
-import { FileX, Info, Lock, RefreshCw } from 'lucide-react'
+import { FileX, Info, Lock, RefreshCw, Terminal } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { OpenedFile, Server } from '../../../../shared/models'
 import { fileProgressAfterMs, fileProgressEveryMs } from '../../../../shared/config/limits'
 import { NOISY_SHELL } from '../../../../shared/rules/fileMessage'
+import { runsWhenTyped } from '../../../../shared/rules/path'
 import { revealed } from '../../../../shared/rules/text'
 import { api, features } from '../../api'
 import { Button } from '../../components/ui/Button'
@@ -13,8 +14,9 @@ import { Tip } from '../../components/ui/Tip'
 import { AdminAction } from '../sudo/AdminAction'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { keyText } from '../../lib/osText'
-import { statusOf } from '../../lib/status'
+import { statusOf, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
+import { openTab } from '../../stores/ui'
 import { download } from '../transfer/store'
 import { eolText, LANGUAGES, languageOf, ownerText, sizeText } from './describe'
 import type { Position } from './monaco/CodeView'
@@ -205,15 +207,16 @@ function Opened({ serverId, connected, docKey: key, path, file, revision, busy }
             </p>
             <p className="text-small text-ink-muted">찾기도 불러온 {skipped > 0 ? '앞뒤' : '부분'}에서만 돼요</p>
           </div>
-          {features.transfer && (
-            <div className="ml-auto flex-none">
+          <div className="ml-auto flex flex-none gap-2">
+            {features.transfer && (
               <OffReason reason={connected ? undefined : NOT_CONNECTED}>
                 <Button size="sm" disabled={!connected} onClick={() => void download(serverId, [path])}>
                   다운로드
                 </Button>
               </OffReason>
-            </div>
-          )}
+            )}
+            {features.terminal && <TailButton serverId={serverId} path={path} admin={Boolean(file.admin)} />}
+          </div>
         </div>
       )}
       <div className="min-h-0 flex-1">
@@ -240,6 +243,19 @@ function Opened({ serverId, connected, docKey: key, path, file, revision, busy }
         {owner && <span>{owner}</span>}
       </div>
     </>
+  )
+}
+
+/** 새 터미널 탭에 tail -f를 넣는다. Enter는 사용자가 누른다 */
+function TailButton({ serverId, path, admin }: { serverId: string; path: string; admin: boolean }) {
+  const status = useData((s) => statusOf(s.statuses, serverId))
+  const reason = runsWhenTyped(path) ? '경로에 줄바꿈이나 제어 문자가 있어서 터미널에 넣을 수 없어요' : terminalOffReason(status)
+  return (
+    <OffReason reason={reason}>
+      <Button size="sm" variant="ghost" icon={<Terminal />} disabled={reason !== undefined} onClick={() => openTab(serverId, 'terminal', undefined, { path, admin })}>
+        터미널에서 tail -f
+      </Button>
+    </OffReason>
   )
 }
 

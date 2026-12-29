@@ -286,6 +286,8 @@ export interface TerminalFrom {
   tab: number
   key?: string
   restored?: boolean
+  /** 셸이 열리면 그 파일의 tail -f를 넣는다(Enter 없이). 명령은 main이 만든다 */
+  tail?: { path: string; admin: boolean }
 }
 
 /** 다시 켜면 이어갈 화면 */

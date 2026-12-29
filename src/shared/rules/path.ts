@@ -26,3 +26,6 @@ export const isServerPath = (value: unknown): value is string =>
 
 /** 정리까지 된 경로. 앱이 적어 둔 것을 읽을 때 */
 export const isCleanPath = (value: unknown): value is string => isServerPath(value) && normalizePath(value) === value
+
+/** 터미널에 넣기만 해도 줄이 실행되거나 다른 글쇠가 되는 글자가 있다 */
+export const runsWhenTyped = (path: string): boolean => /[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)

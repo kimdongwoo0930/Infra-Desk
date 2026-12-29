@@ -103,14 +103,15 @@ function freeTabNo(tabs: ServerTabs['tabs']): number {
 }
 
 /** leftover: 서버에 남아 있던 터미널을 여는 번호 */
-export function openTab(serverId: string, kind: NewTabKind, leftover?: string): void {
+/** tail: 셸이 열리면 그 파일의 tail -f를 넣는다 */
+export function openTab(serverId: string, kind: NewTabKind, leftover?: string, tail?: { path: string; admin: boolean }): void {
   const state = useUi.getState()
   const current = tabsOf(state.tabs, serverId)
   let tab: ServerTab
   if (kind === 'terminal') {
     if (!canOpenTerminal(serverId)) return
     const no = freeTabNo(current.tabs)
-    tab = { id: `terminal-${no}`, kind, title: `터미널 ${no}`, state: 'opening', ...(leftover && { leftover, tmux: true }) }
+    tab = { id: `terminal-${no}`, kind, title: `터미널 ${no}`, state: 'opening', ...(leftover && { leftover, tmux: true }), ...(tail && { tail }) }
   } else {
     // 모니터링·컨테이너·편집은 서버마다 하나
     if (current.tabs.some((t) => t.kind === kind)) return selectServer(serverId, kind)

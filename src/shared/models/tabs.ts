@@ -19,7 +19,7 @@ export type ServerTab =
    * tmux: 서버에 셸이 남는 탭. leftover: 서버에 남아 있던 것을 여는 탭의 번호.
    * restored: 되살린 탭. waiting이면 [다시 연결]을 누르기 전. retry: [다시 연결]·[다시 열기]를 누른 횟수
    */
-  | { id: string; kind: 'terminal'; title: string; state: TerminalState; tmux?: boolean; leftover?: string; restored?: RestoredTab; retry?: number }
+  | { id: string; kind: 'terminal'; title: string; state: TerminalState; tmux?: boolean; leftover?: string; tail?: { path: string; admin: boolean }; restored?: RestoredTab; retry?: number }
   | { id: string; kind: 'monitoring' }
   | { id: string; kind: 'containers' }
   | { id: string; kind: 'edit' }

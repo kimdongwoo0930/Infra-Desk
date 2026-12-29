@@ -1,5 +1,7 @@
 // 화면이 터미널에 보낸 값을 여기서 모두 검사한다. Electron을 가져오지 않는다
 import { INVOKE } from '../../shared/bridge/bridge'
+import { isCleanPath, runsWhenTyped } from '../../shared/rules/path'
+import { tailCommand } from '../commands/terminal/common/tail'
 import { terminalInputMaxChars, terminalSizeMax, terminalUnackedHighBytes, terminalBatchMaxBytes } from '../config/terminal'
 import type { LeftoverCleanup } from '../ssh/terminal/leftovers'
 import type { Terminals } from '../ssh/terminal/terminals'
@@ -12,14 +14,26 @@ const isSize = (value: unknown): value is number => Number.isInteger(value) && (
 const isBytes = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) > 0 && (value as number) <= terminalUnackedHighBytes + terminalBatchMaxBytes * 2
 
+/** 넣어도 되는 경로만 받는다 */
+function tailOf(value: unknown): { path: string; admin: boolean } | undefined {
+  if (!isRecord(value)) return undefined
+  const { path, admin } = value
+  return isCleanPath(path) && !runsWhenTyped(path) ? { path, admin: admin === true } : undefined
+}
+
 /** owner는 요청을 보낸 창 */
 export function createTerminalHandlers(terminals: Terminals, owner: number, leftovers?: Pick<LeftoverCleanup, 'list' | 'find' | 'take' | 'end'>) {
   return {
     create: (serverId: unknown, cols: unknown, rows: unknown, from?: unknown) => {
       if (!isId(serverId) || !isSize(cols) || !isSize(rows)) return undefined
-      const { key, tab: no, restored } = isRecord(from) ? from : ({} as Record<string, unknown>)
+      const { key, tab: no, restored, tail } = isRecord(from) ? from : ({} as Record<string, unknown>)
       const tab = isTabNo(no) ? no : undefined
-      if (key === undefined) return terminals.create(owner, serverId, cols, rows, undefined, tab, restored === true)
+      if (key === undefined) {
+        const made = terminals.create(owner, serverId, cols, rows, undefined, tab, restored === true)
+        const typed = tailOf(tail)
+        if (made && typed) terminals.typeWhenOpen(owner, made.id, tailCommand(typed.path, typed.admin), 'tail -f 명령 입력')
+        return made
+      }
       // main이 알려 준 번호만 받는다
       if (!isId(key)) return undefined
       const session = leftovers?.find(serverId, key)
