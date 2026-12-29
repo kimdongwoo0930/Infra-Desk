@@ -20,7 +20,7 @@ const WORK: Record<AdminVerb, { title: string; button: string; body: string }> =
   paste: { title: '관리자 권한으로 붙여넣을까요?', button: '관리자 권한으로 붙여넣기', body: '일반 권한으로는 붙여넣을 수 없어요.' },
   // 지울 것은 다음 창에서 보고 확인한다
   delete: { title: '관리자 권한이 필요해요', button: '관리자 권한으로 보기', body: '일반 권한으로는 삭제할 수 없어요. 지울 것을 관리자 권한으로 먼저 살펴봐요.' },
-  upload: { title: '관리자 권한으로 업로드할까요?', button: '관리자 권한으로 업로드', body: '일반 권한으로는 이 폴더에 쓸 수 없어요. 새로 올린 것의 소유자는 root가 돼요.' },
+  upload: { title: '관리자 권한으로 업로드할까요?', button: '관리자 권한으로 업로드', body: '일반 권한으로는 이 폴더에 쓸 수 없어요. 새로 올린 것은 root 소유가 돼요.' },
   download: { title: '관리자 권한으로 다운로드할까요?', button: '관리자 권한으로 다운로드', body: '' }
 }
 

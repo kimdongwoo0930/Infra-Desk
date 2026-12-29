@@ -300,7 +300,7 @@ test('올릴 것을 훑은 뒤 사이의 폴더가 링크로 바뀌면 밖의 �
   symlinkSync(join(s.pc, 'outside'), join(s.pc, 'd', 'in'))
   ok(await s.transfers.start(s.id, look.ticket, []))
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.message], ['stopped', '파일 1개를 올리지 못했어요. 고른 폴더 밖을 가리키는 링크가 있어서 올리지 않았어요'])
+  assert.deepEqual([line!.state, line!.message], ['stopped', '파일 1개를 올리지 못했어요. 고른 폴더 밖을 가리키는 링크가 있어요'])
   assert.deepEqual(s.there(), ['d', 'd/in'])
 })
 

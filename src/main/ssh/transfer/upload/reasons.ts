@@ -31,6 +31,22 @@ export const reasons = (pc: string): Record<UploadFailure | `local-${SourceFailu
   'local-failed': `이 ${pc}의 파일을 읽지 못했어요`
 })
 
+/** 여러 파일의 줄은 '…개를 올리지 못했어요' 뒤에 까닭만 붙인다. 파일 하나짜리 줄의 말이 그것을 되풀이하는 것만 */
+const short: Partial<Record<keyof ReturnType<typeof reasons>, string>> = {
+  permission: '권한이 없어요',
+  exposed: '서버가 임시 파일을 남도 읽게 만들었어요',
+  exists: '그사이 같은 이름이 생겼어요',
+  unsafe: '서버에 같은 이름의 링크나 파일이 있어요',
+  failed: '',
+  'local-unsafe': '고른 폴더 밖을 가리키는 링크가 있어요'
+}
+
+export const failedMany = (count: number, reason: string): string => {
+  const all = reasons(computerName(platform().os))
+  const kind = (Object.keys(short) as (keyof typeof short)[]).find((one) => all[one] === reason)
+  return [`파일 ${count}개를 올리지 못했어요`, kind === undefined ? reason : short[kind]].filter(Boolean).join('. ')
+}
+
 export const reasonOf = (error: unknown): string => {
   const REASONS = reasons(computerName(platform().os))
   if (error instanceof UploadError && error.folder !== undefined) return `남이 바꿀 수 있는 폴더(${error.folder})가 있어서 관리자 권한으로 하지 않았어요`

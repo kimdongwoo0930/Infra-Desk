@@ -189,7 +189,7 @@ test('훑은 뒤에 커졌다고 하면 남은 공간을 다시 본다. 그대�
   files['/srv/d/grows'] = { size: 2 ** 45, data }
   ok(await s.transfers.start(s.id, look.ticket, []))
   const [line] = await s.settled()
-  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `파일 1개를 받지 못했어요. 서버의 파일이 커져서 받지 않았어요. 이 ${PC}의 공간이 모자라요`, 1])
+  assert.deepEqual([line!.state, line!.message, line!.filesDone], ['stopped', `파일 1개를 받지 못했어요. 서버의 파일이 커졌고 이 ${PC}의 공간이 모자라요`, 1])
   assert.deepEqual([line!.bytes, line!.bytesDone], [2 * data.length, data.length])
   assert.deepEqual(s.files(), ['d', 'd/same'])
 

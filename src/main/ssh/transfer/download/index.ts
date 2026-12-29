@@ -81,6 +81,23 @@ const reasons = (pc: string): Record<DownloadFailure | LocalFailure, string> => 
   'disk-full': `이 ${pc}의 디스크가 꽉 찼어요`
 })
 
+/** 여러 파일의 줄은 '…개를 받지 못했어요' 뒤에 까닭만 붙인다. 파일 하나짜리 줄의 말이 그것을 되풀이하는 것만 */
+const shortReasons = (pc: string): Partial<Record<DownloadFailure | LocalFailure, string>> => ({
+  permission: '권한이 없어요',
+  grown: `서버의 파일이 커졌고 이 ${pc}의 공간이 모자라요`,
+  failed: '',
+  unsafe: '받는 폴더 밖을 가리키는 링크가 있어요',
+  exists: '그사이 같은 이름이 생겼어요'
+})
+
+const failedMany = (count: number, reason: string): string => {
+  const pc = computerName(platform().os)
+  const all = reasons(pc)
+  const short = shortReasons(pc)
+  const kind = (Object.keys(short) as (keyof typeof short)[]).find((one) => all[one] === reason)
+  return [`파일 ${count}개를 받지 못했어요`, kind === undefined ? reason : short[kind]].filter(Boolean).join('. ')
+}
+
 const reasonOf = (error: unknown): string => {
   const REASONS = reasons(computerName(platform().os))
   if (error instanceof DownloadError) return REASONS[error.kind]
@@ -337,7 +354,7 @@ export function createDownloads({ data, use, resumeMin = resumeMinBytes, resumeT
       },
       where: (index) => whereOf(item, index),
       reason: reasonOf,
-      failedMany: (count, reason) => `파일 ${count}개를 받지 못했어요. ${reason}`
+      failedMany
     }
     return made
   }

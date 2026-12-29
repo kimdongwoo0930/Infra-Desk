@@ -23,7 +23,7 @@ import { uploadError, UploadError, uploadFile } from './file'
 import { BUSY, type createReplacer, type OwnFolder } from './overwrite'
 import { openFolders, protectedTargets, rootFolder } from './rooted'
 import type { Hands } from '../hands'
-import { reasonOf } from './reasons'
+import { failedMany, reasonOf } from './reasons'
 import type { Recheck } from './recheck'
 import { baseName, byDepth, makeFolder, parentOf, place, stampAt, tempName, type freeOn } from './remote'
 import type { LocalNode } from './scan'
@@ -403,7 +403,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         }
       },
       reason: reasonOf,
-      failedMany: (count, reason) => `파일 ${count}개를 올리지 못했어요. ${reason}`
+      failedMany
     }
   }
 
