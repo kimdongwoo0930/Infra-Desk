@@ -9,7 +9,7 @@ import type { Admin, Probe } from './admin'
 export async function ownedButDenied(session: Session, path: string, uid: number, write: boolean): Promise<boolean> {
   const attrs = attrsOf(await session.stat(path).catch(() => undefined))
   const mode = typeof attrs['mode'] === 'number' ? attrs['mode'] : 0
-  const need = (mode & 0o170000) === 0o040000 ? 0o500 : write ? 0o600 : 0o400
+  const need = (mode & 0o170000) === 0o040000 ? (write ? 0o700 : 0o500) : write ? 0o600 : 0o400
   return attrs['uid'] === uid && (mode & need) === need
 }
 
