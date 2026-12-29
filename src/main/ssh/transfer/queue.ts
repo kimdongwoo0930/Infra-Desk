@@ -150,6 +150,17 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   let lastId = 0
   /** 줄을 돌린 것과 채널(lane)이 생긴 것의 앞뒤 */
   let turn = 0
+  /** 끊긴 연결마다 그때의 turn */
+  const died = new WeakMap<VerifiedConnection, number>()
+  const watchedConnections = new WeakSet<VerifiedConnection>()
+  /**
+   * 이 채널이 걸려 있던 때. 연결이 끊겼으면 끊긴 때라, 채널을 연 뒤에 더한 줄도 같이 멈춘다(남으면 누르지 않았는데
+   * 로그인한다). 연결이 살아 있으면 채널을 연 때
+   */
+  const fromOf = (connection: VerifiedConnection | undefined, born: number): { since: number; connection?: VerifiedConnection } => ({
+    since: (connection && died.get(connection)) ?? born,
+    connection
+  })
   let lastTicket = 0
   let closed = false
   const retry = createRetry({ online, run: (serverId) => resumeAuto(serverId), delays: retryMs, resetBytes: retryResetBytes, resetMs: retryResetMs, busyMs: busyRetryMs })
@@ -584,7 +595,13 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
 
   /** 줄의 다음 일 하나. 첫 await 전에 차례와 조각 자리를 가져간다 */
   function step(line: Line, session: Session, connection: VerifiedConnection, slots: Slots, born: number): Promise<void> {
-    const from = { since: born, connection }
+    // 끊긴 때는 뒤에 알게 되므로 부를 때마다 읽는다
+    const from = {
+      get since() {
+        return fromOf(connection, born).since
+      },
+      connection
+    }
     line.on = connection
     const index = line.ledger.take()
     const size = index === undefined ? 0 : line.work.sizes[index]! - (line.ledger.partials.get(index)?.mark ?? 0)
@@ -716,6 +733,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       if (!server) return stopServer(serverId, '서버를 찾을 수 없어요')
       await links.use(server, async (primary, connection) => {
         on = connection
+        if (!watchedConnections.has(connection)) {
+          watchedConnections.add(connection)
+          connection.onClose(() => void died.set(connection, turn))
+        }
         quiet.delete(serverId)
         retry.attached(serverId)
         // 채널이 모자랐던 연결에서는 더 열지 않는다. 글을 돌릴 자리를 남긴다
@@ -729,7 +750,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         try {
           await tidy?.(server, session)
           await drain(serverId, session, connection, born)
-          if (session.dead) pauseServer(serverId, { since: born, connection })
+          if (session.dead) pauseServer(serverId, fromOf(connection, born))
           else await tidy?.(server, session)
         } finally {
           own?.drop()
@@ -739,7 +760,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       const kind = error instanceof FileError ? error.kind : undefined
       // 서버가 SFTP를 주지 않는 것은 다시 해도 같다
       if (kind === 'no-sftp' || kind === 'noisy') stopServer(serverId, '서버에 연결하지 못했어요')
-      else pauseServer(serverId, { since: born, connection: on })
+      else pauseServer(serverId, fromOf(on, born))
     } finally {
       leave()
       // 끝나는 사이에 더해진 것
