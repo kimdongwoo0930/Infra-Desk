@@ -1,23 +1,21 @@
-// 새로 연 셸이 글을 받을 때가 되면 한 번 넣는다. 일찍 넣으면 tty가 먼저 되풀이해 찍고 셸이 또 찍어 두 번 보인다
+// 새로 연 셸에 글을 한 번 넣는다. 셸이 줄 편집을 켰다고(붙여넣기 묶음을 받는다고) 알린 뒤에만 넣는다.
+// 알리기 전에 넣으면 로그인 중의 물음(y/n, 메뉴)에 들어가고, 묶음을 모르는 셸은 파일 이름의 바이트를 글쇠로 읽어 Enter 없이 돈다
 
 export interface TypingLimits {
-  /** 셸이 줄 편집을 켰다고 알린 뒤 */
+  /** 알린 뒤 출력이 이만큼 조용하면 넣는다 */
   readyQuietMs: number
-  /** 알리지 않는 셸은 무언가 찍고 이만큼 조용하면 */
-  quietMs: number
-  /** 아무리 늦어도 이때는 넣는다 */
+  /** 이때까지 알리지 않으면 넣지 않는다 */
   maxMs: number
 }
 
-/** bash(5.1부터), zsh, fish가 줄을 받기 시작할 때 보낸다(붙여넣기 묶음을 켜는 글). 때를 아는 데만 쓰고 그 묶음으로 넣지는 않는다 */
-const READY = '\x1b[?2004h'
-/** 화면을 다루는 글. 이것만 온 것은 셸이 아직 아무것도 안 찍은 것이다 */
-const CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])|[\x00-\x20\x7f]/g
+/** bash(5.1부터), zsh, fish가 줄을 받기 시작할 때 켜고(h), 줄을 넘길 때 끈다(l) */
+const ON = '\x1b[?2004h'
+const OFF = '\x1b[?2004l'
 
-export function createTyping(type: () => void, { readyQuietMs, quietMs, maxMs }: TypingLimits) {
+export function createTyping(type: () => void, giveUp: () => void, { readyQuietMs, maxMs }: TypingLimits) {
   let carried = ''
   let ready = false
-  let shown = false
+  let blind = false
   let timer: NodeJS.Timeout | undefined
   let done = false
   const stop = (): void => {
@@ -25,22 +23,29 @@ export function createTyping(type: () => void, { readyQuietMs, quietMs, maxMs }:
     clearTimeout(timer)
     clearTimeout(latest)
   }
-  const fire = (): void => {
+  const finish = (act: () => void): void => {
     if (done) return
     stop()
-    type()
+    act()
   }
-  const latest = setTimeout(fire, maxMs)
+  const latest = setTimeout(() => finish(ready ? type : giveUp), maxMs)
   return {
     saw(data: Uint8Array): void {
-      if (done) return
-      const text = Buffer.from(data).toString('latin1')
+      if (done || blind) return
       // 조각의 경계에 걸쳐 올 수 있다
-      ready ||= (carried + text).includes(READY)
-      carried = text.slice(-READY.length)
-      shown ||= text.replace(CONTROL, '') !== ''
+      const text = carried + Buffer.from(data).toString('latin1')
+      const on = text.lastIndexOf(ON)
+      const off = text.lastIndexOf(OFF)
+      if (on >= 0 || off >= 0) ready = on > off
+      carried = text.slice(1 - ON.length)
       clearTimeout(timer)
-      if (ready || shown) timer = setTimeout(fire, ready ? readyQuietMs : quietMs)
+      if (ready) timer = setTimeout(() => finish(type), readyQuietMs)
+    },
+    /** 이 뒤의 출력은 셸이 낸 것인지 알 수 없다. 넣지 않는다 */
+    distrust(): void {
+      blind = true
+      ready = false
+      clearTimeout(timer)
     },
     stop
   }

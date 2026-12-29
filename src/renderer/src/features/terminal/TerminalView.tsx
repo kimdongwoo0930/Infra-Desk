@@ -33,6 +33,7 @@ export interface TerminalViewEvents {
   onStart(result: TerminalStart): void
   onMode(mode: TerminalMode): void
   onInstall(result: InstallResult): void
+  onUntyped(): void
   /** vim 같은 전체 화면 프로그램이 뜨고 닫힐 때 */
   onFullScreen(full: boolean): void
   onEnd(end: TerminalEnd): void
@@ -74,11 +75,11 @@ interface Current {
   queries?: IDisposable
 }
 
-export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, focusAsked, onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken }: Props) {
+export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, focusAsked, onStart, onMode, onInstall, onUntyped, onFullScreen, onEnd, onRejected, onBroken }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const current = useRef<Current>(null)
-  const events = useRef<TerminalViewEvents>({ onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken })
-  events.current = { onStart, onMode, onInstall, onFullScreen, onEnd, onRejected, onBroken }
+  const events = useRef<TerminalViewEvents>({ onStart, onMode, onInstall, onUntyped, onFullScreen, onEnd, onRejected, onBroken })
+  events.current = { onStart, onMode, onInstall, onUntyped, onFullScreen, onEnd, onRejected, onBroken }
   const shown = useRef(active)
   shown.current = active
 
@@ -238,6 +239,9 @@ export function TerminalView({ channel, attempt, active, fontSizePx, dimmed, foc
           },
           install: (result) => {
             if (live) events.current.onInstall(result)
+          },
+          untyped: () => {
+            if (live) events.current.onUntyped()
           },
           end: (end) => {
             if (!live) return

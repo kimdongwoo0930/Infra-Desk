@@ -16,7 +16,7 @@ jobs:
       matrix:
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'rockylinux:9', 'fedora:latest', 'alpine:latest']
         # 시험 파일마다 job과 컨테이너를 따로. 나란히 돌아서 빨리 끝난다
-        suite: [fifo, real, files, files-admin, uploads, transfers-admin, held-save]
+        suite: [fifo, real, files, files-admin, uploads, transfers-admin, held-save, typed]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

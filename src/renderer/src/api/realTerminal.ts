@@ -32,6 +32,7 @@ export function realTerminal(bridge: TerminalBridge, leftovers: LeftoverBridge):
       }
       if (event.type === 'refill') return sink?.refill?.()
       if (event.type === 'install') return sink?.install?.(event.result)
+      if (event.type === 'untyped') return sink?.untyped?.()
       listeners.delete(event.id)
       opening = undefined
       spent = !kept

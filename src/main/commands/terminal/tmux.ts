@@ -14,6 +14,8 @@ import type { TmuxInstall } from '../../../shared/models'
  * Enter는 사용자가 누른다: vi 모드의 셸은 다 지우지 못해서, 남은 글이 함께 실행될 수 있다
  */
 export const installKeys = (command: string): string => `\x05\x15${command}`
+/** 붙여넣기 묶음으로. 셸이 묶음 안의 바이트를 글쇠로 읽지 않는다. command에는 ESC와 C1이 없어야 한다(runsWhenTyped) */
+export const pasteKeys = (command: string): string => installKeys(`\x1b[200~${command}\x1b[201~`)
 
 export const SESSION_NAME = /^idr_[0-9a-f]{32}$/
 /** 이 컴퓨터에서 만든 세션인지 가리는 난수 */

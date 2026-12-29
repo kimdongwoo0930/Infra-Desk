@@ -1,24 +1,50 @@
-// [터미널에서 tail -f]: 새 셸이 받을 때 명령을 한 번 넣고 실행하지 않는다
+// [터미널에서 tail -f]: 새 셸이 줄 편집을 켰다고 알리면 명령을 붙여넣기 묶음으로 한 번 넣고 실행하지 않는다
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { tailCommand } from '../../src/main/commands/terminal/common/tail'
+import { pasteKeys } from '../../src/main/commands/terminal/tmux'
+import { typedQuoted } from '../../src/main/commands/quote'
 import { createTyping } from '../../src/main/ssh/terminal/typing'
 import { createTerminalHandlers } from '../../src/main/ipc/terminalHandlers'
 import { runsWhenTyped } from '../../src/shared/rules/path'
 import { tempDir } from '../helpers/temp'
-import { OWNER, screen } from '../helpers/terminal'
-import { draw, noTmux, tmuxServer, until } from '../helpers/tmux'
+import { OWNER, realShell, screen, shellServer, type ShellSeen } from '../helpers/terminal'
+import { noTmux, tmuxServer, until } from '../helpers/tmux'
 
 const skip = process.platform === 'win32'
+const LABEL = 'tail -f 명령 입력'
+const ON = '\x1b[?2004h'
 
 test('명령은 경로를 셸의 글자로 옮기고, 관리자 것은 sudo를 붙인다', () => {
   assert.equal(tailCommand("/var/log/it's $(x).log", false), "tail -f '/var/log/it'\\''s $(x).log'")
-  assert.equal(tailCommand('/a', true), "sudo tail -f '/a'")
-  for (const bad of ['/a\nb', '/a\rb', '/a\tb', '/a\x1bb', '/a\x7fb', '/a\u2028b']) assert.ok(runsWhenTyped(bad), JSON.stringify(bad))
+  assert.equal(tailCommand('/a\\b!c', true), "sudo tail -f '/a'\\\\'b'\\!'c'")
+  // ESC와 C1이 든 경로는 묶음을 닫을 수 있어서 넣지 않는다
+  for (const bad of ['/a\nb', '/a\rb', '/a\tb', '/a\x1b[201~b', '/a\x9b201~b', '/a\x7fb', '/a\u2028b']) assert.ok(runsWhenTyped(bad), JSON.stringify(bad))
   assert.ok(!runsWhenTyped("/한글 it's.log"))
+  assert.equal(pasteKeys('ls'), '\x05\x15\x1b[200~ls\x1b[201~')
+})
+
+/** 사용자의 셸마다 따옴표를 읽는 법이 다르다. fish는 있으면 */
+const QUOTING_SHELLS = ['/bin/bash', '/bin/zsh', '/bin/dash', '/bin/ksh', '/bin/tcsh', '/opt/homebrew/bin/fish', '/usr/bin/fish']
+
+test('따옴표, 역슬래시, 느낌표가 든 이름이 어느 셸에서나 글자 그대로다', { skip }, (t) => {
+  const names = ["a'b", 'a\\b', 'a!b', "x\\';touch PWN;'"]
+  const found = QUOTING_SHELLS.filter((shell) => existsSync(shell))
+  assert.ok(found.length >= 2, String(found))
+  for (const shell of found) {
+    const home = tempDir()
+    // 대화형으로 읽혀야 csh의 !가 드러난다
+    const input = names.map((name, i) => `printf %s ${typedQuoted(name)} > out${i}\n`).join('')
+    const flags = shell.endsWith('sh') && /zsh|csh/.test(shell) ? ['-f', '-i'] : shell.endsWith('bash') ? ['--norc', '--noprofile', '-i'] : ['-i']
+    spawnSync(shell, flags, { input, cwd: home, env: { HOME: home, PATH: '/usr/bin:/bin', TERM: 'dumb' }, timeout: 20_000 })
+    assert.deepEqual(names.map((_, i) => readFileSync(join(home, `out${i}`), 'utf8')), names, shell)
+    assert.ok(!existsSync(join(home, 'PWN')), shell)
+  }
+  t.diagnostic(found.join(' '))
 })
 
 test('화면이 준 경로에 줄바꿈이나 제어 문자가 있으면 넣지 않는다', () => {
@@ -32,54 +58,134 @@ test('화면이 준 경로에 줄바꿈이나 제어 문자가 있으면 넣지 
   assert.deepEqual(typed, ["tail -f '/var/log/a.log'", "sudo tail -f '/var/log/a.log'"])
 })
 
-test('줄 편집을 켰다고 알리면 바로, 아니면 조용해진 뒤에, 아무것도 없으면 끝에 한 번 넣는다', async () => {
-  const limits = { readyQuietMs: 20, quietMs: 200, maxMs: 600 }
-  const run = async (chunks: string[], wait: number): Promise<number> => {
-    let typed = 0
-    const typing = createTyping(() => typed++, limits)
+test('줄 편집을 켰다고 알린 뒤에만 넣고, 끝까지 알리지 않으면 그만둔다', async () => {
+  const limits = { readyQuietMs: 30, maxMs: 500 }
+  const run = async (chunks: string[]): Promise<string> => {
+    const did: string[] = []
+    const typing = createTyping(() => did.push('type'), () => did.push('give up'), limits)
     for (const chunk of chunks) typing.saw(Buffer.from(chunk))
-    await sleep(wait)
-    const got = typed
     await sleep(700)
-    assert.ok(typed <= 1, String(typed))
     typing.stop()
-    return got
+    return did.join()
   }
-  assert.equal(await run(['motd\r\n', '$ \x1b[?20', '04h'], 100), 1)
-  assert.equal(await run(['motd\r\n'], 100), 0)
-  assert.equal(await run(['motd\r\n'], 350), 1)
-  // 화면을 다루는 글만 온 것은 아직이다
-  assert.equal(await run(['\x1b[H\x1b[2J\x1b]0;t\x07\r\n'], 350), 0)
-  assert.equal(await run([], 750), 1)
+  assert.equal(await run(['motd\r\n', `$ ${ON}`]), 'type')
+  // 조각의 경계에 걸쳐 온 것
+  assert.equal(await run(['$ \x1b[?20', '04h']), 'type')
+  assert.equal(await run([...ON]), 'type')
+  assert.equal(await run(['Ignore [y]/[n]? ']), 'give up')
+  assert.equal(await run([]), 'give up')
+  // 켠 뒤에 끈 것(로그인 중의 물음이 줄 편집을 쓰고 끝났다)
+  assert.equal(await run([ON, 'answer? ', '\x1b[?2004l\r\nrunning']), 'give up')
+  assert.equal(await run([`${ON}x\x1b[?2004l`]), 'give up')
+  assert.equal(await run([`\x1b[?2004l${ON}`]), 'type')
   let typed = 0
-  createTyping(() => typed++, limits).stop()
+  createTyping(() => typed++, () => typed++, limits).stop()
+  const blind = createTyping(() => typed++, () => {}, limits)
+  blind.distrust()
+  blind.saw(Buffer.from(ON))
   await sleep(700)
   assert.equal(typed, 0)
 })
 
-for (const shell of ['/bin/bash', '/bin/zsh']) {
+/** 셸 흉내. 처음에 greeting을 찍고 받은 것을 모은다 */
+async function pretend(t: TestContext, greeting: string) {
+  const got: string[] = []
+  const run = ({ channel }: ShellSeen): void => {
+    channel.write(greeting)
+    channel.on('data', (data: Buffer) => void got.push(data.toString()))
+  }
+  const ssh = await shellServer(t, { run })
+  const s = screen(t, [ssh.port], { settleMs: 100, typing: { readyQuietMs: 100, maxMs: 1200 } })
+  const server = await s.add(ssh.port)
+  const info = s.terminals.create(OWNER, server.id, 80, 24, undefined, 1)!
+  s.terminals.typeWhenOpen(OWNER, info.id, "tail -f '/a'", LABEL)
+  assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+  return { ...s, id: info.id, got: () => got.join('') }
+}
+
+test('로그인 중의 물음에는 아무것도 넣지 않고 알린 뒤, 탭은 그대로 둔다', async (t) => {
+  const s = await pretend(t, 'zsh compinit: insecure directories.\r\nIgnore and continue [y] or abort [n]? ')
+  await until(() => s.untyped.length === 1, '알림', 10_000)
+  assert.deepEqual([s.untyped, s.got(), s.ends.size], [[s.id], '', 0])
+  s.terminals.write(OWNER, s.id, 'y')
+  await until(() => s.got() === 'y', '친 글')
+})
+
+test('알린 셸에는 묶음으로 한 번 넣는다', async (t) => {
+  const s = await pretend(t, `$ ${ON}`)
+  await until(() => s.got() !== '', '넣음', 10_000)
+  await sleep(1500)
+  assert.deepEqual([s.got(), s.untyped], [pasteKeys("tail -f '/a'"), []])
+})
+
+test('기다리는 동안 사용자가 치면 넣지도 알리지도 않는다. xterm이 저절로 보내는 답은 친 것이 아니다', async (t) => {
+  const typed = await pretend(t, 'password? ')
+  typed.terminals.write(OWNER, typed.id, 's')
+  const answered = await pretend(t, 'query ')
+  for (const reply of ['\x1b[I', '\x1b[?1;2c', '\x1b[24;1R']) answered.terminals.write(OWNER, answered.id, reply)
+  await until(() => answered.untyped.length === 1, '알림', 10_000)
+  await sleep(300)
+  assert.deepEqual([typed.got(), typed.untyped], ['s', []])
+})
+
+/** 셸이 /bin/sh가 아니라 그것이다. announces: 묶음을 받는다고 알리는 셸 */
+const SHELLS = [
+  { shell: '/bin/bash', announces: process.platform !== 'darwin' },
+  { shell: '/opt/homebrew/bin/bash', announces: true },
+  { shell: '/bin/zsh', announces: true }
+].filter(({ shell }) => existsSync(shell))
+const LOCALES = [['로캘 없이', ''], ['LANG=C', 'C'], ['UTF-8', 'en_US.UTF-8']] as const
+
+for (const { shell, announces } of SHELLS) {
   for (const tmux of [false, true]) {
-    test(`새 ${tmux ? 'tmux ' : ''}탭에 명령이 한 번만 보이고 실행되지 않는다: ${shell}`, { skip: skip || (tmux && noTmux), timeout: 40_000 }, async (t) => {
-      const file = join(tempDir(), 'app.log')
-      writeFileSync(file, 'MUST-NOT-SHOW\n')
-      const ssh = await tmuxServer(t, { shell })
-      const s = screen(t, [ssh.port], { tmux: () => tmux, settleMs: 100, typing: { readyQuietMs: 200, quietMs: 1500, maxMs: 10_000 } })
-      const server = await s.add(ssh.port)
-      const info = s.terminals.create(OWNER, server.id, 200, 24, undefined, 1)!
-      const command = tailCommand(file, false)
-      s.terminals.typeWhenOpen(OWNER, info.id, command, 'tail -f 명령 입력')
-      assert.ok((await s.terminals.start(OWNER, info.id)).ok)
-      const typed = () => s.recorded.filter((entry) => entry.label === 'tail -f 명령 입력')
-      await until(() => typed().length === 1, '넣음', 15_000)
-      await sleep(1000)
-      const { text } = await draw(s.received.get(info.id) ?? [], 200)
-      assert.equal(text.split('tail -f').length, 2, text)
-      assert.ok(!text.includes('MUST-NOT-SHOW'), text)
-      assert.deepEqual(typed().map((entry) => [entry.requester, entry.risk, entry.command]), [['user', 'read', command]])
-      // Enter를 누르면 돈다
-      s.terminals.write(OWNER, info.id, '\r')
-      await s.shows(info.id, 'MUST-NOT-SHOW')
-      s.terminals.write(OWNER, info.id, '\x03')
-    })
+    for (const [what, lang] of LOCALES) {
+      test(`${shell} ${tmux ? 'tmux' : '일반 셸'} ${what}: 이름이 Enter 없이 돌지 않는다`, { skip: skip || (tmux && noTmux), timeout: 90_000 }, async (t) => {
+        const dir = tempDir()
+        const mark = join(tempDir(), 'PWN')
+        // 이름의 빗금은 폴더가 된다. C 로캘의 bash 3.2는 이 바이트들을 ESC와 글쇠로 읽는다
+        const attack = `${dir}/x\u{80000}#touch ${mark};\u2C63.log`
+        const comment = `${dir}/y#touch ${mark};\u2C63.log`
+        const korean = `${dir}/한글 기록.log`
+        const paths = [attack, comment, korean]
+        // 맥의 파일 시스템은 아직 정해지지 않은 글자(U+80000)가 든 이름을 만들 수 없다. 리눅스 서버에는 있을 수 있다
+        const made = paths.map((path, i) => {
+          try {
+            mkdirSync(dirname(path), { recursive: true })
+            writeFileSync(path, `SHOWN-${i}\n`)
+            return true
+          } catch (error) {
+            if (i !== 0 || process.platform !== 'darwin') throw error
+            return false
+          }
+        })
+        const ssh = tmux ? await tmuxServer(t, { shell, lang }) : await shellServer(t, { run: realShell(lang, true, undefined, shell) })
+        const s = screen(t, [ssh.port], { tmux: () => tmux, settleMs: 100, typing: { readyQuietMs: 200, maxMs: announces ? 30_000 : 3000 } })
+        const server = await s.add(ssh.port)
+        const handlers = createTerminalHandlers(s.terminals, OWNER)
+        for (const [i, path] of paths.entries()) {
+          const info = handlers.create(server.id, 200, 24, { tab: i + 1, tail: { path, admin: false } }) as { id: string }
+          assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+          const typed = () => s.recorded.filter((entry) => entry.label === LABEL)
+          if (!announces) {
+            await until(() => s.untyped.includes(info.id), '알림', 20_000)
+            assert.deepEqual(typed(), [])
+            assert.ok(!existsSync(mark))
+            continue
+          }
+          await until(() => typed().length === i + 1, '넣음', 40_000)
+          await sleep(700)
+          assert.ok(!existsSync(mark), 'Enter 없이 돌았어요')
+          assert.ok(!s.text(info.id).includes(`SHOWN-${i}\r`), s.text(info.id))
+          assert.deepEqual(typed()[i] && [typed()[i]!.requester, typed()[i]!.risk, typed()[i]!.command], ['user', 'read', tailCommand(path, false)])
+          s.terminals.write(OWNER, info.id, '\r')
+          // 없는 파일은 tail이 그렇다고 말한다. 셸이 그 경로를 글자 그대로 받았다
+          await s.shows(info.id, made[i] ? `SHOWN-${i}` : 'No such file', 20_000)
+          await sleep(300)
+          assert.ok(!existsSync(mark))
+          s.terminals.write(OWNER, info.id, '\x03')
+          assert.deepEqual(s.untyped, [])
+        }
+      })
+    }
   }
 }

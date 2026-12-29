@@ -12,9 +12,9 @@ import { openCommandChannel, runCommand } from '../../commands/run'
 import type { CommandEntry, Recorder } from '../../log/record'
 import { openShell, recordShell } from '../../commands/terminal/shell'
 import { createTyping, type TypingLimits } from './typing'
-import { endCommand, endedSessions, installKeys, newSessionName, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
+import { endCommand, endedSessions, installKeys, newSessionName, pasteKeys, openCommand, parseProbe, TMUX_PROBE, type TmuxProbe } from '../../commands/terminal/tmux'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, typeMaxWaitMs, typeQuietMs, typeReadyQuietMs, tmuxRetryMs } from '../../config/terminal'
+import { macLocale, removeEndWaitMs, terminalEndSettleMs, terminalOpenTimeoutMs, terminalsMax, tmuxEndBatch, tmuxEndTimeoutMs, tmuxInstallPollMs, tmuxInstallWaitMs, typeMaxWaitMs, typeReadyQuietMs, tmuxRetryMs } from '../../config/terminal'
 import { wakeProbeMs } from '../../config/ssh'
 import type { DataService } from '../../store/dataService'
 import type { CheckStepOptions } from '../check/steps'
@@ -89,7 +89,10 @@ export interface TerminalsOptions {
   typing?: TypingLimits
 }
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs }, typing = { readyQuietMs: typeReadyQuietMs, quietMs: typeQuietMs, maxMs: typeMaxWaitMs } }: TerminalsOptions) {
+/** 포커스 알림, 커서 자리, 장치 속성처럼 xterm이 물음에 답하는 글만으로 된 것 */
+const TERMINAL_REPLY = /^(?:\x1b\[(?:[IO]|[?>=]?[\d;]*(?:R|c|n|t|\$y))|\x1b[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))+$/
+
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs }, typing = { readyQuietMs: typeReadyQuietMs, maxMs: typeMaxWaitMs } }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -152,7 +155,11 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         paste: terminal.paste,
         limits: tmuxLimits,
         overflow: () => finish(terminal, 'lost'),
-        refilled: () => send(terminal.owner, { id: terminal.id, type: 'refill' })
+        refilled: () => {
+          // 다시 채우는 글의 ?2004h는 우리가 지어 적은 것이다. 셸이 알린 것으로 치지 않는다
+          terminal.typing?.distrust()
+          send(terminal.owner, { id: terminal.id, type: 'refill' })
+        }
       })
       const opened = await live.open(cols, rows, terminalOpenTimeoutMs)
       if (opened.ok) {
@@ -331,7 +338,16 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     )
     terminal.output = flow
     const pending = terminal.pending
-    if (pending) terminal.typing = createTyping(() => typePending(terminal, pending), typing)
+    if (pending) {
+      terminal.typing = createTyping(
+        () => typePending(terminal, pending),
+        () => {
+          dropPending(terminal)
+          send(terminal.owner, { id: terminal.id, type: 'untyped' })
+        },
+        typing
+      )
+    }
     // 연결이 끊겨도 채널은 닫힌다. 잠깐 뒤에 연결이 살아 있는지 보고 가른다
     const closed = (): void => {
       if (terminal.channel !== channel) return
@@ -350,11 +366,17 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     channel.on('exit', (code: number | null) => (terminal.exitCode = code ?? undefined))
   }
 
+  /** 넣으려던 것을 그만둔다 */
+  function dropPending(terminal: Terminal): void {
+    terminal.typing?.stop()
+    terminal.pending = terminal.typing = undefined
+  }
+
   /** 셸이 받을 때가 됐다. Enter는 누르지 않는다 */
   function typePending(terminal: Terminal, pending: NonNullable<Terminal['pending']>): void {
     const server = data.servers.get(terminal.serverId)
     terminal.pending = terminal.typing = undefined
-    const keys = installKeys(pending.command)
+    const keys = pasteKeys(pending.command)
     if (!server || !(terminal.tmux ? terminal.tmux.write(keys) : terminal.input?.write(keys))) return
     stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'read', label: pending.label, command: pending.command, result: 'ok', ms: 0 })
   }
@@ -464,6 +486,8 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     /** 셸이 없거나 너무 많이 밀려 있으면 false */
     write(owner: number, id: string, text: string): boolean {
       const terminal = mine(owner, id)
+      // 기다리는 동안 사용자가 직접 쳤으면 넣지 않는다. xterm이 저절로 보내는 답은 친 것이 아니다
+      if (terminal?.pending && !TERMINAL_REPLY.test(text)) dropPending(terminal)
       return (terminal?.tmux ? terminal.tmux.write(text) : terminal?.input?.write(text)) ?? false
     },
 
@@ -495,6 +519,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       const server = terminal && data.servers.get(terminal.serverId)
       if (!terminal || !server || !installable(terminal) || !terminal.install?.ok) return false
       const { command } = terminal.install
+      dropPending(terminal)
       if (!terminal.input!.write(installKeys(command))) return false
       // 입력한 것까지만 안다. sudo 비밀번호는 셸에 바로 치므로 여기를 지나도 적지 않는다
       stepOptions.log.record({ server: logTarget(server), requester: 'user', risk: 'change', label: 'tmux 설치 명령 입력', command, result: 'ok', ms: 0 })

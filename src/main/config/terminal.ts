@@ -87,9 +87,8 @@ export const leftoverProgramMaxChars = 32
 /** tmux 설치를 입력한 뒤 생겼는지 조용히 확인하는 간격과 그만두는 때(ms) */
 export const tmuxInstallPollMs = 5000
 export const tmuxInstallWaitMs = 10 * 60_000
-/** 새 셸에 명령을 넣을 때: 줄 편집을 켰다고 알린 뒤, 알리지 않는 셸이 조용해진 뒤, 아무리 늦어도(ms) */
+/** 새 셸에 명령을 넣을 때: 줄 편집을 켰다고 알린 뒤 조용해지기까지, 알리기를 기다리는 가장 긴 시간(ms). 넘으면 넣지 않는다 */
 export const typeReadyQuietMs = 200
-export const typeQuietMs = 3000
 export const typeMaxWaitMs = 15_000
 /** 서버를 목록에서 지울 때 남은 세션이 끝나기를 기다리는 가장 긴 시간(ms). 넘으면 기다리지 않고 지운다 */
 export const removeEndWaitMs = 2000
