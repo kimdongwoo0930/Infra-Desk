@@ -8,6 +8,8 @@ export const fileNameMaxBytes = 1024
 export const linkLookupMax = 500
 /** 링크를 동시에 물어보는 수. 늘리면 빨리 열리지만 서버에 한꺼번에 많이 묻는다 */
 export const linkLookupParallel = 8
+/** 붙여넣기 전에 한꺼번에 살펴보는 수 */
+export const pasteLookParallel = 8
 /** SFTP 요청 하나의 답을 기다리는 시간(ms). 늘리면 느린 서버를 더 기다리고, 줄이면 더 빨리 포기한다 */
 export const sftpRequestTimeoutMs = 15_000
 /** SFTP 채널이 열리기를 기다리는 시간(ms). 늘리면 느린 서버를 더 기다린다 */

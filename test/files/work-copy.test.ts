@@ -246,3 +246,16 @@ test('적은 새 이름으로 붙인다. 있는 이름이면 번호를 붙이지
   assert.equal(readFileSync(s.at('dest', 'taken'), 'utf8'), 'old')
   assert.deepEqual(readdirSync(s.at('dest')).sort(), ['fresh', 'taken'])
 })
+
+test('여러 개를 나란히 살펴봐도 답은 고른 차례이고, 까닭은 가장 앞에서 실패한 것의 것이다', { skip }, async (t) => {
+  const s = await practice(t)
+  mkdirSync(s.at('to'))
+  const names = Array.from({ length: 30 }, (_, i) => `f${i}`)
+  const paths = names.map((name) => s.write(name))
+  assert.deepEqual(ok(await s.work.pasteLook(s.id, paths, s.at('to'))).map((look) => look.name), names)
+  // 뒤의 것(자기 안으로)보다 앞의 것(없는 것)의 까닭
+  const mixed = [...paths.slice(0, 9), s.at('none'), s.at('to'), ...paths.slice(9)]
+  assert.equal(code(await s.work.pasteLook(s.id, mixed, s.at('to'))), 'not-found')
+  const itself = await s.work.pasteLook(s.id, [paths[0]!, s.at('to'), s.at('none')], s.at('to'))
+  assert.equal(!itself.ok && itself.message, '폴더를 자기 안에는 붙여넣을 수 없어요')
+})

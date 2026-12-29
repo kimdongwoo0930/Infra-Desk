@@ -4,7 +4,7 @@ import type { PasteInfo, PasteLook, PasteMode, RemoveCount, RemoveItem, Renamed 
 import { copyMaxChars, fileSelectionMax, fileTabsMax } from '../../../../shared/config/limits'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
-import { rereadAgainMs, removeLookNoticeMs } from '../../config/layout'
+import { pasteRereadMs, rereadAgainMs, removeLookNoticeMs } from '../../config/layout'
 import { statusOf } from '../../lib/status'
 import { useData } from '../../stores/data'
 import { moveTree, pickedOf, readFolder, showPaths, toggleFolder, useFiles } from '../../stores/files'
@@ -433,6 +433,11 @@ export async function paste(serverId: string, folder: string): Promise<void> {
     return JSON.stringify(tree ? pickedOf(tree) : [])
   }
   const before = chosen()
+  // 파일마다 다시 읽지 않고 이 간격으로. 읽기를 기다리지 않고 다음 파일로 간다
+  let soon: ReturnType<typeof setTimeout> | undefined
+  const rereadSoon = (): void => {
+    soon ??= setTimeout(() => void reread(serverId, folder).finally(() => (soon = undefined)), pasteRereadMs)
+  }
   try {
     // 한 번 관리자 권한으로 하기로 했으면 남은 것도
     let asAdmin = false
@@ -482,7 +487,7 @@ export async function paste(serverId: string, folder: string): Promise<void> {
           if (isDirty(serverId, result.value)) patchDoc(key, { stale: 'changed' })
           else void reloadDoc(serverId, result.value)
         }
-        await reread(serverId, folder)
+        rereadSoon()
         continue
       }
       if (result.code === 'cancelled') break
@@ -490,6 +495,7 @@ export async function paste(serverId: string, folder: string): Promise<void> {
       if (['disconnected', 'no-command', 'broken', 'unknown'].includes(result.code)) break
     }
   } finally {
+    clearTimeout(soon)
     useWork.setState((s) => ({ pasting: without(s.pasting, serverId) }))
     stopped.delete(serverId)
     await reread(serverId, folder)

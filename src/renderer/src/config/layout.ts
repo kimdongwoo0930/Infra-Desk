@@ -27,3 +27,5 @@ export const treeRestoreParallel = 4
 export const removeLookNoticeMs = 300
 /** 지우다 끝을 모르게 됐으면 지운 것이 트리에서 사라질 때까지 이 간격으로 차례로 다시 읽는다 */
 export const rereadAgainMs = [2000, 5000, 15_000, 30_000]
+/** 여러 개를 붙여넣는 동안 붙일 폴더를 다시 읽는 간격(ms) */
+export const pasteRereadMs = 1000

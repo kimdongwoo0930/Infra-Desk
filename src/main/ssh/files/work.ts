@@ -9,11 +9,12 @@ import { joinPath } from '../../../shared/rules/path'
 import { fail } from '../../../shared/rules/serverRules'
 import { removeCountMax } from '../../../shared/config/limits'
 import { PROTECTED_KEYS } from '../../config/protectedPaths'
+import { limited } from '../transfer/limit'
 import { accessScript, batches, copyScript, countScript, discardScript, OP_EXIT, placeScript, readableScript, removeScript, sumsScript, uidScript, type OpMarks } from '../../commands/files/common/ops'
 import { isProtected } from '../../commands/files/common/protected'
 import { overwriteScript, SAVE_EXIT } from '../../commands/files/common/save'
 import { openStdinScript, runScript, type CommandResult, type Script, type Target } from '../../commands/run'
-import { copyTreeMaxMs, removeCountMs, removeLookParallel, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
+import { copyTreeMaxMs, pasteLookParallel, removeCountMs, removeLookParallel, removeMaxMs, sftpOpenTimeoutMs } from '../../config/serverFiles'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { AdminWork } from '../admin/admin'
@@ -727,15 +728,33 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
   const pasteLook = (serverId: string, sources: string[], folder: string, asAdmin = false): Promise<Result<PasteLook[]>> =>
     run(serverId, (login, connection, server) => elevated(asAdmin, { session: login, connection, server }, folder, async ({ session }) => {
       const into = await session.realpath(folder)
+      // 몇 개씩 나란히. 답의 차례는 고른 차례이고, 실패하면 차례가 가장 앞선 것의 까닭을 말한다
+      const inTurn = limited(pasteLookParallel)
+      const all = outermost(sources)
+      let failedAt = all.length
+      const looked = await Promise.allSettled(
+        all.map((source, index) =>
+          inTurn(async (): Promise<PasteLook | undefined> => {
+            if (index > failedAt) return undefined
+            try {
+              const { uid: _uid, ...from } = await need(session, source)
+              const realSource = await realOf(session, source)
+              if (from.kind === 'dir' && typeof into === 'string' && inside(into, realSource)) throw intoItself()
+              const name = baseName(source)
+              const dest = await lstat(session, joinPath(folder, name))
+              const same = typeof into === 'string' && joinPath(into, name) === realSource
+              return { source, name, from, same, ...(dest && { to: { kind: dest.kind, size: dest.size, modifiedAt: dest.modifiedAt } }) }
+            } catch (error) {
+              failedAt = Math.min(failedAt, index)
+              throw error
+            }
+          })
+        )
+      )
       const found: PasteLook[] = []
-      for (const source of outermost(sources)) {
-        const { uid: _uid, ...from } = await need(session, source)
-        const realSource = await realOf(session, source)
-        if (from.kind === 'dir' && typeof into === 'string' && inside(into, realSource)) throw intoItself()
-        const name = baseName(source)
-        const dest = await lstat(session, joinPath(folder, name))
-        const same = typeof into === 'string' && joinPath(into, name) === realSource
-        found.push({ source, name, from, same, ...(dest && { to: { kind: dest.kind, size: dest.size, modifiedAt: dest.modifiedAt } }) })
+      for (const one of looked) {
+        if (one.status === 'rejected') throw one.reason
+        if (one.value) found.push(one.value)
       }
       return found
     }))
