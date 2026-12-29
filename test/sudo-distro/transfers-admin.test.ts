@@ -9,7 +9,7 @@ import { until } from '../helpers/pool'
 import { slowProxy } from '../helpers/slow-proxy'
 import { tempDir } from '../helpers/temp'
 import { transfersAt } from '../transfer/setup'
-import { CI, linux, put, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT, SUDO_PASSWORD } from './at'
+import { account, CI, linux, put, root, SERVER_HOSTKEY, SERVER_KEY, SERVER_PORT, SUDO_PASSWORD } from './at'
 
 const skip = CI !== 'true' || !linux
 
@@ -80,6 +80,49 @@ test('다른 계정(www-data 같은)이 주인인 폴더에는 관리자 권한�
   const line = await s.up('/etc', 'passwd')
   assert.deepEqual([line.state, line.message], ['stopped', '서버가 켜지지 않거나 다시 들어갈 수 없게 될 수 있어서 앱에서는 덮어쓰지 않아요'])
   assert.equal(root('cksum < /etc/passwd'), before)
+})
+
+test('남에게 쓰기를 준 ACL이 있는 root의 폴더에는 관리자 권한으로 올리지 않는다', { skip, timeout: 120_000 }, async (t) => {
+  // 그룹 쓰기는 ACL의 mask라서 drwxrwxr-x+ root root로 보인다
+  const made = root(
+    'command -v setfacl >/dev/null || { apt-get update && apt-get install -y acl || dnf install -y acl || apk add acl || zypper -n in acl; } >/dev/null 2>&1; rm -rf /srv/idr-acl; mkdir -p /srv/idr-acl; chmod 755 /srv/idr-acl; setfacl -m u:nobody:rwx /srv/idr-acl 2>/dev/null && echo made || echo none'
+  )
+  if (!made.includes('made')) {
+    console.log('ACL 시험은 건너뜀: setfacl을 깔거나 걸 수 없어요')
+    return t.skip('setfacl을 깔거나 걸 수 없어요')
+  }
+  const s = await ready(t)
+  writeFileSync(join(s.pc, 'page'), 'page')
+  assert.equal(code(await s.transfers.lookUpload(s.id, '/srv/idr-acl', [join(s.pc, 'page')])), 'need-admin')
+  await s.unlock()
+  assert.equal(code(await s.transfers.lookAsAdmin(s.id)), 'permission')
+  assert.equal(root('ls -A /srv/idr-acl'), '')
+})
+
+test('내 그룹이 쓰는 내 폴더(0775) 안의 root 폴더에 올리고 만들고 지운다', { skip, timeout: 60_000 }, async (t) => {
+  console.log(`idadmin의 로그인 umask: ${root('su - idadmin -c umask').trim()}`)
+  const app = `${root('echo ~idadmin').trim()}/app`
+  root(`rm -rf ${app}; mkdir -p ${app}/data; chown idadmin:$(id -gn idadmin) ${app}; chmod 775 ${app}; chmod 755 ${app}/data`)
+  const s = await ready(t)
+  writeFileSync(join(s.pc, 'page'), 'page')
+  assert.equal(code(await s.transfers.lookUpload(s.id, `${app}/data`, [join(s.pc, 'page')])), 'need-admin')
+  await s.unlock()
+  // +를 찍지 않는 ls(busybox)는 ACL이 있는지 몰라서 거절한다
+  if (!root('ls --version 2>&1 || :').includes('coreutils')) {
+    assert.equal(code(await s.transfers.lookAsAdmin(s.id)), 'permission')
+    return
+  }
+  const look = ok(await s.transfers.lookAsAdmin(s.id))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  assert.deepEqual((await s.settled()).map(({ state }) => state), ['done'])
+  assert.equal(root(`cat ${app}/data/page; stat -c %U ${app}/data/page`), 'pageroot\n')
+
+  const files = await account(t, 'idadmin')
+  ok(await files.files.unlock(files.id, SUDO_PASSWORD))
+  ok(await files.files.work.create(files.id, `${app}/data`, 'new', 'file', true))
+  const gone = ok(await files.files.work.removeLook(files.id, [`${app}/data/new`, `${app}/data/page`], true))
+  assert.deepEqual(ok(await files.files.work.remove(files.id, gone.ticket)).failed, [])
+  assert.equal(root(`ls -A ${app}/data`), '')
 })
 
 test('덮어쓰는 중에 연결이 끊겨도 서버에서 끝까지 한다(sudo가 pty를 두어도)', { skip, timeout: 60_000 }, async (t) => {

@@ -38,10 +38,68 @@ export interface AsRoot {
 }
 
 /**
+ * "남이 쓸 수 있다"를 정하는 하나뿐인 셸 함수. open_to_others 권한글자(ls -ldn) gid 경로: 0이면 남이 쓸 수 있다.
+ * 모르면 남이 쓸 수 있는 쪽이다. 부르는 글의 변수와 겹치지 않게 이름은 _로 시작한다. set -f 안에서 부른다.
+ * - others 쓰기는 늘 남이 쓸 수 있다
+ * - 리눅스: 그룹 쓰기가 없으면 아니다(POSIX ACL의 쓰기는 mask로 그룹 자리에 보인다). 있으면 ACL(+)이 있거나 ls가 +를 찍는지
+ *   모르면(busybox) 남이 쓸 수 있다. 로그인한 사용자 혼자 쓰는 그룹(우분투의 umask 0002)만 괜찮다
+ * - 맥: 그룹 쓰기는 0(wheel)·80(admin)만 괜찮다. ACL의 allow에 쓰는 권한이 있으면 남이 쓸 수 있다
+ * - 그 밖: 그룹 쓰기는 0만. +가 있으면 남이 쓸 수 있다
+ */
+export const othersRule = (uid: number): string[] => [
+  '_os=$(uname -s)',
+  '_lsplus=; case $(ls --version 2>/dev/null) in *coreutils*) _lsplus=1;; esac',
+  // 로그인한 사용자 혼자 쓰는 그룹인가. $1은 gid. 같은 gid는 한 번만 묻는다
+  'ask_group() {',
+  `_pw=$(getent passwd ${uid}) && _gr=$(getent group "$1") || return 1`,
+  '_gid=$1',
+  'IFS=:; set -- $_pw; _user=$1; _primary=$4; set -- $_gr; _gname=$1; _id=$3; _members=${4-}; unset IFS',
+  '[ -n "$_user" ] && [ "$_id" = "$_gid" ] || return 1',
+  'if [ "$_gid" = 0 ]; then',
+  'IFS=,; for _x in $_members; do case $_x in root|"$_user") ;; *) unset IFS; return 1;; esac; done; unset IFS; return 0',
+  'fi',
+  '[ "$_primary" = "$_gid" ] && [ "$_gname" = "$_user" ] || return 1',
+  `case $_members in ''|"$_user") return 0;; esac; return 1`,
+  '}',
+  'private_group() {',
+  "case $1 in ''|*[!0-9]*) return 1;; esac",
+  'eval "_pgc=\\${_pg_$1-}"',
+  'case $_pgc in y) return 0;; n) return 1;; esac',
+  '_key=$1',
+  'if ask_group "$1"; then eval "_pg_$_key=y"; return 0; fi',
+  'eval "_pg_$_key=n"; return 1',
+  '}',
+  // grep이 못 돌면 모르는 것이다
+  'mac_acl_write() {',
+  '_acl=$(ls -lde "$1") || return 0',
+  `printf '%s\\n' "$_acl" | grep -Eq '^ *[0-9]+: .* allow ([a-z_]+,)*(write|append|add_file|add_subdirectory|delete|delete_child|writesecurity|chown)(,|$)'`,
+  'case $? in 1) return 1;; esac',
+  'return 0',
+  '}',
+  'open_to_others() {',
+  'case $1 in ????????w*) return 0;; esac',
+  'case $_os in',
+  'Linux)',
+  'case $1 in ?????w*) ;; *) return 1;; esac',
+  'case $1 in *+) return 0;; esac',
+  '[ -n "$_lsplus" ] || return 0',
+  'if private_group "$2"; then return 1; fi',
+  'return 0;;',
+  'Darwin)',
+  'case $1 in ?????w*) [ "$2" = 0 ] || [ "$2" = 80 ] || return 0;; esac',
+  'mac_acl_write "$3"; return;;',
+  '*)',
+  'case $1 in *+) return 0;; esac',
+  'case $1 in ?????w*) [ "$2" = 0 ] || return 0;; esac',
+  'return 1;;',
+  'esac',
+  '}'
+]
+
+/**
  * 연 파일에 대고 쓸 수 없는 곳(/proc이 없는 macOS, 새로 만들기)에서 root로 쓰기 전에 본다: 그 파일까지의 폴더가 모두
- * root나 로그인한 사용자의 것이고 남이 쓸 수 없다. 남이 링크로 바꿔 놓아 root가 다른 곳에 쓰는 것을 막는다.
- * sticky 폴더(/tmp)는 그 안의 다음 것이 root나 사용자의 것이면 남이 바꿀 수 없어서 지난다.
- * 그룹 0(wheel)과 80(맥의 admin)이 쓸 수 있는 것은 지난다. 그 그룹은 sudo를 쓸 수 있는 사람들이다
+ * root나 로그인한 사용자의 것이고 남이 쓸 수 없다(othersRule). 남이 링크로 바꿔 놓아 root가 다른 곳에 쓰는 것을 막는다.
+ * sticky 폴더(/tmp)는 그 안의 다음 것이 root나 사용자의 것이면 남이 바꿀 수 없어서 지난다
  */
 const folderWalk = (uid: number): string[] => [
   'c=$to',
@@ -51,17 +109,14 @@ const folderWalk = (uid: number): string[] => [
   `[ -n "$m" ] && { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } || exit ${SAVE_EXIT.unsafeFolder}`,
   // 진짜 경로에는 링크가 없다. 있으면 본 뒤에 바꿔 놓은 것이다
   `case $m in l*) exit ${SAVE_EXIT.unsafeFolder};; esac`,
-  'w=',
-  'case $m in ????????w*) w=1;; esac',
-  'case $m in ?????w*) [ "$g" = 0 ] || [ "$g" = 80 ] || w=1;; esac',
-  'if [ -n "$w" ]; then',
+  'if open_to_others "$m" "$g" "$p"; then',
   `case $m in ?????????[tT]*) ;; *) exit ${SAVE_EXIT.unsafeFolder};; esac`,
   `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
   'fi',
   'c=$p',
   'done'
 ]
-const folderGuard = (uid = 0): string[] => ['set -f', ...folderWalk(uid), 'set +f']
+const folderGuard = (uid = 0): string[] => ['set -f', ...othersRule(uid), ...folderWalk(uid), 'set +f']
 
 /**
  * 스크립트가 진짜로 돌았는지 보는 난수 둘. sftp-server만 도는 계정은 무엇을 보내도 아무것도 하지 않고 0으로 끝난다.
@@ -182,11 +237,12 @@ export function guardScript(target: string, marks: SaveMarks, root: AsRoot, labe
  * 보고(링크의 권한 글자는 뜻이 없어서 주인만 본다), 찾은 진짜 경로도 folderGuard로 본다. 마지막 이름은 따라가지 않는다.
  * 일은 여기서 찾은 경로로 한다. 본 뒤에 링크가 다른 곳을 가리켜도 다른 폴더에 하지 않는다
  */
-export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string, siblings: string[] = []): Script {
+export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string, siblings: string[] = [], closed = false): Script {
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ to: path }),
     'set -f',
+    ...othersRule(uid),
     'guard() {',
     ...folderWalk(uid),
     '}',
@@ -210,13 +266,13 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
     'real=$next',
     'done',
     'to=$real/$name; guard',
+    // path가 든 폴더 자체를 남이 쓸 수 있으면 sticky여도 안 한다
+    ...(closed ? ['set -- $(ls -ldn "${real:-/}")', `if open_to_others "$1" "$4" "\${real:-/}"; then exit ${SAVE_EXIT.unsafeFolder}; fi`] : []),
     // 같은 폴더의 다른 이름들. 위의 폴더는 위에서 봤고, 남이 쓸 수 있는 sticky 폴더면 그 이름마다 주인을 본다
     ...(siblings.length
       ? [
-          'set -- $(ls -ldn "${real:-/}"); m=$1; g=$4; w=',
-          'case $m in ????????w*) w=1;; esac',
-          'case $m in ?????w*) [ "$g" = 0 ] || [ "$g" = 80 ] || w=1;; esac',
-          'if [ -n "$w" ]; then',
+          'set -- $(ls -ldn "${real:-/}")',
+          'if open_to_others "$1" "$4" "${real:-/}"; then',
           `for n in ${siblings.map(shQuoted).join(' ')}; do`,
           'c=$real/$n',
           `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
@@ -227,4 +283,23 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
     `printf '%s/\\n%s\\n' "$real" ${shQuoted(marks.done)}`
   ])
   return { ...script, label }
+}
+
+/**
+ * root로 합칠 폴더들: 폴더이고 root나 사용자의 것이며 남이 쓸 수 없는지 한 번에 본다. 아닌 것은 'deny 번호'(first부터)
+ */
+export function closedScript(paths: string[], first: number, marks: SaveMarks, { uid = 0 }: AsRoot): Script {
+  const script = command([
+    `printf '%s\\n' ${shQuoted(marks.start)}`,
+    'set -f',
+    ...othersRule(uid),
+    `n=${first}`,
+    `for f in ${paths.map(shQuoted).join(' ')}; do`,
+    'set -- $(ls -ldn "$f"); m=$1; o=$3; g=$4',
+    `case $m in d*) { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } && ! open_to_others "$m" "$g" "$f" || echo "deny $n";; *) echo "deny $n";; esac`,
+    'n=$((n + 1))',
+    'done',
+    `printf '%s\\n' ${shQuoted(marks.done)}`
+  ])
+  return { ...script, label: '관리자 권한으로 합칠 폴더 확인' }
 }

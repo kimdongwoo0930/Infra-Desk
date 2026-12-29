@@ -20,7 +20,7 @@ import { AskError, Interrupted, paused } from '../resume/signals'
 import { looksSent, sameStamp } from '../resume/verify'
 import { uploadError, UploadError, uploadFile } from './file'
 import { BUSY, type createReplacer, type OwnFolder } from './overwrite'
-import { onlyOurs, protectedTargets, rootFolder } from './rooted'
+import { openFolders, protectedTargets, rootFolder } from './rooted'
 import type { Hands } from '../hands'
 import { reasonOf } from './reasons'
 import type { Recheck } from './recheck'
@@ -97,15 +97,19 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
       if ((await rootFolder(hands, folder, signal)) !== root) throw new UploadError('folder-gone')
       /** 있을 수 있는 폴더의 자리. 새로 만드는 폴더 아래는 아직 없다 */
       const there = new Map<Item<LocalNode>['folders'][number], string>()
+      /** 그 가운데 이미 있는 것. 남이 바꿀 수 있는지 한 번에 본다 */
+      const merged: { path: string; name: string }[] = []
       for (const level of byDepth(item.folders)) {
         for (const one of level) {
           const parent = one.parent ? there.get(one.parent) : root
           const path = one.path ?? (parent !== undefined && (one.mode === 'merge' || (tried && one.parent)) ? joinPath(parent, one.name) : undefined)
           if (path === undefined || (await stampAt(hands.session, path))?.type !== S_IFDIR) continue
-          if (!(await onlyOurs(hands.session, path, hands.root!.uid))) throw new UploadError('admin-folder', one.name)
+          merged.push({ path, name: one.name })
           there.set(one, path)
         }
       }
+      const [open] = await openFolders(hands, merged.map(({ path }) => path), signal)
+      if (open !== undefined) throw new UploadError('admin-folder', merged[open]!.name)
       const targets = item.files.flatMap((file, index) => {
         const folderPath = file.folder ? there.get(file.folder) : root
         return file.mode === 'overwrite' && folderPath !== undefined ? [{ index, path: joinPath(folderPath, file.name) }] : []

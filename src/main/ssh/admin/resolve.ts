@@ -12,6 +12,8 @@ export interface ResolveOptions {
   uid: number
   /** 같은 폴더의 다른 이름들 */
   siblings?: string[]
+  /** path가 든 폴더 자체를 남이 쓸 수 없어야 한다(sticky여도) */
+  closed?: boolean
   signal?: AbortSignal
   timeoutMs: number
 }
@@ -19,10 +21,10 @@ export interface ResolveOptions {
 export async function resolveFolder(
   run: (script: Script, limits: { signal: AbortSignal; timeoutMs: number }) => Promise<CommandResult>,
   path: string,
-  { uid, siblings = [], signal = new AbortController().signal, timeoutMs }: ResolveOptions
+  { uid, siblings = [], closed, signal = new AbortController().signal, timeoutMs }: ResolveOptions
 ): Promise<{ path: string } | { failure: ResolveFailure }> {
   const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
-  const ran = await run(resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인', siblings), { signal, timeoutMs })
+  const ran = await run(resolveScript(path, marks, { uid }, '관리자 권한으로 할 폴더 확인', siblings, closed), { signal, timeoutMs })
   if (!ran.ok) return { failure: ran.code === 'refused' ? 'no-command' : 'failed' }
   if (ran.exit !== null && !ran.stdout.includes(`${marks.start}\n`)) return { failure: 'no-command' }
   if (ran.exit === SAVE_EXIT.unsafeFolder) return { failure: 'unsafe-folder' }
