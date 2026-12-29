@@ -145,7 +145,8 @@ export function createPrepare({ use, limits, listEntries, serverFree, temps, wor
       if (uid === undefined) throw new FileError('no-admin')
       const home = String(await session.realpath('.'))
       const found = await admin!.use(server, connection, async (root) => {
-        const real = await rootFolder(adminHands(root, uid, home), await realFolder(root.session, folder))
+        // 고른 경로 그대로 넘긴다. 푼 경로를 넘기면 가는 길의 링크를 남이 바꿀 수 있는지 보지 못한다
+        const real = await rootFolder(adminHands(root, uid, home), folder)
         return { real, fold: await tryCreate(server, root.session, real, { ...boundTo(server), admin: true }) }
       })
       // 만들기·저장과 같은 시간 동안은 이 폴더를 다시 묻지 않는다

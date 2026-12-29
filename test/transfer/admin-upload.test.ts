@@ -2,7 +2,7 @@
 // 'root는 쓸 수 있다'를 sudo가 시작하기 전에 권한을 풀어 흉내 낸다. 주인이 root인 것은 배포판 시험에서 본다
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
@@ -162,6 +162,31 @@ test("끝이 된 순간에 root의 임시 폴더가 없다. 왕복이 느려 roo
   await asAdmin()
   await until(() => line().state === 'done', `끝(${line().state})`, 30_000)
   assert.deepEqual(temps(there()), [])
+})
+
+test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. 내 폴더의 링크는 된다', { skip, timeout: 60_000 }, async (t) => {
+  const { s, unlock, pc, srv, write, shut, line, ended, asAdmin, look } = await rooted(t)
+  for (const name of ['etc', 'share', 'mine', 'mine/v1']) mkdirSync(join(srv, name))
+  write(join(srv, 'etc', 'app.conf'), 'original')
+  write(join(pc, 'app.conf'), 'uploaded')
+  chmodSync(join(srv, 'share'), 0o777)
+  symlinkSync('../etc', join(srv, 'share', 'www'))
+  symlinkSync('v1', join(srv, 'mine', 'current'))
+  shut(join(srv, 'etc'))
+  shut(join(srv, 'mine', 'v1'))
+
+  assert.equal(code(await look([join(pc, 'app.conf')], join(srv, 'share', 'www'))), 'need-admin')
+  await unlock()
+  const refused = await s.transfers.lookAsAdmin(s.id)
+  assert.deepEqual([code(refused), !refused.ok && refused.message], ['permission', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'])
+  assert.equal(readFileSync(join(srv, 'etc', 'app.conf'), 'utf8'), 'original')
+
+  // 앞의 sudo가 풀어 둔 것을 다시 닫는다
+  chmodSync(join(srv, 'mine', 'v1'), 0o555)
+  assert.equal(code(await look([join(pc, 'app.conf')], join(srv, 'mine', 'current'))), 'need-admin')
+  await asAdmin()
+  await ended()
+  assert.deepEqual([line().state, readFileSync(join(srv, 'mine', 'v1', 'app.conf'), 'utf8')], ['done', 'uploaded'])
 })
 
 test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일은 계속 가고 덮을 것은 임시를 둔 채 비밀번호를 기다린다', { skip, timeout: 60_000 }, async (t) => {

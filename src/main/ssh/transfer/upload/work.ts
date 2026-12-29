@@ -93,7 +93,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
      * 아무것도 만들지 않는다. 덮지 않는 파일도 여기서 가려 둔다
      */
     async function checkAsRoot(hands: Hands, signal: AbortSignal): Promise<void> {
-      if ((await rootFolder(hands, root, signal)) !== root) throw new UploadError('folder-gone')
+      // 고른 경로로 다시 푼다. 가는 길의 링크도 다시 보고, 푼 자리가 처음과 다르면 멈춘다
+      if ((await rootFolder(hands, folder, signal)) !== root) throw new UploadError('folder-gone')
       /** 있을 수 있는 폴더의 자리. 새로 만드는 폴더 아래는 아직 없다 */
       const there = new Map<Item<LocalNode>['folders'][number], string>()
       for (const level of byDepth(item.folders)) {
