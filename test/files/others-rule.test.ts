@@ -87,6 +87,9 @@ test('리눅스: 기본 그룹이 내 그룹인 다른 계정이나, gid가 같�
   // uid가 같은 다른 이름은 나다
   assert.equal(open({ users: [me.passwd, `toor:x:${UID}:${UID}::/:/bin/sh`] }), false)
   assert.equal(open({ groups: [me.group, `twin:x:${UID}:`] }), true)
+  // 같은 이름과 gid가 두 줄이면(파일과 LDAP) 모든 줄의 구성원을 본다
+  assert.equal(open({ groups: [me.group, `ubuntu:x:${UID}:ubuntu`] }), false)
+  assert.equal(open({ groups: [me.group, `ubuntu:x:${UID}:bob`] }), true)
   // 다 받지 못한 목록
   assert.equal(open({ users: [''] }), true)
   assert.equal(open({ users: [root] }), true)

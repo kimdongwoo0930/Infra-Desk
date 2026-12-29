@@ -70,7 +70,7 @@ export const othersRule = (uid: number): string[] => [
   '_all=$(getent passwd) && [ -n "$_all" ] || return 1',
   `printf '%s\\n' "$_all" | awk -F: -v g="$_gid" -v u=${uid} '$3 == u { mine = 1 } $4 == g && $3 != u { other = 1 } END { exit !(mine && !other) }' || return 1`,
   '_all=$(getent group) && [ -n "$_all" ] || return 1',
-  `printf '%s\\n' "$_all" | awk -F: -v g="$_gid" -v n="$_gname" '$3 == g { if (($1 "") == (n "")) mine = 1; else other = 1 } END { exit !(mine && !other) }'`,
+  `printf '%s\\n' "$_all" | awk -F: -v g="$_gid" -v n="$_gname" -v u="$_user" '$3 == g { if (($1 "") == (n "")) mine = 1; else other = 1; if ($4 != "" && ($4 "") != (u "")) other = 1 } END { exit !(mine && !other) }'`,
   '}',
   'private_group() {',
   "case $1 in ''|*[!0-9]*) return 1;; esac",
