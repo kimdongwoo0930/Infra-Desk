@@ -119,9 +119,10 @@ function slowCat(box: string, seconds: number): { on(): void; off(): void } {
 test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 둘째도 다시 올릴 때 기다린다', { skip: skipBoxed }, async (t) => {
   const s = await boxed(t, { replaceWait: { pollMs: 200, maxMs: 30_000 } }, { bin: true, slow: {} })
   const cat = slowCat(s.server.box, 2)
-  const send = async (names: string[], text: string): Promise<void> => {
+  const send = async (names: string[], text: string, looked = (): void => {}): Promise<void> => {
     for (const name of names) writeFileSync(join(s.into, name), text)
     const look = ok(await s.transfers.lookUpload(s.id, s.at(), names.map((name) => join(s.into, name))))
+    looked()
     ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
   }
   for (const name of ['gate', 'first', 'second']) writeFileSync(s.at(name), 'old')
@@ -131,11 +132,15 @@ test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 �
   await until(() => s.transfers.list()[0]?.finishing === true, '앞의 것을 덮는 중')
   await send(['first', 'second'], 'A'.repeat(3000))
   // 둘 다 명령에 들어간 뒤에 끊는다
-  await until(() => s.transfers.list().slice(1).every((line) => line.finishing === true) && statSync(s.at('first')).size === 1000, '첫 파일을 쓰는 중')
+  // 명령에 담기는 차례는 다 올라온 차례라, 어느 것이 앞인지는 때마다 다르다. 쓰는 중인 것이 앞이다
+  const pair = ['first', 'second']
+  await until(() => s.transfers.list().slice(1).every((line) => line.finishing === true) && pair.some((name) => statSync(s.at(name)).size === 1000), '앞의 파일을 쓰는 중')
+  const front = pair.find((name) => statSync(s.at(name)).size === 1000)!
+  const back = pair.find((name) => name !== front)!
   s.proxy!.cut()
   await until(() => s.transfers.running() === 0, '끊김')
   cat.off()
-  await send(['second'], 'B'.repeat(3000))
+  await send([back], 'B'.repeat(3000), () => assert.equal(readFileSync(s.at(back), 'utf8'), 'old', '보기 전에 뒤의 것이 이미 덮였다. 시험의 준비가 안 된 것'))
   const lines = await s.settled()
   // 앞의 것이 마저 덮은 뒤라 내용이 바뀐 것이고, 덮지 않는다
   assert.deepEqual([lines.at(-1)!.state, lines.at(-1)!.ask?.kind], ['asking', 'target'])
