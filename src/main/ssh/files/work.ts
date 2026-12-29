@@ -318,8 +318,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     const ran = await userHands(context)
       .run(uidScript(marks), { signal: new AbortController().signal, timeoutMs: uidMs })
       .catch(() => undefined)
-    // 명령을 막은 계정과 다르다. 느린 것을 막힌 것으로 여기면 살펴보는 것 없이 지나간다
-    if (ran && !ran.ok && ran.code === 'timeout') throw new WorkError('failed', '서버가 제때 답하지 않아서 하지 않았어요. 다시 해 주세요')
+    // 명령을 막은 계정과 다르다. 느리거나 답을 못 받은 것을 막힌 것으로 여기면 살펴보는 것 없이 지나간다
+    if (ran && !ran.ok && ran.code !== 'refused') throw new WorkError('failed', '서버가 제때 답하지 않아서 하지 않았어요. 다시 해 주세요')
     const done = ran?.ok && ran.exit === 0 && ran.stdout.includes(`${marks.start}\n`) && ran.stdout.includes(`${marks.done}\n`)
     const found = done ? /^uid (\d+)$/m.exec(ran.stdout)?.[1] : undefined
     if (found === undefined) return undefined
