@@ -13,7 +13,7 @@ import { createTerminalHandlers } from '../../src/main/ipc/terminalHandlers'
 import { runsWhenTyped } from '../../src/shared/rules/path'
 import { tempDir } from '../helpers/temp'
 import { OWNER, realShell, screen, shellServer, type ShellSeen } from '../helpers/terminal'
-import { noTmux, tmuxServer, until } from '../helpers/tmux'
+import { noTmux, tmuxPath, tmuxServer, until } from '../helpers/tmux'
 
 const skip = process.platform === 'win32'
 const LABEL = 'tail -f 명령 입력'
@@ -81,6 +81,17 @@ test('줄 편집을 켰다고 알린 뒤에만 넣고, 끝까지 알리지 않�
   assert.equal(await run([ON, 'answer? ', '\x1b[?2004l\r\nrunning']), 'give up')
   assert.equal(await run([`${ON}x\x1b[?2004l`]), 'give up')
   assert.equal(await run([`\x1b[?2004l${ON}`]), 'type')
+  // 전체 화면이 켜진 동안은 알려도 넣지 않는다. 끄면 다시 보통대로
+  for (const mode of ['1049', '1047', '47']) {
+    const [h, l] = [`\x1b[?${mode}h`, `\x1b[?${mode}l`]
+    assert.equal(await run([h, ON]), 'give up', mode)
+    assert.equal(await run([ON, h]), 'give up', mode)
+    assert.equal(await run([...h, ...ON]), 'give up', mode)
+    assert.equal(await run([`${h}${ON}vim${l}`]), 'type', mode)
+    assert.equal(await run([h, ON, ...l]), 'type', mode)
+    // 껐다가 다시 켠 것
+    assert.equal(await run([`${h}${l}${h}${ON}`]), 'give up', mode)
+  }
   let typed = 0
   createTyping(() => typed++, () => typed++, limits).stop()
   const blind = createTyping(() => typed++, () => {}, limits)
@@ -119,6 +130,25 @@ test('알린 셸에는 묶음으로 한 번 넣는다', async (t) => {
   await until(() => s.got() !== '', '넣음', 10_000)
   await sleep(1500)
   assert.deepEqual([s.got(), s.untyped], [pasteKeys("tail -f '/a'"), []])
+})
+
+test('서버의 시작 파일이 켠 tmux 안에는 넣지 않고 알린다', { skip: skip || noTmux, timeout: 90_000 }, async (t) => {
+  // 바깥 tmux는 줄 편집을 켰다고 알리지만, 안의 옛 bash는 묶음 표시 없이 받는다
+  let socket = ''
+  // 임시 폴더를 지우는 것보다 먼저 걸어야 한다. 소켓이 지워지면 tmux를 끌 수 없고 시험이 끝나지 않는다
+  t.after(() => void spawnSync(tmuxPath!, ['-S', socket, 'kill-server']))
+  const home = tempDir()
+  socket = join(home, 's')
+  const login = join(home, 'login')
+  writeFileSync(login, `#!/bin/sh\nexport TERM=xterm-256color\nexec '${tmuxPath}' -S '${socket}' -f /dev/null new-session "exec /bin/bash --norc --noprofile -i"\n`, { mode: 0o755 })
+  const ssh = await shellServer(t, { run: realShell('C', true, undefined, login) })
+  const s = screen(t, [ssh.port], { settleMs: 100, typing: { readyQuietMs: 200, maxMs: 5000 } })
+  const server = await s.add(ssh.port)
+  const info = createTerminalHandlers(s.terminals, OWNER).create(server.id, 200, 24, { tab: 1, tail: { path: '/var/log/a.log', admin: false } }) as { id: string }
+  assert.ok((await s.terminals.start(OWNER, info.id)).ok)
+  await until(() => s.untyped.includes(info.id), '알림', 20_000)
+  assert.ok(s.text(info.id).includes(ON), '바깥 tmux는 알렸다')
+  assert.deepEqual(s.recorded.filter((entry) => entry.label === LABEL), [])
 })
 
 test('기다리는 동안 사용자가 치면 넣지도 알리지도 않는다. xterm이 저절로 보내는 답은 친 것이 아니다', async (t) => {
