@@ -27,8 +27,9 @@ for (const trap of ['내 다른 폴더', '그 폴더 자신'] as const) {
     }
     const look = ok(await s.transfers.lookUpload(s.id, shared, [pick]))
     ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, canMerge }) => ({ key, do: canMerge ? ('merge' as const) : ('overwrite' as const) }))))
-    const holding = (): string | undefined => readdirSync(shared).find((name) => name.startsWith('.infradesk-') && statSync(join(shared, name)).isDirectory() && readdirSync(join(shared, name)).length > 0)
-    await until(() => holding() !== undefined, '임시 파일이 생김')
+    const holding = (): string | undefined => readdirSync(shared).find((name) => name.startsWith('.infradesk-') && statSync(join(shared, name)).isDirectory() && readdirSync(join(shared, name)).length === 2)
+    // 둘 다 생긴 뒤에 바꾼다. 이름을 바꾸는 틈에 둘째를 열면 그 폴더가 없어서 다른 까닭이 먼저 적힌다
+    await until(() => holding() !== undefined, '임시 파일 둘이 생김')
     const name = holding()!
     renameSync(join(shared, name), join(shared, '.moved'))
     symlinkSync(trap === '내 다른 폴더' ? mine : '.', join(shared, name))
