@@ -69,4 +69,4 @@ export const removeLookParallel = 16
 
 /** 거절의 글에 넣을 걸린 폴더. 서버가 준 것이 이보다 길면 말하지 않고, 보일 때는 가운데를 줄인다 */
 export const refusedPathMaxChars = 4096
-export const refusedPathShownChars = 80
+export const refusedPathShownChars = 200
