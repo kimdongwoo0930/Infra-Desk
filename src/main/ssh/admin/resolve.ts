@@ -2,9 +2,10 @@
 // root의 일은 모두 이것이 돌려준 경로로 한다
 import { randomBytes } from 'node:crypto'
 import { joinPath } from '../../../shared/rules/path'
-import { revealed } from '../../../shared/rules/text'
+import { middled, revealed } from '../../../shared/rules/text'
 import { REFUSED_MARK, RESOLVE_GONE, resolveScript, SAVE_EXIT } from '../../commands/files/common/save'
 import type { CommandResult, Script } from '../../commands/run'
+import { refusedPathMaxChars, refusedPathShownChars } from '../../config/serverFiles'
 
 export type ResolveFailure = 'unsafe-folder' | 'gone' | 'no-command' | 'failed'
 
@@ -25,7 +26,7 @@ export function unsafeReason(chosen: string, at: string | undefined): string {
   if (at === undefined || at === chosen) return '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'
   // 링크를 따라간 곳의 것은 위의 폴더라고 할 수 없다
   const above = chosen.startsWith(at === '/' ? '/' : `${at}/`)
-  return `${above ? '위의 폴더' : '폴더'}(${revealed(at)})를 ${why}`
+  return `${above ? '위의 폴더' : '폴더'}(${revealed(middled(at, refusedPathShownChars))})를 ${why}`
 }
 
 export async function resolveFolder(
@@ -40,7 +41,9 @@ export async function resolveFolder(
   if (ran.exit === SAVE_EXIT.unsafeFolder) {
     const mark = `${marks.start}${REFUSED_MARK}\n`
     const from = ran.stdout.indexOf(mark)
-    return { failure: 'unsafe-folder', ...(from >= 0 && { at: ran.stdout.slice(from + mark.length, ran.stdout.lastIndexOf('/\n')) }) }
+    const at = from >= 0 ? ran.stdout.slice(from + mark.length, ran.stdout.lastIndexOf('/\n')) : undefined
+    // 서버가 준 글이다. 경로일 수 없게 긴 것은 버린다
+    return { failure: 'unsafe-folder', ...(at !== undefined && at.length <= refusedPathMaxChars && { at }) }
   }
   if (ran.exit === RESOLVE_GONE) return { failure: 'gone' }
   if (ran.exit !== 0 || !ran.stdout.includes(`${marks.done}\n`)) return { failure: 'failed' }
