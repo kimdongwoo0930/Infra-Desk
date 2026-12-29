@@ -96,3 +96,40 @@ test('기다리던 관리자 줄도 같이 멈추고 로그인하지 않는다',
   assert.deepEqual(s.transfers.list().filter((one) => one.state !== 'done' && one.state !== 'paused'), [])
   assert.deepEqual(s.transfers.list().slice(-2).map((one) => one.state), ['paused', 'paused'])
 })
+
+test('[모두 이어서]나 저절로 이어 한 로그인이 거절되면, 줄이 몇이든 로그인은 한 번이다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+  for (const count of [2, 3, 6]) {
+    const logins: string[] = []
+    let down = false
+    let real: TransfersOptions['connect']
+    const via =
+      (kind: string): TransfersOptions['connect'] =>
+      async (server, signal) => {
+        logins.push(kind)
+        if (!down) return real(server, signal)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        return { ok: false, code: 'denied' } as Awaited<ReturnType<TransfersOptions['connect']>>
+      }
+    const s = await boxed(t, { retryMs: [60_000], online: () => true, idleMs: () => 60_000, connect: via('connect'), quietConnect: via('quiet') }, { slow: { rate: 2 * MB } })
+    real = s.connect
+    const folder = s.at('www')
+    mkdirSync(folder)
+    for (let n = 0; n < count; n++) {
+      const local = join(s.into, `big${n}`)
+      writeFileSync(local, randomBytes(3 * MB))
+      const look = ok(await s.transfers.lookUpload(s.id, folder, [local]))
+      ok(await s.transfers.start(s.id, look.ticket, []))
+    }
+    await until(() => s.transfers.list().some((one) => one.bytesDone > MB / 2), '옮기는 중', 20_000)
+    down = true
+    s.proxy!.cut()
+    await until(() => s.transfers.list().every((one) => one.state === 'paused' || one.state === 'done'), '멈춤')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    for (const press of [() => s.transfers.resumeAll(s.id), () => s.transfers.connected(s.id)]) {
+      const before = logins.length
+      press()
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      assert.ok(logins.length - before <= 1, `줄 ${count}개: ${logins.slice(before).join()}`)
+    }
+  }
+})

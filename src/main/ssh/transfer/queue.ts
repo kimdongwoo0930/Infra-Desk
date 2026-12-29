@@ -769,7 +769,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       const kind = error instanceof FileError ? error.kind : undefined
       // 서버가 SFTP를 주지 않는 것은 다시 해도 같다
       if (kind === 'no-sftp' || kind === 'noisy') stopServer(serverId, '서버에 연결하지 못했어요')
-      else pauseServer(serverId, fromOf(on, born))
+      // 연결을 맺기 전에 실패했다. 그때까지 돌려 둔 줄은 모두 이 연결을 기다렸다. 남기면 곧바로 또 로그인한다
+      else pauseServer(serverId, on ? fromOf(on, born) : { since: turn })
     } finally {
       leave()
       // 끝나는 사이에 더해진 것
