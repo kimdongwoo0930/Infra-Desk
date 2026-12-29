@@ -8,7 +8,7 @@ import { cx } from '../../components/ui/cx'
 import { transferListMaxPx } from '../../config/transfer'
 import { useFiles } from '../../stores/files'
 import { inside } from '../files/entries'
-import { actionOf, active, detailText, detailTitle, firstNew, neighbor, ordered, summaryText, toneOf, wordsOf } from './format'
+import { actionOf, active, besides, detailText, detailTitle, firstNew, ordered, summaryText, toneOf, wordsOf } from './format'
 import { cancelAll, cancelTransfer, clearDone, removeTransfer, resumeAll, resumeTransfer, retryAsAdmin, reveal, useTransfers, type Row } from './store'
 import { showInTree } from './uploaded'
 
@@ -39,6 +39,8 @@ export function TransferList({ serverId }: { serverId: string }) {
     const line = box.querySelector<HTMLElement>(`[data-transfer="${added}"]`)
     if (line && (line.offsetTop < box.scrollTop || line.offsetTop + line.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = line.offsetTop
   }, [serverId, newest])
+  /** 지워 달라고 한 줄 */
+  const leaving = useRef(new Set<number>())
   const release = (): void => {
     const box = list.current
     const focused = document.activeElement
@@ -94,9 +96,10 @@ export function TransferList({ serverId }: { serverId: string }) {
             key={row.id}
             row={row}
             onClose={(keyboard) => {
+              if (!active(row)) leaving.current.add(row.id)
               // 키보드로 눌렀으면 포커스를 다음 줄의 ×로. 지우는 것이고 마지막이면 파일 트리로
               if (keyboard) {
-                const next = neighbor(rows.map((one) => one.id), row.id)
+                const next = besides(rows.map((one) => one.id), leaving.current, row.id)
                 if (next !== undefined) focusClose(list.current, next)
                 else if (!active(row)) focusTree()
               }

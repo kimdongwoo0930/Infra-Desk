@@ -67,6 +67,8 @@ test('한꺼번에 생긴 것 가운데 첫 줄, 줄이 없어지면 다음 줄�
   assert.equal(format.firstNew([4, 1, 3, 2], 1), 2)
   assert.equal(format.firstNew([1, 2], 2), undefined)
   assert.deepEqual([format.neighbor([3, 5, 9], 5), format.neighbor([3, 5, 9], 9), format.neighbor([3], 3)], [9, 5, undefined])
+  // 지운 줄이 아직 화면에 남아 있어도 그리로 가지 않는다
+  assert.deepEqual([format.besides([3, 5, 9], new Set([5, 9]), 9), format.besides([3, 5, 9], new Set([3, 5, 9]), 9)], [3, undefined])
 })
 
 let stopWatching = (): void => {}

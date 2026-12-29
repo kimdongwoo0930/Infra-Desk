@@ -128,6 +128,9 @@ export function actionOf(t: Transfer): { label: string; answer?: 'source' | 'tar
   return undefined
 }
 
+/** leaving(지웠는데 아직 화면에 남은 줄)은 빼고 고른다. 빠르게 거듭 누르면 곧 없어질 줄에 포커스가 간다 */
+export const besides = (ids: number[], leaving: ReadonlySet<number>, id: number): number | undefined => neighbor(ids.filter((one) => one === id || !leaving.has(one)), id)
+
 /** 그 줄이 없어지면 갈 곳: 다음 줄, 없으면 앞 줄 */
 export function neighbor(ids: readonly number[], id: number): number | undefined {
   const at = ids.indexOf(id)
