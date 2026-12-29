@@ -12,6 +12,8 @@ test('긴 경로는 가운데를 줄여 앞과 끝의 이름을 보이고, 글�
   const said = unsafeReason('/other', at)
   assert.ok(said.startsWith('폴더(/srv/first/') && said.includes('…') && said.includes('/last)를 '), said)
   assert.ok(said.length < 260, String(said.length))
+  // 어디인지 모르면 빈 괄호를 보이지 않는다
+  assert.ok(!unsafeReason('/other', '').includes('()'))
 })
 
 test('경로일 수 없게 긴 답은 버리고 걸린 폴더를 말하지 않는다', async () => {

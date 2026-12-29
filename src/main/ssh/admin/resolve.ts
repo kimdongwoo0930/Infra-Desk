@@ -23,7 +23,8 @@ export interface ResolveOptions {
 /** 남이 바꿀 수 있어서 거절하는 말. chosen은 하려던 폴더, at은 걸린 폴더 */
 export function unsafeReason(chosen: string, at: string | undefined): string {
   const why = '남이 바꿀 수 있어서 관리자 권한으로 하지 않았어요'
-  if (at === undefined || at === chosen) return '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'
+  // 빈 글은 어디인지 모르는 것이다
+  if (!at || at === chosen) return '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'
   // 링크를 따라간 곳의 것은 위의 폴더라고 할 수 없다
   const above = chosen.startsWith(at === '/' ? '/' : `${at}/`)
   return `${above ? '위의 폴더' : '폴더'}(${revealed(middled(at, refusedPathShownChars))})를 ${why}`

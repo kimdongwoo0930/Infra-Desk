@@ -1,7 +1,7 @@
 // 저장의 글이 아직 도는지 묻는 글(savingScript)과 pid를 적는 일
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { overwriteScript, SAVE_EXIT, savingScript } from '../../src/main/commands/files/common/save'
@@ -66,6 +66,11 @@ test('리눅스의 길: /proc/<pid>/fd/3이 가리키는 것을 본다', { skip:
   assert.equal(done(paths, script), true)
   symlinkSync(`${paths.temp} (deleted)`, link)
   assert.equal(done(paths, script), false)
+  // pid는 있는데 연 것을 볼 수 없으면 아직 도는 것이다
+  rmSync(join(proc, String(pid)), { recursive: true })
+  assert.equal(done(paths, script), false)
+  writeFileSync(paths.run, '99999999\n')
+  assert.equal(done(paths, script), true)
 })
 
 test('아직 pid를 적기 전이면 사본 자리를 없애고, 뒤늦게 시작한 글은 원래 파일에 손대지 않는다', { skip: windows }, () => {

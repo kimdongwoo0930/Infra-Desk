@@ -274,7 +274,9 @@ export function savingScript({ run, temp, backup }: { run: string; temp: string;
     'peek',
     'fi',
     'if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then',
-    'if [ -e /proc/self/fd/0 ]; then f=$(readlink "/proc/$p/fd/3" 2>/dev/null)',
+    // 그 pid가 있는데 연 것을 볼 수 없으면 아직 도는 것으로 본다. 그사이 끝나서 없는 것은 끝난 것이다
+    'if [ -e /proc/self/fd/0 ]; then [ -r "/proc/$p/fd" ] || ! kill -0 "$p" 2>/dev/null || exit 0',
+    'f=$(readlink "/proc/$p/fd/3" 2>/dev/null)',
     'else l=$(command -v lsof) || l=/usr/sbin/lsof; f=$("$l" -a -p "$p" -d cwd,3 -Fn 2>/dev/null | sed -n \'s/^n//p\')',
     '[ -n "$f" ] || exit 0',
     'fi',
