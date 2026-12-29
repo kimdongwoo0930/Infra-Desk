@@ -31,7 +31,8 @@ const titleOf = (ask: SudoAsk | null): string => {
 }
 
 function bodyOf({ work, save, transfer }: SudoAsk): string {
-  if (transfer?.denied) return `고른 것 가운데 ${transfer.denied.toLocaleString('ko-KR')}개는 일반 권한으로 읽을 수 없어요.`
+  if (transfer?.denied) return `고른 것 가운데 ${transfer.denied.toLocaleString('ko-KR')}개는 일반 권한으로 읽을 수 없어요. 관리자 권한으로 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
+  if (transfer?.retry && work === 'upload') return '일반 권한으로는 쓸 수 없는 곳이 있어요. 새로 올린 것은 root 소유가 돼요.'
   if (work === 'download') return `일반 권한으로는 읽을 수 없어요. 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
   if (work) return WORK[work].body
   if (save) return save.uid === 0 ? 'root 소유 파일이라 일반 권한으로는 저장할 수 없어요.' : '일반 권한으로는 저장할 수 없어요.'

@@ -29,6 +29,9 @@ export const SAVE_EXIT = {
   unsafeFolder: 15
 } as const
 
+/** resolveScript: 시작 표시에 이것을 붙인 줄 뒤에 걸린 폴더를 '경로/'로 찍는다 */
+export const REFUSED_MARK = '-refused'
+
 /** resolveScript: 가는 길의 폴더가 없다 */
 export const RESOLVE_GONE = 20
 
@@ -113,23 +116,27 @@ export const othersRule = (uid: number): string[] => [
  * root나 로그인한 사용자의 것이고 남이 쓸 수 없다(othersRule). 남이 링크로 바꿔 놓아 root가 다른 곳에 쓰는 것을 막는다.
  * sticky 폴더(/tmp)는 그 안의 다음 것이 root나 사용자의 것이면 남이 바꿀 수 없어서 지난다
  */
-const folderWalk = (uid: number): string[] => [
-  'c=$to',
-  'while [ "$c" != / ]; do',
-  'p=${c%/*}; [ -n "$p" ] || p=/',
-  'set -- $(ls -ldn "$p"); m=$1; o=$3; g=$4',
-  `[ -n "$m" ] && { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } || exit ${SAVE_EXIT.unsafeFolder}`,
-  // 진짜 경로에는 링크가 없다. 있으면 본 뒤에 바꿔 놓은 것이다
-  `case $m in l*) exit ${SAVE_EXIT.unsafeFolder};; esac`,
-  'if open_to_others "$m" "$g" "$p"; then',
-  // ACL로 연 곳은 sticky여도 안 된다
-  `[ -z "$_by_acl" ] || exit ${SAVE_EXIT.unsafeFolder}`,
-  `case $m in ?????????[tT]*) ;; *) exit ${SAVE_EXIT.unsafeFolder};; esac`,
-  `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
-  'fi',
-  'c=$p',
-  'done'
-]
+const folderWalk = (uid: number, mark?: string): string[] => {
+  /** 걸린 폴더 $1을 찍고 끝낸다(mark가 있을 때). 끝에 /를 붙여 이름 끝의 줄바꿈이 남게 */
+  const refuse = mark === undefined ? `exit ${SAVE_EXIT.unsafeFolder}` : `{ printf '%s\\n%s/\\n' ${shQuoted(mark)} "$p"; exit ${SAVE_EXIT.unsafeFolder}; }`
+  return [
+    'c=$to',
+    'while [ "$c" != / ]; do',
+    'p=${c%/*}; [ -n "$p" ] || p=/',
+    'set -- $(ls -ldn "$p"); m=$1; o=$3; g=$4',
+    `[ -n "$m" ] && { [ "$o" = 0 ] || [ "$o" = ${uid} ]; } || ${refuse}`,
+    // 진짜 경로에는 링크가 없다. 있으면 본 뒤에 바꿔 놓은 것이다
+    `case $m in l*) ${refuse};; esac`,
+    'if open_to_others "$m" "$g" "$p"; then',
+    // ACL로 연 곳은 sticky여도 안 된다
+    `[ -z "$_by_acl" ] || ${refuse}`,
+    `case $m in ?????????[tT]*) ;; *) ${refuse};; esac`,
+    `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || ${refuse}; fi`,
+    'fi',
+    'c=$p',
+    'done'
+  ]
+}
 const folderGuard = (uid = 0): string[] => ['set -f', ...othersRule(uid), ...folderWalk(uid), 'set +f']
 
 /**
@@ -252,13 +259,15 @@ export function guardScript(target: string, marks: SaveMarks, root: AsRoot, labe
  * 일은 여기서 찾은 경로로 한다. 본 뒤에 링크가 다른 곳을 가리켜도 다른 폴더에 하지 않는다
  */
 export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoot, label: string, siblings: string[] = [], closed = false): Script {
+  const refused = `${marks.start}${REFUSED_MARK}`
+  const refuse = (folder: string): string => `{ printf '%s\\n%s/\\n' ${shQuoted(refused)} ${folder}; exit ${SAVE_EXIT.unsafeFolder}; }`
   const script = command([
     `printf '%s\\n' ${shQuoted(marks.start)}`,
     ...names({ to: path }),
     'set -f',
     ...othersRule(uid),
     'guard() {',
-    ...folderWalk(uid),
+    ...folderWalk(uid, refused),
     '}',
     'name=${to##*/}; rest=${to%/*}; real=; hops=0',
     'while [ -n "$rest" ]; do',
@@ -270,7 +279,7 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
     'hops=$((hops + 1))',
     `[ $hops -le 40 ] || exit ${SAVE_EXIT.unsafeFolder}`,
     'to=$next; guard',
-    `set -- $(ls -ldn "$next"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}`,
+    `set -- $(ls -ldn "$next"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || ${refuse('"${real:-/}"')}`,
     't=$(readlink "$next"; echo x); t=${t%?x}; [ -n "$t" ] || exit ' + SAVE_EXIT.unsafeFolder,
     'case $t in /*) real=;; esac',
     'rest=$t${rest:+/$rest}',
@@ -281,7 +290,7 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
     'done',
     'to=$real/$name; guard',
     // path가 든 폴더 자체를 남이 쓸 수 있으면 sticky여도 안 한다
-    ...(closed ? ['set -- $(ls -ldn "${real:-/}")', `if open_to_others "$1" "$4" "\${real:-/}"; then exit ${SAVE_EXIT.unsafeFolder}; fi`] : []),
+    ...(closed ? ['set -- $(ls -ldn "${real:-/}")', `if open_to_others "$1" "$4" "\${real:-/}"; then ${refuse('"${real:-/}"')}; fi`] : []),
     // 같은 폴더의 다른 이름들. 위의 폴더는 위에서 봤고, 남이 쓸 수 있는 sticky 폴더면 그 이름마다 주인을 본다
     ...(siblings.length
       ? [
@@ -289,7 +298,7 @@ export function resolveScript(path: string, marks: SaveMarks, { uid = 0 }: AsRoo
           'if open_to_others "$1" "$4" "${real:-/}"; then',
           `for n in ${siblings.map(shQuoted).join(' ')}; do`,
           'c=$real/$n',
-          `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || exit ${SAVE_EXIT.unsafeFolder}; fi`,
+          `if [ -e "$c" ] || [ -L "$c" ]; then set -- $(ls -ldn "$c"); [ "$3" = 0 ] || [ "$3" = ${uid} ] || ${refuse('"${real:-/}"')}; fi`,
           'done',
           'fi'
         ]

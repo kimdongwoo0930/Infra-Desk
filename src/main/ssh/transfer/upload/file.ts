@@ -32,10 +32,16 @@ export class UploadError extends Error {
   readonly kind: UploadFailure
   /** 'admin-folder': 합치려던 폴더의 이름. 올릴 폴더 자체면 없다 */
   readonly folder?: string
-  constructor(kind: UploadFailure, folder?: string) {
+  /** 까닭의 말에 어디인지를 적을 때 */
+  readonly said?: string
+  /** 그 말의 폴더의 전체 경로. 줄의 말풍선에 적는다 */
+  readonly place?: string
+  constructor(kind: UploadFailure, folder?: string, { said, place }: { said?: string; place?: string } = {}) {
     super(kind)
     this.kind = kind
     this.folder = folder
+    this.said = said
+    this.place = place
   }
 }
 

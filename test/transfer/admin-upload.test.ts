@@ -104,7 +104,7 @@ test('남이 쓸 수 있는 폴더 아래로는 비밀번호를 묻기 전에 �
   shut(join(open, 'in'))
   chmodSync(open, 0o777)
   const refused = await look([join(pc, 'a')], join(open, 'in'))
-  assert.deepEqual([code(refused), !refused.ok && refused.message], ['permission', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'])
+  assert.deepEqual([code(refused), !refused.ok && refused.message], ['permission', `위의 폴더(${open})를 남이 바꿀 수 있어서 관리자 권한으로 하지 않았어요`])
 
   // 사용자에게는 닫히고 남에게는 열린 sticky 폴더
   const sticky = join(srv, 'sticky')
@@ -178,7 +178,8 @@ test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. �
   assert.equal(code(await look([join(pc, 'app.conf')], join(srv, 'share', 'www'))), 'need-admin')
   await unlock()
   const refused = await s.transfers.lookAsAdmin(s.id)
-  assert.deepEqual([code(refused), !refused.ok && refused.message], ['permission', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요'])
+  // 링크가 든 폴더가 걸렸다. 고른 경로의 위다
+  assert.deepEqual([code(refused), !refused.ok && refused.message], ['permission', `위의 폴더(${join(srv, 'share')})를 남이 바꿀 수 있어서 관리자 권한으로 하지 않았어요`])
   assert.equal(readFileSync(join(srv, 'etc', 'app.conf'), 'utf8'), 'original')
 
   // 앞의 sudo가 풀어 둔 것을 다시 닫는다
@@ -405,6 +406,8 @@ test('폴더를 만들다 권한에 막힌 줄도 canAdmin이고, 관리자로 �
   ok(await s.transfers.start(s.id, found.ticket, found.same.map(({ key }) => ({ key, do: 'merge' as const }))))
   await ended()
   assert.deepEqual([line().state, line().canAdmin, line().admin], ['stopped', true, undefined])
+  // 어느 폴더에서 막혔는지. 전체 경로는 말풍선에
+  assert.deepEqual([line().message, line().place], ['sub 폴더에 쓸 권한이 없어요', sub])
 
   hook(`chmod u+w '${sub}'`)
   await unlock()

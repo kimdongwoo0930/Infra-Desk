@@ -393,6 +393,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.before
     delete line.shown.needsPassword
     delete line.shown.canAdmin
+    delete line.shown.place
     line.ledger.unlock()
     // 옮기던 것은 다시 할 것이다
     update()
@@ -676,6 +677,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           // 폴더를 만들다 권한에 막혔다. 관리자로 바꾸면 처음부터(3의 규칙부터) 다시 한다
           await couldElevate(line, from.connection, error)
           if (signal.aborted) return
+          const place = line.work.place?.(error)
+          if (place !== undefined) line.shown.place = place
           if (!line.elevatable || line.admin || !line.work.denied?.(error)) return stop(line, line.work.reason(error))
           line.shown.canAdmin = true
           return stop(line, line.work.reason(error), PAUSE)
@@ -894,6 +897,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.shown.before
     delete line.shown.needsPassword
     delete line.shown.canAdmin
+    delete line.shown.place
     delete line.shown.checking
     delete line.again
     delete line.shown.message

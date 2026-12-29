@@ -5,6 +5,8 @@ import type { VerifiedConnection } from '../../connection/client'
 import type { Session } from '../../files/session'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { joinPath } from '../../../../shared/rules/path'
+import { revealed } from '../../../../shared/rules/text'
+import { transferFolderNameMaxChars } from '../../../config/transfer'
 import { localAttrs, type SourceFile } from '../../../localFiles/source'
 import { platform } from '../../../system/platform'
 import type { Bound } from '../../files/bound'
@@ -46,6 +48,13 @@ export interface WorkDeps {
 export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck, tidy }: WorkDeps) {
   const { resumable, again, halfWritten, localHash } = recheck
   const { remember, privateFolder } = temps
+
+  /** 폴더를 만들 권한이 없다. 어느 폴더인지 말한다 */
+  function noWrite(parent: string): UploadError {
+    const name = baseName(parent) || '/'
+    const short = name.length > transferFolderNameMaxChars ? `${name.slice(0, transferFolderNameMaxChars - 1)}…` : name
+    return new UploadError('permission', undefined, { said: `${revealed(short)} 폴더에 쓸 권한이 없어요`, place: revealed(parent) })
+  }
 
   function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>, elevated: boolean, restored?: (string | null)[]): Work {
     let asRoot = elevated
@@ -182,7 +191,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
                 const again = folder.path !== undefined
                 folder.path = await makeFolder(session, parent, again ? baseName(folder.path!) : folder.name, again || (redo && folder.parent) ? 'merge' : folder.mode, mode).catch((error: unknown) => {
                   failed = true
-                  throw error
+                  throw error instanceof UploadError && error.kind === 'permission' ? noWrite(parent) : error
                 })
                 if (!folder.parent) named(baseName(folder.path))
               })
@@ -402,6 +411,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         }
       },
       reason: reasonOf,
+      place: (error) => (error instanceof UploadError ? error.place : undefined),
       failedMany
     }
   }

@@ -14,6 +14,7 @@ import { boundTo, type Bound } from '../../files/bound'
 import { adminHands } from '../hands'
 import type { Session } from '../../files/session'
 import { rootFolder, seenUnsafe } from './rooted'
+import { unsafeReason } from '../../admin/resolve'
 import { attrsOf, FileError, listFolder, whole } from '../../files/list'
 import { removeTemp } from '../../files/save'
 import { SFTP_STATUS } from '../../files/session'
@@ -133,7 +134,8 @@ export function createPrepare({ use, limits, listEntries, serverFree, temps, wor
       const route = await adminRoute(admin!, server, session, connection, real, true).catch((error: unknown) => {
         throw error instanceof FileError && error.kind !== 'permission' ? error : denied
       })
-      if (route.uid !== undefined && (await seenUnsafe(session, real, route.uid))) throw new UploadError('admin-folder')
+      const unsafe = route.uid === undefined ? undefined : await seenUnsafe(session, real, route.uid)
+      if (unsafe !== undefined) throw new UploadError('admin-folder', undefined, { said: unsafeReason(real, unsafe) })
       throw new FileError('need-admin')
     })
   }

@@ -71,7 +71,7 @@ interface Ask {
   work?: string
   path: string
   needsPassword: boolean
-  transfer?: { items: string[]; denied?: number }
+  transfer?: { items: string[]; denied?: number; retry?: boolean }
   without?: () => void
   done(ok: boolean): void
 }
@@ -242,6 +242,8 @@ test('[관리자로 다시 시도]: 창을 닫으면 부르지 않고, 그러라
   assert.deepEqual(calls, [])
   const done = retryAsAdmin(line)
   await settle()
+  // 실패한 줄의 창은 '이 폴더'라고 하지 않는다
+  assert.equal(window_()!.transfer?.retry, true)
   window_()!.done(true)
   await done
   assert.deepEqual(calls, [['resume', 1, undefined, undefined, true]])

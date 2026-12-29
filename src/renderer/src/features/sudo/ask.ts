@@ -22,6 +22,8 @@ export interface TransferTarget {
   denied?: number
   /** 다운로드만. 앱이 창을 거치라고 했으면(되살린 줄) 비밀번호가 필요 없어도 띄운다 */
   must?: boolean
+  /** 업로드만. 실패한 줄에서 띄운 것. 고른 폴더는 쓸 수 있고 안의 폴더만 막힌 것일 수 있다 */
+  retry?: boolean
 }
 
 /** failed: 창을 띄우지 못했다(알렸다). closed: 사용자가 닫았다 */

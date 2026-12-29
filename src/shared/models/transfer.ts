@@ -38,6 +38,8 @@ export interface Transfer {
   checking?: true
   /** 폴더에서 실패한 파일의 자리(줄 아래의 상대 경로). 앞의 몇 개만 */
   failures?: string[]
+  /** message가 말하는 폴더의 전체 경로 */
+  place?: string
   /** 관리자 권한으로 옮기는 줄 */
   admin?: true
   /** 'stopped': 권한이 없어 못 옮긴 것을 관리자 권한으로 다시 할 수 있다 */

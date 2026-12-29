@@ -107,7 +107,7 @@ export function detailTitle(t: Transfer, detail: string): string {
   const places = t.ask?.places ?? []
   const more = t.ask && places.length && t.ask.count > places.length ? [`외 ${count(t.ask.count - places.length)}개`] : []
   const failed = t.before ? [t.before.reason] : []
-  return [detail, ...places, ...more, ...failed, ...(t.failures ?? [])].join('\n')
+  return [detail, ...(t.place === undefined ? [] : [t.place]), ...places, ...more, ...failed, ...(t.failures ?? [])].join('\n')
 }
 
 /** 막대와 그 아래 글의 색. plain은 앱을 껐다 켠 멈춤 */

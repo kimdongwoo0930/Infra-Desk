@@ -17,7 +17,7 @@ import { copyTreeMaxMs, removeCountMs, removeLookParallel, removeMaxMs, sftpOpen
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import type { AdminWork } from '../admin/admin'
-import { resolveFolder } from '../admin/resolve'
+import { resolveFolder, unsafeReason } from '../admin/resolve'
 import { boundTo, sameBound } from './bound'
 import { attrsOf, FileError, listFolder, loginFolder, whole, type ListLimits } from './list'
 import { renameNew } from './rename'
@@ -353,7 +353,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
     if (signal) haltLook(signal)
     if ('path' in found) return found.path
     if (found.failure === 'no-command') throw noCommand()
-    if (found.failure === 'unsafe-folder') throw new WorkError('unsafe-folder', '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
+    if (found.failure === 'unsafe-folder') throw new WorkError('unsafe-folder', unsafeReason(parentOf(path) || '/', found.at))
     if (found.failure === 'gone') throw gone()
     throw new WorkError('failed', '하지 못했어요')
   }

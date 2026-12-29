@@ -68,3 +68,6 @@ export const resumeSaveWaitMs = 5000
 /** 저장해 둔 전송 목록의 상한: 줄의 수와 계획 파일 하나의 크기(byte) */
 export const resumeLinesMax = 500
 export const resumePlanMaxBytes = 128 * 1024 * 1024
+
+/** 줄의 까닭에 적는 폴더 이름의 길이. 넘으면 줄이고 전체 경로는 말풍선에 */
+export const transferFolderNameMaxChars = 24

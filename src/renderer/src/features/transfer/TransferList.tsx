@@ -142,8 +142,9 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
       <div className="flex items-center gap-2 text-small">
         <span className="min-w-0 flex-1 truncate" title={title}>
           {verb} ·{' '}
+          {/* 창 없이 받는 서버에서도 나만 읽게 되는 것을 알 수 있게 */}
           {row.admin && (
-            <span title="관리자 권한" className="mr-1 text-ink-muted">
+            <span title={row.direction === 'download' ? `관리자 권한 · 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요` : '관리자 권한'} className="mr-1 text-ink-muted">
               <Lock aria-hidden="true" className="inline size-3 align-[-1px]" />
               <span className="sr-only">관리자 권한 </span>
             </span>

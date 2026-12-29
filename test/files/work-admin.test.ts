@@ -82,6 +82,9 @@ test('남이 바꿀 수 있는 폴더에서는 관리자 권한으로 하지 않
     await s.work.paste(s.id, join(inner, 'conf'), s.box, 'new', true),
     await s.work.removeLook(s.id, [join(inner, 'conf')], true)
   ]) assert.equal(code(result), 'unsafe-folder')
+  // 걸린 폴더를 말한다
+  const said = await s.work.create(s.id, inner, 'x', 'file', true)
+  assert.equal(!said.ok && said.message, `위의 폴더(${open})를 남이 바꿀 수 있어서 관리자 권한으로 하지 않았어요`)
   assert.deepEqual([readdirSync(inner), existsSync(join(s.box, 'conf'))], [['conf'], false])
 })
 

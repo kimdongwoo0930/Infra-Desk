@@ -75,6 +75,8 @@ export interface Work {
   /** 그 파일의 줄 아래 상대 경로 */
   where(index: number): string
   reason(error: unknown): string
+  /** 까닭이 말하는 폴더의 전체 경로 */
+  place?(error: unknown): string | undefined
   /** 폴더에서 몇 개만 실패했을 때 */
   failedMany(count: number, reason: string): string
   /** 줄의 일이 모두 끝났다(다 됐든 멈췄든 취소했든). connected: 끊겨서 멈춘 것이 아니다 */

@@ -50,7 +50,7 @@ export const failedMany = (count: number, reason: string): string => {
 export const reasonOf = (error: unknown): string => {
   const REASONS = reasons(computerName(platform().os))
   if (error instanceof UploadError && error.folder !== undefined) return `남이 바꿀 수 있는 폴더(${error.folder})가 있어서 관리자 권한으로 하지 않았어요`
-  if (error instanceof UploadError) return REASONS[error.kind]
+  if (error instanceof UploadError) return error.said ?? REASONS[error.kind]
   if (error instanceof SourceError) return REASONS[`local-${error.kind}`]
   return REASONS.failed
 }

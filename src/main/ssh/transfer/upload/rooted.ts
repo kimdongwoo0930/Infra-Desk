@@ -6,7 +6,7 @@ import { batches, placeScript } from '../../../commands/files/common/ops'
 import { isProtected } from '../../../commands/files/common/protected'
 import { closedScript, type SaveMarks } from '../../../commands/files/common/save'
 import type { Script } from '../../../commands/run'
-import { resolveFolder } from '../../admin/resolve'
+import { resolveFolder, unsafeReason } from '../../admin/resolve'
 import { attrsOf, whole } from '../../files/list'
 import type { Session } from '../../files/session'
 import { S_IFDIR } from '../download/scan'
@@ -32,17 +32,18 @@ const trusted = (owner: number, uid: number): boolean => owner === 0 || owner ==
 /**
  * 올릴 폴더와 위의 폴더를 남이 바꿀 수 있다고 '보인다'. 비밀번호를 묻기 전에 로그인한 사용자로 본다.
  * 확실한 것만 말한다(남의 것이거나 others 쓰기). 그룹 쓰기와 ACL은 root의 검사에 맡긴다.
- * 못 보는 것은 여기서 말하지 않는다(root로 다시 본다). 위의 sticky 폴더(/tmp)는 그 안의 것이 우리 것이면 지난다
+ * 못 보는 것은 여기서 말하지 않는다(root로 다시 본다). 위의 sticky 폴더(/tmp)는 그 안의 것이 우리 것이면 지난다.
+ * 걸린 폴더를 돌려준다
  */
-export async function seenUnsafe(session: Session, folder: string, uid: number): Promise<boolean> {
+export async function seenUnsafe(session: Session, folder: string, uid: number): Promise<string | undefined> {
   let child: Folder | undefined
   for (let path = folder; ; path = parentOf(path) || '/') {
     const found = await folderAt(session, path)
     if (found) {
-      if (!trusted(found.owner, uid)) return true
-      if ((found.mode & 0o002) !== 0 && (!child || (found.mode & 0o1000) === 0 || !trusted(child.owner, uid))) return true
+      if (!trusted(found.owner, uid)) return path
+      if ((found.mode & 0o002) !== 0 && (!child || (found.mode & 0o1000) === 0 || !trusted(child.owner, uid))) return path
     }
-    if (path === '/') return false
+    if (path === '/') return undefined
     child = found
   }
 }
@@ -55,7 +56,10 @@ export async function rootFolder(hands: Hands, folder: string, signal?: AbortSig
   // 글은 마지막 이름 위의 폴더들을 본다. 폴더 안의 없는 이름을 넘겨 폴더 자체까지 걷게 한다.
   // sticky(/tmp)여도 올릴 폴더 자체는 남이 쓰면 안 된다(closed)
   const found = await resolveFolder(hands.run, joinPath(folder, `.infradesk-${randomBytes(12).toString('hex')}`), { uid, closed: true, signal, timeoutMs: folderReadMaxMs })
-  if ('failure' in found) throw new UploadError(found.failure === 'unsafe-folder' ? 'admin-folder' : found.failure === 'gone' ? 'folder-gone' : found.failure === 'no-command' ? 'no-shell' : 'failed')
+  if ('failure' in found) {
+    if (found.failure === 'unsafe-folder') throw new UploadError('admin-folder', undefined, { said: unsafeReason(folder, found.at) })
+    throw new UploadError(found.failure === 'gone' ? 'folder-gone' : found.failure === 'no-command' ? 'no-shell' : 'failed')
+  }
   return parentOf(found.path) || '/'
 }
 
