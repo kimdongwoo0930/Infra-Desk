@@ -214,6 +214,8 @@ export function createPrepare({ use, limits, listEntries, serverFree, temps, wor
           if (error.kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
         }
         const kind = error instanceof FileError ? error.kind : 'failed'
+        // 화면은 이 code에 [여는 방법]을 단추로 단다
+        if (kind === 'mac-protected') return fail('mac-protected', '맥이 이 폴더를 보호하고 있어요')
         if (kind === 'permission') return fail('permission', '서버의 폴더를 읽을 권한이 없어요')
         if (kind === 'disconnected') return fail('disconnected', '연결이 끊겼어요')
         return fail('failed', '서버의 폴더를 읽지 못했어요')

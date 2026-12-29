@@ -232,10 +232,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   /** 더 할 일도 도는 것도 없는 줄은 마무리한다 */
   function wrapUp(line: Line): void {
     if (line.active > 0 || open(line)) return
+    // 마무리를 먼저 시작한다. releaseRoot는 그것이 끝난 다음에 root의 것을 치우고 놓는다
+    if (line.shown.state !== 'paused') void tidyUp(line)
     // 도는 파일 없이 차례를 기다리던 줄도 관리자 통로를 놓는다
     releaseRoot(line)
-    if (line.shown.state === 'paused') return
-    void tidyUp(line)
   }
   /** 끝 상태는 마무리한 뒤에 알린다. 화면이 '끝'을 보고 다시 읽을 때 임시 폴더가 없게 */
   function conclude(line: Line, decide: () => void): void {
@@ -263,10 +263,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     }
   }
 
-  function stop(line: Line, message: string): void {
+  /** why: PAUSE면 가져갔던 파일을 차례에 돌려놓는다. 줄 전체를 다시 할 수 있는 멈춤 */
+  function stop(line: Line, message: string, why?: typeof PAUSE): void {
     if (!unfinished(line)) return
     line.closed = true
-    line.cancel.abort()
+    line.cancel.abort(why)
     line.shown.state = 'stopped'
     line.shown.message = message
     delete line.shown.auto
@@ -313,11 +314,18 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     const held = line.root
     if (!held) return
     delete line.root
+    /** 마무리하는 중이면 그것. 줄의 폴더를 '다 썼다'고 적는 것이 그 안이라, 앞서 치우면 root의 것이 남는다 */
+    const ending = line.ended
     void held.hands.then(
       async (hands) => {
-        // root가 만든 것은 root만 지운다. 통로를 놓기 전에 치운다
-        if (!closed && !hands.session.dead) await tidy?.(line.server, hands.session, held.connection, hands).catch(() => {})
-        hands.release()
+        try {
+          if (closed) return
+          await ending
+          // root가 만든 것은 root만 지운다. 통로를 놓기 전에 치운다
+          if (!closed && !hands.session.dead) await tidy?.(line.server, hands.session, held.connection, hands).catch(() => {})
+        } finally {
+          hands.release()
+        }
       },
       () => {}
     )
@@ -649,7 +657,12 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
           if (session.dead) return pauseServer(line.server.id, from)
           if (error instanceof NotReady) return pause(line, false, error.message)
           if (error instanceof NeedPassword) return needPassword(line)
-          return stop(line, line.work.reason(error))
+          // 폴더를 만들다 권한에 막혔다. 관리자로 바꾸면 처음부터(3의 규칙부터) 다시 한다
+          await couldElevate(line, from.connection, error)
+          if (signal.aborted) return
+          if (!line.elevatable || line.admin || !line.work.denied?.(error)) return stop(line, line.work.reason(error))
+          line.shown.canAdmin = true
+          return stop(line, line.work.reason(error), PAUSE)
         }
         if (index !== undefined && !signal.aborted) await move(line, index, hands, share, from)
       } finally {
@@ -935,7 +948,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       return done
     }
     if (shown.state === 'paused') restart(line)
-    else if (shown.state === 'stopped' && shown.left) {
+    else if (shown.state === 'stopped' && (shown.left || shown.canAdmin)) {
       ledger.retryFailed()
       line.failed = 0
       line.firstReason = undefined
@@ -973,7 +986,8 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       return () => void picking.delete(one)
     },
     /** 고르는 중이거나 살펴보는 중이거나 사용자의 답을 기다리는 서버의 수 */
-    choosing: (): number => new Set([...[...picking].map((one) => one.serverId), ...looking.keys(), ...looks.keys()]).size,
+    // blocked: 관리자 창이 떠 있다. 화면은 창을 닫으면 lookCancel을 부른다
+    choosing: (): number => new Set([...[...picking].map((one) => one.serverId), ...looking.keys(), ...looks.keys(), ...blocked.keys()]).size,
     start,
     list,
     cancel,
@@ -1027,6 +1041,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     async stopServerLines(serverId: string): Promise<void> {
       looking.get(serverId)?.abort()
       looks.delete(serverId)
+      blocked.delete(serverId)
       retry.reset(serverId)
       const gone = [...lines.values()].filter((line) => line.server.id === serverId)
       await Promise.all(
@@ -1052,6 +1067,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         } else if (!sameBound(line.bound, boundTo(now))) stop(line, '서버 정보가 바뀌었어요')
       }
       for (const id of [...looks.keys()]) if (!data.servers.get(id)) looks.delete(id)
+      for (const id of [...blocked.keys()]) if (!data.servers.get(id)) blocked.delete(id)
       dirty(true)
       update()
     },

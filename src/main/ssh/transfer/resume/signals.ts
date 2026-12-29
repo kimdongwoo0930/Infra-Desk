@@ -26,7 +26,7 @@ export class NeedPassword extends Interrupted {
     super(false, NEED_PASSWORD)
   }
 }
-export const NEED_PASSWORD = '관리자 비밀번호가 필요해요'
+export const NEED_PASSWORD = '관리자 권한 확인이 필요해요'
 
 /** 줄을 멈춘 까닭. 임시 파일을 지울지 가른다 */
 export const PAUSE = 'pause'

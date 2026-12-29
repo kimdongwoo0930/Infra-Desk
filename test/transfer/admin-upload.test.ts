@@ -12,6 +12,7 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { fakeSudo, type SudoMode } from '../helpers/fake-sudo'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
+import { tempDir } from '../helpers/temp'
 import { boxed } from './setup'
 
 const skip = skipBoxed || process.getuid?.() === 0
@@ -337,4 +338,47 @@ test('적어 둔 줄의 admin을 고쳐 넣어도, 이어 하기 전에 root의 
   await until(() => line().state === 'stopped', `끝(${line().state})`, 20_000)
   assert.equal(line().message, '남이 바꿀 수 있는 폴더라서 관리자 권한으로 하지 않았어요')
   assert.equal(existsSync(join(open, 'big')), false)
+})
+
+test('폴더를 만들다 권한에 막힌 줄도 canAdmin이고, 관리자로 바꾸면 처음부터 다시 올려 파일이 빠지지 않는다', { skip, timeout: 60_000 }, async (t) => {
+  const { s, unlock, pc, srv, write, hook, line, ended, there, look } = await rooted(t)
+  mkdirSync(join(pc, 'top', 'sub', 'new'), { recursive: true })
+  write(join(pc, 'top', 'a'), 'a')
+  write(join(pc, 'top', 'sub', 'new', 'b'), 'b')
+  const sub = join(srv, 'top', 'sub')
+  mkdirSync(sub, { recursive: true })
+  chmodSync(sub, 0o555)
+  t.after(() => void (existsSync(sub) && chmodSync(sub, 0o755)))
+  const found = ok(await look([join(pc, 'top')]))
+  ok(await s.transfers.start(s.id, found.ticket, found.same.map(({ key }) => ({ key, do: 'merge' as const }))))
+  await ended()
+  assert.deepEqual([line().state, line().canAdmin, line().admin], ['stopped', true, undefined])
+
+  hook(`chmod u+w '${sub}'`)
+  await unlock()
+  ok(s.transfers.resume(line().id, undefined, undefined, true))
+  await ended()
+  assert.deepEqual([line().state, line().admin, line().filesDone], ['done', true, 2])
+  assert.deepEqual(there(), ['top', 'top/a', 'top/sub', 'top/sub/new', 'top/sub/new/b'])
+})
+
+test('관리자 창이 떠 있는 동안은 고르는 중이고, lookCancel이면 끝난다', { skip, timeout: 60_000 }, async (t) => {
+  const { s, pc, srv, write, shut, look } = await rooted(t)
+  write(join(pc, 'a'), 'a')
+  shut(srv)
+  assert.equal(code(await look([join(pc, 'a')])), 'need-admin')
+  assert.equal(s.transfers.choosing(), 1)
+  s.transfers.lookCancel(s.id)
+  assert.equal(s.transfers.choosing(), 0)
+  assert.equal(code(await s.transfers.lookAsAdmin(s.id)), 'stale')
+})
+
+// 상자 서버는 상자 밖의 내 폴더에 못 쓴다. 권한 비트는 있는데 거절되는 것이 맥의 보호와 같은 모양이다
+test('맥이 막은 폴더는 need-admin이 아니라 그 까닭이다', { skip: skip || process.platform !== 'darwin', timeout: 60_000 }, async (t) => {
+  const { pc, write, look, there } = await rooted(t)
+  write(join(pc, 'a'), 'a')
+  const outside = tempDir()
+  const result = await look([join(pc, 'a')], outside)
+  assert.deepEqual([code(result), !result.ok && result.message], ['mac-protected', '맥이 이 폴더를 보호하고 있어요'])
+  assert.deepEqual([readdirSync(outside), there()], [[], []])
 })
