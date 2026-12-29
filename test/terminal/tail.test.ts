@@ -1,7 +1,7 @@
 // [터미널에서 tail -f]: 새 셸이 줄 편집을 켰다고 알리면 명령을 붙여넣기 묶음으로 한 번 넣고 실행하지 않는다
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -37,10 +37,13 @@ test('따옴표, 역슬래시, 느낌표가 든 이름이 어느 셸에서나 �
   assert.ok(found.length >= 2, String(found))
   for (const shell of found) {
     const home = tempDir()
-    // 대화형으로 읽혀야 csh의 !가 드러난다
-    const input = names.map((name, i) => `printf %s ${typedQuoted(name)} > out${i}\n`).join('')
+    // 대화형으로 읽혀야 csh의 !가 드러난다. 표준 입력은 파일로 준다: Node가 input으로 주는 소켓은 fish가 읽지 못한다
+    writeFileSync(join(home, 'input'), names.map((name, i) => `printf %s ${typedQuoted(name)} > out${i}\n`).join(''))
+    const input = openSync(join(home, 'input'), 'r')
     const flags = shell.endsWith('sh') && /zsh|csh/.test(shell) ? ['-f', '-i'] : shell.endsWith('bash') ? ['--norc', '--noprofile', '-i'] : ['-i']
-    spawnSync(shell, flags, { input, cwd: home, env: { HOME: home, PATH: '/usr/bin:/bin', TERM: 'dumb' }, timeout: 20_000 })
+    const ran = spawnSync(shell, flags, { stdio: [input, 'pipe', 'pipe'], cwd: home, env: { HOME: home, PATH: '/usr/bin:/bin', TERM: 'dumb' }, timeout: 20_000, encoding: 'utf8' })
+    closeSync(input)
+    assert.equal(ran.status, 0, `${shell}: ${ran.stderr}`)
     assert.deepEqual(names.map((_, i) => readFileSync(join(home, `out${i}`), 'utf8')), names, shell)
     assert.ok(!existsSync(join(home, 'PWN')), shell)
   }

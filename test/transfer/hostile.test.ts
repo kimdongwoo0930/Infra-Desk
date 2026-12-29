@@ -77,7 +77,9 @@ test('받는 중에 끊기면 그 서버의 것이 모두 멈춰 두고 적게 �
   const s = await hostile(t, { files: { '/srv/a': { data }, '/srv/b': { data }, '/srv/c': { data } }, read: (_sftp, _id, offset, _length, connection) => (offset > 60_000 ? (cut++, connection.end(), true) : false) }, { parallel: 2 })
   const lines = await s.get(['/srv/a', '/srv/b', '/srv/c'])
   assert.deepEqual(lines.map((l) => [l.state, l.message]), Array(3).fill(['paused', undefined]))
-  assert.deepEqual([s.files(), s.awake.held], [[], 0])
+  assert.equal(s.awake.held, 0)
+  // 멈춤이 먼저 보이고 임시 파일은 그 파일의 일이 끝나며 지운다
+  await until(() => s.files().length === 0, '임시 파일이 지워짐')
   const after = cut
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(cut, after)
