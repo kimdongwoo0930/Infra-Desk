@@ -7,12 +7,13 @@ import { test } from 'node:test'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 import { skip, MB, SIZE, options, sha, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
 
 test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 전에 묻고, 답하면 덮는다', { skip }, async (t) => {
   const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
-  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   writeFileSync(s.at('conf'), 'restored by hand')
   await again(s)
   assert.deepEqual([line(s).state, line(s).ask, readFileSync(s.at('conf'), 'utf8')], ['asking', { kind: 'target', count: 1, began: true }, 'restored by hand'])
@@ -24,13 +25,13 @@ test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 
 
 test('비우다 만 파일이 0바이트면 묻지 않고 다시 덮는다. 고쳐 놓은 것을 두고 취소하면 올려 둔 것을 치운다', { skip }, async (t) => {
   const empty = await cutOverwrite(t, 1, 'exit 1;')
-  await until(() => !(readdirSync(empty.s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(empty.s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   writeFileSync(empty.s.at('conf'), '')
   await again(empty.s)
   assert.deepEqual([line(empty.s).state, readFileSync(empty.s.at('conf'), 'utf8')], ['done', readFileSync(empty.local, 'utf8')])
 
   const { s } = await cutOverwrite(t, 1, 'exit 1;')
-  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   writeFileSync(s.at('conf'), 'mine')
   await again(s)
   s.transfers.cancel(line(s).id)
@@ -132,7 +133,7 @@ test('폴더의 물음에는 어느 파일인지 같이 오고, 본 것과 수�
   const look = ok(await s.transfers.look(s.id, [s.at('dir')]))
   ok(await s.transfers.start(s.id, look.ticket, []))
   // 두 파일 모두 이어 붙일 만큼(resumeMin) 넘게 받은 뒤에 끊는다. 모자란 파일은 묻지 않고 처음부터 한다
-  const all = (): string[] => (readdirSync(s.into, { recursive: true }) as string[]).filter((name) => name.endsWith('.part'))
+  const all = (): string[] => namesUnder(s.into).filter((name) => name.endsWith('.part'))
   await until(() => all().length === 2 && all().every((name) => statSync(join(s.into, name)).size > MB * 3), '둘 다 받는 중', 30_000)
   await cutAt(s, MB * 6)
   for (const name of ['a', 'b']) writeFileSync(s.at('dir', name), randomBytes(SIZE + 1))

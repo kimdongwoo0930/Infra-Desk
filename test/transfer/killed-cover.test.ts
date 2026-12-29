@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 import type { Transfer } from '../../src/shared/models/transfer'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { until } from '../helpers/pool'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 const FILES = 300
@@ -50,7 +51,7 @@ test('300개 폴더를 덮어쓰다 강제로 꺼지고 이어서 끝내면, .in
   await second.exited
   assert.equal(second.end()?.end[0]?.state, 'done', `${second.errors()} ${JSON.stringify(second.end())}`)
   assert.deepEqual([...Array(FILES).keys()].filter((n) => readFileSync(s.at('many', `f${n}`), 'utf8') !== text(n)), [])
-  const left = (readdirSync(s.at(), { recursive: true }) as string[]).filter((name) => name.includes('.infradesk-'))
+  const left = namesUnder(s.at()).filter((name) => name.includes('.infradesk-'))
   assert.deepEqual(left.sort(), [])
   assert.deepEqual(readdirSync(join(s.dir, 'transfers')).filter((name) => name.includes('.tmp')), [])
 })

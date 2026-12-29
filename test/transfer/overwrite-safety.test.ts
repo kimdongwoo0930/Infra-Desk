@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 const mode = (path: string): number => statSync(path).mode & 0o7777
@@ -97,7 +98,7 @@ for (const [how, wait, maxMs] of [['끝나면 그다음에 덮는다', 2, 30_000
       assert.equal(second!.state, 'stopped')
       assert.match(second!.message!, /앞의 덮어쓰기가 서버에서 아직/)
     }
-    await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+    await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
     assert.equal(readFileSync(target, 'utf8'), 'A'.repeat(3000))
     if (maxMs > wait * 1000) {
       await send('C'.repeat(10))
@@ -144,7 +145,7 @@ test('두 파일을 한 명령으로 덮다 끊기면, 아직 차례가 아닌 �
   const lines = await s.settled()
   // 앞의 것이 마저 덮은 뒤라 내용이 바뀐 것이고, 덮지 않는다
   assert.deepEqual([lines.at(-1)!.state, lines.at(-1)!.ask?.kind], ['asking', 'target'])
-  await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   assert.deepEqual(['first', 'second'].map((name) => readFileSync(s.at(name), 'utf8')), ['A'.repeat(3000), 'A'.repeat(3000)])
 })
 
@@ -163,7 +164,7 @@ test('결과를 못 받은 뒤에 서버의 주소를 고쳐도, 앞의 글이 �
   s.proxy!.cut()
   await until(() => s.transfers.running() === 0, '끊김')
   cat.off()
-  await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   // 같은 연습용 sshd를 다른 이름으로. 지문은 확인을 거쳐 다시 적힌 것으로
   const { groupId, name, port, user, auth, source } = s.data.servers.get(s.id)!
   assert.ok((await s.data.servers.update(s.id, { groupId, name, port, user, auth, source, host: 'localhost' })).ok)
@@ -205,6 +206,6 @@ for (const how of ['취소', '모두 취소', '서버 주소 고침'] as const) 
     await until(() => line().state === 'stopped' && /새 파일/.test(line().message ?? ''), '새 파일의 자리', 10_000)
     assert.match(line().message!, /\.infradesk-[0-9a-f]{24}/)
     rmSync(slow)
-    await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+    await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   })
 }

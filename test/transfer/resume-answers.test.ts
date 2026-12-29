@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 import { skip, MB, SIZE, options, slow, sha, HALF, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
 
@@ -40,7 +41,7 @@ test('덮어쓰기의 답만 잃었으면, 글이 끝나기를 기다려 내용�
 
 test('비운 뒤에 끝난 덮어쓰기는, 우리가 쓰다 만 그대로면 묻지 않고 올려 둔 것으로 다시 덮는다', { skip }, async (t) => {
   const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
-  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   assert.equal(statSync(s.at('conf')).size, 1000)
   await again(s)
   assert.deepEqual([line(s).state, line(s).message], ['done', undefined])
@@ -106,7 +107,7 @@ test('앞의 덮어쓰기가 아직 돌면 실패로 하지 않고 멈춰 두었
   s.transfers.resume(line(s).id)
   await until(() => line(s).message !== undefined, '기다려 달라는 말')
   assert.deepEqual([line(s).state, line(s).auto, line(s).message], ['paused', true, '앞의 덮어쓰기가 서버에서 끝나기를 기다려요'])
-  await until(() => !readdirSync(s.at(), { recursive: true }).some((name) => String(name).endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   await again(s)
   assert.deepEqual([line(s).state, readFileSync(s.at('conf'), 'utf8')], ['done', 'A'.repeat(5000)])
 })
@@ -116,7 +117,7 @@ test('덮어쓰던 것을 기억한 채로 껐다 켜도 결과를 확인해 끝
   const save = { dataDir: s.dir, saveMs: 50, ...options }
   // 저장하는 앱이 아니었으므로, 저장하는 앱으로 처음부터 한 번 더
   s.transfers.cancel(line(s).id)
-  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.endsWith('run')), '앞의 글이 끝남', 10_000)
   const app = s.reopen(save)
   t.after(() => app.closeAll())
   const flag = join(s.server.box, 'flag')

@@ -9,6 +9,7 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { tempDir } from '../helpers/temp'
 import { until } from '../helpers/pool'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 const MB = 1024 * 1024
@@ -104,7 +105,7 @@ exec /bin/cat
   for (const flag of hold) writeFileSync(flag, '')
   const look = ok(await app.lookUpload(s.id, s.at(), [local]))
   ok(await app.start(s.id, look.ticket, look.same.map((one) => ({ key: one.key, do: one.canMerge ? ('merge' as const) : ('overwrite' as const) }))))
-  const temps = (): number => (readdirSync(s.at(), { recursive: true }) as string[]).filter((name) => /[\\/]infradesk-[0-9a-f]{24}$/.test(name)).length
+  const temps = (): number => namesUnder(s.at()).filter((name) => /[\\/]infradesk-[0-9a-f]{24}$/.test(name)).length
   const size = (name: string): number => statSync(s.at('site', name)).size
   await until(() => temps() === names.length && names.some((name) => size(name) === 1000), '첫 글', 20_000)
   // 올린 것이 모두 다음 글의 줄에 설 때까지
@@ -130,7 +131,7 @@ exec /bin/cat
   const old = (): string[] => sent.filter((name) => readFileSync(s.at('site', name), 'utf8') !== name.repeat(5000))
   await until(() => old().length === 0, `덮이지 않음 ${old().join()}`, 20_000)
   again.connected(s.id)
-  await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.includes('infradesk-')), '치움', 10_000)
+  await until(() => !namesUnder(s.at()).some((name) => name.includes('infradesk-')), '치움', 10_000)
 })
 
 test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지 않는다', { skip, timeout: 60_000 }, async (t) => {

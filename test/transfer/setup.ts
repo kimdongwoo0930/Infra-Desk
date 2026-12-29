@@ -1,5 +1,5 @@
 // 전송 시험의 차림. 받는 폴더는 늘 임시 폴더다. 사용자의 홈과 ~/Downloads는 쓰지 않는다
-import { mkdirSync, readdirSync, realpathSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -14,6 +14,7 @@ import { password, setup, until } from '../helpers/pool'
 import { slowProxy, type Slow } from '../helpers/slow-proxy'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 
 type Options = Partial<Omit<TransfersOptions, 'data' | 'home' | 'log'>>
 
@@ -62,7 +63,7 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
     return settled()
   }
   /** 받는 폴더의 모든 것(상대 경로). 남은 임시 파일을 본다 */
-  const files = (): string[] => (readdirSync(into, { recursive: true }) as string[]).map((name) => name.replaceAll('\\', '/')).sort()
+  const files = (): string[] => namesUnder(into).map((name) => name.replaceAll('\\', '/')).sort()
   return { ...base, id, connect, transfers, reopen, into, awake, shown, told, logged, settled, get, files }
 }
 

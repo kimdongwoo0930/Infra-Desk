@@ -1,7 +1,7 @@
 // 업로드를 진짜 sshd로. 서버는 상자(임시 폴더) 밖에 쓰지 못한다. 올릴 것(이 PC)도 상자 안의 임시 폴더에 둔다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { DownloadLook, NameAnswer, Transfer } from '../../src/shared/models/transfer'
@@ -9,6 +9,7 @@ import { ok } from '../helpers/files'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { until } from '../helpers/pool'
 import { unixModes } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 const skip = skipBoxed
@@ -33,7 +34,7 @@ async function ready(t: TestContext, ...args: Parameters<typeof boxed> extends [
     return s.settled()
   }
   /** 서버의 폴더 아래 모든 것. 남은 임시 파일을 본다 */
-  const there = (): string[] => (readdirSync(srv, { recursive: true }) as string[]).sort()
+  const there = (): string[] => namesUnder(srv).sort()
   return { ...s, pc, srv, write, look, up, there }
 }
 
@@ -439,7 +440,7 @@ test("'완료'를 알리는 그 자리에서 서버에 덮어쓰기의 임시 �
   const s = await ready(t, {
     notifyMs: 0,
     changed: (all) => {
-      for (const line of all) if (line.state === 'done') seen[line.id] ??= temps((readdirSync(srv, { recursive: true }) as string[]).sort())
+      for (const line of all) if (line.state === 'done') seen[line.id] ??= temps(namesUnder(srv).sort())
     }
   }, { slow: { delayMs: 30 } })
   srv = s.srv

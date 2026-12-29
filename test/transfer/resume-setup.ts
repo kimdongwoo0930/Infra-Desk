@@ -1,11 +1,12 @@
 // 끊었다 이어 하는 시험들이 같이 쓰는 것
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type TestContext } from 'node:test'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 export const skip = process.platform === 'win32'
@@ -18,7 +19,7 @@ export const HALF = SIZE / 2
 
 export type Boxed = Awaited<ReturnType<typeof boxed>>
 export const line = (s: Boxed) => s.transfers.list()[0]!
-export const all = (dir: string): string[] => (readdirSync(dir, { recursive: true }) as string[]).sort()
+export const all = (dir: string): string[] => namesUnder(dir).sort()
 
 export async function cutAt(s: Boxed, bytes: number): Promise<void> {
   await until(() => line(s).bytesDone >= bytes, '어느 만큼 옮김', 20_000)

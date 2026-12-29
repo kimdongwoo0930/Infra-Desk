@@ -1,0 +1,39 @@
+// 시험 도우미 namesUnder: 안쪽 폴더가 생겼다 없어지는 사이에도 읽는다
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
+
+/** 끝내지 못해도 이만큼 뒤에는 스스로 끝난다 */
+const churn = `
+const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
+const inner = require('node:path').join(process.argv[1], 'inner')
+process.stdout.write('go')
+for (const end = Date.now() + 10_000; Date.now() < end; ) {
+  mkdirSync(require('node:path').join(inner, 'sub'), { recursive: true })
+  writeFileSync(require('node:path').join(inner, 'sub', 'f'), '')
+  rmSync(inner, { recursive: true, force: true })
+}
+`
+
+test('다른 프로세스가 안쪽 폴더를 쉬지 않고 만들고 지워도 던지지 않고, 늘 있는 파일은 늘 보인다', async (t) => {
+  const dir = tempDir()
+  writeFileSync(join(dir, 'kept'), '')
+  const other = spawn(process.execPath, ['-e', churn, dir], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const exited = new Promise((resolve) => other.on('close', resolve))
+  t.after(async () => {
+    other.kill('SIGKILL')
+    await exited
+  })
+  await new Promise((resolve) => other.stdout.once('data', resolve))
+  let reads = 0
+  for (const end = Date.now() + 500; Date.now() < end; reads++) assert.ok(namesUnder(dir).includes('kept'))
+  assert.ok(reads > 10, `${reads}`)
+})
+
+test('맨 위 폴더가 없으면 던진다', () => {
+  assert.throws(() => namesUnder(join(tempDir(), 'none')), { code: 'ENOENT' })
+})

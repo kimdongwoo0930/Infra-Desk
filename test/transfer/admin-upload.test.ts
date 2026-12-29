@@ -13,6 +13,7 @@ import { fakeSudo, type SudoMode } from '../helpers/fake-sudo'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 
 const skip = skipBoxed || process.getuid?.() === 0
@@ -57,7 +58,7 @@ async function rooted(t: TestContext, mode: SudoMode = 'password', extra: Parame
   }
   const line = () => s.transfers.list()[0]!
   const ended = () => until(() => !['waiting', 'running'].includes(line().state), `끝(${line().state})`, 20_000)
-  const there = (): string[] => (readdirSync(srv, { recursive: true }) as string[]).sort()
+  const there = (): string[] => namesUnder(srv).sort()
   /** 다시 훑어 시작한다. 같은 이름은 덮는다 */
   const asAdmin = async (app = s.transfers): Promise<void> => {
     const look = ok(await app.lookAsAdmin(s.id))

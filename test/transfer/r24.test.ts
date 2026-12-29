@@ -7,6 +7,7 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { DIR, FILE, ok, sftpServer, STATUS } from '../helpers/files'
 import { password, until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
+import { namesUnder } from '../helpers/tree'
 import { boxed, transfersAt } from './setup'
 
 const root = process.getuid?.() === 0
@@ -80,7 +81,7 @@ test('서버를 목록에서 지우기 앞서 전송을 멈추고 서버의 임�
   ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'overwrite' as const }))))
   const down = ok(await s.transfers.look(s.id, [s.at('down')]))
   ok(await s.transfers.start(s.id, down.ticket, []))
-  await until(() => readdirSync(srv, { recursive: true }).length >= 4, '올리는 중')
+  await until(() => namesUnder(srv).length >= 4, '올리는 중')
   await s.transfers.removing(s.id)
   assert.deepEqual(readdirSync(srv), ['over'])
   assert.deepEqual(s.files(), [])
