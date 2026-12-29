@@ -1,5 +1,5 @@
 // 파일 패널 아래의 전송 목록. 고른 서버의 것만
-import { Check, FolderSearch, FolderTree, X } from 'lucide-react'
+import { Check, FolderSearch, FolderTree, Lock, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { computerName, revealLabel } from '../../../../shared/config/os'
 import { revealed } from '../../../../shared/rules/text'
@@ -9,7 +9,7 @@ import { transferListMaxPx } from '../../config/transfer'
 import { useFiles } from '../../stores/files'
 import { inside } from '../files/entries'
 import { actionOf, active, detailText, detailTitle, firstNew, neighbor, ordered, summaryText, toneOf, wordsOf } from './format'
-import { cancelAll, cancelTransfer, clearDone, removeTransfer, resumeAll, resumeTransfer, reveal, useTransfers, type Row } from './store'
+import { cancelAll, cancelTransfer, clearDone, removeTransfer, resumeAll, resumeTransfer, retryAsAdmin, reveal, useTransfers, type Row } from './store'
 import { showInTree } from './uploaded'
 
 export function TransferList({ serverId }: { serverId: string }) {
@@ -63,7 +63,7 @@ export function TransferList({ serverId }: { serverId: string }) {
             onClick={(event) => {
               // 단추가 없어진다. 키보드로 눌렀으면 첫 줄에 남긴다
               if (event.detail === 0) focusClose(list.current, rows[0]?.id)
-              resumeAll(serverId)
+              void resumeAll(serverId)
             }}
           >
             모두 이어서
@@ -126,7 +126,9 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
   const name = revealed(row.name)
   const up = row.direction === 'upload'
   const root = useFiles((s) => s.trees[row.serverId]?.root)
-  const title = `${wordsOf(row.direction).noun} · ${name} → ${revealed(up ? placeText(row.folder ?? '', root) : row.to)}`
+  const verb = wordsOf(row.direction).noun
+  const place = revealed(up ? placeText(row.folder ?? '', root) : row.to)
+  const title = `${verb} · ${name} → ${place}`
   const busy = active(row)
   const stopped = row.state === 'stopped'
   const held = row.state === 'paused' || row.state === 'asking'
@@ -139,7 +141,14 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
     <li data-transfer={row.id} className="flex min-h-12.5 flex-none flex-col gap-1">
       <div className="flex items-center gap-2 text-small">
         <span className="min-w-0 flex-1 truncate" title={title}>
-          {title}
+          {verb} ·{' '}
+          {row.admin && (
+            <span title="관리자 권한" className="mr-1 text-ink-muted">
+              <Lock aria-hidden="true" className="inline size-3 align-[-1px]" />
+              <span className="sr-only">관리자 권한 </span>
+            </span>
+          )}
+          {name} → {place}
         </span>
         {row.state === 'done' ? (
           <Check aria-label="끝" className="size-3 flex-none text-success" />
@@ -173,10 +182,11 @@ function Line({ row, onClose }: { row: Row; onClose: (keyboard: boolean) => void
             // 글이 두 줄이어도 단추는 한 줄
             className="flex-none"
             aria-label={`${name} ${action.label}`}
+            title={action.hint}
             onClick={(event) => {
               // 누르면 단추가 없어진다. 포커스는 같은 줄에 남긴다
               if (event.detail === 0) event.currentTarget.closest('li')?.querySelector<HTMLElement>('[data-close]')?.focus()
-              resumeTransfer(row.id, action.answer, action.answer && row.ask?.count)
+              void (action.admin ? retryAsAdmin(row) : resumeTransfer(row, action.answer, action.answer && row.ask?.count))
             }}
           >
             {action.label}

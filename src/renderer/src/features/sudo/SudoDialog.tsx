@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { adminIdleMs, adminMaxMs, sudoPasswordMaxChars } from '../../../../shared/config/limits'
+import { computerName } from '../../../../shared/config/os'
 import { minuteMs } from '../../../../shared/config/time'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
@@ -11,14 +12,30 @@ import { DialogFrame } from '../../components/ui/DialogFrame'
 import { PasswordInput } from '../../components/ui/PasswordInput'
 import { serverLabel } from '../../lib/serverAddress'
 import { useData } from '../../stores/data'
-import { useSudo, type SudoAsk, type WorkVerb } from './ask'
+import { useSudo, type AdminVerb, type SudoAsk } from './ask'
 
-const WORK: Record<WorkVerb, { title: string; button: string; body: string }> = {
+const WORK: Record<AdminVerb, { title: string; button: string; body: string }> = {
   create: { title: '관리자 권한으로 만들까요?', button: '관리자 권한으로 만들기', body: '일반 권한으로는 만들 수 없어요.' },
   rename: { title: '관리자 권한으로 이름을 바꿀까요?', button: '관리자 권한으로 바꾸기', body: '일반 권한으로는 바꿀 수 없어요.' },
   paste: { title: '관리자 권한으로 붙여넣을까요?', button: '관리자 권한으로 붙여넣기', body: '일반 권한으로는 붙여넣을 수 없어요.' },
   // 지울 것은 다음 창에서 보고 확인한다
-  delete: { title: '관리자 권한이 필요해요', button: '관리자 권한으로 보기', body: '일반 권한으로는 삭제할 수 없어요. 지울 것을 관리자 권한으로 먼저 살펴봐요.' }
+  delete: { title: '관리자 권한이 필요해요', button: '관리자 권한으로 보기', body: '일반 권한으로는 삭제할 수 없어요. 지울 것을 관리자 권한으로 먼저 살펴봐요.' },
+  upload: { title: '관리자 권한으로 업로드할까요?', button: '관리자 권한으로 업로드', body: '일반 권한으로는 이 폴더에 쓸 수 없어요. 새로 올린 것의 소유자는 root가 돼요.' },
+  download: { title: '관리자 권한으로 다운로드할까요?', button: '관리자 권한으로 다운로드', body: '' }
+}
+
+const titleOf = (ask: SudoAsk | null): string => {
+  if (ask?.transfer?.denied) return '읽을 수 없는 것이 있어요'
+  if (ask?.work) return WORK[ask.work].title
+  return ask?.save ? '관리자 권한으로 저장할까요?' : '관리자 권한으로 열까요?'
+}
+
+function bodyOf({ work, save, transfer }: SudoAsk): string {
+  if (transfer?.denied) return `고른 것 가운데 ${transfer.denied.toLocaleString('ko-KR')}개는 일반 권한으로 읽을 수 없어요.`
+  if (work === 'download') return `일반 권한으로는 읽을 수 없어요. 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
+  if (work) return WORK[work].body
+  if (save) return save.uid === 0 ? 'root 소유 파일이라 일반 권한으로는 저장할 수 없어요.' : '일반 권한으로는 저장할 수 없어요.'
+  return '일반 권한으로는 열 수 없어요.'
 }
 
 export function SudoDialog() {
@@ -35,7 +52,7 @@ export function SudoDialog() {
     <DialogFrame
       open={asking !== null}
       onClose={() => asking?.done(false)}
-      title={shown?.work ? WORK[shown.work].title : shown?.save ? '관리자 권한으로 저장할까요?' : '관리자 권한으로 열까요?'}
+      title={titleOf(shown)}
       className="w-110"
       // 저장은 방금 ⌘S를 누른 사람이라 Enter가 저장이게. 말없이 취소되면 저장된 줄 안다
       onOpenAutoFocus={(event) => {
@@ -61,10 +78,15 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
   }, [removed, ask])
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  /** 비밀번호 칸에 적은 것이 있다. 값은 여기 두지 않는다 */
+  const [typed, setTyped] = useState(false)
   useEffect(() => {
     setError(undefined)
     setBusy(false)
+    setTyped(false)
   }, [ask])
+  // [빼고 다운로드]가 있는 창은 비밀번호를 적어야 주 단추가 눌린다
+  const empty = Boolean(ask.without) && ask.needsPassword && !typed
 
   const submit = async (): Promise<void> => {
     if (busy) return
@@ -74,6 +96,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
     if (input.value.length > sudoPasswordMaxChars) return setError(`비밀번호가 너무 길어요. ${sudoPasswordMaxChars}자까지예요`)
     const value = input.value
     input.value = ''
+    setTyped(false)
     setBusy(true)
     setError(undefined)
     const result = await api.files.unlock(ask.serverId, value)
@@ -93,9 +116,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
         void submit()
       }}
     >
-      <p className="text-body text-ink-secondary">
-        {ask.work ? WORK[ask.work].body : ask.save ? (ask.save.uid === 0 ? 'root 소유 파일이라 일반 권한으로는 저장할 수 없어요.' : '일반 권한으로는 저장할 수 없어요.') : '일반 권한으로는 열 수 없어요.'}
-      </p>
+      <p className="text-body text-ink-secondary">{bodyOf(ask)}</p>
       {ask.needsPassword && (
         <PasswordInput
           ref={password}
@@ -104,14 +125,20 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
           hint={`마지막으로 쓴 뒤 ${Math.round(adminIdleMs / minuteMs)}분, 길어도 ${Math.round(adminMaxMs / (60 * minuteMs))}시간만 기억해요`}
           error={error}
           readOnly={busy}
+          onChange={(event) => setTyped(event.currentTarget.value !== '')}
         />
       )}
       <Target ask={ask} server={serverLabel(kept.current)} />
-      <div className="mt-1 flex items-center justify-end gap-2">
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
         <Button ref={cancel} type="button" onClick={() => ask.done(false)}>
           취소
         </Button>
-        <Button ref={confirm} type="submit" variant="primary" disabled={busy}>
+        {ask.without && (
+          <Button type="button" onClick={ask.without}>
+            빼고 다운로드
+          </Button>
+        )}
+        <Button ref={confirm} type="submit" variant="primary" disabled={busy || empty}>
           {/* 두 글을 겹쳐 두어 바뀌어도 버튼의 너비가 같다 */}
           <span className="grid justify-items-center">
             <span className={cx('col-start-1 row-start-1', busy && 'invisible')}>{ask.work ? WORK[ask.work].button : ask.save ? '관리자 권한으로 저장' : '관리자 권한으로 열기'}</span>
@@ -127,14 +154,17 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
 }
 
 /** 어느 서버의 무엇에 root로 하는 일인지 */
-function Target({ ask: { path, save, work }, server }: { ask: SudoAsk; server: string }) {
+function Target({ ask: { path, save, work, transfer }, server }: { ask: SudoAsk; server: string }) {
   const rights = save?.mode ? `권한 ${(save.mode & 0o7777).toString(8).padStart(3, '0')}` : '권한'
   return (
     <dl className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-1 rounded-md border border-line bg-bg px-3 py-2.5 text-small">
       <dt className="text-ink-muted">서버</dt>
       <dd className="break-all">{server}</dd>
-      <dt className="text-ink-muted">{save ? '파일' : work ? '자리' : '여는 곳'}</dt>
-      <dd className="font-mono break-all">{revealed(path)}</dd>
+      <dt className="text-ink-muted">{save ? '파일' : work === 'upload' ? '올릴 곳' : work === 'download' ? '받을 것' : work ? '자리' : '여는 곳'}</dt>
+      <dd className="font-mono break-all">
+        {revealed(path)}
+        {work === 'download' && transfer && transfer.items.length > 1 && <span className="font-sans"> 외 {(transfer.items.length - 1).toLocaleString('ko-KR')}개</span>}
+      </dd>
       {save && (
         <>
           <dt className="text-ink-muted">유지</dt>

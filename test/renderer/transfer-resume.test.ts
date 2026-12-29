@@ -48,9 +48,9 @@ test('멈춘 줄의 글과 색과 단추', () => {
 
 test('묻는 줄과 실패한 줄', () => {
   const source = line({ state: 'asking', ask: { kind: 'source', count: 1 } })
-  assert.deepEqual(shown(source), ['멈춘 사이 이 Mac의 파일이 바뀌었어요', 'warning', '처음부터 다시 업로드'])
-  assert.deepEqual(shown({ ...source, direction: 'download' }), ['멈춘 사이 서버의 파일이 바뀌었어요', 'warning', '처음부터 다시 다운로드'])
-  assert.deepEqual(shown(line({ state: 'asking', ask: { kind: 'target', count: 1 } })), ['멈춘 사이 덮어쓸 파일이 바뀌었어요', 'warning', '그래도 덮어쓰기'])
+  assert.deepEqual(shown(source), ['이 Mac의 파일이 그사이 바뀌었어요', 'warning', '처음부터 다시 업로드'])
+  assert.deepEqual(shown({ ...source, direction: 'download' }), ['서버의 파일이 그사이 바뀌었어요', 'warning', '처음부터 다시 다운로드'])
+  assert.deepEqual(shown(line({ state: 'asking', ask: { kind: 'target', count: 1 } })), ['덮어쓸 파일이 그사이 바뀌었어요', 'warning', '그래도 덮어쓰기'])
   const many = line({ state: 'asking', isFolder: true, ask: { kind: 'target', count: 3, places: ['a/b', 'c'] } })
   // 폴더는 어느 쪽의 몇 개인지 말한다
   const sends = line({ state: 'asking', isFolder: true, ask: { kind: 'source', count: 2 } })

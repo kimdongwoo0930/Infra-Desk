@@ -18,6 +18,8 @@ import { useWork } from '../files/store'
 import { applied, bySetting, reached, restOf, toAsk, type Do, type OnSameName } from './answers'
 import { active, detailText, percentOf, sampled, skippedText, speedOf, wordsOf, type Sample } from './format'
 import { uploadEnded } from './uploaded'
+import { showMacHow } from '../sudo/macHow'
+import { askTransfer } from '../sudo/ask'
 
 export interface Row extends Transfer {
   /** 뒤로 가지 않는다 */
@@ -152,7 +154,7 @@ function tellRestored(restored: Transfer[]): void {
     tone: 'warning',
     title: `멈춘 전송이 ${lines.length}개 있어요`,
     body: `${server} · ${shortName(revealed(one.name))}${lines.length > 1 ? ` 외 ${lines.length - 1}개` : ''}`,
-    actions: [{ label: '모두 이어서', onClick: () => servers.forEach(resumeAll) }, viewAction(one.serverId)]
+    actions: [{ label: '모두 이어서', onClick: () => void resumeAll(...servers) }, viewAction(one.serverId)]
   })
 }
 
@@ -170,10 +172,76 @@ export function watchTransfers(): () => void {
   }
 }
 
-export const resumeTransfer = (id: number, answer?: 'source' | 'target', count?: number): void =>
-  // 관리자 비밀번호를 받는 창은 다음 조각이다
-  void api.transfers.resume(id, answer, count).then((result) => void (result.ok || warn('권한이 없어요')))
-export const resumeAll = (serverId: string): void => void api.transfers.resumeAll(serverId)
+/** 창의 표에 적는 것: 업로드는 올릴 폴더, 다운로드는 줄의 이름(서버의 경로는 화면이 모른다) */
+const askLine = async (line: Transfer, must: boolean): Promise<boolean> =>
+  (await askTransfer(line.serverId, line.direction, { items: [line.direction === 'upload' ? (line.folder ?? '') : line.name], must })) === 'admin'
+
+/** 창 한 번이 맡는 줄: 업로드는 폴더마다, 다운로드는 서버마다 */
+const coverKey = (line: Transfer): string => `${line.serverId}\0${line.direction}\0${line.direction === 'upload' ? line.folder : ''}`
+
+/** 줄 하나를 이어 한다. 앱이 창을 거치라고 하면 띄운다. false면 사용자가 창을 닫았다 */
+async function resumeLine(line: Transfer, answer?: 'source' | 'target', count?: number, covered?: Set<string>): Promise<boolean> {
+  if (!covered?.has(coverKey(line))) {
+    const result = await api.transfers.resume(line.id, answer, count)
+    if (result.ok) return true
+    if (result.code !== 'need-admin') {
+      warn(result.message)
+      return true
+    }
+    if (!(await askLine(line, true))) return false
+    covered?.add(coverKey(line))
+  }
+  // 답은 창을 거친 뒤에도 그대로
+  const result = await api.transfers.resume(line.id, answer, count, true)
+  if (!result.ok) warn(result.message)
+  return true
+}
+
+/** 창이 뜬 줄에 또 누른 것은 흘린다 */
+const resuming = new Set<number>()
+
+export async function resumeTransfer(line: Transfer, answer?: 'source' | 'target', count?: number): Promise<void> {
+  if (resuming.has(line.id)) return
+  resuming.add(line.id)
+  try {
+    await resumeLine(line, answer, count)
+  } finally {
+    resuming.delete(line.id)
+  }
+}
+
+/** [관리자로 다시 시도] */
+export async function retryAsAdmin(line: Transfer): Promise<void> {
+  if (resuming.has(line.id)) return
+  resuming.add(line.id)
+  try {
+    if (!(await askLine(line, false))) return
+    const result = await api.transfers.resume(line.id, undefined, undefined, true)
+    if (!result.ok) warn(result.message)
+  } finally {
+    resuming.delete(line.id)
+  }
+}
+
+let resumingAll = false
+
+/** [모두 이어서]: 먼저 묻지 않고 할 수 있는 것을, 그다음 남은 관리자 줄을 하나씩. 창을 닫으면 거기서 그만둔다 */
+export async function resumeAll(...serverIds: string[]): Promise<void> {
+  if (resumingAll) return
+  resumingAll = true
+  try {
+    await Promise.all(serverIds.map((serverId) => api.transfers.resumeAll(serverId)))
+    const waiting = (all: Transfer[]): Transfer[] => all.filter((t) => serverIds.includes(t.serverId) && t.state === 'paused' && t.needsPassword)
+    const covered = new Set<string>()
+    for (const { id } of waiting(await api.transfers.list())) {
+      // 앞의 창이 떠 있는 동안 지웠거나 이어졌을 수 있다
+      const line = waiting(await api.transfers.list()).find((t) => t.id === id)
+      if (line && !(await resumeLine(line, undefined, undefined, covered))) return
+    }
+  } finally {
+    resumingAll = false
+  }
+}
 export const cancelTransfer = (id: number): void => void api.transfers.cancel(id)
 export const removeTransfer = (id: number): void => void api.transfers.remove(id)
 export const cancelAll = (serverId: string): void => void api.transfers.cancelAll(serverId)
@@ -190,6 +258,8 @@ export async function reveal(id: number): Promise<void> {
 interface Way {
   direction: Transfer['direction']
   folder: string
+  /** 다운로드만. 고른 것 */
+  paths?: string[]
 }
 
 /** 서버마다 살펴보고 묻는 것은 하나씩. 앞의 것이 끝나면 다음 것 */
@@ -226,8 +296,9 @@ function inTurn(serverId: string, way: Way, look: Look, picked?: string): Promis
   return next
 }
 
-/** 받는 폴더가 없으면 설정에서 고를 수 있게 */
+/** 받는 폴더가 없으면 설정에서 고를 수 있게. 맥이 막은 폴더는 여는 방법을 */
 function refused(code: string, message: string): void {
+  if (code === 'mac-protected') return notify({ tag: 'transfer', tone: 'warning', title: message, actions: [{ label: '여는 방법', onClick: showMacHow }] })
   if (code !== 'folder-missing') return warn(message)
   const open = (): void => {
     openSettings()
@@ -249,13 +320,39 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
     slow = setTimeout(() => current() && useTransfers.setState((s) => ({ looking: { ...s.looking, [serverId]: way.direction } })), removeLookNoticeMs)
   }
   const words = wordsOf(way.direction)
-  try {
-    const look = await find(slowFrom)
+  const drop = (): void => void api.transfers.lookCancel(serverId)
+  /** 창에서 그러라고 한 뒤에 다시 살펴본다 */
+  const asAdmin = async (): Promise<Result<DownloadLook>> => {
+    slowFrom()
+    const again = await api.transfers.lookAsAdmin(serverId)
     clearTimeout(slow)
     hideLooking(serverId)
+    return again
+  }
+  try {
+    let look = await find(slowFrom)
+    clearTimeout(slow)
+    hideLooking(serverId)
+    if (current() && look) {
+      const items = way.direction === 'upload' ? [way.folder] : (way.paths ?? [])
+      if (!look.ok && look.code === 'need-admin') {
+        // 창을 닫았으면 아무것도 하지 않고 알림도 없다
+        if ((await askTransfer(serverId, way.direction, { items })) !== 'admin' || !current()) return drop()
+        look = await asAdmin()
+        // 다시 살펴보고도 못 한 것은 main에 남기지 않는다
+        if (!look.ok) drop()
+      } else if (look.ok && look.value.needsAdmin) {
+        const choice = await askTransfer(serverId, way.direction, { items, denied: look.value.skipped.denied })
+        if (choice === 'closed' || !current()) return drop()
+        if (choice === 'admin') {
+          look = await asAdmin()
+          if (!look.ok) drop()
+        }
+      }
+    }
     if (!current()) {
       // 고르는 창이 뜬 채 그만둔 것
-      if (look?.ok) void api.transfers.lookCancel(serverId)
+      if (look?.ok) drop()
       return
     }
     if (!look) return
@@ -299,7 +396,7 @@ export async function download(serverId: string, paths: string[]): Promise<void>
   // 똑같은 것을 또 누른 것만 흘린다
   if (mine.has(picked)) return
   mine.add(picked)
-  const way: Way = { direction: 'download', folder: downloadDir() }
+  const way: Way = { direction: 'download', folder: downloadDir(), paths }
   try {
     await inTurn(
       serverId,
