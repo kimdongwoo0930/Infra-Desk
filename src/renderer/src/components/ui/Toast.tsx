@@ -17,7 +17,7 @@ export interface ToastData {
   body?: string
   icon?: ReactNode
   /** 두 개까지 */
-  actions?: { label: string; onClick: () => void }[]
+  actions?: { label: string; icon?: ReactNode; onClick: () => void }[]
 }
 
 const tones: Record<ToastTone, { className: string; icon: ReactNode }> = {
@@ -159,7 +159,7 @@ function Toast({
         {toast.actions && (
           <div className="mt-2 flex gap-2">
             {toast.actions.slice(0, toastMaxActions).map((action) => (
-              <Button key={action.label} size="sm" onClick={action.onClick}>
+              <Button key={action.label} size="sm" icon={action.icon} onClick={action.onClick}>
                 {action.label}
               </Button>
             ))}

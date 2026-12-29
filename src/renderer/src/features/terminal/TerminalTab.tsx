@@ -1,5 +1,5 @@
 // 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
-import { CircleAlert, Unplug } from 'lucide-react'
+import { CircleAlert, Copy, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { InstallResult, Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart, TerminalState } from '../../../../shared/models'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
@@ -165,7 +165,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
               tone: 'warning',
               title: '이 셸에는 명령을 대신 넣을 수 없어요',
               body: '직접 입력해 주세요',
-              ...(command && { actions: [{ label: '명령 복사', onClick: () => window.api.copyText(command) }] })
+              ...(command && { actions: [{ label: '명령 복사', icon: <Copy />, onClick: () => window.api.copyText(command) }] })
             })
           }
           onFullScreen={setFullScreen}
