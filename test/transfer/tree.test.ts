@@ -1,9 +1,10 @@
 // 시험 도우미 namesUnder: 안쪽 폴더가 생겼다 없어지는 사이에도 읽는다
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import fs, { mkdirSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
 
@@ -37,3 +38,41 @@ test('다른 프로세스가 안쪽 폴더를 쉬지 않고 만들고 지워도 
 test('맨 위 폴더가 없으면 던진다', () => {
   assert.throws(() => namesUnder(join(tempDir(), 'none')), { code: 'ENOENT' })
 })
+
+/** readdirSync가 처음 times번은 at에서 code로 실패하게. 부른 수를 돌려준다 */
+function failing(t: TestContext, code: string, at: string, times: number): () => number {
+  const read = fs.readdirSync
+  const mocked = t.mock.method(fs, 'readdirSync', (...args: Parameters<typeof read>) => {
+    if (mocked.mock.callCount() < times) throw Object.assign(new Error(code), { code, path: at })
+    return read(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  })
+  return () => mocked.mock.callCount()
+}
+
+for (const code of ['EPERM', 'EBUSY']) {
+  test(`안쪽 폴더의 ${code}는 다시 읽고, 끝내 안 되면 던진다. 맨 위의 것은 바로 던진다`, async (t) => {
+    const dir = tempDir()
+    const inner = join(dir, 'inner')
+    mkdirSync(inner)
+    await t.test('잠깐', (t) => {
+      const calls = failing(t, code, inner, 3)
+      assert.deepEqual(namesUnder(dir), ['inner'])
+      assert.equal(calls(), 4)
+    })
+    await t.test('내내', (t) => {
+      const calls = failing(t, code, inner, Infinity)
+      assert.throws(() => namesUnder(dir), { code })
+      assert.equal(calls(), 50)
+    })
+    await t.test('맨 위', (t) => {
+      const calls = failing(t, code, dir, Infinity)
+      assert.throws(() => namesUnder(dir), { code })
+      assert.equal(calls(), 1)
+    })
+  })
+}

@@ -13,7 +13,12 @@ export function namesUnder(dir: string): string[] {
     try {
       return readdirSync(dir, { recursive: true, encoding: 'utf8' })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || left <= 1 || !existsSync(dir)) throw error
+      const { code, path } = error as NodeJS.ErrnoException
+      // Windows는 지우는 중인 폴더를 열면 EPERM이나 EBUSY를 준다. 맨 위에서 난 것은 그런 것으로 보지 않는다
+      const vanishing = code === 'ENOENT' || ((code === 'EPERM' || code === 'EBUSY') && path !== undefined && path !== dir)
+      if (!vanishing || left <= 1 || !existsSync(dir)) throw error
+      // 쉬지 않으면 다 지워지기 전에 횟수를 다 쓴다. 정말 권한이 없는 폴더는 끝내 던진다
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
     }
   }
 }
