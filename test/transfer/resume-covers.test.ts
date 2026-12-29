@@ -8,7 +8,7 @@ import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
 import { boxed } from './setup'
-import { skip, MB, SIZE, options, slow, sha, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
+import { skip, MB, SIZE, options, sha, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
 
 test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 전에 묻고, 답하면 덮는다', { skip }, async (t) => {
   const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
