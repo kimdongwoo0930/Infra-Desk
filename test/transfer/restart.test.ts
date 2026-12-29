@@ -189,3 +189,36 @@ test('작은 파일을 덮던 줄을 둔 채 껐다 켜도 서버에 빈 임시 
   assert.equal(sha(s.at('conf')), sha(local))
   assert.deepEqual(readdirSync(s.at()), ['conf'])
 })
+
+test('적을 것이 없는 채로 끄면 저장을 세우지 않는다. 옮기던 중이면 세운다', { skip }, async (t) => {
+  const { s, app, options, state } = await ready(t)
+  const quit = async (running: typeof app): Promise<boolean> => {
+    running.closeAll()
+    const { saving } = running
+    await running.idle()
+    return saving
+  }
+  // 전송을 한 번도 안 한 앱
+  const fresh = s.reopen({ ...options, dataDir: tempDir() })
+  await fresh.loaded
+  await fresh.idle()
+  assert.equal(await quit(fresh), false)
+
+  writeFileSync(s.at('small'), 'small')
+  const look = ok(await app.look(s.id, [s.at('small')]))
+  ok(await app.start(s.id, look.ticket, []))
+  await until(() => app.list()[0]!.state === 'done' && !app.saving && JSON.parse(state()).lines.length === 0, '다 적음')
+  await app.idle()
+  assert.equal(await quit(app), false)
+
+  const again = s.reopen(options)
+  t.after(() => again.closeAll())
+  await again.loaded
+  await again.idle()
+  writeFileSync(s.at('big'), randomBytes(SIZE))
+  const big = ok(await again.look(s.id, [s.at('big')]))
+  ok(await again.start(s.id, big.ticket, []))
+  await until(() => again.list()[0]!.bytesDone >= SIZE / 4, '얼마쯤')
+  assert.equal(await quit(again), true)
+})
+

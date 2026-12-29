@@ -151,27 +151,48 @@ export function createStore({ dir, snapshot, writePlan, saveMs = resumeSaveMs }:
   let closed = false
   /** 적어 둔 것이 있다. 없으면 폴더도 만들지 않는다 */
   let exists = false
+  /** 디스크의 state.json의 내용. 끌 때 같으면 다시 적지 않는다 */
+  let onDisk: string | undefined
   let tail = Promise.resolve()
   let saving = 0
   /** 줄에 서 있고 아직 시작하지 않은 것 */
   let queued = false
   let timer: NodeJS.Timeout | undefined
 
-  async function save({ lines, extras }: Snapshot): Promise<void> {
-    if (!exists && !lines.length && !Object.values(extras).some((value) => Array.isArray(value) && value.length)) return
+  const nothing = ({ lines, extras }: Snapshot): boolean => !lines.length && !Object.values(extras).some((value) => Array.isArray(value) && value.length)
+
+  const content = ({ extras }: Snapshot, lines: object[]): string => JSON.stringify({ version: VERSION, ...extras, lines })
+  const entry = ({ line, work }: Snapshot['lines'][number], key: string): object => ({ ...line, key, paths: work.folderPaths?.() ?? [] })
+
+  /** 적어도 디스크가 달라지지 않는다 */
+  function saved(now: Snapshot): boolean {
+    if (!exists && nothing(now)) return true
+    const out = now.lines.flatMap((one) => {
+      const key = keys.get(one.work)
+      return key && written.has(key) ? [entry(one, key)] : []
+    })
+    return out.length === now.lines.length && content(now, out) === onDisk
+  }
+
+  async function save(current: Snapshot): Promise<void> {
+    const { lines } = current
+    if (!exists && nothing(current)) return
     ensureDir(dir)
     exists = true
     const out: object[] = []
-    for (const { line, work } of lines) {
+    for (const one of lines) {
+      const { work } = one
       let key = keys.get(work)
       if (!key) keys.set(work, (key = randomBytes(12).toString('hex')))
       if (!written.has(key)) {
         await writeAtomic(join(dir, planName(key)), '', (handle) => writePlan(work, (chunk) => handle.writeFile(chunk, 'utf8')))
         written.add(key)
       }
-      out.push({ ...line, key, paths: work.folderPaths?.() ?? [] })
+      out.push(entry(one, key))
     }
-    await writeAtomic(join(dir, STATE), JSON.stringify({ version: VERSION, ...extras, lines: out }))
+    const text = content(current, out)
+    await writeAtomic(join(dir, STATE), text)
+    onDisk = text
     const used = new Set(out.map((one) => planName((one as { key: string }).key)))
     for (const name of await readdir(dir)) {
       if (!PLAN.test(name) || used.has(name)) continue
@@ -270,6 +291,8 @@ export function createStore({ dir, snapshot, writePlan, saveMs = resumeSaveMs }:
       clearTimeout(timer)
       if (!ready) return
       const last = snapshot()
+      // 바뀐 것이 없으면 세우지 않는다. 세우면 앱이 끄기를 한 번 막는다. 적는 중이면 그 뒤에 이것이 적혀야 한다
+      if (!saving && saved(last)) return
       enqueue(() => last)
     },
     get busy(): boolean {

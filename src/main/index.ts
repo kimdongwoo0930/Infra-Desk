@@ -21,6 +21,7 @@ import { watchRenderer } from './app/rendererGuard'
 import { quitChannels } from './quit/channels'
 import { askSilent, blocksAppQuit, busyFor, createWindowless, type ShowQuestion } from './quit/ask'
 import { createDrain, type Work } from './quit/drain'
+import { flushBeforeQuit, quitSoon } from './quit/flush'
 import { createUnsavedGuard, type GuardedWindow } from './quit/guard'
 import { titleBarOverlay, watchFullScreen, windowChrome } from './app/windowChrome'
 import { sendTo, sendToWindows } from './ipc/send'
@@ -139,10 +140,13 @@ const work = (): Work => ({
   failed: services.files.work.failed()
 })
 
-// [전송 끝나면 끄기]의 기다림
-const drain = createDrain(work, () => app.quit(), quitDrainPollMs, () => sendToWindows(EVENTS.quitChanged))
+/** 묻거나 기다린 뒤에 다시 끄는 길 */
+const quitAgain = (): void => quitSoon(() => app.quit())
 
-const unsaved = createUnsavedGuard(() => app.quit(), quitSilentMs, (reason) => busyFor(reason, platform().os, work()), () => drain.start())
+// [전송 끝나면 끄기]의 기다림
+const drain = createDrain(work, quitAgain, quitDrainPollMs, () => sendToWindows(EVENTS.quitChanged))
+
+const unsaved = createUnsavedGuard(quitAgain, quitSilentMs, (reason) => busyFor(reason, platform().os, work()), () => drain.start())
 
 const showOn =
   (window?: BrowserWindow): ShowQuestion =>
@@ -159,7 +163,7 @@ const guarded = (window: BrowserWindow): GuardedWindow => ({
   close: () => window.close()
 })
 
-const windowless = createWindowless(showOn(), work, drain, () => app.quit())
+const windowless = createWindowless(showOn(), work, drain, quitAgain)
 
 function handleUnsaved(): void {
   ipcMain.on(IPC.unsaved, (event, names: unknown) => {
@@ -314,7 +318,14 @@ app.on('will-quit', (event) => {
   services.pool.closeAll()
   services.checks.cancelAll()
   // 그만둔 명령의 기록까지 위에서 줄에 섰다
-  if (!services.data.busy && !services.commandLog.busy && !services.transfers.saving) return
-  event.preventDefault()
-  void Promise.all([services.data.idle(), services.commandLog.idle(), services.transfers.idle()]).finally(() => app.quit())
+  const { data, commandLog, transfers } = services
+  flushBeforeQuit(
+    event,
+    [
+      { busy: () => data.busy, idle: () => data.idle() },
+      { busy: () => commandLog.busy, idle: () => commandLog.idle() },
+      { busy: () => transfers.saving, idle: () => transfers.idle() }
+    ],
+    () => app.quit()
+  )
 })
