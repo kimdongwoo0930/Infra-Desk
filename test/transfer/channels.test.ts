@@ -12,7 +12,7 @@ const FILES = 300
 const name = (n: number): string => `f${String(n).padStart(3, '0')}`
 
 /** 300개가 든 폴더를 덮어쓰다 끊고, 저절로 이어서 끝낸다 */
-async function cutFolderOverwrite(t: TestContext, how: 'cut' | 'silent', maxSessions?: number) {
+async function cutFolderOverwrite(t: TestContext, how: 'cut' | 'silent' | 'none', maxSessions?: number) {
   const s = await boxed(t, { online: () => true, retryMs: [200], busyRetryMs: 300, replaceWait: { pollMs: 100, maxMs: 15_000 }, idleMs: () => 60_000 }, { bin: true, slow: { delayMs: maxSessions === undefined ? 30 : 5 }, maxSessions })
   const flag = join(s.server.box, 'slow')
   mkdirSync(join(s.server.box, 'bin'), { recursive: true })
@@ -30,9 +30,11 @@ async function cutFolderOverwrite(t: TestContext, how: 'cut' | 'silent', maxSess
   ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key, existing }) => ({ key, do: existing === 'dir' ? ('merge' as const) : ('overwrite' as const) }))))
   const line = () => s.transfers.list()[0]!
   await until(() => line().finishing === true, '덮어쓰는 중', 20_000)
-  if (how === 'cut') s.proxy!.cut()
-  else s.proxy!.freeze()
-  await until(() => line().state === 'paused', '멈춤', 30_000)
+  if (how !== 'none') {
+    if (how === 'cut') s.proxy!.cut()
+    else s.proxy!.freeze()
+    await until(() => line().state === 'paused', '멈춤', 30_000)
+  }
   await until(() => !['paused', 'running', 'waiting'].includes(line().state), '이어서 끝남', 60_000)
   const wrong = [...Array(FILES).keys()].filter((n) => !readFileSync(s.at('many', name(n)), 'utf8').startsWith(`new ${n} `))
   return { s, line: line(), wrong }
@@ -47,6 +49,12 @@ describe('채널의 상한', { concurrency: true }, () => {
 
   test('말없이 죽은 연결에서도 같다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
     const { line, wrong } = await cutFolderOverwrite(t, 'silent')
+    assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
+  })
+
+  // SFTP 채널이 자리를 다 쥐면 글을 돌릴 채널이 없다. 곧 덜 열고 다시 한다
+  test('채널을 3개만 주는 서버에서는 끊기지 않아도 끝까지 된다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+    const { line, wrong } = await cutFolderOverwrite(t, 'none', 3)
     assert.deepEqual([line.state, line.message, line.ask, wrong.length], ['done', undefined, undefined, 0])
   })
 

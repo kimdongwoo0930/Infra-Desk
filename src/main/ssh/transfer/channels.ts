@@ -38,6 +38,8 @@ export async function inTurn(connection: object, signal: AbortSignal, send: () =
   let gate = gates.get(connection)
   if (!gate) gates.set(connection, (gate = { running: 0, max: transferScriptsMax, waiting: new Set() }))
   let alone = 0
+  /** 이 글에 앞서 모자란 적이 있는 연결. 이 글이 다시 해 본 것은 거듭으로 세지 않는다 */
+  const before = gate.tight === true
   for (;;) {
     while (gate.running >= gate.max && !signal.aborted) await freed(gate, signal)
     if (signal.aborted) return { ok: false, code: 'cancelled' }
@@ -50,8 +52,7 @@ export async function inTurn(connection: object, signal: AbortSignal, send: () =
       for (const wake of [...gate.waiting]) wake()
     }
     if (result.ok || !result.noChannel) return result
-    // 처음이면 곧 다시 해 볼 만하다. 거듭이면 한참 뒤에
-    const before = gate.tight === true
+    // 처음이면 곧 다시 해 볼 만하다(그때는 SFTP 채널을 덜 연다). 거듭이면 한참 뒤에
     gate.tight = true
     if (gate.running > 0) {
       gate.max = Math.min(gate.max, gate.running)
@@ -59,7 +60,7 @@ export async function inTurn(connection: object, signal: AbortSignal, send: () =
     }
     gate.max = 1
     const wait = transferChannelRetryMs[alone++]
-    if (wait === undefined) throw new Interrupted(before, NO_CHANNEL)
+    if (wait === undefined) throw new Interrupted(before || 'soon', NO_CHANNEL)
     await delay(wait, undefined, { signal }).catch(() => {})
   }
 }

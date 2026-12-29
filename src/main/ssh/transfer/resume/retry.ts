@@ -40,14 +40,14 @@ export function createRetry({ online, run, delays, resetBytes, resetMs, busyMs }
     moved(serverId: string, bytes: number): void {
       of(serverId).moved += bytes
     },
-    /** 끊겼다. busy: 연결은 되는데 서버가 아직 앞의 일을 한다(횟수를 쓰지 않는다) */
-    lost(serverId: string, busy = false): void {
+    /** 끊겼다. busy: 연결은 되는데 서버가 아직 앞의 일을 한다(횟수를 쓰지 않는다). 'soon'은 곧 해 볼 만한 것 */
+    lost(serverId: string, busy: boolean | 'soon' = false): void {
       const count = of(serverId)
       if (count.moved >= resetBytes || (count.since !== undefined && performance.now() - count.since >= resetMs)) count.used = 0
       count.since = undefined
       count.moved = 0
       if (count.timer || !online(serverId)) return
-      const delay = busy ? busyMs : delays[count.used]
+      const delay = busy === 'soon' ? delays[0] : busy ? busyMs : delays[count.used]
       if (delay === undefined) return
       count.timer = setTimeout(() => {
         count.timer = undefined

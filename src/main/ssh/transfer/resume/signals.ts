@@ -12,8 +12,9 @@ export class AskError extends Error {
 
 /** 마치지 못했고 나중에 이어 한다. busy: 연결은 되는데 서버가 아직 앞의 일을 한다 */
 export class Interrupted extends Error {
-  readonly busy: boolean
-  constructor(busy = false, message = '') {
+  /** true는 서버가 아직 앞의 일을 해서 한참 뒤에, 'soon'은 곧 한 번 더(둘 다 횟수를 쓰지 않는다) */
+  readonly busy: boolean | 'soon'
+  constructor(busy: boolean | 'soon' = false, message = '') {
     super(message)
     this.busy = busy
   }
