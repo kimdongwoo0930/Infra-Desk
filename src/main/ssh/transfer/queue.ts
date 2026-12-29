@@ -114,8 +114,8 @@ interface Line {
   swept?: Promise<void>
   /** 마무리한 뒤에 끝 상태를 알리는 일 */
   told?: Promise<void>
-  /** 멈춘 것을 다시 돌려 달라고 했는데 앞의 파일이 아직 정리 중이다 */
-  again?: true
+  /** 멈춘 것을 다시 돌려 달라고 했는데 앞의 파일이 아직 정리 중이다. 누가 시켰는지에 따라 로그인이 다르다 */
+  again?: 'user' | 'auto'
 }
 
 interface Look {
@@ -372,9 +372,9 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   const mustAsk = (line: Line): boolean =>
     Boolean(line.admin) && (!admin || Boolean(line.restored) || !admin.silent(line.server) || (line.shown.direction === 'upload' && !admin.isConfirmed(line.server.id, `dir:${line.shown.folder}`)))
 
-  function restart(line: Line): void {
-    // 앞의 파일들이 아직 정리 중이다. 끝나면 돌린다
-    if (line.active > 0) return void (line.again = true)
+  function restart(line: Line, by: 'user' | 'auto'): void {
+    // 앞의 파일들이 아직 정리 중이다. 끝나면 돌린다. 사용자가 시킨 것은 저절로 한 것이 덮지 않는다
+    if (line.active > 0) return void (line.again = line.again === 'user' ? 'user' : by)
     delete line.again
     const now = data.servers.get(line.server.id)
     if (!now || !sameBound(line.bound, boundTo(now))) return stop(line, '서버 정보가 바뀌었어요')
@@ -404,20 +404,31 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
 
   function resumeAuto(serverId: string): void {
-    for (const line of lines.values()) {
-      if (line.server.id !== serverId || line.shown.state !== 'paused' || !line.shown.auto) continue
-      // 관리자 줄은 묻지 않고 할 수 있을 때만 저절로
-      if (line.admin && !admin?.silent(line.server)) {
-        delete line.shown.auto
-        line.shown.message = NEED_PASSWORD
-        line.shown.needsPassword = true
-        update()
-        continue
-      }
-      // 저절로 이어 할 줄이 있을 때만. restart가 연결을 시작하기 전에
-      quiet.add(serverId)
-      restart(line)
+    for (const line of lines.values()) if (line.server.id === serverId && line.shown.state === 'paused' && line.shown.auto) restartAuto(line)
+  }
+
+  function restartAuto(line: Line): void {
+    // 관리자 줄은 묻지 않고 할 수 있을 때만 저절로
+    if (line.admin && !admin?.silent(line.server)) {
+      delete line.shown.auto
+      line.shown.message = NEED_PASSWORD
+      line.shown.needsPassword = true
+      update()
+      return
     }
+    // 저절로 이어 할 줄이 있을 때만. restart가 연결을 시작하기 전에
+    quiet.add(line.server.id)
+    restart(line, 'auto')
+  }
+
+  /** 앞의 파일이 다 정리됐다. 그사이 연결이 없어졌을 수 있어서, 저절로 한 것은 다시 본다 */
+  function restartAgain(line: Line): void {
+    const by = line.again
+    delete line.again
+    if (by === 'user') {
+      quiet.delete(line.server.id)
+      restart(line, by)
+    } else if (online(line.server.id) && line.shown.auto) restartAuto(line)
   }
 
   /** 파일이 하나 끝날 때마다. 남은 것이 없으면 줄의 끝을 정한다 */
@@ -540,7 +551,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     }
     wrapUp(line)
     if (line.active === 0 && !(open(line) && line.ledger.pending)) releaseRoot(line)
-    if (line.again && line.active === 0 && line.shown.state === 'paused') restart(line)
+    if (line.again && line.active === 0 && line.shown.state === 'paused') restartAgain(line)
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */
@@ -970,17 +981,17 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         return done
       }
       delete shown.ask
-      restart(line)
+      restart(line, 'user')
       return done
     }
-    if (shown.state === 'paused') restart(line)
+    if (shown.state === 'paused') restart(line, 'user')
     else if (shown.state === 'stopped' && (shown.left || shown.canAdmin)) {
       ledger.retryFailed()
       line.failed = 0
       line.firstReason = undefined
       delete shown.failures
       shown.state = 'paused'
-      restart(line)
+      restart(line, 'user')
     }
     return done
   }
