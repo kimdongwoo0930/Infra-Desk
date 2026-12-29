@@ -1,7 +1,10 @@
 // 업로드: 이 PC에서 훑고, 서버의 폴더와 견주고, 임시 파일로 올려 이름을 주거나 덮어쓴다
 import { folderMaxEntries } from '../../../config/serverFiles'
 import { replaceBaseMs, replaceBatchMax, replaceBatchMaxPathBytes, replaceMinBytesPerSecond, replaceWaitMaxMs, replaceWaitPollMs, resumeMinBytes, resumeTailBytes, transferChunkBytes, transferFolderParallel, transferMaxDepth, transferMaxEntries, transferUploadParallel } from '../../../config/transfer'
+import type { Server } from '../../../../shared/models/server'
 import type { Recorder } from '../../../log/record'
+import type { VerifiedConnection } from '../../connection/client'
+import type { Session } from '../../files/session'
 import type { DataService } from '../../../store/dataService'
 import type { ScanLimits } from '../download/scan'
 import type { Queue, Work } from '../queue'
@@ -39,7 +42,8 @@ export interface UploadOptions {
 export function createUploads({ data, use, useOpen, log, chunk = transferChunkBytes, uploadParallel = transferUploadParallel, scanLimits, listEntries = folderMaxEntries, replaceMax = replaceBatchMax, replaceWait = { pollMs: replaceWaitPollMs, maxMs: replaceWaitMaxMs }, serverFree = freeOn, resumeMin = resumeMinBytes, resumeTail = resumeTailBytes, recorded = () => Promise.resolve() }: UploadOptions) {
   const limits: ScanLimits = { entries: transferMaxEntries, depth: transferMaxDepth, parallel: transferFolderParallel, ...scanLimits }
   const temps = createTemps(data, recorded)
-  const { tidy, leftOn } = temps
+  const { leftOn } = temps
+  const tidy = (server: Server, session: Session, connection: VerifiedConnection): Promise<void> => temps.tidy(server, session, replacer.overwriting(server, session, connection))
 
   const replacer = createReplacer({
     recorded,

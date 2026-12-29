@@ -45,7 +45,7 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   filesPerServer?: number
   filesPerChannel?: number
   /** 채널이 열렸을 때와 닫기 전. 남긴 임시 파일을 지운다 */
-  tidy?: (server: Server, session: Session) => Promise<void>
+  tidy?: (server: Server, session: Session, connection: VerifiedConnection) => Promise<void>
   /** 저절로 하는 로그인. 없으면 connect */
   quietConnect?: QueueOptions['connect']
   /** 조회 연결이 연결돼 있다. 아니면 스스로 다시 하지 않는다 */
@@ -748,10 +748,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
         }
         const session = own ?? primary
         try {
-          await tidy?.(server, session)
+          await tidy?.(server, session, connection)
           await drain(serverId, session, connection, born)
           if (session.dead) pauseServer(serverId, fromOf(connection, born))
-          else await tidy?.(server, session)
+          else await tidy?.(server, session, connection)
         } finally {
           own?.drop()
         }
@@ -1054,7 +1054,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
      * 남긴 것을 치우는 일. 열린 전송 연결이 없어도 조회 연결이 돼 있는 서버에는 맺는다.
      * 저절로 하는 연결이라 로그인 창은 뜨지 않는다
      */
-    async useOnline<T>(server: Server, work: (session: Session) => Promise<T>): Promise<T> {
+    async useOnline<T>(server: Server, work: (session: Session, connection: VerifiedConnection) => Promise<T>): Promise<T> {
       if (links.isOpen(server) || !online(server.id)) return links.useOpen(server, work)
       quiet.add(server.id)
       return links.use(server, work)

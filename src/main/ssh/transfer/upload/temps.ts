@@ -13,6 +13,14 @@ import type { KeptTemps } from './plan'
 import { uploadError, UploadError } from './file'
 import { removeFolder, tempName, typeOf } from './remote'
 
+/** 결과를 못 받은 덮어쓰기. 그 글이 서버에서 아직 도는지 본다 */
+export interface Overwriting {
+  /** folder에 결과를 못 받은 것이 있다 */
+  unsure(folder: string): boolean
+  /** folder의 글이 끝났다고 확인했다. 물을 수 없으면 false */
+  ended(folder: string): Promise<boolean>
+}
+
 export function createTemps(data: DataService, recorded: () => Promise<void>) {
   /** 지우지 못한 우리 임시 파일과, 다 쓴 우리 임시 폴더. 그 서버의 다음 전송 연결에서 지운다 */
   const left = new Map<string, Map<string, Bound>>()
@@ -37,12 +45,14 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
   let keep = new Set<string>()
 
   /** 우리만 들어가는 그 폴더에서, 적어 둔 것이 아닌 우리 임시 파일만. .began이 있으면 하나뿐인 새 내용일 수 있어 둔다 */
-  async function sweepOrphans(session: Session, folder: string): Promise<boolean> {
+  async function sweepOrphans(session: Session, folder: string, overwriting: Overwriting): Promise<boolean> {
     try {
       const attrs = await session.lstat(folder)
       if (typeOf(attrs) !== S_IFDIR || (whole(attrsOf(attrs)['mode'], 0xffff) & 0o077) !== 0) return true
       const { entries, truncated } = await listFolder(session, folder, { entries: transferMaxEntries, ms: folderReadMaxMs, links: 0 })
       const names = new Set(entries.map((entry) => entry.name))
+      // run은 덮는 글이 남긴 것. 아직 돌면 그 글이 덮을 임시 파일이 여기 있다
+      if ((names.has('run') || overwriting.unsure(folder)) && !(await overwriting.ended(folder))) return false
       let all = !truncated
       for (const name of names) {
         const path = joinPath(folder, name)
@@ -56,13 +66,16 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     }
   }
 
-  async function tidy(server: Server, session: Session): Promise<void> {
+  async function tidy(server: Server, session: Session, overwriting: Overwriting): Promise<void> {
     const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean>): Promise<void> => {
       for (const [path, bound] of [...(paths ?? [])]) if (!session.dead && sameBound(bound, boundTo(server)) && (await remove(path))) paths!.delete(path)
     }
     // 파일 먼저, 그다음 빈 폴더
-    await each(orphans.get(server.id), (path) => sweepOrphans(session, path))
-    await each(left.get(server.id), (path) => removeTemp(session, path))
+    await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting))
+    await each(left.get(server.id), async (path) => {
+      const folder = path.slice(0, path.lastIndexOf('/')) || '/'
+      return (!overwriting.unsure(folder) || (await overwriting.ended(folder))) && removeTemp(session, path)
+    })
     await each(spent.get(server.id), (path) => removeFolder(session, path))
   }
 
@@ -103,18 +116,31 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     spend: (serverId: string, path: string, bound: Bound): void => note(spent, serverId, path, bound),
     tidy,
     privateFolder,
-    /** 그 서버에 지울 것을 적어 둔 게 있다 */
-    leftOn: (serverId: string): boolean => Boolean(left.get(serverId)?.size || spent.get(serverId)?.size || orphans.get(serverId)?.size),
+    /** 그 서버에 지금 치울 수 있는 것이 있다. 주소나 지문이 바뀐 것은 세지 않는다(그것 때문에 로그인하지 않는다) */
+    leftOn(server: Server): boolean {
+      const now = boundTo(server)
+      return [left, spent, orphans].some((map) => [...(map.get(server.id)?.values() ?? [])].some((bound) => sameBound(bound, now)))
+    },
     /** 적어 둘 것. 지운 서버의 것은 뺀다 */
     kept(): Pick<KeptTemps, 'left' | 'spent' | 'using'> {
       const entries = (map: Map<string, Map<string, Bound>>): KeptTemps['left'] => [...map].filter(([serverId, paths]) => paths.size && data.servers.get(serverId)).map(([serverId, paths]) => [serverId, [...paths]])
       return { left: entries(left), spent: [...entries(spent), ...entries(using)], using: [...entries(using), ...entries(orphans)] }
     },
+    /**
+     * 주소나 지문이 바뀐 서버의 것은 여기서(앱을 켤 때) 잊는다. 켜 둔 동안에는 두어, 고친 것을 되돌리면 치운다.
+     * 옛 주소의 파일은 앱이 더는 닿을 수 없다
+     */
     restore(saved: Pick<KeptTemps, 'left' | 'spent' | 'using'>, referenced: Set<string>): void {
       keep = referenced
-      for (const [serverId, paths] of saved.using) for (const [path, bound] of paths) note(orphans, serverId, path, bound)
-      for (const [serverId, paths] of saved.left) for (const [path, bound] of paths) remember(serverId, path, bound)
-      for (const [serverId, paths] of saved.spent) for (const [path, bound] of paths) note(spent, serverId, path, bound)
+      const each = (list: KeptTemps['left'], put: (serverId: string, path: string, bound: Bound) => void): void => {
+        for (const [serverId, paths] of list) {
+          const server = data.servers.get(serverId)
+          if (server) for (const [path, bound] of paths) if (sameBound(bound, boundTo(server))) put(serverId, path, bound)
+        }
+      }
+      each(saved.using, (serverId, path, bound) => note(orphans, serverId, path, bound))
+      each(saved.left, remember)
+      each(saved.spent, (serverId, path, bound) => note(spent, serverId, path, bound))
     }
   }
 }

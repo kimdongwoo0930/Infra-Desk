@@ -1,6 +1,8 @@
 // 업로드 줄 하나의 일: 폴더를 만들고, 파일마다 임시 파일로 올려 이름을 주거나 덮어쓴다
 import { randomBytes } from 'node:crypto'
 import type { Server } from '../../../../shared/models/server'
+import type { VerifiedConnection } from '../../connection/client'
+import type { Session } from '../../files/session'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
 import { joinPath } from '../../../../shared/rules/path'
 import { localAttrs, type SourceFile } from '../../../localFiles/source'
@@ -39,7 +41,8 @@ export interface WorkDeps {
 
 export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resumeMin, serverFree, replacer, temps, recheck }: WorkDeps) {
   const { resumable, again, halfWritten, localHash } = recheck
-  const { remember, tidy, privateFolder } = temps
+  const { remember, privateFolder } = temps
+  const tidy = (server: Server, session: Session, connection: VerifiedConnection): Promise<void> => temps.tidy(server, session, replacer.overwriting(server, session, connection))
 
   function work(bound: Bound, root: string, folder: string, item: Item<LocalNode>, restored?: (string | null)[]): Work {
     const windows = platform().os === 'windows'
@@ -73,7 +76,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
       for (const one of mine) {
         temps.done(server.id, one, bound)
       }
-      if (connected) await useOpen(server, (session) => tidy(server, session)).catch(() => {})
+      if (connected) await useOpen(server, (session, connection) => tidy(server, session, connection)).catch(() => {})
     }
 
     /** 다 올린 임시 파일로 덮는다 */
@@ -114,7 +117,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         remember(server.id, partial.temp, bound)
         const parent = parentOf(partial.temp)
         if (isTempPath(parent)) temps.spend(server.id, parent, bound)
-        void useOpen(server, (session) => tidy(server, session)).catch(() => {})
+        void useOpen(server, (session, connection) => tidy(server, session, connection)).catch(() => {})
       },
       async folders({ session }, signal, named) {
         const making = limited(limits.parallel)

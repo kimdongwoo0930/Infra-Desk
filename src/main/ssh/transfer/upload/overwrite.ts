@@ -4,8 +4,10 @@ import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Server } from '../../../../shared/models/server'
 import { changedSince, type Stamp } from '../../../../shared/rules/changed'
+import type { Overwriting } from './temps'
 import { REPLACE_EXIT, replaceScript, runningScript, UNTOUCHED_EXITS } from '../../../commands/files/common/replace'
 import type { Recorder } from '../../../log/record'
+import type { VerifiedConnection } from '../../connection/client'
 import type { DataService } from '../../../store/dataService'
 import { boundTo, sameBound, type Bound } from '../../files/bound'
 import type { Session } from '../../files/session'
@@ -48,7 +50,7 @@ export interface ReplacerOptions {
   /** 지워야 하는 임시 파일을 적는다 */
   drop(item: Replacing): void
   /** 적어 둔 것을 지운다 */
-  tidy(server: Server, session: Session): Promise<void>
+  tidy(server: Server, session: Session, connection: VerifiedConnection): Promise<void>
   maxPairs: number
   maxPathBytes: number
   timeoutMs(bytes: number): number
@@ -109,9 +111,15 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     let answer = asking.get(key)
     if (!answer) {
       const done = `infradesk-done-${randomBytes(12).toString('hex')}`
+      const were = (unsure.get(serverId) ?? []).filter((one) => one.folder === folder)
       answer = hands
         .run(runningScript(folder, { done }), { signal: closing.signal })
-        .then((ran) => ran.ok && ran.stdout.includes(done))
+        .then((ran) => {
+          const over = ran.ok && ran.stdout.includes(done)
+          // 묻는 사이에 새로 보낸 것은 이 답이 모른다. 물을 때 있던 것만 잊는다
+          if (over) for (const one of were) forget(serverId, one)
+          return over
+        })
         .finally(() => asking.delete(key))
       asking.set(key, answer)
     }
@@ -122,8 +130,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
   async function ask(server: Server, hands: Hands, folders: Iterable<string>): Promise<Set<string>> {
     const running = new Set<string>()
     for (const folder of new Set(folders)) {
-      if (await ended(server.id, hands, folder)) unsure.set(server.id, (unsure.get(server.id) ?? []).filter((one) => one.folder !== folder))
-      else running.add(folder)
+      if (!(await ended(server.id, hands, folder))) running.add(folder)
     }
     return running
   }
@@ -253,7 +260,7 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
             } else settle(one, new Warned(`덮어쓰다가 멈췄어요. 새 파일은 서버의 ${temp}에 온전히 있어요`))
           }
         }
-        await tidy(server, session)
+        await tidy(server, session, connection)
       })
     } catch (error) {
       // 열린 연결이나 채널이 없다. 시작하지 않은 것이다
@@ -295,6 +302,14 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
     },
     settled,
     /** 결과를 모르는 덮어쓰기. 적어 두었다가 다시 넣는다 */
+    /** 치우기가 본다: 임시 폴더의 글이 아직 도는지 */
+    overwriting(server: Server, session: Session, connection: VerifiedConnection): Overwriting {
+      const hands = userHands(server, session, connection, log)
+      return {
+        unsure: (folder) => Boolean(unsure.get(server.id)?.some((one) => one.folder === folder)),
+        ended: async (folder) => !(await ask(server, hands, [folder])).size
+      }
+    },
     unsure: (): [string, Unsure[]][] => [...unsure].filter(([, list]) => list.length),
     restore(saved: [string, Unsure[]][]): void {
       for (const [serverId, list] of saved) unsure.set(serverId, list)

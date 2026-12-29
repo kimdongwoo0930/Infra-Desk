@@ -38,7 +38,7 @@ export function createTransfers(options: TransfersOptions) {
           saveMs: options.saveMs,
           snapshot: () => ({ lines: queue.saved(), extras: { ...uploads!.kept(), parts: downloads.parts() } })
         })
-  const queue = createQueue({ ...options, tidy: (server, session) => uploads!.tidy(server, session), dirty: (soon) => store?.changed(soon) })
+  const queue = createQueue({ ...options, tidy: (server, session, connection) => uploads!.tidy(server, session, connection), dirty: (soon) => store?.changed(soon) })
   const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
   const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen, recorded: () => store?.flush() ?? Promise.resolve() }))
   const { revealPath, reveal, use, useOpen, useOnline, closeAll, look, stopServerLines, start, restore, saved, cancel, cancelAll, connected, ...rest } = queue
@@ -46,7 +46,7 @@ export function createTransfers(options: TransfersOptions) {
   /** 그 서버에 남긴 것이 있고 연결돼 있으면 지금 치운다. 아니면 다음 전송 연결에서 */
   async function sweep(serverId: string): Promise<void> {
     const server = options.data.servers.get(serverId)
-    if (server && up.leftOn(serverId)) await useOnline(server, (session) => up.tidy(server, session))
+    if (server && up.leftOn(server)) await useOnline(server, (session, connection) => up.tidy(server, session, connection))
   }
   const sweepLater = (serverId: string): void => void sweep(serverId).catch(() => {})
 
