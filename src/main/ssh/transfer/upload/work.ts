@@ -157,6 +157,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
         const set = (next: Kept | undefined): void => context.keep((partial = next))
         /** 덜 올렸거나 지울 임시 파일 */
         let temp: string | undefined
+        /** 만들기 앞서 적어 둔 새 임시 파일의 이름을 뺀다 */
+        let made: (() => void) | undefined
         /** 이어 올리려고 확인해 둔 것. uploadFile에 넘기면 비운다 */
         let kept: { handle: Buffer; local: SourceFile } | undefined
         let sent = 0
@@ -267,6 +269,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             if (!sameStamp(accepted.source, now)) throw new AskError({ kind: 'source', seen: { size: now.size, modifiedAt: now.modifiedAt } })
           }
           if (!kept) temp = overwrite ? joinPath(await (holding ??= privateFolder(session, server, bound, root)), `infradesk-${randomBytes(12).toString('hex')}`) : tempName(folder)
+          // 덮어쓰기의 것은 적어 둔 폴더 안이라 다음에 찾는다
+          if (!kept && !overwrite) made = await temps.making(server.id, temp!, bound)
           // 덮어쓸 것이 없어져 새 파일이 됐다. 0600인 임시 파일을 새로 올릴 때처럼. 여기서는 umask가 안 걸려서 남의 쓰기는 뺀다
           const restore = job.mode === 'overwrite' && !overwrite ? (windows ? 0o644 : (job.source.mode & 0o755) | 0o600) : partial?.mode
           const resume = kept && partial ? { ...kept, from: partial.mark, ...(restore !== undefined && { mode: restore }) } : undefined
@@ -334,6 +338,7 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             await kept.local.close()
           }
           if (temp && !(await removeTemp(session, temp))) remember(server.id, temp, bound)
+          made?.()
         }
       },
       reason: reasonOf,

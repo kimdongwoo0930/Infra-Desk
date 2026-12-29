@@ -31,6 +31,18 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
   }
   const remember = (serverId: string, path: string, bound: Bound): void => note(left, serverId, path, bound)
 
+  /** 지금 만들고 있는 새 파일의 임시 파일. 지금은 지우지 않고, 지울 것(left)으로 같이 적는다 */
+  const creating = new Map<string, Map<string, Bound>>()
+  /**
+   * 만들기 앞서 이름을 적는다. 적히기 전에 만들면 꺼졌을 때 알 길이 없다. 돌려주는 것은 임시 파일이 없어졌거나
+   * 줄이 맡은 뒤에 부른다
+   */
+  async function making(serverId: string, path: string, bound: Bound): Promise<() => void> {
+    note(creating, serverId, path, bound)
+    await recorded()
+    return () => void creating.get(serverId)?.delete(path)
+  }
+
   /**
    * 안 끝난 줄이 쓰는 덮어쓰기 폴더. 지금은 지우지 않는다(tidy는 spent만 본다).
    * 같이 적어 두어, 그대로 꺼지면 다음에 켰을 때 spent가 된다
@@ -108,6 +120,7 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
 
   return {
     remember,
+    making,
     use,
     done,
     spend: (serverId: string, path: string, bound: Bound): void => note(spent, serverId, path, bound),
@@ -121,7 +134,7 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     /** 적어 둘 것. 지운 서버의 것은 뺀다 */
     kept(): Pick<KeptTemps, 'left' | 'spent' | 'using'> {
       const entries = (map: Map<string, Map<string, Bound>>): KeptTemps['left'] => [...map].filter(([serverId, paths]) => paths.size && data.servers.get(serverId)).map(([serverId, paths]) => [serverId, [...paths]])
-      return { left: entries(left), spent: [...entries(spent), ...entries(using)], using: [...entries(using), ...entries(orphans)] }
+      return { left: [...entries(left), ...entries(creating)], spent: [...entries(spent), ...entries(using)], using: [...entries(using), ...entries(orphans)] }
     },
     /**
      * 주소나 지문이 바뀐 서버의 것은 여기서(앱을 켤 때) 잊는다. 켜 둔 동안에는 두어, 고친 것을 되돌리면 치운다.
@@ -136,7 +149,8 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
         }
       }
       each(saved.using, (serverId, path, bound) => note(orphans, serverId, path, bound))
-      each(saved.left, remember)
+      // 이어 하는 줄이 쓰는 것은 그 줄의 것이다
+      each(saved.left, (serverId, path, bound) => !referenced.has(path) && remember(serverId, path, bound))
       each(saved.spent, (serverId, path, bound) => note(spent, serverId, path, bound))
     }
   }
