@@ -6,7 +6,7 @@
 <p align="center">
   <img alt="platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-2563EB">
   <img alt="stack" src="https://img.shields.io/badge/Electron-React%20·%20TypeScript-47848F?logo=electron&logoColor=white">
-  <img alt="version" src="https://img.shields.io/badge/version-0.0.3-34D1A6">
+  <img alt="version" src="https://img.shields.io/badge/version-0.0.4-34D1A6">
 </p>
 
 <h3 align="center">내 서버들을 한 화면에서 — SSH 터미널, 파일, 모니터링, Docker까지</h3>
@@ -21,7 +21,7 @@
 ## 기능
 - **서버 추가**: 직접 입력, `~/.ssh/config`, Tailscale에서 가져오기. 저장 전에 연결을 단계별로 확인해요
 - **터미널**: 서버에 tmux(3.0 이상)가 있으면 연결이 끊겨도 하던 작업이 남아요. 없으면 설치를 도와드려요
-- **파일**: SFTP 트리와 편집기, 끌어다 놓아 업로드, root 소유 파일은 관리자 권한으로 저장
+- **파일**: SFTP 트리와 편집기, 파일·폴더 다운로드와 끌어다 놓아 업로드(끊기면 이어서), root 소유 파일은 관리자 권한으로 저장
 - **모니터링**: 서버에 아무것도 설치하지 않고 CPU·메모리·디스크·네트워크 그래프, 7일 기록
 - **컨테이너**: compose 스택별 목록과 판 보기, 실시간 로그, compose 재배포
 - 다크·라이트 테마, ⌘K 빠른 찾기, 탭 나눠 보기, 앱 안에서 업데이트
@@ -31,7 +31,7 @@
 
 - 서버 추가: 직접 입력, `~/.ssh/config`와 Tailscale에서 가져오기 (config는 읽기만 해요)
 - 터미널: 탭을 여러 개 써요. 서버에 tmux(3.0 이상)가 있으면 끊기거나 앱을 껐다 켜도 [다시 연결]로 이어지고, 없으면 [tmux 설치]를 권해요
-- 파일: 서버의 폴더를 트리로 보고, 편집기에서 고쳐 저장해요. 만들기·이름 바꾸기·복사·삭제가 되고, 내 권한으로 안 되면 물어본 뒤 관리자 권한으로 해요. 다운로드·업로드는 아직이에요
+- 파일: 서버의 폴더를 트리로 보고, 편집기에서 고쳐 저장해요. 만들기·이름 바꾸기·복사·삭제가 되고, 내 권한으로 안 되면 물어본 뒤 관리자 권한으로 해요. 파일과 폴더를 업로드·다운로드하고, 끊기면 옮긴 데부터 이어서 해요
 - 서버 편집·삭제, 그룹, 키 목록(파일 확인·이름 바꾸기·빼기), 설정, 다크·라이트
 - 앱을 켜면 저장한 서버에 저절로 연결하고, 끊기면 다시 연결해요
 - 연결 확인: 비밀번호, 키 파일, ssh-agent, Tailscale SSH로 로그인해 보고 서버의 OS와 업타임을 읽어요. 지문이 바뀌면 연결을 막아요
