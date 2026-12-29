@@ -15,14 +15,14 @@ const skip = skipBoxed || process.getuid?.() === 0
 /** 임시 폴더가 먼저 지워졌을 수 있다 */
 const restore = (path: string, mode = 0o600): void => void (existsSync(path) && chmodSync(path, mode))
 
-async function rooted(t: TestContext, mode: SudoMode = 'password') {
+async function rooted(t: TestContext, mode: SudoMode = 'password', { options = {}, extra = {}, idle }: { options?: Parameters<typeof boxed>[1]; extra?: Parameters<typeof boxed>[2]; idle?: number } = {}) {
   const sudo = fakeSudo(mode)
-  const admin = createAdmin({ sudo: sudo.path, log: { record: () => {} } })
+  const admin = createAdmin({ sudo: sudo.path, log: { record: () => {} }, ...(idle && { idleMs: idle }) })
   t.after(() => admin.forgetAll())
   /** 임시 폴더를 지우기 전에 권한을 돌려 둔다. 먼저 걸어야 먼저 돈다 */
   const undo: (() => void)[] = []
   t.after(() => undo.forEach((one) => one()))
-  const s = await boxed(t, { admin, idleMs: () => 60_000 })
+  const s = await boxed(t, { admin, idleMs: () => 60_000, ...options }, extra)
   const server = () => s.data.servers.get(s.id)!
   const unlock = async (): Promise<void> => {
     const made = await s.connect(server(), new AbortController().signal)
@@ -103,4 +103,40 @@ test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파�
   await ended()
   assert.deepEqual([line().state, line().admin, line().canAdmin, line().filesDone], ['done', true, undefined, 2])
   assert.equal(modeOf(s.local('dir', 'locked')), 0o600)
+})
+
+test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로를 놓아, 쉬는 시간이 지나면 비밀번호를 잊는다', { skip, timeout: 90_000 }, async (t) => {
+  const MB = 1024 * 1024
+  for (const cut of [false, true]) {
+    const { s, admin, unlock, secret, opens, undo } = await rooted(t, 'password', { options: { retryMs: [60_000], filesPerServer: 1, filesPerChannel: 1 }, extra: { slow: { downRate: 6 * MB } }, idle: 1500 })
+    const get = (id: number) => s.transfers.list().find((one) => one.id === id)!
+    const started = async (look: { ok: boolean }): Promise<number> => ok(await s.transfers.start(s.id, ok(look as Awaited<ReturnType<typeof s.transfers.look>>).ticket, []))[0]!
+    // 첫 줄: 하나가 막혀 실패한다. 다시 하면 차례를 먼저 가져간다
+    mkdirSync(s.at('plain'))
+    for (let n = 0; n < 3; n++) writeFileSync(s.at('plain', `f${n}`), Buffer.alloc(12 * MB, n))
+    for (const name of ['f0', 'f1']) chmodSync(s.at('plain', name), 0)
+    undo.push(() => ['f0', 'f1'].forEach((name) => restore(s.at('plain', name))))
+    const first = await started(await s.transfers.look(s.id, [s.at('plain')]))
+    await until(() => get(first).state === 'stopped', '첫 줄 멈춤', 15_000)
+    // 둘째: 관리자 줄
+    mkdirSync(s.at('adm'))
+    for (let n = 0; n < 6; n++) writeFileSync(s.at('adm', `g${n}`), Buffer.alloc(4 * MB, n))
+    mkdirSync(s.at('adm', 'shut'), { mode: 0 })
+    undo.push(() => restore(s.at('adm', 'shut'), 0o700))
+    opens(s.at('adm', 'shut'))
+    ok(await s.transfers.look(s.id, [s.at('adm')]))
+    await unlock()
+    const second = await started(await s.transfers.lookAsAdmin(s.id))
+    await until(() => get(second).filesDone >= 1, '관리자 줄이 도는 중', 15_000)
+    for (const name of ['f0', 'f1']) restore(s.at('plain', name))
+    s.transfers.resume(first)
+    await until(() => get(first).state === 'running' && get(first).bytesDone > 13 * MB, '첫 줄이 차례를 가져감', 15_000)
+    if (cut) {
+      s.proxy!.cut()
+      await until(() => get(second).state === 'paused', '멈춤')
+    }
+    s.transfers.cancel(second)
+    await until(() => !admin.silent(s.data.servers.get(s.id)!), '비밀번호를 잊음', 8000)
+    s.transfers.cancel(first)
+  }
 })

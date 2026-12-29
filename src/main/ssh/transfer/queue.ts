@@ -231,7 +231,10 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   }
   /** 더 할 일도 도는 것도 없는 줄은 마무리한다 */
   function wrapUp(line: Line): void {
-    if (line.active > 0 || open(line) || line.shown.state === 'paused') return
+    if (line.active > 0 || open(line)) return
+    // 도는 파일 없이 차례를 기다리던 줄도 관리자 통로를 놓는다
+    releaseRoot(line)
+    if (line.shown.state === 'paused') return
     void tidyUp(line)
   }
   /** 끝 상태는 마무리한 뒤에 알린다. 화면이 '끝'을 보고 다시 읽을 때 임시 폴더가 없게 */
@@ -290,6 +293,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     else delete line.shown.message
     delete line.shown.ask
     delete line.shown.checking
+    if (line.active === 0) releaseRoot(line)
     dirty(true)
     update()
   }
