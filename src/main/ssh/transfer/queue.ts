@@ -142,7 +142,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
   const looks = new Map<string, Look>()
   const looking = new Map<string, AbortController>()
   /** 권한에 막혀 관리자 권한으로 다시 볼 수 있는, 마지막으로 고른 것. 창에서 고른 경로는 화면에 없다 */
-  const blocked = new Map<string, { bound: Bound; prepare: Prepare }>()
+  const blocked = new Map<string, { asked: number; bound: Bound; prepare: Prepare }>()
   /** 올릴 것을 고르는 OS 창이 떠 있는 것 */
   const picking = new Set<{ serverId: string }>()
   /** 서버마다 도는 줄의 수 */
@@ -823,9 +823,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       const aborted = new Promise<never>((_, reject) => stopper.signal.addEventListener('abort', () => reject(new FileError('cancelled')), { once: true }))
       const prepared = await Promise.race([prepare(server, stopper.signal, asAdmin), aborted])
       if (stopper.signal.aborted) return cancelled
-      if (prepared.ok ? prepared.value.value.needsAdmin : prepared.code === 'need-admin') blocked.set(serverId, { bound: boundTo(server), prepare })
-      if (!prepared.ok) return prepared
       const ticket = ++lastTicket
+      // 창이 묻는 것의 번호. 그 창의 답이 그 사이에 막힌 다른 것을 올리지 않게
+      const waits = prepared.ok ? prepared.value.value.needsAdmin : prepared.code === 'need-admin'
+      if (waits) blocked.set(serverId, { asked: ticket, bound: boundTo(server), prepare })
+      if (!prepared.ok) return waits ? { ...prepared, asked: ticket } : prepared
       looks.set(serverId, { ticket, bound: boundTo(server), looked: prepared.value })
       return { ok: true, value: { ticket, ...prepared.value.value } }
     } catch (error) {
@@ -983,10 +985,11 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
       blocked.delete(serverId)
     },
     /** 사용자가 창에서 그러라고 했다. 권한에 막힌 마지막 것을 관리자 권한으로 다시 본다 */
-    async lookAsAdmin(serverId: string): Promise<Result<DownloadLook>> {
+    async lookAsAdmin(serverId: string, asked?: number): Promise<Result<DownloadLook>> {
       const found = blocked.get(serverId)
       const server = data.servers.get(serverId)
-      if (!found || !server || !sameBound(found.bound, boundTo(server))) return fail('stale', '다시 골라 주세요')
+      // 화면이 부르는 길(ipc)은 늘 번호를 낸다
+      if (!found || !server || (asked !== undefined && asked !== found.asked) || !sameBound(found.bound, boundTo(server))) return fail('stale', '다시 골라 주세요')
       return look(serverId, found.prepare, true)
     },
     /** 화면이 없어졌다. 살펴보는 것과 답을 기다리는 것은 답할 사람이 없다 */

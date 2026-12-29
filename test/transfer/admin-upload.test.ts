@@ -189,6 +189,21 @@ test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. �
   assert.deepEqual([line().state, readFileSync(join(srv, 'mine', 'v1', 'app.conf'), 'utf8')], ['done', 'uploaded'])
 })
 
+test('확인 창의 번호가 다르면 관리자로 훑지 않는다', { skip, timeout: 60_000 }, async (t) => {
+  const { s, unlock, pc, srv, write, shut, look } = await rooted(t)
+  mkdirSync(join(srv, 'a'))
+  mkdirSync(join(srv, 'b'))
+  write(join(pc, 'file'), 'x')
+  shut(join(srv, 'a'))
+  shut(join(srv, 'b'))
+  const first = await look([join(pc, 'file')], join(srv, 'a'))
+  const second = await look([join(pc, 'file')], join(srv, 'b'))
+  assert.ok(!first.ok && !second.ok && first.asked !== second.asked)
+  await unlock()
+  assert.equal(code(await s.transfers.lookAsAdmin(s.id, first.asked)), 'stale')
+  assert.equal(code(await s.transfers.lookAsAdmin(s.id, second.asked)), 'ok')
+})
+
 test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일은 계속 가고 덮을 것은 임시를 둔 채 비밀번호를 기다린다', { skip, timeout: 60_000 }, async (t) => {
   const { s, admin, unlock, pc, srv, write, shut, line, ended, there, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 2 * MB } })
   const big = randomBytes(1024 * 1024)

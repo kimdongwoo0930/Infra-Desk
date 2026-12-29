@@ -114,7 +114,7 @@ export function createRecheck({ resumeMin, resumeTail, temps }: { resumeMin: num
         if (session.dead) throw new UploadError('disconnected')
         if (statusOf(error) === undefined) throw error
       })
-      if (partial.temp && !(await removeTemp(session, partial.temp))) temps.remember(server.id, partial.temp, boundTo(server))
+      if (partial.temp && !(await removeTemp(session, partial.temp))) temps.remember(server.id, partial.temp, hands.root ? { ...boundTo(server), admin: true } : boundTo(server))
       context.keep(undefined)
       context.progress(0)
       if (verdict.do === 'ask') throw new AskError(verdict.ask)

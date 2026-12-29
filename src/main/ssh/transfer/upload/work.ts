@@ -17,6 +17,7 @@ import { gigabytes, type FileContext, type Later, type Queue, type Work } from '
 import type { Partial as Kept } from '../resume/ledger'
 import { remoteHash } from '../resume/remoteHash'
 import { AskError, Interrupted, paused } from '../resume/signals'
+import { Warned } from '../work'
 import { looksSent, sameStamp } from '../resume/verify'
 import { uploadError, UploadError, uploadFile } from './file'
 import { BUSY, type createReplacer, type OwnFolder } from './overwrite'
@@ -234,6 +235,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
             const left = await stampAt(session, partial.temp)
             const began = `${partial.temp}.began`
             if (left?.type === S_IFREG && (await stampAt(session, began)) && left.size === partial.size) {
+              // 그 사이 덮지 않는 파일이 됐으면 손대지 않는다. 새 파일은 남긴다
+              if (context.hands.root && denied.has(index)) throw new Warned(`덮어쓰지 않았어요. 새 파일은 서버의 ${partial.temp}에 온전히 있어요`)
               // 원래 파일을 비우기 시작했었다. 우리가 쓰다 만 그대로면 다시 덮는다
               const there = await stampAt(session, target)
               const answered = there && accepted?.target && !changedSince(accepted.target, there)
@@ -366,6 +369,8 @@ export function createUploadWork({ useOpen, limits, chunk, uploadParallel, resum
           temp = undefined
           finished(final)
         } catch (error) {
+          // 덮지 않기로 한 것. 까닭을 그대로 알린다
+          if (error instanceof Warned) throw error
           const failure = uploadError(session, error)
           const stopped = paused(signal) || session.dead
           if (error instanceof AskError) {

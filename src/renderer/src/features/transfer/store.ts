@@ -322,9 +322,9 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
   const words = wordsOf(way.direction)
   const drop = (): void => void api.transfers.lookCancel(serverId)
   /** 창에서 그러라고 한 뒤에 다시 살펴본다 */
-  const asAdmin = async (): Promise<Result<DownloadLook>> => {
+  const asAdmin = async (asked: number): Promise<Result<DownloadLook>> => {
     slowFrom()
-    const again = await api.transfers.lookAsAdmin(serverId)
+    const again = await api.transfers.lookAsAdmin(serverId, asked)
     clearTimeout(slow)
     hideLooking(serverId)
     return again
@@ -338,14 +338,14 @@ async function go(serverId: string, way: Way, find: Look, picked?: string): Prom
       if (!look.ok && look.code === 'need-admin') {
         // 창을 닫았으면 아무것도 하지 않고 알림도 없다
         if ((await askTransfer(serverId, way.direction, { items })) !== 'admin' || !current()) return drop()
-        look = await asAdmin()
+        look = await asAdmin(look.asked!)
         // 다시 살펴보고도 못 한 것은 main에 남기지 않는다
         if (!look.ok) drop()
       } else if (look.ok && look.value.needsAdmin) {
         const choice = await askTransfer(serverId, way.direction, { items, denied: look.value.skipped.denied })
         if (choice === 'closed' || !current()) return drop()
         if (choice === 'admin') {
-          look = await asAdmin()
+          look = await asAdmin(look.value.ticket)
           if (!look.ok) drop()
         }
       }

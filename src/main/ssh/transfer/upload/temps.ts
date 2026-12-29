@@ -1,7 +1,10 @@
 // 서버에 남긴 우리 임시 파일과 폴더를 적어 두었다가 치운다
+import { randomBytes } from 'node:crypto'
 import type { Server } from '../../../../shared/models/server'
+import { sweepScript } from '../../../commands/files/common/sweep'
+import type { Hands } from '../hands'
 import { boundTo, sameBound, type Bound } from '../../files/bound'
-import { removeTemp } from '../../files/save'
+import { isTempPath, removeTemp } from '../../files/save'
 import { attrsOf, FileError, listFolder, whole } from '../../files/list'
 import { folderReadMaxMs } from '../../../config/serverFiles'
 import { transferMaxEntries } from '../../../config/transfer'
@@ -11,7 +14,7 @@ import { S_IFDIR } from '../download/scan'
 import type { DataService } from '../../../store/dataService'
 import type { KeptTemps } from './plan'
 import { uploadError, UploadError } from './file'
-import { removeFolder, tempName, typeOf } from './remote'
+import { parentOf, removeFolder, tempName, typeOf } from './remote'
 
 /** 결과를 못 받은 덮어쓰기. 그 글이 서버에서 아직 도는지 본다 */
 export interface Overwriting {
@@ -69,10 +72,31 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
   }
 
   /**
+   * root의 손으로 치운다. SFTP로 하나씩 지우면 본 것과 지우는 것 사이에 폴더를 바꿔치기해 링크 너머를 지우게 할 수 있다
+   */
+  async function sweep(root: Hands, folder: string, names: string[], remove = false): Promise<boolean> {
+    const marks = { start: `infradesk-start-${randomBytes(12).toString('hex')}`, done: `infradesk-done-${randomBytes(12).toString('hex')}` }
+    const ran = await root.run(sweepScript({ folder, names, remove, own: isTempPath(folder), uid: root.root!.uid }, marks), { signal: new AbortController().signal, timeoutMs: folderReadMaxMs })
+    return ran.ok && ran.stdout.includes(`${marks.done}\n`)
+  }
+
+  const removeLeft = (session: Session, path: string, root: Hands | undefined): Promise<boolean> => {
+    if (!root) return removeTemp(session, path)
+    if (!isTempPath(path)) return Promise.resolve(true)
+    return sweep(root, parentOf(path) || '/', [path.slice(path.lastIndexOf('/') + 1)])
+  }
+
+  /**
    * 다 쓴 폴더를 지운다. 덮는 글이 서버에서 죽었으면 run이 남아 있다: 끝난 것을 확인하고 지운다.
    * 'running'은 아직 도는 것이라 다음에 다시 한다
    */
-  async function removeSpent(session: Session, folder: string, overwriting: Overwriting): Promise<boolean | 'running'> {
+  async function removeSpent(session: Session, folder: string, overwriting: Overwriting, root: Hands | undefined): Promise<boolean | 'running'> {
+    if (root) {
+      if (!isTempPath(folder)) return true
+      const left = Boolean(await session.lstat(joinPath(folder, 'run')).catch(() => undefined))
+      if (left && !(await overwriting.ended(folder))) return 'running'
+      return sweep(root, folder, left ? ['run'] : [], true)
+    }
     if (await removeFolder(session, folder)) return true
     const run = joinPath(folder, 'run')
     try {
@@ -86,7 +110,7 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
   }
 
   /** 우리만 들어가는 그 폴더에서, 적어 둔 것이 아닌 우리 임시 파일만. .began이 있으면 하나뿐인 새 내용일 수 있어 둔다 */
-  async function sweepOrphans(session: Session, folder: string, overwriting: Overwriting): Promise<boolean> {
+  async function sweepOrphans(session: Session, folder: string, overwriting: Overwriting, root: Hands | undefined): Promise<boolean> {
     try {
       if (!(await ours(session, folder))) return true
       const { entries, truncated } = await listFolder(session, folder, { entries: transferMaxEntries, ms: folderReadMaxMs, links: 0 })
@@ -94,11 +118,9 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
       // run은 덮는 글이 남긴 것. 아직 돌면 그 글이 덮을 임시 파일이 여기 있다
       if ((names.has('run') || overwriting.unsure(folder)) && !(await overwriting.ended(folder))) return false
       let all = !truncated
-      for (const name of names) {
-        const path = joinPath(folder, name)
-        if (!/^infradesk-[0-9a-f]{24}$/.test(name) || names.has(`${name}.began`) || keep.has(path)) continue
-        if (!(await removeTemp(session, path))) all = false
-      }
+      const ourTemps = [...names].filter((name) => /^infradesk-[0-9a-f]{24}$/.test(name) && !names.has(`${name}.began`) && !keep.has(joinPath(folder, name)))
+      if (root) return ourTemps.length ? (await sweep(root, folder, ourTemps)) && all : all
+      for (const name of ourTemps) if (!(await removeTemp(session, joinPath(folder, name)))) all = false
       return all
     } catch (error) {
       // 없어진 폴더는 잊는다
@@ -106,8 +128,9 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     }
   }
 
-  /** rooted: session이 root의 것이면 root가 만든 것만, 아니면 사용자가 만든 것만 지운다 */
-  async function tidy(server: Server, session: Session, overwriting: Overwriting, rooted = false): Promise<void> {
+  /** root: 있으면 root가 만든 것만(session도 root의 것), 없으면 사용자가 만든 것만 지운다 */
+  async function tidy(server: Server, session: Session, overwriting: Overwriting, root?: Hands): Promise<void> {
+    const rooted = root !== undefined
     const each = async (paths: Map<string, Bound> | undefined, remove: (path: string) => Promise<boolean | 'running'>): Promise<void> => {
       for (const [path, bound] of [...(paths ?? [])]) {
         if (session.dead || Boolean(bound.admin) !== rooted || !sameBound(bound, boundTo(server))) continue
@@ -117,9 +140,9 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
       }
     }
     // 파일 먼저, 그다음 빈 폴더
-    await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting).then((all) => all || 'running'))
-    await each(left.get(server.id), (path) => removeTemp(session, path))
-    await each(spent.get(server.id), (path) => removeSpent(session, path, overwriting))
+    await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting, root).then((all) => all || 'running'))
+    await each(left.get(server.id), (path) => removeLeft(session, path, root))
+    await each(spent.get(server.id), (path) => removeSpent(session, path, overwriting, root))
   }
 
   /**

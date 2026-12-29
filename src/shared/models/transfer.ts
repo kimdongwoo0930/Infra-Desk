@@ -125,8 +125,11 @@ export interface TransferBridge {
    * canAdmin인 줄을 관리자로 바꾸는 것도 asAdmin
    */
   resume(id: number, answer?: 'source' | 'target', count?: number, asAdmin?: boolean): Promise<Result<true>>
-  /** 권한에 막혀 'need-admin'이나 needsAdmin으로 답한 마지막 것을 관리자 권한으로 다시 훑는다 */
-  lookAsAdmin(serverId: string): Promise<Result<DownloadLook>>
+  /**
+   * 권한에 막혀 'need-admin'이나 needsAdmin으로 답한 마지막 것을 관리자 권한으로 다시 훑는다.
+   * asked는 그 답의 번호(need-admin은 asked, needsAdmin은 ticket). 그 사이에 다른 것이 막혔으면 거절한다
+   */
+  lookAsAdmin(serverId: string, asked: number): Promise<Result<DownloadLook>>
   resumeAll(serverId: string): Promise<void>
   cancelAll(serverId: string): Promise<void>
   clearDone(serverId: string): Promise<void>

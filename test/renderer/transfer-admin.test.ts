@@ -15,7 +15,7 @@ let lines: Transfer[] = []
 let locked = new Set<number>()
 
 const found = (ticket: number, more: Partial<DownloadLook> = {}): Result<DownloadLook> => ({ ok: true, value: { ticket, files: 1, bytes: 1, same: [], skipped: { links: 0, special: 0, badName: 0, denied: 0 }, ...more } })
-const needAdmin = { ok: false as const, code: 'need-admin', message: '' }
+const needAdmin = { ok: false as const, code: 'need-admin', message: '', asked: 9 }
 
 Object.assign(globalThis, {
   window: { api: { os: 'mac' } },
@@ -24,7 +24,7 @@ Object.assign(globalThis, {
     transfers: {
       look: async (_id: string, paths: string[]) => (call('look', paths), looked),
       lookUpload: async (_id: string, folder: string) => (call('lookUpload', folder), looked),
-      lookAsAdmin: async () => (call('lookAsAdmin'), found(2, { admin: true })),
+      lookAsAdmin: async (_id: string, asked: number) => (call('lookAsAdmin', asked), found(2, { admin: true })),
       lookCancel: async () => call('lookCancel'),
       start: async (_id: string, ticket: number) => (call('start', ticket), { ok: true, value: [ticket] }),
       resume: async (id: number, answer?: string, count?: number, asAdmin?: boolean) => {
@@ -105,7 +105,7 @@ test('업로드: 그러라고 하면 다시 훑어 시작하고, 15분 안의 �
   await settle()
   window_()!.done(true)
   await first
-  assert.deepEqual(calls.slice(1), [['lookAsAdmin'], ['start', 2]])
+  assert.deepEqual(calls.slice(1), [['lookAsAdmin', 9], ['start', 2]])
 
   calls.length = 0
   asks = { password: false, confirmed: true }
@@ -127,7 +127,8 @@ test('다운로드: [빼고 다운로드]는 앞의 것 그대로 가고 관리�
   await settle()
   window_()!.done(true)
   await admin
-  assert.deepEqual(calls.slice(1), [['lookAsAdmin'], ['start', 2]])
+  // needsAdmin은 ticket이 번호다
+  assert.deepEqual(calls.slice(1), [['lookAsAdmin', 1], ['start', 2]])
 
   calls.length = 0
   const closed = download('s', ['/d'])

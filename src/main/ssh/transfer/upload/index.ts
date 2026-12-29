@@ -47,7 +47,7 @@ export function createUploads({ data, use, useOpen, log, chunk = transferChunkBy
   const temps = createTemps(data, recorded)
   const { leftOn } = temps
   const tidy = (server: Server, session: Session, connection: VerifiedConnection, root?: Hands): Promise<void> =>
-    temps.tidy(server, root?.session ?? session, replacer.overwriting(server, root ?? userHands(server, session, connection, log)), root !== undefined)
+    temps.tidy(server, root?.session ?? session, replacer.overwriting(server, root ?? userHands(server, session, connection, log)), root)
 
   const replacer = createReplacer({
     recorded,

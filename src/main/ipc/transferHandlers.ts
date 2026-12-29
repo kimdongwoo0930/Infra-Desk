@@ -67,7 +67,7 @@ export function createTransferHandlers(transfers: Handled, data: Pick<DataServic
       // 답에는 보고 답한 물음의 수가 있어야 한다
       return (answer === 'source' || answer === 'target') && isNumber(count) ? transfers.resume(id, answer, count, ...admin) : invalid()
     },
-    lookAsAdmin: (serverId: unknown) => (known(serverId) ? transfers.lookAsAdmin(serverId) : invalid()),
+    lookAsAdmin: (serverId: unknown, asked: unknown) => (known(serverId) && typeof asked === 'number' ? transfers.lookAsAdmin(serverId, asked) : invalid()),
     takeRestored: () => transfers.takeRestored(),
     resumeAll: (serverId: unknown) => void (known(serverId) && transfers.resumeAll(serverId)),
     clearDone: (serverId: unknown) => void (isId(serverId) && transfers.clearDone(serverId)),
