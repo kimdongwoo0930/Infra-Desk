@@ -307,7 +307,8 @@ export function createReplacer({ use, data, log, drop, tidy, maxPairs, maxPathBy
       const hands = userHands(server, session, connection, log)
       return {
         unsure: (folder) => Boolean(unsure.get(server.id)?.some((one) => one.folder === folder)),
-        ended: async (folder) => !(await ask(server, hands, [folder])).size
+        // 채널이 없거나 끊겨 못 물으면 이번에는 치우지 않는다. 치우기가 전송을 멈추지 않는다
+        ended: (folder) => ask(server, hands, [folder]).then((running) => !running.size, () => false)
       }
     },
     unsure: (): [string, Unsure[]][] => [...unsure].filter(([, list]) => list.length),

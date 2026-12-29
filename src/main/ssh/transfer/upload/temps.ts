@@ -72,10 +72,7 @@ export function createTemps(data: DataService, recorded: () => Promise<void>) {
     }
     // 파일 먼저, 그다음 빈 폴더
     await each(orphans.get(server.id), (path) => sweepOrphans(session, path, overwriting))
-    await each(left.get(server.id), async (path) => {
-      const folder = path.slice(0, path.lastIndexOf('/')) || '/'
-      return (!overwriting.unsure(folder) || (await overwriting.ended(folder))) && removeTemp(session, path)
-    })
+    await each(left.get(server.id), (path) => removeTemp(session, path))
     await each(spent.get(server.id), (path) => removeFolder(session, path))
   }
 

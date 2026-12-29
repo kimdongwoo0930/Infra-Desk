@@ -29,7 +29,7 @@ test('여섯 줄이 도는 중에 끊기면 모두 멈추고 로그인하지 않
   mkdirSync(folder)
   for (let n = 0; n < 6; n++) {
     const local = join(s.into, `big${n}`)
-    writeFileSync(local, randomBytes(3 * MB))
+    writeFileSync(local, randomBytes(8 * MB))
     const look = ok(await s.transfers.lookUpload(s.id, folder, [local]))
     ok(await s.transfers.start(s.id, look.ticket, []))
   }

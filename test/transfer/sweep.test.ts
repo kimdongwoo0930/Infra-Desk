@@ -73,11 +73,19 @@ test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, tim
 
 test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 그 폴더의 임시 파일을 치우지 않는다', { skip, timeout: 60_000 }, async (t) => {
   const s = await boxed(t, { retryMs: [60_000], idleMs: () => 60_000 }, { bin: true, slow: {} })
-  // slow 파일이 있는 동안 덮는 cat은 앞 1000바이트만 쓰고 기다린다
-  const flag = join(s.server.box, 'slow')
-  mkdirSync(join(s.server.box, 'bin'), { recursive: true })
-  const cat = join(s.server.box, 'bin', 'cat')
-  writeFileSync(cat, `#!/bin/sh\n[ $# -gt 0 ] && exec /bin/cat "$@"\nif [ -e "${flag}" ]; then /bin/dd bs=1000 count=1 2>/dev/null; while [ -e "${flag}" ]; do /bin/sleep 0.05; done; fi\nexec /bin/cat "$@"\n`)
+  // 덮는 글 둘(첫 파일 하나, 그사이 모인 나머지)을 저마다 첫 파일에서 붙든다
+  const box = s.server.box
+  const hold = [join(box, 'hold1'), join(box, 'hold2')]
+  mkdirSync(join(box, 'bin'), { recursive: true })
+  const cat = join(box, 'bin', 'cat')
+  // 덮는 글은 임시 폴더(cat의 지금 폴더)의 run에 pid를 적는다. 그것으로 첫 글과 다음 글을 가른다
+  const block = (flag: string): string => `/bin/dd bs=1000 count=1 2>/dev/null; while [ -e "${flag}" ]; do /bin/sleep 0.05; done; exec /bin/cat`
+  writeFileSync(cat, `#!/bin/sh
+[ $# -gt 0 ] && exec /bin/cat "$@"
+if [ -e "${hold[0]}" ] && /bin/mkdir "${box}/seen0" 2>/dev/null; then /bin/cp ./run "${box}/first"; ${block(hold[0]!)}; fi
+if [ -e "${hold[1]}" ] && ! /usr/bin/cmp -s ./run "${box}/first" && /bin/mkdir "${box}/seen1" 2>/dev/null; then ${block(hold[1]!)}; fi
+exec /bin/cat
+`)
   chmodSync(cat, 0o755)
   const names = ['a', 'b', 'c', 'd', 'e', 'f']
   const local = join(tempDir(), 'site')
@@ -91,26 +99,34 @@ test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 �
   const app = s.reopen(options)
   t.after(() => app.closeAll())
   await app.loaded
-  writeFileSync(flag, '')
+  for (const flag of hold) writeFileSync(flag, '')
   const look = ok(await app.lookUpload(s.id, s.at(), [local]))
   ok(await app.start(s.id, look.ticket, look.same.map((one) => ({ key: one.key, do: one.canMerge ? ('merge' as const) : ('overwrite' as const) }))))
-  const temps = (): string[] => (readdirSync(s.at(), { recursive: true }) as string[]).filter((name) => /infradesk-[0-9a-f]{24}$/.test(name) && !name.endsWith('.infradesk-' + name.slice(-24))).sort()
-  const covering = (): boolean => names.some((name) => statSync(s.at('site', name)).size === 1000)
-  await until(covering, '덮는 중', 20_000)
+  const temps = (): number => (readdirSync(s.at(), { recursive: true }) as string[]).filter((name) => /[\\/]infradesk-[0-9a-f]{24}$/.test(name)).length
+  const size = (name: string): number => statSync(s.at('site', name)).size
+  await until(() => temps() === names.length && names.some((name) => size(name) === 1000), '첫 글', 20_000)
+  // 올린 것이 모두 다음 글의 줄에 설 때까지
+  await until(() => app.list()[0]!.bytesDone === app.list()[0]!.bytes, '다 올림', 20_000)
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  const first = names.find((name) => size(name) === 1000)!
+  rmSync(hold[0]!)
+  await until(() => names.some((name) => name !== first && size(name) === 1000), '둘째 글', 20_000)
   app.cancel(app.list()[0]!.id)
   app.closeAll()
   await app.idle()
-  const before = temps()
-  assert.ok(before.length > 0)
+  // 도는 글에 든 파일. 앱이 꺼지며 그 글을 적었다
+  const script = s.logged.findLast((command) => command.includes('( put '))!
+  const sent = [...script.matchAll(/\( put '[^']+' '[^']*\/site\/([a-f])'/g)].map((one) => one[1]!)
+  assert.ok(sent.length > 1 && !sent.includes(first), `둘째 글에 둘 넘게 (${sent.join()})`)
   const again = s.reopen(options)
   t.after(() => again.closeAll())
   await again.loaded
   again.connected(s.id)
   await new Promise((resolve) => setTimeout(resolve, 1500))
-  assert.deepEqual(temps(), before)
-  rmSync(flag)
+  rmSync(hold[1]!)
   // 글에 든 파일은 모두 새 내용이 된다
-  await until(() => !covering(), '글이 끝남', 20_000)
+  const old = (): string[] => sent.filter((name) => readFileSync(s.at('site', name), 'utf8') !== name.repeat(5000))
+  await until(() => old().length === 0, `덮이지 않음 ${old().join()}`, 20_000)
   again.connected(s.id)
   await until(() => !(readdirSync(s.at(), { recursive: true }) as string[]).some((name) => name.includes('infradesk-')), '치움', 10_000)
 })
