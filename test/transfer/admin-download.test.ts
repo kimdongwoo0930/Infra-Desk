@@ -46,7 +46,7 @@ async function rooted(t: TestContext, mode: SudoMode = 'password') {
 }
 
 test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, 받은 뒤에는 관리자로 다시 훑어 나만 읽게 받는다', { skip, timeout: 60_000 }, async (t) => {
-  const { s, unlock, secret, opens, line, ended, modeOf } = await rooted(t)
+  const { s, unlock, secret, opens, modeOf } = await rooted(t)
   writeFileSync(s.at('open'), 'open', { mode: 0o644 })
   const locked = secret('locked')
   const first = ok(await s.transfers.look(s.id, [s.at('open'), locked]))
@@ -59,8 +59,10 @@ test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, �
   const again = ok(await s.transfers.lookAsAdmin(s.id))
   assert.deepEqual([again.files, again.admin, again.needsAdmin], [2, true, undefined])
   ok(await s.transfers.start(s.id, again.ticket, []))
-  await ended()
-  assert.deepEqual([line().state, line().admin, readFileSync(s.local('locked'), 'utf8')], ['done', true, 'secret locked'])
+  // 줄이 둘이다. 둘 다 끝나기를 기다린다
+  const lines = await s.settled()
+  assert.deepEqual(lines.map((one) => [one.state, one.admin]), [['done', true], ['done', true]])
+  assert.equal(readFileSync(s.local('locked'), 'utf8'), 'secret locked')
   assert.deepEqual([modeOf(s.local('open')), modeOf(s.local('locked'))], [0o600, 0o600])
 })
 
