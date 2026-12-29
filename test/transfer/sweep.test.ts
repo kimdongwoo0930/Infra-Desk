@@ -95,7 +95,8 @@ exec /bin/cat
     writeFileSync(s.at('site', name), 'O'.repeat(5000))
     writeFileSync(join(local, name), name.repeat(5000))
   }
-  const options = { dataDir: s.dir, saveMs: 50, online: () => true, idleMs: () => 60_000 }
+  // 한 글에 셋까지. 부하가 있어도 첫 글에 다 들어가지 않아 둘째 글이 있다
+  const options = { dataDir: s.dir, saveMs: 50, online: () => true, idleMs: () => 60_000, replaceMax: 3 }
   const app = s.reopen(options)
   t.after(() => app.closeAll())
   await app.loaded
