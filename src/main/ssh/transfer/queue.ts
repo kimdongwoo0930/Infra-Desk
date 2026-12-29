@@ -7,7 +7,7 @@ import { fail } from '../../../shared/rules/serverRules'
 import { minuteMs } from '../../../shared/config/time'
 import { wakeProbeMs } from '../../config/ssh'
 import { sftpOpenTimeoutMs, sftpRequestTimeoutMs } from '../../config/serverFiles'
-import { resumeBusyRetryMs, resumeRetryMs, resumeRetryResetBytes, resumeRetryResetMs, transferFailuresKept, transferFilesPerChannel, transferFilesPerServer, transferNotifyMs } from '../../config/transfer'
+import { resumeBusyRetryMs, resumeRetryMs, resumeRetryResetBytes, resumeRetryResetMs, transferFailuresKept, transferFilesPerChannel, transferFilesPerServer, transferNotifyMs, transferRootTidyMaxMs } from '../../config/transfer'
 import type { DataService } from '../../store/dataService'
 import type { VerifiedConnection } from '../connection/client'
 import { boundTo, sameBound, type Bound } from '../files/bound'
@@ -110,6 +110,10 @@ interface Line {
   ended?: Promise<void>
   /** ended를 부를 때까지 기다리는 것 */
   waiting?: () => void
+  /** 관리자 줄: 통로를 놓기 전에 root의 것을 치우는 일 */
+  swept?: Promise<void>
+  /** 마무리한 뒤에 끝 상태를 알리는 일 */
+  told?: Promise<void>
   /** 멈춘 것을 다시 돌려 달라고 했는데 앞의 파일이 아직 정리 중이다 */
   again?: true
 }
@@ -237,7 +241,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     // 도는 파일 없이 차례를 기다리던 줄도 관리자 통로를 놓는다
     releaseRoot(line)
   }
-  /** 끝 상태는 마무리한 뒤에 알린다. 화면이 '끝'을 보고 다시 읽을 때 임시 폴더가 없게 */
+  /** 끝 상태는 마무리한 뒤에(관리자 줄은 root의 것도 치운 뒤에) 알린다. 화면이 '끝'을 보고 다시 읽을 때 임시 폴더가 없게 */
   function conclude(line: Line, decide: () => void): void {
     line.closed = true
     const tell = (): void => {
@@ -247,7 +251,9 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     }
     const tidying = tidyUp(line)
     if (!line.work.ended) return tell()
-    void tidying.then(() => {
+    line.told = tidying.then(async () => {
+      // 부른 쪽이 이어서 releaseRoot를 부른 다음에 읽는다
+      await line.swept
       if (!closed && lines.get(line.shown.id) === line) tell()
     })
   }
@@ -316,19 +322,28 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     delete line.root
     /** 마무리하는 중이면 그것. 줄의 폴더를 '다 썼다'고 적는 것이 그 안이라, 앞서 치우면 root의 것이 남는다 */
     const ending = line.ended
-    void held.hands.then(
-      async (hands) => {
-        try {
-          if (closed) return
-          await ending
-          // root가 만든 것은 root만 지운다. 통로를 놓기 전에 치운다
-          if (!closed && !hands.session.dead) await tidy?.(line.server, hands.session, held.connection, hands).catch(() => {})
-        } finally {
-          hands.release()
-        }
-      },
-      () => {}
-    )
+    const swept = held.hands
+      .then(async (hands) => {
+        if (closed) return
+        await ending
+        // root가 만든 것은 root만 지운다. 통로를 놓기 전에 치운다. 답이 없어도 '끝'과 놓기는 막지 않는다
+        if (!closed && !hands.session.dead && tidy) await atMost(tidy(line.server, hands.session, held.connection, hands), transferRootTidyMaxMs)
+      })
+      .catch(() => {})
+    line.swept = swept
+    // '끝'을 알리는 줄이면 알린 뒤에 놓는다
+    void swept.then(() => line.told).finally(() => held.hands.then((hands) => hands.release(), () => {}))
+  }
+  /** 일이 끝나거나 시간이 다 되면 */
+  function atMost(work: Promise<unknown>, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms)
+      const done = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      void work.then(done, done)
+    })
   }
   /** 권한에 막힌 것이 있으면 관리자 권한을 쓸 수 있는 서버인지 본다 */
   async function couldElevate(line: Line, connection: VerifiedConnection, error: unknown): Promise<void> {

@@ -152,6 +152,18 @@ test('덮지 않는 파일은 글자로 가리고, 서버에서 살펴보지 못
   await assert.rejects(protectedTargets(hands(() => undefined), targets, new AbortController().signal))
 })
 
+test("끝이 된 순간에 root의 임시 폴더가 없다. 왕복이 느려 root의 치우기가 늦어도", { skip, timeout: 60_000 }, async (t) => {
+  const { unlock, pc, srv, write, shut, line, there, asAdmin, look } = await rooted(t, 'password', { slow: { delayMs: 80, rate: 2 * MB } })
+  write(join(pc, 'conf'), 'new')
+  write(join(srv, 'conf'), 'old')
+  shut(srv)
+  assert.equal(code(await look([join(pc, 'conf')])), 'need-admin')
+  await unlock()
+  await asAdmin()
+  await until(() => line().state === 'done', `끝(${line().state})`, 30_000)
+  assert.deepEqual(temps(there()), [])
+})
+
 test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일은 계속 가고 덮을 것은 임시를 둔 채 비밀번호를 기다린다', { skip, timeout: 60_000 }, async (t) => {
   const { s, admin, unlock, pc, srv, write, shut, line, ended, there, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 2 * MB } })
   const big = randomBytes(1024 * 1024)

@@ -84,13 +84,15 @@ test('다른 계정(www-data 같은)이 주인인 폴더에는 관리자 권한�
 
 test('덮어쓰는 중에 연결이 끊겨도 서버에서 끝까지 한다(sudo가 pty를 두어도)', { skip, timeout: 60_000 }, async (t) => {
   const s = await ready(t)
-  // root의 글은 /usr/bin의 cat을 먼저 찾는다. 담기 전에 잠깐 멈추는 것으로 바꿔 둔다
-  root('rm -f /srv/idr-slow; [ ! -e /usr/bin/cat ] || mv /usr/bin/cat /usr/bin/cat.idr-kept')
-  t.after(() => void root('rm -f /srv/idr-slow /usr/bin/cat; [ ! -e /usr/bin/cat.idr-kept ] || mv /usr/bin/cat.idr-kept /usr/bin/cat'))
+  // root의 글은 /usr/bin의 cat을 먼저 찾는다. 담기 전에 잠깐 멈추는 것으로 바꿔 둔다.
+  // put은 cat으로 쓴다. 진짜 cat을 옮기기 전에 부른다
   put(
     '/srv/idr-cat',
     ['#!/bin/sh', 'if [ $# -eq 0 ]; then [ ! -e /srv/idr-slow ] || sleep 4; exec dd 2>/dev/null; fi', 'for f; do [ "$f" = -- ] || dd if="$f" 2>/dev/null; done', ''].join('\n')
   )
+  // 되돌리기는 cat을 쓰지 않고, 옮기지 못했으면 진짜 cat을 지우지 않는다
+  t.after(() => void root('rm -f /srv/idr-slow; if [ -e /usr/bin/cat.idr-kept ]; then mv -f /usr/bin/cat.idr-kept /usr/bin/cat; elif grep -q idr-slow /usr/bin/cat 2>/dev/null; then rm -f /usr/bin/cat; fi'))
+  root('rm -f /srv/idr-slow; [ ! -e /usr/bin/cat ] || mv /usr/bin/cat /usr/bin/cat.idr-kept')
   root('cp /srv/idr-cat /usr/bin/cat; chmod 755 /usr/bin/cat; rm -rf /srv/idr-up; mkdir -p /srv/idr-up; printf old > /srv/idr-up/conf; : > /srv/idr-slow')
   writeFileSync(join(s.pc, 'conf'), 'A'.repeat(5000))
   assert.equal(code(await s.transfers.lookUpload(s.id, '/srv/idr-up', [join(s.pc, 'conf')])), 'need-admin')

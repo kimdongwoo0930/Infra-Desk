@@ -26,6 +26,8 @@ export const transferSpaceCheckBytes = 16 * 1024 * 1024
 export const transferFailuresKept = 10
 /** 서버를 목록에서 지울 때 그 서버에 남긴 임시 파일을 지우려고 기다리는 가장 긴 시간(ms) */
 export const transferRemoveTidyMs = 3000
+/** 끝난 관리자 줄이 root의 임시 폴더를 치우기를 기다리는 가장 긴 시간(ms). 넘으면 '끝'을 먼저 알린다. 늘리면 느린 서버를 더 기다린다 */
+export const transferRootTidyMaxMs = 5000
 /** 이름을 훑고 견줄 때 main이 쉬지 않고 도는 가장 긴 시간(ms). 늘리면 조금 빨리 끝나지만 그동안 화면의 요청에 늦게 답한다 */
 export const transferPlanSliceMs = 30
 /** 진행을 화면에 알리는 가장 짧은 간격(ms). 줄이면 막대가 자주 움직이지만 화면이 그만큼 바빠진다 */
