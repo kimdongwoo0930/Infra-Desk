@@ -25,8 +25,9 @@ export interface MonitorViewDeps {
 const empty = (): ServerOverview => ({ snapshot: null, lastHour: [], attempts: [] })
 
 export function createMonitorViews({ monitor, ports = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
-  /** 창 → 서버 → 화면의 구독 수 */
-  const watching = new Map<number, Map<string, { count: number; release: () => void }>>()
+  /** 창 → "서버 id 화면" → 구독 수 */
+  const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
+  const watched = (owner: number): Set<string> => new Set([...(watching.get(owner)?.values() ?? [])].map((entry) => entry.id))
   const known = (id: unknown): id is string => isId(id) && servers().includes(id)
 
   function overview(found: Monitor, id: string): ServerOverview {
@@ -35,17 +36,20 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
     return view && base.snapshot ? { ...base, snapshot: { ...base.snapshot, ...view } } : base
   }
 
-  function watch(owner: number, id: unknown): void {
+  /** tab은 모니터링 탭. 개요와 같은 간격으로 읽지만 열린 포트는 개요만 */
+  function watch(owner: number, id: unknown, tab = false): void {
     const found = monitor()
     if (!found || !known(id)) return
-    const mine = watching.get(owner) ?? new Map<string, { count: number; release: () => void }>()
+    const mine = watching.get(owner) ?? new Map<string, { id: string; count: number; release: () => void }>()
     watching.set(owner, mine)
-    const entry = mine.get(id)
+    const key = `${id} ${tab}`
+    const entry = mine.get(key)
     if (entry) entry.count++
     else {
       const release = found.want(id, () => (visible(owner) ? watchingSec() * secondMs : undefined))
-      const releasePorts = ports()?.want(id, () => visible(owner))
-      mine.set(id, {
+      const releasePorts = tab ? undefined : ports()?.want(id, () => visible(owner))
+      mine.set(key, {
+        id,
         count: 1,
         release: () => {
           release()
@@ -56,12 +60,13 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
     send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
   }
 
-  function unwatch(owner: number, id: unknown): void {
+  function unwatch(owner: number, id: unknown, tab = false): void {
     const mine = watching.get(owner)
-    const entry = isId(id) ? mine?.get(id) : undefined
+    const key = `${String(id)} ${tab}`
+    const entry = isId(id) ? mine?.get(key) : undefined
     if (!entry || --entry.count > 0) return
     entry.release()
-    mine!.delete(id as string)
+    mine!.delete(key)
   }
 
   function summaries(): Record<string, ServerSummary> {
@@ -99,7 +104,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
       const found = monitor()
       if (!found) return
       const shown = visible(owner)
-      for (const id of watching.get(owner)?.keys() ?? []) {
+      for (const id of watched(owner)) {
         ports()?.poke(id)
         if (!shown) {
           found.replan(id)
@@ -119,7 +124,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
       for (const owner of windows()) {
         if (!visible(owner)) continue
         send(owner, EVENTS.summaryChanged, { id, summary: found.summary(id) })
-        if (watching.get(owner)?.has(id)) send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
+        if (watched(owner).has(id)) send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
       }
     }
   }
@@ -147,6 +152,8 @@ export const monitorChannels = (views: MonitorViews, owner: number) =>
   ({
     [INVOKE.overviewWatch]: (id: unknown) => views.watch(owner, id),
     [INVOKE.overviewUnwatch]: (id: unknown) => views.unwatch(owner, id),
+    [INVOKE.monitoringWatch]: (id: unknown) => views.watch(owner, id, true),
+    [INVOKE.monitoringUnwatch]: (id: unknown) => views.unwatch(owner, id, true),
     [INVOKE.overviewSummaries]: () => views.summaries(),
     [INVOKE.monitoringHistory]: (id: unknown, range: unknown) => views.history(id, range)
   }) satisfies Record<string, (...args: never[]) => unknown>

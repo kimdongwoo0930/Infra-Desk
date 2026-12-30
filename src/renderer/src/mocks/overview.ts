@@ -60,6 +60,7 @@ export function startTicking(): void {
 }
 
 export const monitoring: InfraDeskApi['monitoring'] = {
+  watch: (serverId, cb) => overview.watch(serverId, cb),
   async history(serverId, range) {
     const to = Date.now()
     const from = to - (range === '1h' ? HOUR : range === '24h' ? 24 * HOUR : 7 * 24 * HOUR)

@@ -113,6 +113,8 @@ export interface InfraDeskApi {
     portCancel(serverId: string): Promise<void>
   }
   monitoring: {
+    /** 모니터링 탭이 보는 동안의 지금 값 */
+    watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
     /** 기록. 1h는 적은 그대로, 24h는 5분, 7d는 1시간 평균 */
     history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
   }

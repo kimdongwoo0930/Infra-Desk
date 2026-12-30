@@ -89,6 +89,8 @@ const monitoring: MonitoringBridge = {
   now: (serverId) => ipcRenderer.sendSync(IPC.overviewNow, serverId),
   watch: call(INVOKE.overviewWatch),
   unwatch: call(INVOKE.overviewUnwatch),
+  watchTab: call(INVOKE.monitoringWatch),
+  unwatchTab: call(INVOKE.monitoringUnwatch),
   summaries: call(INVOKE.overviewSummaries),
   history: call(INVOKE.monitoringHistory),
   portNames: call(INVOKE.overviewPortNames),

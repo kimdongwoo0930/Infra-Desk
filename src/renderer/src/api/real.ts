@@ -154,6 +154,16 @@ export const api: InfraDeskApi = {
     portCancel: async (serverId) => monitoring?.portCancel(serverId)
   },
   monitoring: {
+    watch(serverId, cb) {
+      cb(monitoring?.now(serverId) ?? { snapshot: null, lastHour: [], attempts: [] })
+      if (!monitoring) return () => {}
+      const stop = monitoring.onOverview(({ id, overview }) => id === serverId && cb(overview))
+      void monitoring.watchTab(serverId)
+      return () => {
+        stop()
+        void monitoring.unwatchTab(serverId)
+      }
+    },
     history: async (serverId, range) => monitoring?.history(serverId, range) ?? { from: 0, to: 0, stepMs: 0, buckets: [] }
   },
   files: {

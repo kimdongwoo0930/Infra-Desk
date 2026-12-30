@@ -76,6 +76,36 @@ test('바뀐 서버의 것만, 보이는 창에만. 지표는 보는 창에만',
   assert.ok((await views.history('a', '1h')).to > 0)
 })
 
+test('모니터링 탭은 같은 간격으로 읽고 열린 포트는 읽지 않는다. 개요와 함께 열면 따로 센다', async () => {
+  const h = harness({ ids: ['a'] })
+  let ports = 0
+  const views = createMonitorViews({
+    monitor: () => h.monitor,
+    ports: () => ({ want: () => (ports++, () => void ports--), view: () => undefined, poke: () => {} }) as never,
+    servers: () => h.ids,
+    watchingSec: () => 5,
+    windows: () => [1],
+    visible: () => true,
+    send: () => {}
+  })
+  h.connect('a')
+  h.monitor.sync()
+  views.watch(1, 'a', true)
+  await h.run(20_000)
+  h.reads.length = 0
+  await h.run(10_000)
+  assert.deepEqual([gaps(h.reads), ports], [[5], 0])
+  views.watch(1, 'a')
+  views.unwatch(1, 'a', true)
+  h.reads.length = 0
+  await h.run(10_000)
+  assert.deepEqual([gaps(h.reads), ports], [[5], 1])
+  views.unwatch(1, 'a')
+  h.reads.length = 0
+  await h.run(130_000)
+  assert.deepEqual([gaps(h.reads), ports], [[60], 0])
+})
+
 test('기능이 꺼져 있으면 아무것도 하지 않는다', async () => {
   const { views, sent, h } = make(false)
   h.connect('a')

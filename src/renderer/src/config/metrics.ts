@@ -2,3 +2,5 @@
 export const stealNoteOver = 5
 /** inode를 이것(%)보다 많이 쓴 디스크는 그 줄에 알린다 */
 export const inodeNoteOver = 90
+/** 디스크를 기다린 몫(iowait)이 이것(%)을 넘으면 CPU 카드에 한 줄 */
+export const iowaitNoteOver = 10

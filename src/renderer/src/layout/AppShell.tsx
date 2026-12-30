@@ -14,6 +14,7 @@ import { SameNameDialog } from '../features/sameName/SameNameDialog'
 import { watchTransfers } from '../features/transfer/store'
 import { SudoDialog } from '../features/sudo/SudoDialog'
 import { FileTab } from '../features/editor/FileTab'
+import { Monitoring } from '../features/monitoring/Monitoring'
 import { QuitBand } from '../features/quit/QuitBand'
 import { watchQuitWait } from '../features/quit/store'
 import { watchQuit } from '../features/quit/watch'
@@ -269,6 +270,7 @@ export function AppShell() {
             {server && tabsOf(tabs, server.id).activeId === 'overview' && <Overview key={server.id} server={server} />}
             {server && tabsOf(tabs, server.id).activeId === 'edit' && <EditServer key={server.id} server={server} />}
             {server && <ActiveFile key={`file:${server.id}`} server={server} />}
+            {server && <ActiveMonitoring server={server} />}
             {server && <NotYet serverId={server.id} />}
             {terminalSupport && <Terminals support={terminalSupport} />}
           </main>
@@ -378,13 +380,24 @@ function ActiveFile({ server }: { server: Server }) {
   return path === undefined ? null : <FileTab key={path} server={server} path={path} />
 }
 
+/** 고른 탭이 모니터링이면 */
+function ActiveMonitoring({ server }: { server: Server }) {
+  const on = useUi((s) => {
+    const { tabs, activeId } = tabsOf(s.tabs, server.id)
+    return tabs.find((t) => t.id === activeId)?.kind === 'monitoring'
+  })
+  if (!on) return null
+  if (!features.metrics) return <EmptyState title="아직 할 수 없어요" />
+  return <Monitoring key={server.id} server={server} />
+}
+
 /** 아직 만들지 않은 탭 */
 function NotYet({ serverId }: { serverId: string }) {
   const kind = useUi((s) => {
     const { tabs, activeId } = tabsOf(s.tabs, serverId)
     return tabs.find((t) => t.id === activeId)?.kind
   })
-  if (kind !== 'monitoring' && kind !== 'containers') return null
+  if (kind !== 'containers') return null
   return <EmptyState title="아직 할 수 없어요" />
 }
 
