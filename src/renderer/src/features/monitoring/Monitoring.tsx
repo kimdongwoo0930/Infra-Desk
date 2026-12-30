@@ -12,6 +12,7 @@ import { settledStatus } from '../../stores/statusWatch'
 import { useUi } from '../../stores/ui'
 import { boxOf } from '../overview/statusBox'
 import { CpuCard, DiskPanel, MemoryCard, NetworkCard, PERIOD, ResponseCard, type CardsData } from './cards'
+import { Programs } from './Programs'
 import { useHistory, type Loaded } from './useHistory'
 
 const RANGES = (Object.keys(PERIOD) as HistoryRange[]).map((value) => ({ value, label: PERIOD[value] }))
@@ -67,6 +68,7 @@ export function Monitoring({ server }: { server: Server }) {
           <NetworkCard {...cards} />
           <ResponseCard {...cards} />
           <DiskPanel {...cards} disks={snapshot?.disks} old={!connected || Boolean(snapshot?.disksFailed)} />
+          <Programs connected={connected} programs={live?.programs} failed={Boolean(live?.programsFailed)} />
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 @[46rem]:grid-cols-2">

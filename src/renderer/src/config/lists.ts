@@ -6,3 +6,5 @@ export const batchCheckConcurrency = 3
 export const tailscaleBandNames = 2
 /** 개요의 열린 포트 표를 접어 두는 줄 수 */
 export const portsFoldRows = 6
+/** 많이 쓰는 프로그램에서 처음 보이는 줄 */
+export const programFoldRows = 5

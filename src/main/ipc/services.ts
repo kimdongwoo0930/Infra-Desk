@@ -28,6 +28,7 @@ import { createMonitor, type Monitor } from '../monitoring/monitor'
 import { createReader } from '../monitoring/reader'
 import { createMonitorViews, monitorChannels, portChannels } from './monitorHandlers'
 import { createPortsWatch, type PortsWatch } from '../monitoring/ports/watch'
+import { createProgramsWatch, type ProgramsWatch } from '../monitoring/programs/watch'
 import { isId } from './validate'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
@@ -77,6 +78,7 @@ export function createServices(onSettings: () => void) {
   const monitoring = REAL_FEATURES.metrics && !MOCK
   let monitor: Monitor | undefined
   let ports: PortsWatch | undefined
+  let programs: ProgramsWatch | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
@@ -93,10 +95,12 @@ export function createServices(onSettings: () => void) {
       sendToWindows(EVENTS.statusesChanged, all)
       monitor?.sync()
       ports?.sync()
+      programs?.sync()
     },
     infosChanged: (all) => {
       sendToWindows(EVENTS.infosChanged, all)
       ports?.sync()
+      programs?.sync()
     },
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     resumed: () => {
@@ -111,6 +115,7 @@ export function createServices(onSettings: () => void) {
       leftovers.serversChanged()
       monitor?.sync()
       ports?.sync()
+      programs?.sync()
     },
     attempted: (serverId) => monitorViews.changed(serverId),
     connected: (serverId, connection) => {
@@ -119,6 +124,7 @@ export function createServices(onSettings: () => void) {
       transfers.connected(serverId)
       monitor?.sync()
       ports?.sync()
+      programs?.sync()
     }
   })
 
@@ -126,6 +132,7 @@ export function createServices(onSettings: () => void) {
   const monitorViews = createMonitorViews({
     monitor: () => monitor,
     ports: () => ports,
+    programs: () => programs,
     servers: serverIds,
     watchingSec: () => data.settings.get().monitoring.watchingSec,
     windows: () => BrowserWindow.getAllWindows().map((window) => window.webContents.id),
@@ -180,6 +187,14 @@ export function createServices(onSettings: () => void) {
       admin,
       log: failuresOnly(commandLog),
       changed: monitorViews.changed
+    })
+    programs = createProgramsWatch({
+      server: (id) => data.servers.get(id) ?? undefined,
+      connection: (id) => pool.connection(id),
+      info: (id) => pool.infos()[id],
+      log: failuresOnly(commandLog),
+      changed: monitorViews.changed,
+      everySec: () => data.settings.get().monitoring.watchingSec
     })
   }
 
@@ -301,6 +316,7 @@ export function createServices(onSettings: () => void) {
       removed: async (id) => {
         monitor?.sync()
         ports?.sync()
+        programs?.sync()
         await history.removeServer(id)
       }
     },
@@ -329,13 +345,16 @@ export function createServices(onSettings: () => void) {
     sleep: (): void => {
       monitor?.sleep()
       ports?.sleep()
+      programs?.sleep()
     },
     wake: (): void => {
       monitor?.wake()
       ports?.wake()
+      programs?.wake()
     },
     stop: (): void => {
       ports?.stop()
+      programs?.stop()
       monitor?.stop()
       history.stop()
     }

@@ -7,12 +7,15 @@ import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { RANGES } from '../monitoring/history/summarize'
 import type { Monitor } from '../monitoring/monitor'
 import type { PortsWatch } from '../monitoring/ports/watch'
+import type { ProgramsWatch } from '../monitoring/programs/watch'
 import { isId } from './validate'
 
 export interface MonitorViewDeps {
   monitor: () => Monitor | undefined
   /** 열린 포트. 개요를 보는 동안만 따로 읽는다 */
   ports?: () => PortsWatch | undefined
+  /** 많이 쓰는 프로그램. 모니터링 탭을 보는 동안만 */
+  programs?: () => ProgramsWatch | undefined
   servers: () => string[]
   watchingSec: () => number
   /** 열린 창 */
@@ -24,7 +27,7 @@ export interface MonitorViewDeps {
 
 const empty = (): ServerOverview => ({ snapshot: null, lastHour: [], attempts: [] })
 
-export function createMonitorViews({ monitor, ports = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
+export function createMonitorViews({ monitor, ports = () => undefined, programs = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
   /** 창 → "서버 id 화면" → 구독 수 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
   const watched = (owner: number): Set<string> => new Set([...(watching.get(owner)?.values() ?? [])].map((entry) => entry.id))
@@ -32,11 +35,10 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
 
   function overview(found: Monitor, id: string): ServerOverview {
     const base = found.overview(id)
-    const view = ports()?.view(id)
-    return view && base.snapshot ? { ...base, snapshot: { ...base.snapshot, ...view } } : base
+    return base.snapshot ? { ...base, snapshot: { ...base.snapshot, ...ports()?.view(id), ...programs()?.view(id) } } : base
   }
 
-  /** tab은 모니터링 탭. 개요와 같은 간격으로 읽지만 열린 포트는 개요만 */
+  /** tab은 모니터링 탭. 개요와 같은 간격으로 읽고, 열린 포트는 개요만, 많이 쓰는 프로그램은 이 탭만 */
   function watch(owner: number, id: unknown, tab = false): void {
     const found = monitor()
     if (!found || !known(id)) return
@@ -47,13 +49,13 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
     if (entry) entry.count++
     else {
       const release = found.want(id, () => (visible(owner) ? watchingSec() * secondMs : undefined))
-      const releasePorts = tab ? undefined : ports()?.want(id, () => visible(owner))
+      const releaseOwn = (tab ? programs() : ports())?.want(id, () => visible(owner))
       mine.set(key, {
         id,
         count: 1,
         release: () => {
           release()
-          releasePorts?.()
+          releaseOwn?.()
         }
       })
     }
@@ -106,6 +108,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, servers, 
       const shown = visible(owner)
       for (const id of watched(owner)) {
         ports()?.poke(id)
+        programs()?.poke(id)
         if (!shown) {
           found.replan(id)
           continue

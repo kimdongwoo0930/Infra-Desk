@@ -76,5 +76,13 @@ export const portsMax = 512
 export const sudoNamesEveryMs = 10 * 60_000
 /** sudo를 묻다가 답을 못 받은 서버에 다시 묻기까지(ms). 거듭 끊기는 서버의 sudo 기록이 쌓이지 않게 */
 export const sudoAskAgainMs = 10 * 60_000
+/** 많이 쓰는 프로그램: 한 번에 읽는 프로세스의 수, 출력 상한(byte), 기다리는 시간(ms) */
+export const processesMax = 8000
+export const processesMaxBytes = 1024 * 1024
+export const processesTimeoutMs = 8_000
+/** 계정과 유닛을 한 번에 묻는 pid의 수 */
+export const processesAskMax = 200
+/** 화면에 보내는 줄의 수(CPU와 메모리의 차례마다) */
+export const processRowsMax = 20
 /** 서버가 준 프로그램·유닛·계정 이름의 글자 수 */
 export const programNameMaxChars = 64

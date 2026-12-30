@@ -62,6 +62,19 @@ export type ContainerSummary =
   | { kind: 'no-docker' }
   | { kind: 'no-permission' }
 
+/** 많이 쓰는 프로그램의 한 줄. 이름·유닛·계정이 같은 것을 합친 것 */
+export interface ProgramRow {
+  name: string
+  /** systemd 유닛 */
+  unit?: string
+  user?: string
+  count: number
+  /** 서버 전체에서의 몫(%). 처음 읽기에는 없다 */
+  cpu?: number
+  /** byte */
+  memory: number
+}
+
 /** 읽은 것만 있다. 없는 칸은 "아직·읽지 못함"이다. 빈 목록("열린 포트 없음")과 다르다 */
 export interface ServerSnapshot {
   readAt: number // 응답이 없으면 "마지막 14:19"에 쓴다
@@ -83,6 +96,10 @@ export interface ServerSnapshot {
   portsCapped?: boolean
   /** 'ask': 이름을 모르는 포트가 있고 sudo 비밀번호로 볼 수 있다 */
   portNames?: 'ask'
+  /** 모니터링 탭을 보는 동안에만 읽는다. own이면 내 계정의 것만 보이는 서버 */
+  programs?: { rows: ProgramRow[]; own?: boolean }
+  /** 마지막으로 읽지 못했다. programs가 있으면 앞의 값이다 */
+  programsFailed?: boolean
   containers?: ContainerSummary
   responseMs?: number
   cpuSteal?: number
