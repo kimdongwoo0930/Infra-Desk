@@ -112,6 +112,7 @@ for (const on of [true, false]) {
     const s = await boxed(t)
     appTree(s.at)
     mkdirSync(s.local('had', 'old'), { recursive: true })
+    writeFileSync(s.local('had', 'old', 'mine'), 'mine')
     await s.data.settings.update({ files: { markDownloads: on } })
     const look = ok(await s.transfers.look(s.id, [s.at('top'), s.at('had')]))
     ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'merge' as const }))))
@@ -121,6 +122,18 @@ for (const on of [true, false]) {
     for (const name of HAD) assert.equal(mark(s.local(name)), undefined, name)
   })
 }
+
+test('합치려는 있던 폴더가 비어 있으면 거기에도 붙인다. 만들고 붙이기 전에 꺼졌을 수 있다', { skip }, async (t) => {
+  const s = await boxed(t)
+  mkdirSync(s.at('had', 'old'), { recursive: true })
+  writeFileSync(s.at('had', 'old', 'f'), 'f')
+  mkdirSync(s.local('had'))
+  const look = ok(await s.transfers.look(s.id, [s.at('had')]))
+  ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'merge' as const }))))
+  const [done] = await s.settled()
+  assert.deepEqual([done!.state, done!.marked], ['done', true])
+  assert.match(mark(s.local('had')) ?? '', SHAPE)
+})
 
 test('파일 없이 폴더만 받은 줄도 붙였다고 센다', { skip }, async (t) => {
   const s = await boxed(t)
@@ -136,6 +149,7 @@ test('이어 받으면 앞에서 만든 폴더에 다시 붙이고, 있던 폴�
   mkdirSync(s.at('had', 'new'))
   writeFileSync(s.at('had', 'old', 'big'), randomBytes(SIZE))
   mkdirSync(s.local('had', 'old'), { recursive: true })
+  writeFileSync(s.local('had', 'old', 'mine'), 'mine')
   const look = ok(await s.transfers.look(s.id, [s.at('had')]))
   ok(await s.transfers.start(s.id, look.ticket, look.same.map(({ key }) => ({ key, do: 'merge' as const }))))
   await cutAt(s, SIZE / 2)

@@ -1,7 +1,7 @@
 // 받는 동안의 임시 파일과, 다 받은 뒤 진짜 이름 주기. 이미 있는 것은 덮어쓰기로 답한 것만 바뀐다
 import { randomBytes } from 'node:crypto'
 import { closeSync, constants, openSync } from 'node:fs'
-import { chmod, lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, opendir, rename, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from '../store/jsonDoc'
 import { changedSince, type Stamp } from '../../shared/rules/changed'
@@ -126,10 +126,24 @@ export async function place(root: string, temp: string, folder: string, name: st
   throw new LocalError('exists')
 }
 
+/** 읽지 못하면 비어 있다고 하지 않는다 */
+async function isEmpty(path: string): Promise<boolean> {
+  try {
+    const folder = await opendir(path)
+    try {
+      return (await folder.read()) === null
+    } finally {
+      await folder.close()
+    }
+  } catch {
+    return false
+  }
+}
+
 /**
  * 폴더를 만든다. merge: 이미 있으면 그 안에 넣고 권한은 두어 둔다. 링크나 파일이면 그만둔다.
  * 새로 만드는 것의 권한: 서버의 것(server)에 주인의 것을 더하고 umask를 거친다
- * mark: 새로 만든 폴더에, 안을 채우기 전에 할 일. ours(앞에서 우리가 만든 것)면 이미 있어도 다시 한다.
+ * mark: 새로 만든 폴더에, 안을 채우기 전에 할 일. ours(앞에서 우리가 만든 것)이거나 비어 있는 폴더면 이미 있어도 한다.
  * 돌려주는 것은 쓸 폴더의 경로
  */
 export async function makeFolder(root: string, parent: string, name: string, mode: Taken | 'merge', onlyMine = false, server?: number, mark?: (path: string) => Promise<unknown>, ours = false): Promise<string> {
@@ -145,8 +159,8 @@ export async function makeFolder(root: string, parent: string, name: string, mod
     }
     if (mode === 'merge') {
       if (!(await kindAt(path))?.isDirectory()) throw new LocalError('unsafe')
-      // 만들고 표시를 붙이기 전에 꺼졌을 수 있다
-      if (ours) await mark?.(path)
+      // 만들고 표시를 붙이기 전에 꺼졌을 수 있다. 그 뒤에 다시 받으면 빈 폴더와 합치게 된다
+      if (mark && (ours || (await isEmpty(path)))) await mark(path)
       return path
     }
     if (mode === 'fail') break
