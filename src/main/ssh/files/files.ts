@@ -146,9 +146,9 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
   const unsure = new Map<string, Unsure[]>()
   /** 지금 저장하는 파일. 서버 id와 실제 경로. 링크로 연 탭과 원래의 탭은 같은 파일이다 */
   const going = new Set<string>()
-  /** 서버마다 지금 확인하는 비밀번호. 창을 닫으면 지운다 */
   /** 화면 잠금·잠자기의 횟수. 비밀번호를 확인하는 사이에 늘었으면 그 때문에 못 보낸 것이다 */
   let locks = 0
+  /** 서버마다 지금 확인하는 비밀번호. 창을 닫으면 지운다 */
   const unlocking = new Map<string, symbol>()
   /** 서버마다 아직 못 지운 임시 파일. 앱이 켜져 있는 동안 기억했다가 다음 연결에서 지운다 */
   const leftover = new Map<string, Set<string>>()
