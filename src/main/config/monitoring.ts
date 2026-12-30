@@ -30,6 +30,15 @@ export const slowReadWatchedMs = 60_000
 export const wakeReadDelayMs = 5_000
 /** 마운트별 쓴 양을 기록에 넣는 간격(ms). 늘리면 기록이 작아지고 늘어나는 빠르기가 거칠어진다 */
 export const diskRecordEveryMs = 60 * 60_000
+/** 디스크가 늘어나는 빠르기를 말하려면 기록이 이만큼은 있어야 한다(ms) */
+export const growthMinSpanMs = 24 * 60 * 60_000
+/** 하루에 이보다 적게 늘면 말하지 않는다(byte) */
+export const growthMinBytesPerDay = 100 * 1024 ** 2
+/** 기록이 곧은 선에 이만큼은 맞아야 말한다(결정계수, 0~1). 낮추면 지웠다 쌓였다 하는 서버에서도 말한다 */
+export const growthMinFit = 0.6
+/** "며칠 뒤 가득 차요"는 기록이 이만큼 있고(ms), 그 날이 이 안(일)일 때만 */
+export const fullForecastSpanMs = 3 * 24 * 60 * 60_000
+export const fullForecastMaxDays = 60
 /** 기록 파일 하나(하루)의 상한(byte). 넘으면 그날은 더 적지 않고, 읽을 때도 여기까지만 */
 export const historyDayMaxBytes = 4 * 1024 * 1024
 /** 기록을 읽을 때 한 번에 읽는 크기(byte). 늘리면 읽는 동안 앱이 더 멈칫한다 */

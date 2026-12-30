@@ -10,7 +10,7 @@ import type { VerifiedConnection } from '../ssh/connection/client'
 import { createAverage } from './history/average'
 import { toPoint, type Line } from './history/format'
 import type { History } from './history/store'
-import { RANGES, summarize } from './history/summarize'
+import { historyView } from './history/view'
 import type { FastRead, Reader } from './reader'
 
 export interface Clock {
@@ -40,7 +40,7 @@ export interface MonitorOptions {
   info: (id: string) => ServerInfo | undefined
   reader: (id: string, connection: VerifiedConnection, mac: boolean) => Pick<Reader, 'fast' | 'slow'>
   settings: () => { normalMin: number; watchingSec: number }
-  history: Pick<History, 'append' | 'read'>
+  history: Pick<History, 'append' | 'read' | 'first'>
   /** 앱을 켠 뒤 연결해 본 것. 새것부터 */
   attempts?: (id: string) => ConnectionAttempt[]
   /** 그 서버의 보이는 값이 바뀌었다 */
@@ -449,11 +449,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       }
     },
 
-    async history(id: string, range: HistoryRange): Promise<MonitoringHistory> {
-      const now = clock.now()
-      const lines = await history.read(id, now - RANGES[range].spanMs - RANGES[range].stepMs)
-      return summarize(lines, range, now)
-    }
+    history: (id: string, range: HistoryRange): Promise<MonitoringHistory> => historyView(history, id, range, clock.now())
   }
 }
 

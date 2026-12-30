@@ -1,6 +1,6 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
-import type { LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
+import type { HistoryRange, LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { api, features, terminalSupport } from '../api'
@@ -44,6 +44,8 @@ interface UiState {
   tmuxLater: Record<string, true>
   /** 단축키로 글자 크기를 바꾼 횟수. 늘면 터미널이 크기를 잠깐 알린다 */
   fontNotice: number
+  /** 모니터링 탭에서 고른 기간. 서버마다가 아니라 앱에 하나 */
+  monitoringRange: HistoryRange
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
   narrow: boolean
   narrowRight: boolean
@@ -65,6 +67,7 @@ export const useUi = create<UiState>()(() => ({
   ending: null,
   tmuxLater: {},
   fontNotice: 0,
+  monitoringRange: '1h',
   narrow: false,
   narrowRight: false,
   restored: false
@@ -322,7 +325,8 @@ useUi.subscribe(({ view, fresh }, before) => {
   }
 })
 
-function applyScreen({ view, servers, terminals, after, suspect }: RestoredScreen): void {
+function applyScreen({ view, servers, terminals, after, suspect, monitoringRange }: RestoredScreen): void {
+  if (monitoringRange) useUi.setState({ monitoringRange })
   if (suspect.length > 0) holdDocs(suspect)
   // 트리는 읽기 전의 것이라 벌써 무언가 했어도 받는다
   if (features.files) restoreTrees(Object.fromEntries(Object.entries(servers).flatMap(([id, layout]) => (layout.tree ? [[id, layout.tree]] : []))))
@@ -334,6 +338,7 @@ function applyScreen({ view, servers, terminals, after, suspect }: RestoredScree
     if (!layout.tabs.length) continue
     const restored = layout.tabs.flatMap((id): ServerTab[] => {
       if (id === 'edit') return [{ id, kind: 'edit' }]
+      if (id === 'monitoring') return features.metrics ? [{ id, kind: 'monitoring' }] : []
       const path = fileTabPath(id)
       if (path !== undefined) return features.editor ? [{ id, kind: 'file', path, dirty: false }] : []
       if (!id.startsWith('terminal-')) return []
@@ -357,17 +362,18 @@ export function restoreScreen(): Promise<void> {
 }
 
 /** 설정이나 서버 추가를 보는 중이면 그 뒤에 있는 서버를 적는다 */
-function layoutOf({ view, beforeAdd, beforeSettings, tabs }: UiState): ScreenLayout {
+function layoutOf({ view, beforeAdd, beforeSettings, tabs, monitoringRange }: UiState): ScreenLayout {
   let shown = view.kind === 'settings' ? beforeSettings : view
   if (shown.kind === 'add-server') shown = beforeAdd
   const trees = treeLayouts(useFiles.getState())
   const ids = new Set([...Object.keys(tabs), ...Object.keys(trees)])
   return {
     view: shown.kind === 'server' ? shown.serverId : null,
+    ...(monitoringRange !== '1h' && { monitoringRange }),
     servers: Object.fromEntries(
       [...ids].map((id) => {
         const mine = tabs[id]
-        const written = mine?.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file').map((tab) => tab.id)
+        const written = mine?.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file' || tab.kind === 'monitoring').map((tab) => tab.id)
         const tree = trees[id]
         return [id, { tabs: written ?? [], active: mine?.activeId ?? 'overview', ...(tree && { tree }) }]
       })

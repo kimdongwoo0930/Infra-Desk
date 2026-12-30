@@ -115,7 +115,8 @@ export function harness(options: { normalMin?: number; watchingSec?: number; ids
     settings: () => settings,
     history: {
       append: async (id, line) => void lines.push({ id, line }),
-      read: async () => options.old ?? []
+      read: async () => options.old ?? [],
+      first: async () => options.old?.[0]?.at
     },
     changed: (id) => void changed.push(id),
     clock: time.clock

@@ -102,13 +102,13 @@ export function createHistory({ dir, keepDays, report, now = Date.now }: History
   }
 
   /** 파일을 조금씩 읽는다. 조각 사이에 다른 일이 돈다 */
-  async function readFile(path: string, each: (line: Line) => void): Promise<void> {
+  async function readFile(path: string, each: (line: Line) => void, enough: () => boolean = () => false): Promise<void> {
     const handle = await openRegular(path, constants.O_RDONLY)
     try {
       const chunk = Buffer.alloc(historyReadBytes)
       let at = 0
       let rest = Buffer.alloc(0)
-      while (at < historyDayMaxBytes) {
+      while (at < historyDayMaxBytes && !enough()) {
         const { bytesRead } = await handle.read(chunk, 0, chunk.length, at)
         if (bytesRead === 0) break
         at += bytesRead
@@ -162,6 +162,18 @@ export function createHistory({ dir, keepDays, report, now = Date.now }: History
         await readFile(path, (line) => line.at >= from && line.at <= until && lines.push(line)).catch(() => {})
       }
       return lines.sort((a, b) => a.at - b.at)
+    },
+
+    /** 남아 있는 가장 오래된 줄의 시각 */
+    async first(id: string): Promise<number | undefined> {
+      await queue.idle()
+      for (const { path } of await files(id).catch(() => [])) {
+        let found: number | undefined
+        // 한 파일 안의 줄은 시계를 되돌리지 않았으면 시각 순서다. 첫 조각이면 충분해서 다 읽지 않는다
+        await readFile(path, (line) => (found = Math.min(found ?? line.at, line.at)), () => found !== undefined).catch(() => {})
+        if (found !== undefined) return found
+      }
+      return undefined
     },
 
     removeServer(id: string): Promise<void> {

@@ -1,4 +1,5 @@
 // 앱을 다시 켜면 이어가는 화면의 모양. 터미널의 세션 이름과 화면의 글은 들지 않는다
+import type { HistoryRange } from './overview'
 
 export interface ServerLayout {
   /** 개요를 뺀 탭의 id, 차례대로 */
@@ -20,6 +21,8 @@ export interface ScreenLayout {
   /** 고른 서버. null이면 홈 */
   view: string | null
   servers: Record<string, ServerLayout>
+  /** 모니터링 탭에서 고른 기간. 앱에 하나. 없으면 1시간 */
+  monitoringRange?: Exclude<HistoryRange, '1h'>
 }
 
 export interface RestoredScreen extends ScreenLayout {

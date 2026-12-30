@@ -10,9 +10,9 @@ import { isRecord, JsonDoc, type Raw, type Report, type WriteText } from './json
 import { Queue } from './queue'
 
 /** 파일 탭 말고 되살릴 수 있는 탭. 아직 없는 기능의 탭은 적지 않는다 */
-export const SCREEN_TAB = /^(terminal-[1-9]\d{0,5}|edit)$/
-/** 터미널 전부와 편집 하나와 파일 전부 */
-const TABS_MAX = terminalsMax + 1 + fileTabsMax
+export const SCREEN_TAB = /^(terminal-[1-9]\d{0,5}|edit|monitoring)$/
+/** 터미널 전부와 편집, 모니터링 하나씩과 파일 전부 */
+const TABS_MAX = terminalsMax + 2 + fileTabsMax
 const SERVERS_MAX = 1000
 
 const isKey = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= idMaxChars && value !== '__proto__'
@@ -44,7 +44,8 @@ export function parseLayout(raw: unknown): ScreenLayout | null {
     servers[id] = { tabs, active: typeof active === 'string' && tabs.includes(active) ? active : 'overview', ...(tree && { tree }) }
   }
   const view = raw['view']
-  return { view: isKey(view) ? view : null, servers }
+  const range = raw['monitoringRange']
+  return { view: isKey(view) ? view : null, servers, ...((range === '24h' || range === '7d') && { monitoringRange: range }) }
 }
 
 /** screen.json의 내용. markTold는 화면이 보내는 모양에 들지 않는다 */

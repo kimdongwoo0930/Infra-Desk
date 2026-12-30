@@ -73,7 +73,7 @@ test('바뀐 서버의 것만, 보이는 창에만. 지표는 보는 창에만',
   ])
   assert.deepEqual(views.now('no-such'), { snapshot: null, lastHour: [], attempts: [] })
   for (const range of ['1y', 'toString', 3, undefined]) assert.deepEqual((await views.history('a', range)).buckets, [])
-  assert.ok((await views.history('a', '1h')).buckets.length > 0)
+  assert.ok((await views.history('a', '1h')).to > 0)
 })
 
 test('기능이 꺼져 있으면 아무것도 하지 않는다', async () => {

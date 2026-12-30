@@ -134,6 +134,17 @@ export interface MonitoringHistory {
   /** 칸의 길이. 1h는 0(적은 그대로) */
   stepMs: number
   buckets: HistoryBucket[]
+  /** 이 서버의 첫 기록. 그 앞의 칸은 값도 까닭도 없다. 기록이 하나도 없으면 없다 */
+  first?: number
+  /** 24h, 7d만. 쓴 양이 꾸준히 느는 디스크가 있을 때 */
+  growth?: DiskGrowth
+}
+
+export interface DiskGrowth {
+  mount: string
+  bytesPerDay: number
+  /** 이대로면 가득 차기까지 남은 날. 기록이 충분하고 가까울 때만 */
+  fullInDays?: number
 }
 
 /** 같은 결과·같은 글이 이어진 것은 한 줄이다 */

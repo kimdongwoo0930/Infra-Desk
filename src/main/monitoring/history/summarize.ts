@@ -36,14 +36,15 @@ function bucket(at: number, lines: Line[]): HistoryBucket {
   return { at, gap: gap ?? (lines.length > 0 ? 'read' : 'off') }
 }
 
-/** lines는 시각 순서. from보다 앞의 것은 없어도 된다 */
-export function summarize(lines: Line[], range: HistoryRange, now: number): MonitoringHistory {
+/** lines는 시각 순서. from보다 앞의 것은 없어도 된다. first는 이 서버의 첫 기록(그 앞은 "앱 꺼짐"이 아니다) */
+export function summarize(lines: Line[], range: HistoryRange, now: number, first = -Infinity): MonitoringHistory {
   const { spanMs, stepMs } = RANGES[range]
   const from = stepMs ? Math.floor((now - spanMs) / stepMs) * stepMs : now - spanMs
   const inside = lines.filter((line) => line.at >= from)
   if (!stepMs) {
     const buckets: HistoryBucket[] = []
-    let last = from
+    if (first === Infinity) return { from, to: now, stepMs, buckets }
+    let last = Math.max(from, first)
     for (const line of inside) {
       if (line.at - last > reach(line)) buckets.push({ at: last, gap: 'off' })
       buckets.push(bucket(line.at, [line]))
@@ -62,6 +63,11 @@ export function summarize(lines: Line[], range: HistoryRange, now: number): Moni
   for (let i = 0; i < count; i++) {
     const at = from + i * stepMs
     let found = own[i]!
+    // 첫 기록이 있는 칸보다 앞
+    if (at + stepMs <= first) {
+      buckets.push({ at })
+      continue
+    }
     if (found.length === 0) {
       // 간격이 칸보다 길면 다음 줄이 이 칸의 평균이기도 하다
       while (next < inside.length && inside[next]!.at < at + stepMs) next++
