@@ -47,3 +47,13 @@ test('이 컴퓨터의 네트워크가 끊기면 연결돼 있던 것도 지금 
   assert.equal(found.state === 'off' && found.action, undefined)
   assert.equal(found.state === 'off' && found.lastAt, read.readAt)
 })
+
+test('이 컴퓨터의 네트워크가 끊긴 동안에는 [지금 다시 확인]이 없고, 돌아오면 다시 있다', () => {
+  const down = { kind: 'unreachable', ...failed, reason: 'timeout' } as ServerStatus
+  const action = (online: boolean) => {
+    const found = view(down, read, online)
+    assert.equal(found.state, 'off')
+    return found.state === 'off' ? found.action?.id : undefined
+  }
+  assert.deepEqual([action(false), action(true)], [undefined, 'recheck'])
+})

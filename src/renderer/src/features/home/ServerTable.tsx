@@ -6,7 +6,8 @@ import { StatusDot } from '../../components/ui/StatusDot'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { recoverFocus } from '../../lib/focus'
 import { useOnline } from '../../lib/online'
-import { shownKind, statusLabel, statusOf, type StatusKind } from '../../lib/status'
+import { shownKind, statusLabel, statusOf } from '../../lib/status'
+import { STATUS_TONE } from '../../lib/statusText'
 import { serversInGroup, useData } from '../../stores/data'
 import { CheckMark } from '../checks/CheckMark'
 import { selectServer, useUi } from '../../stores/ui'
@@ -14,14 +15,6 @@ import { selectServer, useUi } from '../../stores/ui'
 const MEMORY = 'hidden @[34rem]:table-cell'
 const DISK = 'hidden @[42rem]:table-cell'
 const CELL = 'h-10.5 px-3 whitespace-nowrap first:pl-4 last:pr-4'
-
-/** 상태 글의 색. 색은 손봐야 하는 것에만 */
-const TONE: Partial<Record<StatusKind, string>> = {
-  'auth-failed': 'text-warning',
-  'trust-needed': 'text-warning',
-  'input-needed': 'text-warning',
-  'key-changed': 'text-danger'
-}
 
 export function ServerTable() {
   const servers = useData((s) => s.servers)
@@ -103,7 +96,7 @@ function Row({ server }: { server: Server }) {
           </button>
         </span>
       </td>
-      <td className={cx(CELL, TONE[shown] ?? 'text-ink-secondary')}>
+      <td className={cx(CELL, STATUS_TONE[shown] ?? 'text-ink-secondary')}>
         <span className="flex items-center gap-1.5">
           <span title={label} className="min-w-0 truncate">
             {label}

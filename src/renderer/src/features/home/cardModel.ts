@@ -33,10 +33,11 @@ export function cardView(
   // 앞 상태가 없는 첫 확인
   if (status.kind === 'checking') return { state: 'ghost', kind }
   const label = statusLabel(kind, status)
-  // 이 컴퓨터의 네트워크가 끊긴 동안에는 상태를 알 수 없어서 버튼도 없다
   const box = kind === status.kind ? boxOf(server, status, text) : null
   const since = kind === status.kind && 'since' in status ? status.since : undefined
-  const action = box ? pick(box.actions) : undefined
+  const picked = box ? pick(box.actions) : undefined
+  // 이 컴퓨터의 네트워크가 끊긴 동안에는 다시 확인해도 알 수 없다(위의 띠가 알린다)
+  const action = !online && picked?.id === 'recheck' ? undefined : picked
   return {
     state: 'off',
     kind,

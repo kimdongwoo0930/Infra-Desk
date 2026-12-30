@@ -19,6 +19,7 @@ import { clock, uptime } from '../../lib/format'
 import { measureHistory } from '../../lib/history'
 import { useOnline } from '../../lib/online'
 import { osText } from '../../lib/osText'
+import { STATUS_TONE } from '../../lib/statusText'
 import { unreadText } from '../../lib/unread'
 import { useNow } from '../../lib/useNow'
 import { useData } from '../../stores/data'
@@ -175,7 +176,7 @@ function Off({ server, view, checking }: { server: Server; view: Extract<CardVie
   const busy = checking && action?.id === 'recheck'
   return (
     <>
-      <p title={view.line} className={cx('-mt-1.5 truncate text-small', view.kind === 'key-changed' ? 'text-danger' : 'text-ink-muted')}>
+      <p title={view.line} className={cx('-mt-1.5 truncate text-small', STATUS_TONE[view.kind] ?? 'text-ink-muted')}>
         {view.line}
       </p>
       {view.note && (
