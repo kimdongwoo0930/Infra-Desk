@@ -9,10 +9,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import ssh2 from 'ssh2'
 import { fastCommand, slowCommand } from '../../src/main/commands/monitoring'
-import { runCommand } from '../../src/main/commands/run'
+import { processListScript } from '../../src/main/commands/monitoring/linux/processes'
+import { runCommand, runScript } from '../../src/main/commands/run'
 import { parseLinux } from '../../src/main/monitoring/parseLinux'
 import { createReader } from '../../src/main/monitoring/reader'
 import { createPortsWatch } from '../../src/main/monitoring/ports/watch'
+import { createProgramsWatch } from '../../src/main/monitoring/programs/watch'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
 import type { Server } from '../../src/shared/models/server'
@@ -208,4 +210,42 @@ test('열린 포트: sudo를 쓸 수 없는 계정은 내 것만. 파일 이름�
   assert.deepEqual([owner(7001), owner(7002)], ['root', 'idplain'])
   const got = await p.watch.unlock('a', Buffer.from(SUDO_PASSWORD))
   assert.ok(!got.ok && got.message.startsWith('비밀번호가 틀렸거나'), JSON.stringify(got))
+})
+
+// 많이 쓰는 프로그램: 다른 계정의 것도 sudo 없이 /proc에서 읽는다(alpine은 busybox의 awk와 cat)
+test('프로그램: CPU를 쓰는 다른 계정의 것이 맨 위에', { skip: off, timeout: 60_000 }, async (t) => {
+  start(t, 'idadmin', `exec perl -e '1 while 1'`)
+  const { target } = await ready(t)
+  const watch = createProgramsWatch({
+    server: () => ({ id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user: 'idplain' }) as Server,
+    connection: () => target.connection,
+    info: () => ({ os: 'Linux', arch: 'x86_64', hostname: 'h' }),
+    log: target.log,
+    changed: () => {},
+    everySec: () => 5
+  })
+  t.after(() => watch.stop())
+  watch.want('a', () => true)
+  const rows = () => watch.view('a')?.programs?.rows ?? []
+  // 두 번 읽어야 CPU가 나온다
+  await until(() => rows().some((row) => row.cpu !== undefined), '프로그램', 20_000)
+  const top = [...rows()].sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0))[0]!
+  const cores = number('grep -c "^cpu[0-9]" /proc/stat')
+  assert.deepEqual([top.name, top.user], ['perl', 'idadmin'], JSON.stringify(rows()))
+  assert.ok(top.cpu! > 50 / cores && top.memory > 0, JSON.stringify(top))
+})
+
+// 모니터링 탭을 보는 동안 5초마다 읽어도 되는지 보는 값. 실패시키지 않는다
+test('프로그램 목록 한 번에 걸린 시간과 서버의 CPU 시간', { skip: off }, async (t) => {
+  const { target, signal } = await ready(t)
+  const command = processListScript()
+  const timed = { ...command, script: `${command.script}\ntimes` }
+  const began = performance.now()
+  let last = ''
+  for (let i = 0; i < 10; i++) {
+    const result = await runScript({ ...target, server: { id: 'a', name: 'distro' } }, timed, { signal })
+    assert.ok(result.ok)
+    last = result.stdout.split('@@infradesk:end\n')[1]!
+  }
+  t.diagnostic(`프로세스 ${number('ls -d /proc/[0-9]* | wc -l')}개, 한 번 평균 ${((performance.now() - began) / 10).toFixed(1)}ms, 마지막 times: ${last.trim().replaceAll('\n', ' / ')}`)
 })
