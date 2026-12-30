@@ -101,7 +101,17 @@ export const overview: InfraDeskApi['overview'] = {
           Object.keys(state.statuses).map((id) => {
             const { snapshot, lastHour } = readOverview(id)
             const bootedAt = snapshot?.facts.bootedAt
-            return [id, { ...(snapshot && { readAt: snapshot.readAt }), ...(bootedAt !== undefined && { bootedAt }), lastHour: structuredClone(lastHour) }]
+            const root = snapshot?.disks?.find((d) => d.mount === '/')
+            return [
+              id,
+              {
+                ...(snapshot && { readAt: snapshot.readAt, cpuPercent: snapshot.cpuPercent }),
+                ...(snapshot?.memory && { memoryPercent: Math.round((snapshot.memory.used / snapshot.memory.total) * 100) }),
+                ...(root && { diskPercent: Math.round((root.used / root.total) * 100) }),
+                ...(bootedAt !== undefined && { bootedAt }),
+                lastHour: structuredClone(lastHour)
+              }
+            ]
           })
         )
       )

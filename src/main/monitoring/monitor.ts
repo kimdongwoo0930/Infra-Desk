@@ -394,6 +394,17 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     })
   }
 
+  function percents({ snapshot, slowFailed }: Entry): Pick<ServerSummary, 'cpuPercent' | 'memoryPercent' | 'diskPercent'> {
+    if (!snapshot) return {}
+    const { cpuPercent, memory, disks } = snapshot
+    const root = slowFailed ? undefined : disks?.find((d) => d.mount === '/')
+    return {
+      ...(cpuPercent !== undefined && { cpuPercent }),
+      ...(memory && memory.total > 0 && { memoryPercent: Math.round((memory.used / memory.total) * 100) }),
+      ...(root && root.total > 0 && { diskPercent: Math.round((root.used / root.total) * 100) })
+    }
+  }
+
   return {
     sync,
     poke,
@@ -464,29 +475,22 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     card(id: string): HomeCard {
       const entry = entries.get(id)
       if (!entry) return { lastHour: [] }
-      const { snapshot, unread, connection, recent } = entry
+      const { snapshot, unread, recent } = entry
       const readAt = snapshot?.readAt ?? recent.at(-1)?.at
       return {
         ...(readAt !== undefined && { readAt }),
         ...(snapshot?.facts.bootedAt !== undefined && { bootedAt: snapshot.facts.bootedAt }),
         ...(unread && { unread }),
-        // 연결이 없으면 그래프를 그리지 않는다
-        lastHour: connection ? recent.map(({ at, cpu, memory, intervalMin }) => ({ at, intervalMin, ...(cpu !== undefined && { cpu }), ...(memory !== undefined && { memory }) })) : []
+        ...percents(entry),
+        lastHour: recent.map(({ at, cpu, memory, intervalMin }) => ({ at, intervalMin, ...(cpu !== undefined && { cpu }), ...(memory !== undefined && { memory }) }))
       }
     },
 
     summary(id: string): ServerSummary | null {
-      const snapshot = entries.get(id)?.snapshot
+      const entry = entries.get(id)
       // 연결이 없으면 옛 값을 지금 값처럼 보이지 않게
-      if (!snapshot || !entries.get(id)?.connection) return null
-      const { cpuPercent, memory, disks } = snapshot
-      const root = entries.get(id)!.slowFailed ? undefined : disks?.find((d) => d.mount === '/')
-      return {
-        readAt: snapshot.readAt,
-        ...(cpuPercent !== undefined && { cpuPercent }),
-        ...(memory && memory.total > 0 && { memoryPercent: Math.round((memory.used / memory.total) * 100) }),
-        ...(root && root.total > 0 && { diskPercent: Math.round((root.used / root.total) * 100) })
-      }
+      if (!entry?.snapshot || !entry.connection) return null
+      return { readAt: entry.snapshot.readAt, ...percents(entry) }
     },
 
     history: (id: string, range: HistoryRange): Promise<MonitoringHistory> => historyView(history, id, range, clock.now(), growth?.(id))

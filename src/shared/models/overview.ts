@@ -231,7 +231,15 @@ export interface HomeCard {
   readAt?: number
   bootedAt?: number
   unread?: ServerOverview['unread']
-  /** 지난 1시간의 CPU·메모리. 연결이 없으면 비어 있다 */
+  /**
+   * 읽어 둔 값. 연결이 끊겨도 남는다(다시 확인하는 동안 앞의 값을 둔다). 지금 보일지는 화면이 상태를 보고 정한다.
+   * 접속하는 곳이 바뀌거나 서버를 지우면 없어진다
+   */
+  cpuPercent?: number
+  memoryPercent?: number
+  /** "/"의 것 */
+  diskPercent?: number
+  /** 지난 1시간의 CPU·메모리 */
   lastHour: Pick<MetricPoint, 'at' | 'cpu' | 'memory' | 'intervalMin'>[]
 }
 

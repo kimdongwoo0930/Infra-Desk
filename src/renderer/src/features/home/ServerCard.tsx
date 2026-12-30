@@ -2,7 +2,7 @@
 import { ChartLine, KeyRound, RefreshCw, Terminal, TriangleAlert } from 'lucide-react'
 import { memo, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import type { Server, ServerStatus } from '../../../../shared/models'
-import type { HomeCard, ServerCheck, ServerSummary } from '../../../../shared/models/overview'
+import type { HomeCard, ServerCheck } from '../../../../shared/models/overview'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 import { minuteMs } from '../../../../shared/config/time'
 import { features } from '../../api'
@@ -102,7 +102,7 @@ export const ServerCard = memo(function ServerCard({ server, group, card }: { se
         ) : view.state === 'ghost' ? (
           <Ghost />
         ) : (
-          <Live server={server} summary={summary} card={card} />
+          <Live server={server} card={card} />
         )}
         <Worst checks={summary?.checks} />
       </div>
@@ -110,7 +110,7 @@ export const ServerCard = memo(function ServerCard({ server, group, card }: { se
   )
 })
 
-function Live({ server, summary, card }: { server: Server; summary: ServerSummary | undefined; card: HomeCard | undefined }) {
+function Live({ server, card }: { server: Server; card: HomeCard | undefined }) {
   const info = useData((s) => s.infos[server.id])
   const readMin = useData((s) => s.settings?.monitoring.normalMin ?? DEFAULT_SETTINGS.monitoring.normalMin)
   const now = useNow(minuteMs)
@@ -144,13 +144,13 @@ function Live({ server, summary, card }: { server: Server; summary: ServerSummar
         {line}
       </p>
       <div className="grid grid-cols-2 gap-3">
-        {graph('CPU', 'cpu', summary?.cpuPercent)}
-        {graph('메모리', 'memory', summary?.memoryPercent)}
+        {graph('CPU', 'cpu', card?.cpuPercent)}
+        {graph('메모리', 'memory', card?.memoryPercent)}
       </div>
       <div className="flex items-center gap-2.5 text-small">
         <span className="flex-none text-ink-muted">디스크</span>
-        <span className="min-w-0 flex-1">{summary?.diskPercent !== undefined && <UsageBar label={`${server.name} 디스크`} percent={summary.diskPercent} />}</span>
-        <b className="flex-none tabular-nums">{summary?.diskPercent === undefined ? '—' : `${summary.diskPercent}%`}</b>
+        <span className="min-w-0 flex-1">{card?.diskPercent !== undefined && <UsageBar label={`${server.name} 디스크`} percent={card.diskPercent} />}</span>
+        <b className="flex-none tabular-nums">{card?.diskPercent === undefined ? '—' : `${card.diskPercent}%`}</b>
       </div>
       {card?.unread && <p className="text-small text-warning">{unreadText(card.unread)}</p>}
     </>

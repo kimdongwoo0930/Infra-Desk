@@ -197,7 +197,7 @@ test('홈의 카드: 보는 창에만, 그 서버의 것만. 더 자주 읽지 �
   assert.deepEqual(to(), [])
 })
 
-test('홈의 카드의 값은 서버마다 따로이고, 끊긴 서버에는 읽은 때만 남는다', async () => {
+test('홈의 카드의 값은 서버마다 따로이고, 끊겨도 다시 붙어 새로 읽기까지 앞의 것이 남는다', async () => {
   const h = harness({ ids: ['a', 'b'] })
   h.connect('a')
   h.connect('b')
@@ -207,10 +207,23 @@ test('홈의 카드의 값은 서버마다 따로이고, 끊긴 서버에는 읽
   assert.ok(a.lastHour.length > 1 && b.lastHour.length > 1)
   assert.notEqual(a.lastHour, b.lastHour)
   assert.deepEqual(Object.keys(a.lastHour.at(-1)!).sort(), ['at', 'cpu', 'intervalMin', 'memory'])
-  h.down('b', { kind: 'unreachable', since: 1, detail: '', hints: [], reason: 'timeout' } as never)
+  assert.ok(b.cpuPercent !== undefined && b.memoryPercent !== undefined && b.diskPercent !== undefined)
+  const shown = ({ cpuPercent, memoryPercent, diskPercent, lastHour }: HomeCard) => [cpuPercent, memoryPercent, diskPercent, lastHour.length]
+  // 끊겨서 다시 확인하는 동안. 왼쪽 목록과 표의 값은 비운다
+  h.down('b', { kind: 'checking' })
   h.monitor.sync()
-  const off = h.monitor.card('b')
-  assert.deepEqual([off.lastHour, off.readAt], [[], b.readAt])
+  assert.deepEqual(shown(h.monitor.card('b')), shown(b))
+  assert.equal(h.monitor.summary('b'), null)
+  // 다시 붙은 바로 뒤, 첫 값을 읽기 전
+  h.connect('b')
+  h.monitor.sync()
+  assert.deepEqual(shown(h.monitor.card('b')), shown(b))
   assert.equal(h.monitor.card('a').lastHour.length, a.lastHour.length)
+  // 접속하는 곳이 바뀌면 앞 컴퓨터의 값은 없다. 서버를 지워도
+  h.monitor.moved('b')
+  assert.deepEqual(h.monitor.card('b'), { lastHour: [] })
+  h.ids.splice(h.ids.indexOf('a'), 1)
+  h.monitor.sync()
+  assert.deepEqual(h.monitor.card('a'), { lastHour: [] })
   assert.deepEqual(h.monitor.card('nobody'), { lastHour: [] })
 })
