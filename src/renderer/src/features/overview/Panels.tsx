@@ -10,6 +10,7 @@ import { Card } from '../../components/ui/Card'
 import { cx } from '../../components/ui/cx'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
+import { Tip } from '../../components/ui/Tip'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
 import { useOnline } from '../../lib/online'
@@ -160,7 +161,7 @@ export function ContainersCard({ server, snapshot, stale }: { server: Server; sn
 
 export function AttemptsCard({ attempts }: { attempts: ConnectionAttempt[] }) {
   return (
-    <Card title="연결 기록" sub={attempts.length > 0 ? `최근 ${attempts.length}번` : undefined}>
+    <Card title="연결 기록">
       {attempts.length === 0 ? (
         <Empty>아직 기록이 없어요</Empty>
       ) : (
@@ -173,6 +174,13 @@ export function AttemptsCard({ attempts }: { attempts: ConnectionAttempt[] }) {
                 <span className="min-w-0 flex-1">
                   {head}
                   {rest.length > 0 && <span className="text-ink-muted"> · {rest.join(' · ')}</span>}
+                  {attempt.count > 1 && (
+                    <Tip text={`${clock(attempt.since)}부터 ${attempt.count}번`}>
+                      <span tabIndex={0} className="ml-1.5 whitespace-nowrap text-ink-muted tabular-nums">
+                        ×{attempt.count}
+                      </span>
+                    </Tip>
+                  )}
                 </span>
               </li>
             )

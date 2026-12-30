@@ -14,7 +14,7 @@ export function retryLater(id: string, now: number): void {
   const minutes = Math.min(retryStepsMin[detail.failures] ?? max, max)
   detail.failures += 1
   detail.attempts = [
-    { at: now, ok: false, text: `${FAILURES[status.reason]} · 다음은 ${minutes}분 뒤` },
+    { at: now, since: now, count: 1, ok: false, text: `${FAILURES[status.reason]} · 다음은 ${minutes}분 뒤` },
     ...detail.attempts
   ].slice(0, 30)
   state.statuses = { ...state.statuses, [id]: { ...status, nextCheckAt: now + minutes * MINUTE } }

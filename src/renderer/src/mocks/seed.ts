@@ -148,6 +148,8 @@ export function unreachable(now: number): {
   const readAt = now - 9 * MINUTE
   const fail = (minutes: number, next: number): ConnectionAttempt => ({
     at: readAt + minutes * MINUTE,
+    since: readAt + minutes * MINUTE,
+    count: 1,
     ok: false,
     text: `포트 연결 시간 초과 · 다음은 ${next}분 뒤`
   })
@@ -155,7 +157,7 @@ export function unreachable(now: number): {
     status: { kind: 'unreachable', since: readAt + MINUTE, reason: 'timeout', nextCheckAt: now + 3 * MINUTE, ...DOWN },
     readAt,
     // 최신이 앞
-    attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, ok: true, text: '정상 응답 · 38ms' }],
+    attempts: [fail(9, 5), fail(4, 5), fail(2, 2), fail(1, 1), { at: readAt, since: readAt, count: 1, ok: true, text: '정상 응답 · 38ms' }],
     failures: 4
   }
 }

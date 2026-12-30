@@ -123,8 +123,13 @@ export interface MonitoringHistory {
   buckets: HistoryBucket[]
 }
 
+/** 같은 결과·같은 글이 이어진 것은 한 줄이다 */
 export interface ConnectionAttempt {
+  /** 마지막으로 해 본 때 */
   at: number
+  /** 이 줄이 처음 나온 때 */
+  since: number
+  count: number
   ok: boolean
   text: string
 }

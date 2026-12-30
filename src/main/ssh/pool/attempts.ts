@@ -11,8 +11,13 @@ export function createAttempts(changed: (id: string) => void, now: () => number 
     record(id: string, status: ServerStatus | undefined): void {
       if (!status || status.kind === 'checking' || status.kind === 'unknown') return
       const text = ('detail' in status && status.detail) || statusText[status.kind]
-      // 화면은 새것부터
-      all.set(id, [{ at: now(), ok: status.kind === 'connected', text }, ...(all.get(id) ?? [])].slice(0, attemptsKept))
+      const ok = status.kind === 'connected'
+      const at = now()
+      const [last, ...older] = all.get(id) ?? []
+      // 화면은 새것부터. 같은 것이 이어지면 한 줄로 묶어서 끊긴 동안의 재시도가 앞의 기록을 밀어내지 않게
+      const same = last && last.ok === ok && last.text === text
+      const head = same ? { ...last, at, count: last.count + 1 } : { at, since: at, count: 1, ok, text }
+      all.set(id, [head, ...(same || !last ? older : [last, ...older])].slice(0, attemptsKept))
       changed(id)
     },
     get: (id: string): ConnectionAttempt[] => all.get(id) ?? [],

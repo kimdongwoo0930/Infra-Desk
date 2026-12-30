@@ -51,39 +51,37 @@ export function Metrics({
 
   return (
     <div className="grid grid-cols-2 gap-3 @[45rem]:grid-cols-4">
-      {metrics.map((m) => {
-        return (
-          <Tip key={m.title} text={m.tip}>
-        <button
-          type="button"
-          // 화면 낭독기는 이 이름만 읽는다. 값이 바뀌어도 알리지 않는다
-          aria-label={[m.title, m.mark?.read, m.value === '—' ? m.corner || '값 없음' : `${m.value}${m.mark && m.corner !== m.mark.read ? `, ${m.corner}` : ''}`].filter(Boolean).join(' ') + ', 모니터링 열기'}
-          onClick={() => {
-            openTab(serverId, 'monitoring')
-            recoverFocus()
-          }}
-          className="flex min-w-0 cursor-pointer flex-col rounded-lg border border-line bg-surface p-4 text-left hover:bg-surface-hover"
-        >
-          {/* 좁으면 오른쪽 글을 잘라내지 않고 아랫줄로 내린다 */}
-          <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
-            <span className="flex-none text-small text-ink-muted">{m.title}</span>
-            <span className="text-caption text-ink-muted tabular-nums">{m.corner}</span>
-          </span>
-          <span className="mt-2 block w-full truncate text-title tabular-nums">
-            {m.mark && <span className="text-ink-muted">{m.mark.text} </span>}
-            {m.value}
-          </span>
-          <span className="mt-2 block h-9 w-full">
-            {!m.points ? null : note ? (
-              <span className="text-small text-ink-muted">{note}</span>
-            ) : (
-              <Sparkline label={`${m.title} 최근 1시간`} points={m.points} from={from} to={to} max={m.max} stale={stale} />
-            )}
-          </span>
-        </button>
-          </Tip>
-        )
-      })}
+      {metrics.map((m) => (
+        <Tip key={m.title} text={m.tip}>
+          <button
+            type="button"
+            // 화면 낭독기는 이 이름만 읽는다. 값이 바뀌어도 알리지 않는다
+            aria-label={[m.title, m.mark?.read, m.value === '—' ? m.corner || '값 없음' : `${m.value}${m.mark && m.corner !== m.mark.read ? `, ${m.corner}` : ''}`].filter(Boolean).join(' ') + ', 모니터링 열기'}
+            onClick={() => {
+              openTab(serverId, 'monitoring')
+              recoverFocus()
+            }}
+            className="flex min-w-0 cursor-pointer flex-col rounded-lg border border-line bg-surface p-4 text-left hover:bg-surface-hover"
+          >
+            {/* 좁으면 오른쪽 글을 잘라내지 않고 아랫줄로 내린다 */}
+            <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
+              <span className="flex-none text-small text-ink-muted">{m.title}</span>
+              <span className="text-caption text-ink-muted tabular-nums">{m.corner}</span>
+            </span>
+            <span className="mt-2 block w-full truncate text-title tabular-nums">
+              {m.mark && <span className="text-ink-muted">{m.mark.text} </span>}
+              {m.value}
+            </span>
+            <span className="mt-2 block h-9 w-full">
+              {!m.points ? null : note ? (
+                <span className="text-small text-ink-muted">{note}</span>
+              ) : (
+                <Sparkline label={`${m.title} 최근 1시간`} points={m.points} from={from} to={to} max={m.max} stale={stale} />
+              )}
+            </span>
+          </button>
+        </Tip>
+      ))}
     </div>
   )
 }
