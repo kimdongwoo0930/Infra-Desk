@@ -64,6 +64,7 @@ function setup(options: { ids?: string[]; history?: Record<string, Line[]> } = {
   return { time, ids, links, lines, checks, told, give, feed, kinds, one, reads: () => reads }
 }
 
+const NOW = fakeClock().clock.now()
 /** 5분 창이 다 차는 시간(초). 첫 값은 5초에 */
 const FULL = 310
 
@@ -111,13 +112,67 @@ test('메모리: 스왑을 쓰면 같이, 95% 이상이면 빨갛게. 심한 차
 
 test('"언제부터"는 켜진 때에 머물고, 시계를 되돌리면 앞날이 되지 않는다', async () => {
   const h = setup()
+  await h.feed({ cpu: 1 }, FULL)
   await h.feed({ cpu: 99 }, FULL)
-  const since = h.one('cpu')!.since
+  const since = h.one('cpu')!.since!
+  assert.ok(since > NOW)
   await h.feed({ cpu: 99 }, 600)
   assert.equal(h.one('cpu')!.since, since)
   h.time.turn(-DAY)
   await h.feed({ cpu: 99 }, 10)
   assert.equal(h.one('cpu')!.since, h.time.clock.now() - 10_000 + 5_000)
+})
+
+test('"언제부터": 처음 판단할 때 이미 그랬으면 없고, 꺼진 것을 본 뒤에 켜지면 있다', async () => {
+  const h = setup()
+  // 창이 덜 찬 동안은 해당하지 않는다고 본 것이 아니다
+  await h.feed({ cpu: 99 }, FULL)
+  assert.deepEqual([h.kinds(), h.one('cpu')!.since], [['cpu'], undefined])
+  await h.feed({ cpu: 99 }, 600)
+  assert.equal(h.one('cpu')!.since, undefined)
+  await h.feed({ cpu: 1 }, FULL)
+  assert.deepEqual(h.kinds(), [])
+  await h.feed({ cpu: 99 }, FULL)
+  assert.equal(typeof h.one('cpu')!.since, 'number')
+})
+
+test('"언제부터": 다시 연결했을 때 이미 그런 것과, 판단할 수 없던 사이에 켜진 것은 없다', async () => {
+  const h = setup()
+  await h.feed({ cpu: 1 }, FULL)
+  h.links.set('a', {})
+  await h.feed({ cpu: 99 }, FULL)
+  assert.deepEqual([h.kinds(), h.one('cpu')!.since], [['cpu'], undefined])
+
+  const gap = setup()
+  await gap.feed({ cpu: 1 }, FULL)
+  await gap.time.run(HOUR)
+  await gap.feed({ cpu: 99 }, FULL)
+  assert.deepEqual([gap.kinds(), gap.one('cpu')!.since], [['cpu'], undefined])
+})
+
+test('"언제부터": 선을 바꿔 켜진 것은 없고, 켜져 있던 것은 그대로다. 새 선에서 꺼진 것을 본 뒤에는 있다', async () => {
+  const h = setup()
+  await h.feed({ cpu: 1, memory: 80 }, FULL)
+  await h.feed({ cpu: 95, memory: 80 }, FULL)
+  const since = h.one('cpu')!.since
+  assert.equal(typeof since, 'number')
+  h.lines.memory = 70
+  h.checks.settingsChanged()
+  assert.deepEqual([h.one('memory')!.since, h.one('cpu')!.since], [undefined, since])
+  // 선과 상관없는 설정을 바꿔도 잊지 않는다
+  h.checks.settingsChanged()
+  assert.equal(h.one('cpu')!.since, since)
+  h.lines.memory = 90
+  h.checks.settingsChanged()
+  assert.equal(h.one('memory'), undefined)
+  await h.feed({ cpu: 95, memory: 99 }, FULL)
+  assert.equal(typeof h.one('memory')!.since, 'number')
+
+  const disks = setup()
+  disks.checks.disks('a', [disk(80)])
+  disks.lines.disk = 70
+  disks.checks.settingsChanged()
+  assert.deepEqual([disks.kinds(), disks.one('disk')!.since], [['disk'], undefined])
 })
 
 test('1분 읽기와 5초 읽기가 섞여도 시간으로 센다', async () => {
@@ -177,6 +232,35 @@ test('디스크와 inode: 창 없이 바로, 마운트마다, 낮은 선에서 �
   assert.deepEqual(h.checks.view('a').map((c) => [c.kind, c.mount]), [['disk', '/data'], ['inode', '/var']])
 })
 
+test('"언제부터": 마운트마다 따로다. 새로 붙인 디스크와 inode가 처음부터 차 있으면 없다', () => {
+  const h = setup()
+  const since = (mount: string, kind = 'disk') => h.checks.view('a').find((c) => c.mount === mount && c.kind === kind)!.since
+  const full = { inodes: { used: 95, total: 100 } }
+  h.checks.disks('a', [disk(50), disk(95, {}, '/old')])
+  assert.equal(since('/old'), undefined)
+  h.checks.disks('a', [disk(92), disk(95, {}, '/old'), disk(92, full, '/new')])
+  assert.equal(typeof since('/data'), 'number')
+  assert.deepEqual([since('/old'), since('/new'), since('/new', 'inode')], [undefined, undefined, undefined])
+  // 떼었다가 가득 찬 채로 다시 붙인 것
+  h.checks.disks('a', [disk(10), disk(10, {}, '/usb')])
+  h.checks.disks('a', [disk(10)])
+  h.checks.disks('a', [disk(10), disk(95, {}, '/usb')])
+  assert.equal(since('/usb'), undefined)
+})
+
+test('"언제부터": 끊김은 세 번째로 끊긴 때를 늘 적는다', async () => {
+  const h = setup()
+  h.checks.dropped('a')
+  h.checks.dropped('a')
+  await h.time.run(60_000)
+  h.checks.dropped('a')
+  const third = h.time.clock.now()
+  h.links.set('a', {})
+  await h.time.run(60_000)
+  h.checks.settingsChanged()
+  assert.equal(h.one('drops')!.since, third)
+})
+
 /** days일 동안 하루 gbPerDay씩 느는 기록. 응답 시간은 ms */
 function past(now: number, { gbPerDay = 0, usedGb = 80, ms = 30 as number | undefined, spanMs = 3 * DAY }): Line[] {
   const step = spanMs / 200
@@ -186,7 +270,6 @@ function past(now: number, { gbPerDay = 0, usedGb = 80, ms = 30 as number | unde
     return { at, intervalMin: 1, values: ms === undefined ? {} : { responseMs: ms }, disks: [['/data', used, 100 * GB]] }
   }) as unknown as Line[]
 }
-const NOW = fakeClock().clock.now()
 
 test('곧 가득 참: 디스크 줄이 있으면 거기에 합치고, 없으면 따로', async () => {
   const h = setup({ history: { a: past(NOW, { gbPerDay: 4 }) } })

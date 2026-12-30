@@ -187,8 +187,8 @@ export type CheckKind = 'drops' | 'disk' | 'inode' | 'memory' | 'cpu' | 'slow' |
 /** "확인할 것" 한 줄의 값. 글은 화면이 만든다 */
 export interface ServerCheck {
   kind: CheckKind
-  /** 해당하게 된 때 */
-  since: number
+  /** 해당하게 된 때. 켜지는 것을 본 것만 있다. 처음부터 그랬거나 선을 바꿔 켜진 것은 모른다 */
+  since?: number
   /** 빨갛게 보일 만큼 심하다 */
   danger?: boolean
   /** %. cpu, steal, iowait, memory, disk, inode, loss */

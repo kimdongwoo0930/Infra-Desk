@@ -26,6 +26,6 @@ test('무엇이 문제인지 글만으로 안다', () => {
 })
 
 test('여러 서버가 같이 그러면 끝에 덧붙인다', () => {
-  assert.equal(line({ kind: 'drops', count: 3, shared: true }), '최근 1시간에 3번 끊겼어요 · 여러 서버가 같이 느려요. 이 컴퓨터의 인터넷일 수 있어요')
-  assert.equal(line({ kind: 'loss', percent: 6.2, shared: true }), '보낸 데이터가 자꾸 다시 보내져요 · 6.2% · 여러 서버가 같이 느려요. 이 컴퓨터의 인터넷일 수 있어요')
+  assert.equal(line({ kind: 'drops', count: 3, shared: true }), '최근 1시간에 3번 끊겼어요 · 여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요')
+  assert.equal(line({ kind: 'loss', percent: 6.2, shared: true }), '보낸 데이터가 자꾸 다시 보내져요 · 6.2% · 여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요')
 })

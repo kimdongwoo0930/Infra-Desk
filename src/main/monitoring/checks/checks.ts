@@ -3,7 +3,7 @@ import type { DiskUsage, MetricsReading, ServerCheck } from '../../../shared/mod
 import { checkDangerPercent, checkTickMs, dropsCount, dropsWindowMs, iowaitCheckPercent, justDroppedMs, lossCheckPercent, stealCheckPercent, usualEveryMs } from '../../config/monitoring'
 import type { History } from '../history/store'
 import type { Clock } from '../monitor'
-import { bySeverity, checkKey, diskChecks, NETWORK, over, sharedTrouble, slow, whole, type Found } from './rules'
+import { bySeverity, checkKey, diskChecks, diskKeys, NETWORK, over, sharedTrouble, slow, whole, type Found } from './rules'
 import { createSeries, mean, median } from './series'
 import { usualOf, type Usual } from './usual'
 
@@ -38,6 +38,10 @@ interface Entry {
   usualAt: number
   /** 켜져 있는 것. key → 줄 */
   on: Map<string, ServerCheck>
+  /** 바로 앞의 판단에서 "해당하지 않는다"고 본 것의 key. 판단할 수 없던 것은 넣지 않는다 */
+  clear: Set<string>
+  /** 앞의 판단에 쓴 선 */
+  lines?: CheckLines
   /** 뜻밖에 끊긴 때(mono) */
   drops: number[]
   /** 화면에 알린 모양 */
@@ -56,7 +60,6 @@ const realClock: Clock = {
 
 export function createChecks({ servers, connection, lines, history, changed, clock = realClock }: ChecksOptions) {
   const entries = new Map<string, Entry>()
-  let drawn = ''
   let cancel: (() => void) | undefined
   let stopped = false
 
@@ -65,7 +68,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
   function entryOf(id: string): Entry {
     let entry = entries.get(id)
     if (!entry) {
-      entry = { series: series(), usual: {}, usualAt: -Infinity, on: new Map(), drops: [], told: '' }
+      entry = { series: series(), usual: {}, usualAt: -Infinity, on: new Map(), clear: new Set(), drops: [], told: '' }
       entries.set(id, entry)
     }
     const link = connection(id)
@@ -81,18 +84,26 @@ export function createChecks({ servers, connection, lines, history, changed, clo
     for (const one of Object.values(entry.series)) one.clear()
     entry.swap = entry.disks = undefined
     for (const [key, check] of entry.on) if (check.kind !== 'drops') entry.on.delete(key)
+    entry.clear.clear()
   }
 
   function judge(entry: Entry): void {
     const now = clock.mono()
-    const { cpu, memory, disk } = lines()
+    const drawn = lines()
+    const { cpu, memory, disk } = drawn
     const found: Found[] = []
-    const was = (kind: ServerCheck['kind']): boolean => entry.on.has(kind)
+    /** 이번에 판단할 수 있었던 것의 key */
+    const judged: string[] = []
+    // 선이 바뀐 것은 앞의 켜짐에 기대지 않고 다시 본다. 그래서 켜진 것은 그때 나빠진 것이 아니다
+    const redrawn = new Set((['cpu', 'memory', 'disk'] as const).filter((kind) => entry.lines && entry.lines[kind] !== drawn[kind]))
+    const kindOf = (key: string): string => key.split(' ', 1)[0]!
+    const was = (kind: ServerCheck['kind']): boolean => !redrawn.has(kind as 'cpu') && entry.on.has(kind)
     const average = (metric: Metric): number | undefined => {
       const window = entry.series[metric].window(now)
       return window && mean(window)
     }
     const percent = (kind: 'cpu' | 'steal' | 'iowait' | 'memory' | 'loss', line: number, value = average(kind)): void => {
+      if (value !== undefined) judged.push(kind)
       if (value !== undefined && over(value, line, was(kind)))
         found.push({
           kind,
@@ -111,10 +122,14 @@ export function createChecks({ servers, connection, lines, history, changed, clo
       const response = entry.series.response.window(now)
       const usualMs = entry.usual.responseMs
       if (response && usualMs !== undefined) {
+        judged.push('slow')
         const nowMs = median(response)
         if (slow(nowMs, usualMs, was('slow'))) found.push({ kind: 'slow', usualMs: Math.round(usualMs), nowMs: Math.round(nowMs) })
       }
-      if (entry.disks) found.push(...diskChecks(entry.disks, entry.usual.growth, disk, new Set(entry.on.keys())))
+      if (entry.disks) {
+        found.push(...diskChecks(entry.disks, entry.usual.growth, disk, new Set([...entry.on.keys()].filter((key) => !redrawn.has(kindOf(key) as 'disk')))))
+        judged.push(...diskKeys(entry.disks, entry.usual.growth))
+      }
     }
     entry.drops = entry.drops.filter((at) => at > now - dropsWindowMs)
     if (entry.drops.length >= dropsCount) found.push({ kind: 'drops', count: entry.drops.length })
@@ -122,10 +137,16 @@ export function createChecks({ servers, connection, lines, history, changed, clo
     const next = new Map<string, ServerCheck>()
     for (const check of found) {
       const key = checkKey(check)
+      const before = entry.on.get(key)
+      // 켜지는 것을 본 때만 "언제부터"가 있다. 끊김은 세 번째로 끊긴 때를 안다
+      const seen = check.kind === 'drops' || (entry.clear.has(key) && !redrawn.has(check.kind as 'cpu'))
+      const since = before ? before.since : seen ? clock.now() : undefined
       // 시계를 되돌렸으면 "언제부터"가 앞날이 되지 않게
-      next.set(key, { ...check, since: Math.min(entry.on.get(key)?.since ?? clock.now(), clock.now()) })
+      next.set(key, since === undefined ? check : { ...check, since: Math.min(since, clock.now()) })
     }
     entry.on = next
+    entry.clear = new Set(judged.filter((key) => !next.has(key)))
+    entry.lines = { ...drawn }
   }
 
   const considered = (): string[] => {
@@ -239,15 +260,8 @@ export function createChecks({ servers, connection, lines, history, changed, clo
       tell()
     },
 
-    /** 설정의 선이 바뀌었으면 앞의 켜짐에 기대지 않고 다시 본다 */
-    settingsChanged(): void {
-      const next = JSON.stringify(lines())
-      if (next !== drawn) {
-        for (const entry of entries.values()) for (const [key, check] of entry.on) if (check.kind === 'cpu' || check.kind === 'memory' || check.kind === 'disk') entry.on.delete(key)
-        drawn = next
-      }
-      sync()
-    },
+    /** 설정의 선이 바뀌었으면 다시 본다 */
+    settingsChanged: sync,
 
     /** [기록 지우기] 뒤에 */
     cleared(): void {

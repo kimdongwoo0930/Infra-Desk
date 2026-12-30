@@ -2,7 +2,7 @@
 import type { CheckKind, ServerCheck } from '../../../../shared/models/overview'
 import { size } from '../../lib/format'
 
-const SHARED = '여러 서버가 같이 느려요. 이 컴퓨터의 인터넷일 수 있어요'
+const SHARED = '여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요'
 
 /** 왜 그렇게 보는지와 무엇을 보면 되는지 */
 export const WHY: Record<CheckKind, string> = {

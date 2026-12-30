@@ -50,6 +50,18 @@ export function diskChecks(disks: readonly DiskUsage[], growth: DiskGrowth | und
   return found
 }
 
+/**
+ * diskChecks가 판단할 수 있는 것의 key. 마운트마다 따로다. "곧 가득 참"은 기록이 그 마운트의 남은 날을
+ * 말해 줄 때만 안다. 없으면 모르는 것이지 해당하지 않는 것이 아니다
+ */
+export function diskKeys(disks: readonly DiskUsage[], growth: DiskGrowth | undefined): string[] {
+  return disks.flatMap(({ mount, total, inodes }) => {
+    if (total <= 0) return []
+    const known = growth?.mount === mount && growth.fullInDays !== undefined && growth.fullInDays > growthCheckDays
+    return [checkKey({ kind: 'disk', mount }), ...(inodes && inodes.total > 0 ? [checkKey({ kind: 'inode', mount })] : []), ...(known ? [checkKey({ kind: 'growth', mount })] : [])]
+  })
+}
+
 /** 심한 차례: 빨간 것 먼저, 그다음은 종류 */
 const RANK: CheckKind[] = ['drops', 'disk', 'inode', 'memory', 'cpu', 'slow', 'loss', 'iowait', 'steal', 'growth']
 export const bySeverity = (a: ServerCheck, b: ServerCheck): number =>

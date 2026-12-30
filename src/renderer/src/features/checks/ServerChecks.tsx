@@ -53,7 +53,7 @@ function Line({ check }: { check: ServerCheck }) {
         <span className="min-w-0 text-body font-bold break-words">{title}</span>
         {value && <span className="min-w-0 text-small break-keep text-ink-muted">{value}</span>}
       </span>
-      <span className="flex-none text-small text-ink-muted tabular-nums">{clock(check.since)}부터</span>
+      {check.since !== undefined && <span className="flex-none text-small text-ink-muted tabular-nums">{clock(check.since)}부터</span>}
     </>
   )
 }
