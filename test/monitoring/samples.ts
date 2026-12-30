@@ -1,6 +1,6 @@
 // 서버가 답하는 글의 견본. 이름, 호스트 이름, 주소, 일련번호는 지어낸 것이다.
-// MAC_*는 macOS 26.7의 진짜 출력에서 그런 것만 바꾼 것. 리눅스의 것은 배포판마다의 모양(칸의 수, 빠진 줄)대로 만든 것이고,
-// 진짜 출력은 test/sudo-distro/monitoring.test.ts가 배포판마다 읽는다
+// MAC_*는 macOS 26.7의 진짜 출력에서 그런 것만 바꾼 것. UBUNTU·ROCKY·ALPINE은 test/sudo-distro/monitoring.test.ts가
+// 배포판 컨테이너에서 받은 진짜 출력(meminfo는 줄을 덜었다). DEBIAN은 칸이 더 적은 옛 모양대로 만든 것
 
 export const wrap = (lines: string): string => `@@infradesk:begin\n${lines}\n@@infradesk:end\n`
 
@@ -13,9 +13,12 @@ export interface Linux {
   diskstats: string
   snmp: string
   extra: string
+  loadavg?: string
+  uptime?: string
+  bootId?: string
 }
 
-const fast = ({ stat, meminfo, dev, diskstats, snmp, extra }: Linux): string =>
+const fast = ({ stat, meminfo, dev, diskstats, snmp, extra, loadavg = '0.52 0.58 0.59 1/389 12345', uptime = '350735.47 1301413.02', bootId = '00000000-1111-2222-3333-444444444444' }: Linux): string =>
   wrap(
     [
       prefix('stat', stat),
@@ -23,16 +26,16 @@ const fast = ({ stat, meminfo, dev, diskstats, snmp, extra }: Linux): string =>
       prefix('net/dev', dev),
       prefix('diskstats', diskstats),
       prefix('net/snmp', snmp),
-      prefix('loadavg', '0.52 0.58 0.59 1/389 12345'),
-      prefix('uptime', '350735.47 1301413.02'),
-      prefix('sys/kernel/random/boot_id', '00000000-1111-2222-3333-444444444444'),
+      prefix('loadavg', loadavg),
+      prefix('uptime', uptime),
+      prefix('sys/kernel/random/boot_id', bootId),
       extra
     ].join('\n')
   )
 
 const DEV_HEAD = `Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed`
-const iface = (name: string, rx: number, tx: number): string => `${name.padStart(6)}: ${rx} 100 0 0 0 0 0 0 ${tx} 90 0 0 0 0 0 0`
+export const iface = (name: string, rx: number, tx: number): string => `${name.padStart(6)}: ${rx} 100 0 0 0 0 0 0 ${tx} 90 0 0 0 0 0 0`
 const SNMP = `Ip: Forwarding DefaultTTL InReceives
 Ip: 1 64 1000
 Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors
@@ -40,31 +43,61 @@ Tcp: 1 200 120000 -1 100 200 3 4 5 9000 8000 80 0 6 0
 Udp: InDatagrams NoPorts
 Udp: 5 0`
 
-/** 우분투 24.04, OCI의 ARM. docker와 tailscale이 있다 */
+/** 우분투 24.04 컨테이너의 진짜 출력(boot id와 켜진 때는 바꿈) */
 export const UBUNTU: Linux = {
-  stat: `cpu  1000 20 300 8000 100 0 40 500 7 0
-cpu0 500 10 150 4000 50 0 20 250 4 0
-cpu1 500 10 150 4000 50 0 20 250 3 0
-ctxt 115315
+  stat: `cpu  4524 1 3030 225148 825 0 145 0 0 0
+cpu0 1259 0 773 56188 164 0 41 0 0 0
+cpu1 998 0 705 56417 273 0 71 0 0 0
+cpu2 1119 0 802 56155 251 0 22 0 0 0
+cpu3 1146 1 749 56386 134 0 9 0 0 0
+ctxt 1495033
 btime 1795000000
-processes 2905
+processes 6328
 procs_running 1
 procs_blocked 0`,
-  meminfo: `MemTotal:       24520000 kB
-MemFree:         1000000 kB
-MemAvailable:   20520000 kB
-Buffers:          200000 kB
-Cached:          3000000 kB
+  meminfo: `MemTotal:       16367500 kB
+MemFree:        13085140 kB
+MemAvailable:   15238804 kB
+Buffers:          119052 kB
+Cached:          2255896 kB
 SwapCached:            0 kB
-SwapTotal:       4194300 kB
-SwapFree:        4094300 kB
-HugePages_Total:       0`,
-  dev: [DEV_HEAD, iface('lo', 111, 111), iface('enp0s6', 5000000, 3000000), iface('docker0', 70, 80), iface('veth1a2b', 90, 100), iface('tailscale0', 1234, 5678)].join('\n'),
-  diskstats: `   7       0 loop0 10 0 80 1 0 0 0 0 0 1 1 0 0 0 0 0 0
-   8       0 sda 2000 0 160000 500 1000 0 80000 900 0 800 1400 0 0 0 0 10 5
-   8       1 sda1 1900 0 150000 480 990 0 79000 890 0 790 1370 0 0 0 0 0 0`,
-  snmp: SNMP,
-  extra: 'nic=enp0s6\ndisk=sda'
+SwapTotal:       3145724 kB
+SwapFree:        3145724 kB
+Zswap:                 0 kB
+Slab:             274460 kB
+HugePages_Total:       0
+Hugetlb:               0 kB`,
+  dev: `Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0: 83235845   11313    0    0    0     0          0         0   569769    8275    0    0    0     0       0          0`,
+  diskstats: `   7       0 loop0 11 0 28 6 0 0 0 0 0 4 6 0 0 0 0 0 0
+   7       1 loop1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       2 loop2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       3 loop3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       4 loop4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       5 loop5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       6 loop6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       7 loop7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   8       0 sda 13946 6150 1290294 9175 24177 96704 8651147 119236 0 9495 128633 4063 69 471592 221 0 0
+   8       1 sda1 13241 6116 1254374 9042 24151 96675 8650784 119230 0 10718 128494 4060 68 467480 221 0 0
+   8      14 sda14 182 0 1952 32 0 0 0 0 0 35 32 0 0 0 0 0 0
+   8      15 sda15 163 0 16104 36 1 0 1 0 0 30 37 0 0 0 0 0 0
+ 259       0 sda16 193 34 13480 36 20 21 258 4 0 37 41 3 1 4112 0 0 0`,
+  snmp: `Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests OutDiscards OutNoRoutes ReasmTimeout ReasmReqds ReasmOKs ReasmFails FragOKs FragFails FragCreates OutTransmits
+Ip: 1 64 11298 0 0 0 0 0 11298 8270 0 0 0 0 0 0 0 0 0 8270
+Icmp: InMsgs InErrors InCsumErrors InDestUnreachs InTimeExcds InParmProbs InSrcQuenchs InRedirects InEchos InEchoReps InTimestamps InTimestampReps InAddrMasks InAddrMaskReps OutMsgs OutErrors OutRateLimitGlobal OutRateLimitHost OutDestUnreachs OutTimeExcds OutParmProbs OutSrcQuenchs OutRedirects OutEchos OutEchoReps OutTimestamps OutTimestampReps OutAddrMasks OutAddrMaskReps
+Icmp: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors
+Tcp: 1 200 120000 -1 3 2 0 0 1 11295 8268 0 0 0 0
+Udp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+Udp: 3 0 0 3 0 0 0 0 0
+UdpLite: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+UdpLite: 0 0 0 0 0 0 0 0 0`,
+  extra: `disk=sda`,
+  loadavg: '0.71 0.30 0.15 2/310 3115',
+  uptime: '586.85 2251.48',
+  bootId: '00000000-1111-2222-3333-444444444444'
 }
 
 /** 데비안 12, 디스크 줄의 칸이 더 적은 커널 */
@@ -82,38 +115,118 @@ SwapFree:              0 kB`,
   extra: 'nic=ens3\ndisk=vda'
 }
 
-/** 알파인(busybox). 컨테이너 안이라 물리 장치가 없다 */
+/** 알파인(busybox) 컨테이너의 진짜 출력(boot id와 켜진 때는 바꿈) */
 export const ALPINE: Linux = {
-  stat: `cpu  100 0 100 800 0 0 0 0 0 0
-cpu0 100 0 100 800 0 0 0 0 0 0`,
-  meminfo: `MemTotal:        1000000 kB
-MemFree:          500000 kB
-Buffers:          100000 kB
-Cached:           200000 kB
-SwapTotal:             0 kB
-SwapFree:              0 kB`,
-  dev: [DEV_HEAD, iface('lo', 1, 1), iface('eth0', 4000, 2000)].join('\n'),
-  diskstats: ' 253       0 vda 1 0 8 0 1 0 8 0 0 0 0 0 0 0 0',
-  snmp: SNMP,
-  extra: ''
+  stat: `cpu  2605 0 1127 11034 1278 0 126 0 0 0
+cpu0 776 0 290 2601 326 0 59 0 0 0
+cpu1 566 0 269 2820 318 0 28 0 0 0
+cpu2 678 0 293 2866 200 0 20 0 0 0
+cpu3 584 0 274 2746 433 0 17 0 0 0
+ctxt 1057950
+btime 1795200000
+processes 2543
+procs_running 2
+procs_blocked 0`,
+  meminfo: `MemTotal:       16366484 kB
+MemFree:        13402828 kB
+MemAvailable:   15172508 kB
+Buffers:           83108 kB
+Cached:          1936388 kB
+SwapCached:            0 kB
+SwapTotal:       3145724 kB
+SwapFree:        3145724 kB
+Zswap:                 0 kB
+Slab:             224036 kB
+HugePages_Total:       0
+Hugetlb:               0 kB`,
+  dev: `Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0: 15605829    1361    0    0    0     0          0         0    49847     593    0    0    0     0       0          0`,
+  diskstats: `   7       0 loop0 11 0 28 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       1 loop1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       2 loop2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       3 loop3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       4 loop4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       5 loop5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       6 loop6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       7 loop7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+ 259       0 nvme0n1 14209 6121 1263998 4572 19737 56360 5227131 423414 0 13605 429268 2168 0 185416 1276 19 4
+ 259       1 nvme0n1p1 13458 6085 1227078 4409 19699 56331 5226768 423393 0 15020 429079 2165 0 181304 1276 0 0
+ 259       2 nvme0n1p14 182 0 1952 35 0 0 0 0 0 37 35 0 0 0 0 0 0
+ 259       3 nvme0n1p15 207 0 17144 48 1 0 1 0 0 39 49 0 0 0 0 0 0
+ 259       4 nvme0n1p16 195 36 13440 42 25 21 258 16 0 47 59 3 0 4112 0 0 0`,
+  snmp: `Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests OutDiscards OutNoRoutes ReasmTimeout ReasmReqds ReasmOKs ReasmFails FragOKs FragFails FragCreates OutTransmits
+Ip: 1 64 1353 0 0 0 0 0 1353 592 0 0 0 0 0 0 0 0 0 592
+Icmp: InMsgs InErrors InCsumErrors InDestUnreachs InTimeExcds InParmProbs InSrcQuenchs InRedirects InEchos InEchoReps InTimestamps InTimestampReps InAddrMasks InAddrMaskReps OutMsgs OutErrors OutRateLimitGlobal OutRateLimitHost OutDestUnreachs OutTimeExcds OutParmProbs OutSrcQuenchs OutRedirects OutEchos OutEchoReps OutTimestamps OutTimestampReps OutAddrMasks OutAddrMaskReps
+Icmp: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors
+Tcp: 1 200 120000 -1 1 2 0 0 1 1351 592 0 0 3 0
+Udp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+Udp: 2 0 0 2 0 0 0 0 0
+UdpLite: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+UdpLite: 0 0 0 0 0 0 0 0 0`,
+  extra: `disk=nvme0n1`,
+  loadavg: '0.94 0.24 0.08 2/297 99',
+  uptime: '41.87 110.35',
+  bootId: '00000000-9999-aaaa-bbbb-cccccccccccc'
 }
 
-/** 록키 9. LVM(dm-0)은 물리 디스크를 또 지난다 */
+/** 록키 9 컨테이너의 진짜 출력(boot id와 켜진 때는 바꿈) */
 export const ROCKY: Linux = {
-  stat: `cpu  4000 0 2000 90000 10 20 30 0 0 0
-cpu0 4000 0 2000 90000 10 20 30 0 0 0
-intr-like line that is not known`,
-  meminfo: `MemTotal:        4000000 kB
-MemFree:         1000000 kB
-MemAvailable:    3000000 kB
-SwapTotal:       2097148 kB
-SwapFree:        2097148 kB`,
-  dev: [DEV_HEAD, iface('lo', 1, 1), iface('eth0', 10, 20), iface('eth1', 30, 40)].join('\n'),
-  diskstats: ` 259       0 nvme0n1 100 0 2000 10 50 0 1000 20 0 30 30 0 0 0 0 0 0
- 259       1 nvme0n1p1 90 0 1900 9 40 0 900 19 0 29 29 0 0 0 0 0 0
- 253       0 dm-0 80 0 1800 8 30 0 800 18 0 28 28 0 0 0 0 0 0`,
-  snmp: SNMP,
-  extra: 'nic=eth0\nnic=eth1\ndisk=nvme0n1'
+  stat: `cpu  3900 1 1552 39628 2314 0 85 0 0 0
+cpu0 847 0 406 10106 493 0 27 0 0 0
+cpu1 837 0 350 10121 540 0 12 0 0 0
+cpu2 1277 0 414 9663 494 0 31 0 0 0
+cpu3 938 1 381 9736 785 0 13 0 0 0
+ctxt 1418648
+btime 1795100000
+processes 3055
+procs_running 1
+procs_blocked 1`,
+  meminfo: `MemTotal:       16366484 kB
+MemFree:        12854780 kB
+MemAvailable:   15262064 kB
+Buffers:          102088 kB
+Cached:          2526308 kB
+SwapCached:            0 kB
+SwapTotal:       3145724 kB
+SwapFree:        3145724 kB
+Zswap:                 0 kB
+Slab:             275076 kB
+HugePages_Total:       0
+Hugetlb:               0 kB`,
+  dev: `Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0: 170854579   26255    0    0    0     0          0         0  1096907   15862    0    0    0     0       0          0`,
+  diskstats: `   7       0 loop0 11 0 28 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       1 loop1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       2 loop2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       3 loop3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       4 loop4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       5 loop5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       6 loop6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       7 loop7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+ 259       0 nvme0n1 14334 6724 1262315 3987 31388 80571 8435883 996179 0 24943 1002083 14694 1 179862988 1912 19 3
+ 259       1 nvme0n1p1 13598 6080 1228862 3865 31350 80542 8435520 996135 16 26815 1001909 14662 0 178039752 1908 0 0
+ 259       2 nvme0n1p14 182 0 1952 22 0 0 0 0 0 23 22 0 0 0 0 0 0
+ 259       3 nvme0n1p15 224 610 15726 50 1 0 1 0 0 24 51 1 1 201164 0 0 0
+ 259       4 nvme0n1p16 163 34 11391 26 25 21 258 42 0 63 72 31 0 1622072 3 0 0`,
+  snmp: `Ip: Forwarding DefaultTTL InReceives InHdrErrors InAddrErrors ForwDatagrams InUnknownProtos InDiscards InDelivers OutRequests OutDiscards OutNoRoutes ReasmTimeout ReasmReqds ReasmOKs ReasmFails FragOKs FragFails FragCreates OutTransmits
+Ip: 1 64 26240 0 0 0 0 0 26240 15857 0 0 0 0 0 0 0 0 0 15857
+Icmp: InMsgs InErrors InCsumErrors InDestUnreachs InTimeExcds InParmProbs InSrcQuenchs InRedirects InEchos InEchoReps InTimestamps InTimestampReps InAddrMasks InAddrMaskReps OutMsgs OutErrors OutRateLimitGlobal OutRateLimitHost OutDestUnreachs OutTimeExcds OutParmProbs OutSrcQuenchs OutRedirects OutEchos OutEchoReps OutTimestamps OutTimestampReps OutAddrMasks OutAddrMaskReps
+Icmp: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors
+Tcp: 1 200 120000 -1 22 2 0 0 1 26196 15813 0 0 25 0
+Udp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+Udp: 44 0 0 44 0 0 0 0 0
+UdpLite: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors SndbufErrors InCsumErrors IgnoredMulti MemErrors
+UdpLite: 0 0 0 0 0 0 0 0 0`,
+  extra: `disk=nvme0n1`,
+  loadavg: '0.82 0.28 0.10 2/298 596',
+  uptime: '120.22 396.28',
+  bootId: '00000000-5555-6666-7777-888888888888'
 }
 
 export const linuxText = fast

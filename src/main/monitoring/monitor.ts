@@ -5,7 +5,7 @@ import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
 import { isMacOs } from '../commands/server/mac/facts'
-import { diskRecordEveryMs, maxGapSec, pairGapMs, slowReadWatchedMs, wakeReadDelayMs } from '../config/monitoring'
+import { diskRecordEveryMs, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, wakeReadDelayMs } from '../config/monitoring'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { createAverage } from './history/average'
 import { toPoint, type Line } from './history/format'
@@ -64,6 +64,9 @@ interface Entry {
   /** 이 연결의 첫 읽기를 했다 */
   primed: boolean
   snapshot: ServerSnapshot | null
+  /** 이어서 실패한 읽기와, 응답 시간을 못 잰 수 */
+  misses: number
+  rttMisses: number
   recent: MetricPoint[]
   recordedAt?: number
   disksRecordedAt?: number
@@ -85,7 +88,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
   const interval = (id: string): number => Math.min(wanted(id) ?? Infinity, normalMs())
 
   function create(id: string): Entry {
-    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, recent: [], average: createAverage() }
+    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, recent: [], average: createAverage() }
     entries.set(id, entry)
     // 껐다 켜도 작은 그래프가 이어지게
     void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((lines) => {
@@ -98,18 +101,22 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     return entry
   }
 
-  /** 연결이 바뀌었으면 앞의 읽기를 그만두고 새로 만든다 */
-  function attach(id: string, entry: Entry): void {
-    const now = connection(id)
-    if (now === entry.connection) return
+  /** 앞의 읽기를 그만두고 connection에 새로 붙을 준비를 한다. 하던 읽기의 표시도 남기지 않는다 */
+  function reset(entry: Entry, to: VerifiedConnection | undefined): void {
     entry.stop.abort()
     entry.stop = new AbortController()
     entry.cancel?.()
     entry.cancel = undefined
-    entry.connection = now
+    entry.connection = to
     entry.reader = undefined
     entry.reading = entry.slowing = entry.second = entry.primed = false
     entry.startedAt = entry.slowAt = -Infinity
+    entry.misses = entry.rttMisses = 0
+  }
+
+  function attach(id: string, entry: Entry): void {
+    const now = connection(id)
+    if (now !== entry.connection) reset(entry, now)
   }
 
   /** 다음 일을 잡는다. 읽는 중이면 끝난 뒤에. 밀린 것을 몰아 하지 않는다 */
@@ -194,10 +201,18 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     return { ...(known && { os: known.os, arch: known.arch }), ...(cores !== undefined && { cores }), ...(booted !== undefined && { bootedAt: booted }) }
   }
 
+  /** 한 번 못 읽은 것으로는 화면의 값을 비우지 않는다. keptMisses번까지 앞의 것을 둔다 */
   function show(id: string, entry: Entry, got: FastRead): void {
     const before = entry.snapshot
-    const { cpu, network, memory, swap, diskIo, retransPercent, responseMs, uptime, cores } = got
-    // 읽지 못했으면 지금 값은 비운다. 덜 바뀌는 것(디스크, 사양)은 앞의 것
+    entry.misses = got.ok ? 0 : entry.misses + 1
+    entry.rttMisses = got.responseMs !== undefined ? 0 : entry.rttMisses + 1
+    const rtt = got.responseMs ?? (entry.rttMisses <= keptMisses ? before?.responseMs : undefined)
+    if (before && !got.ok && entry.misses <= keptMisses) {
+      entry.snapshot = { ...before, ...(rtt !== undefined && { responseMs: rtt }) }
+      return
+    }
+    const { cpu, network, memory, swap, diskIo, retransPercent, uptime, cores } = got
+    // 이어서 못 읽었으면 지금 값은 비운다. 덜 바뀌는 것(디스크, 사양)은 앞의 것
     entry.snapshot = {
       readAt: got.ok ? got.readAt : (before?.readAt ?? got.readAt),
       facts: { ...before?.facts, ...facts(id, cores, uptime === undefined ? undefined : got.readAt - uptime * secondMs) },
@@ -210,7 +225,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       ...(network && { network }),
       ...(diskIo && { diskIo }),
       ...(retransPercent !== undefined && { retransPercent }),
-      ...(responseMs !== undefined && { responseMs })
+      ...(rtt !== undefined && { responseMs: rtt })
     }
   }
 
@@ -244,7 +259,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       // 짝의 첫 읽기에 비율이 없으면 앞의 값을 잠깐 그대로 둔다
       if (!entry.second || !entry.snapshot) show(id, entry, reading)
       if (got.ok) entry.average.add(reading, sample)
-    }
+    } else show(id, entry, { ok: false, readAt: clock.now() })
     if (!entry.second) record(id, entry, got?.ok ? undefined : 'read', every)
     changed(id)
     plan(id)
@@ -322,12 +337,8 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     sleep(): void {
       asleep = true
       for (const entry of entries.values()) {
-        entry.stop.abort()
-        entry.cancel?.()
-        entry.cancel = undefined
         // 다시 만든다. 잠든 동안과 잇지 않는다
-        entry.connection = undefined
-        entry.reader = undefined
+        reset(entry, undefined)
         entry.average.reset()
       }
     },

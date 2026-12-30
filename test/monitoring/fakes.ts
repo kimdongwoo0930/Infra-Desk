@@ -57,6 +57,7 @@ export function harness(options: { normalMin?: number; watchingSec?: number; ids
     /** 빠른 읽기가 걸리는 시간(ms) */
     takes: 0,
     fail: false,
+    rtt: 20 as number | undefined,
     cpu: 10,
     disks: [{ mount: '/', used: 50, total: 100 }] as DiskUsage[] | undefined,
     /** 서버가 쌓은 값을 직접 정할 때 */
@@ -84,7 +85,7 @@ export function harness(options: { normalMin?: number; watchingSec?: number; ids
                 : {
                     ok: true,
                     readAt: time.clock.now(),
-                    responseMs: 20,
+                    ...(state.rtt !== undefined && { responseMs: state.rtt }),
                     memory: { used: 1, total: 4 },
                     ...(rates && { cpu: { percent: state.cpu }, network: { rxPerSec: 100, txPerSec: 10 } }),
                     ...(state.sample && { sample: state.sample() })

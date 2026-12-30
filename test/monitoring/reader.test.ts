@@ -25,7 +25,7 @@ function fake() {
         if (state.fail) throw new Error('거절')
         const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), end() {}, close() {} })
         const answer = (): void => {
-          channel.emit('data', Buffer.from(linuxText(UBUNTU).replace('350735.47', String(state.uptime))))
+          channel.emit('data', Buffer.from(linuxText(UBUNTU).replace('586.85 ', `${state.uptime} `)))
           channel.emit('close', 0)
         }
         if (state.held) state.hold = answer

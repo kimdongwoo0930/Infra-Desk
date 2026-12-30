@@ -38,3 +38,6 @@ export const historyReadBytes = 32 * 1024
 export const historyCleanupCheckMs = 60 * 60_000
 /** 이보다 앞선 시각의 줄은 믿지 않는다(ms). 시계를 되돌린 뒤의 줄 */
 export const historyFutureSlackMs = 5 * 60_000
+
+/** 읽기가 이만큼까지 이어서 실패해도 화면은 앞의 값을 둔다 */
+export const keptMisses = 1

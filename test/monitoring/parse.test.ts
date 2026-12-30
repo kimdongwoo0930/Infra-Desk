@@ -5,31 +5,57 @@ import { devicesMax, disksMax } from '../../src/main/config/monitoring'
 import { parseLinuxDisks, parseMacDisks } from '../../src/main/monitoring/parseDisks'
 import { parseLinux } from '../../src/main/monitoring/parseLinux'
 import { parseMac } from '../../src/main/monitoring/parseMac'
-import { ALPINE, DEBIAN, linuxText, MAC_FAST, MAC_SLOW, ROCKY, UBUNTU, wrap } from './samples'
+import { ALPINE, DEBIAN, iface, linuxText, MAC_FAST, MAC_SLOW, ROCKY, UBUNTU, wrap } from './samples'
 
 const names = (map?: Map<string, unknown>): string[] => [...(map?.keys() ?? [])]
 
 test('우분투: CPU, 메모리, swap, 물리 장치만', () => {
   const got = parseLinux(linuxText(UBUNTU))!
-  assert.deepEqual([got.cores, got.time, got.uptime, got.load], [2, 350735.47, 350735.47, [0.52, 0.58, 0.59]])
+  assert.deepEqual([got.cores, got.time, got.uptime, got.load], [4, 586.85, 586.85, [0.71, 0.3, 0.15]])
+  assert.deepEqual(got.cpuTicks, { total: 4524 + 1 + 3030 + 225148 + 825 + 145, idle: 225148, iowait: 825, steal: 0 })
+  assert.deepEqual(got.memory, { total: 16367500 * 1024, used: (16367500 - 15238804) * 1024 })
+  assert.deepEqual(got.swap, { total: 3145724 * 1024, used: 0 })
+  assert.deepEqual([...got.net!], [['eth0', [83235845, 569769]]])
+  assert.deepEqual([...got.disk!], [['sda', [1290294 * 512, 8651147 * 512]]])
+  assert.deepEqual(got.tcp, { out: 8268, retrans: 0 })
+  assert.equal(got.bootId, '00000000-1111-2222-3333-444444444444')
+})
+
+test('steal과 guest, swap을 쓰는 중, docker·tailscale이 있는 서버', () => {
+  const got = parseLinux(
+    linuxText({
+      ...UBUNTU,
+      stat: 'cpu  1000 20 300 8000 100 0 40 500 7 0\ncpu0 1000 20 300 8000 100 0 40 500 7 0',
+      meminfo: UBUNTU.meminfo.replace(/SwapFree: +\d+/, 'SwapFree: 3045724'),
+      dev: [UBUNTU.dev, iface('docker0', 70, 80), iface('veth1a2b', 90, 100), iface('tailscale0', 1234, 5678)].join('\n'),
+      extra: 'nic=eth0\ndisk=sda'
+    })
+  )!
   // guest(7)는 user에 든 것이라 다시 더하지 않는다
   assert.deepEqual(got.cpuTicks, { total: 1000 + 20 + 300 + 8000 + 100 + 40 + 500, idle: 8000, iowait: 100, steal: 500 })
-  assert.deepEqual(got.memory, { total: 24520000 * 1024, used: 4000000 * 1024 })
-  assert.deepEqual(got.swap, { total: 4194300 * 1024, used: 100000 * 1024 })
-  assert.deepEqual([...got.net!], [['enp0s6', [5000000, 3000000]]])
-  assert.deepEqual([...got.disk!], [['sda', [160000 * 512, 80000 * 512]]])
-  assert.deepEqual(got.tcp, { out: 8000, retrans: 80 })
-  assert.equal(got.bootId, '00000000-1111-2222-3333-444444444444')
+  assert.equal(got.swap!.used, 100000 * 1024)
+  assert.deepEqual(names(got.net), ['eth0'])
 })
 
 test('데비안, 알파인, 록키', () => {
   const debian = parseLinux(linuxText(DEBIAN))!
   assert.deepEqual([debian.cores, names(debian.net), names(debian.disk), debian.swap], [1, ['ens3'], ['vda'], { total: 0, used: 0 }])
-  // MemAvailable이 없으면 Free+Buffers+Cached. 물리 장치가 없으면 lo만 빼고, 디스크는 없다
   const alpine = parseLinux(linuxText(ALPINE))!
-  assert.deepEqual(alpine.memory, { total: 1000000 * 1024, used: 200000 * 1024 })
-  assert.deepEqual([names(alpine.net), alpine.disk], [['eth0'], undefined])
-  const rocky = parseLinux(linuxText(ROCKY))!
+  assert.deepEqual([alpine.cores, names(alpine.net), names(alpine.disk)], [4, ['eth0'], ['nvme0n1']])
+  assert.equal(alpine.memory!.used, (16366484 - 15172508) * 1024)
+  // MemAvailable이 없으면 Free+Buffers+Cached. 물리 장치를 모르면 lo만 빼고, 디스크는 없다
+  const old = parseLinux(linuxText({ ...ALPINE, meminfo: ALPINE.meminfo.replace(/\nMemAvailable:[^\n]*/, ''), extra: '' }))!
+  assert.equal(old.memory!.used, (16366484 - 13402828 - 83108 - 1936388) * 1024)
+  assert.deepEqual([names(old.net), old.disk], [['eth0'], undefined])
+  // LVM(dm-0)은 물리 디스크를 또 지난다. 물리 NIC가 둘
+  const rocky = parseLinux(
+    linuxText({
+      ...ROCKY,
+      dev: [ROCKY.dev, iface('eth1', 30, 40)].join('\n'),
+      diskstats: `${ROCKY.diskstats}\n 253       0 dm-0 80 0 1800 8 30 0 800 18 0 28 28 0 0 0 0 0 0`,
+      extra: 'nic=eth0\nnic=eth1\ndisk=nvme0n1'
+    })
+  )!
   assert.deepEqual([names(rocky.net), names(rocky.disk)], [['eth0', 'eth1'], ['nvme0n1']])
 })
 
@@ -43,14 +69,14 @@ test('빈 글, 잘린 글, 다른 글', () => {
   assert.deepEqual(parseLinux(wrap('')), {})
   assert.deepEqual(parseMac(wrap('')), {})
   // 앞뒤에 셸 설정이 찍은 글
-  assert.equal(parseLinux(`motd\n${linuxText(UBUNTU)}bye\n`)!.cores, 2)
+  assert.equal(parseLinux(`motd\n${linuxText(UBUNTU)}bye\n`)!.cores, 4)
 })
 
 test('빠진 줄, 뒤섞인 줄, 아주 큰 수, 숫자가 아닌 것', () => {
   const lines = linuxText(UBUNTU).split('\n')
   const ends = [lines[0]!, ...lines.slice(1, -2).reverse(), ...lines.slice(-2)].join('\n')
   const mixed = parseLinux(ends)!
-  assert.deepEqual([mixed.cores, mixed.memory?.total], [2, 24520000 * 1024])
+  assert.deepEqual([mixed.cores, mixed.memory?.total], [4, 16367500 * 1024])
   const broken = parseLinux(
     wrap(
       [
