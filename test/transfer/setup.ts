@@ -19,7 +19,7 @@ import { watch, watchConnect, watchList, watchProxy } from './stuck'
 
 type Options = Partial<Omit<TransfersOptions, 'data' | 'home' | 'log'>>
 
-export async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string) {
+export async function transfersAt(t: TestContext, port: number, knownHosts: string | undefined, auth: Parameters<typeof setup>[0] extends never ? never : Parameters<ReturnType<typeof setup>['draft']>[2], options: Options, user?: string, settleMs?: number) {
   const base = setup(t, [port], { enabled: false, ...(knownHosts && { knownHosts }) })
   const saved = await base.save(base.draft(port, { ...(user && { user }), ...(auth?.kind === 'password' && { password: PASSWORD }) }, auth))
   const into = realpathSync.native(tempDir())
@@ -59,7 +59,7 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   t.after(() => transfers.closeAll())
   const id = saved.id
   const settled = async (): Promise<Transfer[]> => {
-    await until(() => transfers.list().every(({ state }) => state !== 'waiting' && state !== 'running'), '전송이 끝남')
+    await until(() => transfers.list().every(({ state }) => state !== 'waiting' && state !== 'running'), '전송이 끝남', settleMs)
     return transfers.list()
   }
   const get = async (paths: string[], answers: NameAnswer[] = []): Promise<Transfer[]> => {
@@ -77,7 +77,9 @@ export async function boxed(t: TestContext, options: Options = {}, { bin, restri
   const server = await boxedSshd(t, { bin, restricted, maxSessions })
   const proxy = slow && (await slowProxy(t, server.port, slow))
   const port = proxy?.port ?? server.port
-  const made = await transfersAt(t, port, `[127.0.0.1]:${port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username)
+  const made = await transfersAt(t, port, `[127.0.0.1]:${port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username,
+    // 일부러 느리게 한 서버는 크기 ÷ 속도만으로도 몇 초라, 바쁜 컴퓨터에서 5초를 넘는다. 끝나면 바로 지나간다
+    slow && 30_000)
   watchProxy(proxy)
   const source = join(server.box, 'source')
   mkdirSync(source)

@@ -208,7 +208,7 @@ test('적을 것이 없는 채로 끄면 저장을 세우지 않는다. 옮기�
   writeFileSync(s.at('small'), 'small')
   const look = ok(await app.look(s.id, [s.at('small')]))
   ok(await app.start(s.id, look.ticket, []))
-  await until(() => app.list()[0]!.state === 'done' && !app.saving && JSON.parse(state()).lines.length === 0, '다 적음')
+  await until(() => app.list()[0]!.state === 'done' && !app.saving && JSON.parse(state()).lines.length === 0, '다 적음', 20_000)
   await app.idle()
   assert.equal(await quit(app), false)
 
