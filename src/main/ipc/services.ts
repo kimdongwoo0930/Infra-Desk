@@ -172,6 +172,7 @@ export function createServices(onSettings: () => void) {
     })
     checkList = found
     monitor = createMonitor({
+    growth: (serverId) => checkList?.growth(serverId),
       observed: found,
       servers: serverIds,
       connection: (id) => pool.connection(id),

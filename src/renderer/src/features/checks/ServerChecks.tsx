@@ -13,7 +13,7 @@ import { checkKey, checkText, checkTitle, WHY } from './text'
 const ROW = 'flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left'
 
 /** checks가 undefined면 아직 읽기 전. onOpen이 있으면 줄을 눌러 연다 */
-export function ServerChecks({ checks, onOpen }: { checks: ServerCheck[] | undefined; onOpen?: () => void }) {
+export function ServerChecks({ checks, onOpen }: { checks: ServerCheck[] | undefined; onOpen?: (check: ServerCheck) => void }) {
   const added = useAdded(checks)
   const [open, setOpen] = useState(false)
   const more = (checks?.length ?? 0) - checkFoldRows
@@ -30,7 +30,7 @@ export function ServerChecks({ checks, onOpen }: { checks: ServerCheck[] | undef
               <li key={checkKey(check)}>
                 <Tip text={WHY[check.kind]}>
                   {onOpen ? (
-                    <button type="button" onClick={onOpen} className={cx(ROW, 'cursor-pointer hover:bg-surface-hover')}>
+                    <button type="button" onClick={() => onOpen(check)} className={cx(ROW, 'cursor-pointer hover:bg-surface-hover')}>
                       <Line check={check} />
                     </button>
                   ) : (

@@ -122,3 +122,5 @@ export const dropsWindowMs = 60 * 60_000
 export const justDroppedMs = 5 * 60_000
 /** 읽은 것이 없어도 판단을 다시 보는 간격(ms). 지난 끊김이 빠지는 때 */
 export const checkTickMs = 30_000
+/** "확인할 것"의 끊김에 적는 시각의 수 */
+export const dropsShownTimes = 5

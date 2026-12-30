@@ -4,3 +4,5 @@ export const stealNoteOver = 5
 export const inodeNoteOver = 90
 /** 디스크를 기다린 몫(iowait)이 이것(%)을 넘으면 CPU 카드에 한 줄 */
 export const iowaitNoteOver = 10
+/** 메모리가 이것(%)보다 적으면 "거의 찼어요"라고 하지 않는다. 설정에서 선을 낮춘 경우 */
+export const memoryFullPercent = 90

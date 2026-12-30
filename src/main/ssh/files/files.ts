@@ -147,6 +147,8 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
   /** 지금 저장하는 파일. 서버 id와 실제 경로. 링크로 연 탭과 원래의 탭은 같은 파일이다 */
   const going = new Set<string>()
   /** 서버마다 지금 확인하는 비밀번호. 창을 닫으면 지운다 */
+  /** 화면 잠금·잠자기의 횟수. 비밀번호를 확인하는 사이에 늘었으면 그 때문에 못 보낸 것이다 */
+  let locks = 0
   const unlocking = new Map<string, symbol>()
   /** 서버마다 아직 못 지운 임시 파일. 앱이 켜져 있는 동안 기억했다가 다음 연결에서 지운다 */
   const leftover = new Map<string, Set<string>>()
@@ -564,12 +566,13 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       const bytes = Buffer.from(password, 'utf8')
       const asking = Symbol()
       unlocking.set(serverId, asking)
+      const lockedBefore = locks
       const saved = data.servers.get(serverId)
       // 연결을 기다리는 동안 화면을 잠가도 무효가 되게 지금 맡긴다
       const got = saved && admin.receive(saved, bytes)
       const wanted = (): boolean => unlocking.get(serverId) === asking && (got?.valid() ?? false)
       try {
-        return await ask(
+        const result = await ask(
           serverId,
           async (_session, connection): Promise<true> => {
             const server = data.servers.get(serverId)
@@ -594,6 +597,9 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
           // 비밀번호 창에 뜨는 말이라 파일을 읽는 말을 쓰지 않는다
           { ...FILE_MESSAGES, disconnected: '연결이 끊겼어요', failed: '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요' }
         )
+        // 창을 닫은 것이 아니라 그사이 잠겨서 안 보낸 것이면 까닭을 말한다
+        const locked = locks !== lockedBefore && unlocking.get(serverId) === asking
+        return !result.ok && result.code === 'cancelled' && locked ? fail('locked', '화면이 잠겨서 비밀번호를 쓰지 않았어요. 다시 넣어 주세요') : result
       } finally {
         if (unlocking.get(serverId) === asking) unlocking.delete(serverId)
         got?.done()
@@ -603,7 +609,10 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     /** 비밀번호를 확인하는 중에 창을 닫았다. 맞았어도 기억하지 않는다 */
     unlockCancel: (serverId: string): void => void unlocking.delete(serverId),
     /** 화면 잠금, 잠자기. 기억한 비밀번호를 지우고 통로를 닫는다 */
-    forgetAdmin: (): void => admin.forgetAll(),
+    forgetAdmin: (): void => {
+      locks++
+      admin.forgetAll()
+    },
     remembersAdmin: admin.remembered,
     serversChanged: (): void => {
       admin.serversChanged((id) => data.servers.get(id))

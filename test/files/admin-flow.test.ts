@@ -256,7 +256,7 @@ test('연결을 기다리는 동안 화면을 잠그면 비밀번호를 보내�
   const s = await practice(t)
   const asking = s.unlock()
   s.files.forgetAdmin()
-  assert.equal(code(await asking), 'cancelled')
+  assert.equal(code(await asking), 'locked')
   assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
 })
 
@@ -267,7 +267,8 @@ test('sudo가 묻기 전에 잠그면 보내지 않고, 틀렸다고 하지 않�
   await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
   s.files.forgetAdmin()
   rmSync(join(s.sudo.dir, 'hold'))
-  assert.equal(code(await asking), 'cancelled')
+  const got = await asking
+  assert.deepEqual([code(got), !got.ok && got.message], ['locked', '화면이 잠겨서 비밀번호를 쓰지 않았어요. 다시 넣어 주세요'])
   assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
 })
 

@@ -9,7 +9,7 @@ import { recoverFocus } from '../../lib/focus'
 import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
 import { measureHistory } from '../../lib/history'
 import { useData } from '../../stores/data'
-import { openTab } from '../../stores/ui'
+import { openMonitoring } from '../../stores/ui'
 import { minuteMs } from '../../../../shared/config/time'
 import { DEFAULT_SETTINGS } from '../../../../shared/config/settings'
 
@@ -58,7 +58,7 @@ export function Metrics({
             // 화면 낭독기는 이 이름만 읽는다. 값이 바뀌어도 알리지 않는다
             aria-label={[m.title, m.mark?.read, m.value === '—' ? m.corner || '값 없음' : `${m.value}${m.mark && m.corner !== m.mark.read ? `, ${m.corner}` : ''}`].filter(Boolean).join(' ') + ', 모니터링 열기'}
             onClick={() => {
-              openTab(serverId, 'monitoring')
+              openMonitoring(serverId, m.title === 'CPU' ? 'cpu' : m.title === '메모리' ? 'memory' : undefined)
               recoverFocus()
             }}
             className="flex min-w-0 cursor-pointer flex-col rounded-lg border border-line bg-surface p-4 text-left hover:bg-surface-hover"

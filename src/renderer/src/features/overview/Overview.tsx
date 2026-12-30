@@ -2,6 +2,7 @@
 import { LoaderCircle, Terminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Server, ServerSnapshot, ServerStatus } from '../../../../shared/models'
+import type { ServerOverview } from '../../../../shared/models/overview'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
@@ -11,11 +12,12 @@ import { recoverFocus } from '../../lib/focus'
 import { clock, duration, uptime } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { shownKind, statusLabel, terminalOffReason } from '../../lib/status'
+import { unreadText } from '../../lib/unread'
 import { useData } from '../../stores/data'
 import { ServerChecks } from '../checks/ServerChecks'
 import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
-import { openTab } from '../../stores/ui'
+import { openMonitoring, openTab } from '../../stores/ui'
 import { ServerStatusBox } from './ServerStatusBox'
 import { Metrics, MetricsGhost } from './Metrics'
 import { AttemptsCard, ConnectionCard, ContainersCard, DiskCard, GhostCard, PortsCard } from './Panels'
@@ -43,7 +45,7 @@ export function Overview({ server }: { server: Server }) {
 
       <ServerStatusBox server={server} status={shown} checking={checking} />
 
-      <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} onOpen={() => openTab(server.id, 'monitoring')} />
+      <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} onOpen={(check) => openMonitoring(server.id, check.kind)} />
 
       {loading ? (
         <>
@@ -75,7 +77,7 @@ export function Overview({ server }: { server: Server }) {
             )}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
-          {features.metrics && status.kind === 'connected' && <Refreshing />}
+          {features.metrics && status.kind === 'connected' && <Refreshing unread={overview?.unread} />}
         </>
       )}
     </div>
@@ -202,8 +204,14 @@ function Reading() {
   )
 }
 
-function Refreshing() {
+function Refreshing({ unread }: { unread: ServerOverview['unread'] }) {
   const seconds = useData((s) => s.settings?.monitoring.watchingSec)
+  if (unread)
+    return (
+      <p role="status" className="text-small text-warning">
+        {unreadText(unread)}
+      </p>
+    )
   return (
     <p className="flex items-center gap-2 text-small text-ink-muted">
       <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />

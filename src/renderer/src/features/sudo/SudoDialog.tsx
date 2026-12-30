@@ -106,7 +106,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
     if (useSudo.getState().asking !== ask) return
     setBusy(false)
     if (result.ok) return ask.done(true)
-    setError(result.message)
+    setError(result.code === 'locked' && ask.save ? '화면이 잠겨서 저장하지 않았어요. 비밀번호를 다시 넣어 주세요' : result.message)
     input.focus()
   }
 

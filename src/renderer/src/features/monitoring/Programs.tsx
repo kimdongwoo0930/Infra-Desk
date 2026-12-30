@@ -8,6 +8,7 @@ import { Tip } from '../../components/ui/Tip'
 import { programFoldRows } from '../../config/lists'
 import { gigabytes } from '../../lib/format'
 import { ordered, programKey, type ProgramSort } from '../../lib/programOrder'
+import { useUi } from '../../stores/ui'
 import { Panel } from './cards'
 
 const SORTS: { value: ProgramSort; label: string }[] = [
@@ -19,7 +20,7 @@ const share = (value: number | undefined): string => (value === undefined ? '—
 const size = (bytes: number): string => (bytes >= 1024 ** 3 ? `${gigabytes(bytes)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
 
 export function Programs({ connected, programs, failed }: { connected: boolean; programs: ServerSnapshot['programs']; failed: boolean }) {
-  const [sort, setSort] = useState<ProgramSort>('cpu')
+  const sort = useUi((s) => s.programSort)
   const [open, setOpen] = useState(false)
   /** 누르고 있거나 포커스가 줄에 있으면 그때의 차례 */
   const [held, setHeld] = useState<string[] | null>(null)
@@ -45,7 +46,7 @@ export function Programs({ connected, programs, failed }: { connected: boolean; 
           value={sort}
           onValueChange={(next) => {
             setHeld(null)
-            setSort(next)
+            useUi.setState({ programSort: next })
           }}
           options={SORTS}
         />
@@ -57,7 +58,7 @@ export function Programs({ connected, programs, failed }: { connected: boolean; 
         <p className="text-body text-ink-secondary">{failed ? '프로그램을 읽지 못했어요' : '읽는 중이에요'}</p>
       ) : (
         <>
-          <table className="w-full table-fixed text-body">
+          <table aria-label="많이 쓰는 프로그램" className="w-full table-fixed text-body">
             <thead className="text-small text-ink-muted">
               <tr>
                 <th className="pb-1 text-left font-normal">이름</th>

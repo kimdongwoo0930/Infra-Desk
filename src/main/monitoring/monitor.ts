@@ -1,6 +1,6 @@
 // 서버의 값을 언제 읽고 무엇을 기록할지. 연결된 서버는 간격마다 읽고, 연결이 안 된 서버는 간격마다 까닭을 적는다.
 // 간격은 "누가 얼마마다 원하는지"(want) 가운데 가장 짧은 것이고, 아무도 없으면 일반 간격이다. Electron을 가져오지 않는다
-import type { ConnectionAttempt, DiskUsage, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
+import type { ConnectionAttempt, DiskGrowth, DiskUsage, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
 import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
@@ -45,6 +45,8 @@ export interface MonitorOptions {
   attempts?: (id: string) => ConnectionAttempt[]
   /** 그 서버의 보이는 값이 바뀌었다 */
   changed: (id: string) => void
+  /** "확인할 것"이 이미 낸 디스크의 빠르기. 파일을 더 읽지 않는다 */
+  growth?: (id: string) => { growth?: DiskGrowth } | undefined
   /** "확인할 것"이 읽은 값을 받는다 */
   observed?: {
     reading: (id: string, reading: FastRead) => void
@@ -76,6 +78,7 @@ interface Entry {
   /** 이어서 실패한 읽기와, 응답 시간을 못 잰 수 */
   misses: number
   rttMisses: number
+  unread?: 'timeout' | 'failed'
   /** 시간을 넘긴 수와 디스크를 다시 읽을 수 있는 때(mono). 다시 연결해도 서버의 것은 남아서 서버마다 기억한다 */
   fastTimeouts: number
   slowTimeouts: number
@@ -92,7 +95,7 @@ interface Entry {
   average: ReturnType<typeof createAverage>
 }
 
-export function createMonitor({ servers, connection, status, info, reader, settings, history, attempts = () => [], changed, observed, clock = realClock }: MonitorOptions) {
+export function createMonitor({ servers, connection, status, info, reader, settings, history, attempts = () => [], changed, growth, observed, clock = realClock }: MonitorOptions) {
   const entries = new Map<string, Entry>()
   const wants = new Map<string, Set<Every>>()
   let asleep = false
@@ -142,6 +145,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     entry.reading = entry.slowing = entry.second = entry.primed = false
     entry.startedAt = entry.slowAt = entry.restUntil = -Infinity
     entry.misses = entry.rttMisses = 0
+    entry.unread = undefined
   }
 
   /** 느린 읽기를 ms 동안 쉰다. 앞의 디스크 값은 낡은 것이 된다 */
@@ -322,6 +326,8 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       if (got.ok) entry.average.add(reading, sample)
       observed?.reading(id, got)
     } else show(id, entry, { ok: false, readAt: clock.now() })
+    // 두 번 이어서 못 읽으면 까닭을 보인다
+    entry.unread = entry.misses > keptMisses ? (got?.timedOut ? 'timeout' : 'failed') : undefined
     if (!entry.second) record(id, entry, got?.ok ? undefined : 'read', every)
     changed(id)
     plan(id)
@@ -452,7 +458,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       const entry = entries.get(id)
       const held = entry?.snapshot
       const snapshot = held ? { ...held, ...(entry.disksAt !== undefined && { disksAt: entry.disksAt }), ...(entry.slowFailed && { disksFailed: true as const }) } : null
-      return { snapshot, lastHour: entry?.recent ?? [], attempts: attempts(id) }
+      return { snapshot, lastHour: entry?.recent ?? [], attempts: attempts(id), ...(entry?.unread && { unread: entry.unread }) }
     },
 
     summary(id: string): ServerSummary | null {
@@ -469,7 +475,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       }
     },
 
-    history: (id: string, range: HistoryRange): Promise<MonitoringHistory> => historyView(history, id, range, clock.now())
+    history: (id: string, range: HistoryRange): Promise<MonitoringHistory> => historyView(history, id, range, clock.now(), growth?.(id))
   }
 }
 

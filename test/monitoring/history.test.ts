@@ -196,3 +196,10 @@ test('표시만 있는 파일은 첫 기록으로 세지 않는다', async () =>
   await history.append(A, line(NOW))
   assert.equal(await history.first(A), NOW)
 })
+
+test('늘어나는 빠르기: "확인할 것"이 낸 것이 있으면 1시간에도 같은 것을 준다', async () => {
+  const { history } = make(30)
+  const growth = { mount: '/', bytesPerDay: 1024 ** 3 }
+  for (const range of ['1h', '24h', '7d'] as const) assert.deepEqual((await historyView(history, A, range, NOW, { growth })).growth, growth)
+  assert.equal((await historyView(history, A, '7d', NOW, {})).growth, undefined)
+})

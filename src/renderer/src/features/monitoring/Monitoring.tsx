@@ -7,6 +7,7 @@ import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { percentOf } from '../../lib/format'
 import { osText } from '../../lib/osText'
+import { unreadText } from '../../lib/unread'
 import { useData } from '../../stores/data'
 import { settledStatus } from '../../stores/statusWatch'
 import { useUi } from '../../stores/ui'
@@ -56,7 +57,7 @@ export function Monitoring({ server }: { server: Server }) {
 
   return (
     <div className="@container flex flex-col gap-4 p-7">
-      <Head server={server} connected={status.kind === 'connected'} snapshot={snapshot} range={range} />
+      <Head server={server} connected={status.kind === 'connected'} snapshot={snapshot} unread={overview?.unread} range={range} />
       <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} />
       {!connected && (
         <p role="status" className="text-body text-ink-secondary">
@@ -89,7 +90,7 @@ export function Monitoring({ server }: { server: Server }) {
 
 const NONE: never[] = []
 
-function Head({ server, connected, snapshot, range }: { server: Server; connected: boolean; snapshot: ServerSnapshot | null; range: HistoryRange }) {
+function Head({ server, connected, snapshot, unread, range }: { server: Server; connected: boolean; snapshot: ServerSnapshot | null; unread: ServerOverview['unread']; range: HistoryRange }) {
   const info = useData((s) => s.infos[server.id])
   const seconds = useData((s) => s.settings?.monitoring.watchingSec)
   const minutes = useData((s) => s.settings?.monitoring.normalMin ?? 1)
@@ -105,7 +106,12 @@ function Head({ server, connected, snapshot, range }: { server: Server; connecte
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        {connected && (
+        {connected && unread && (
+          <p role="status" className="text-small text-warning">
+            {unreadText(unread)}
+          </p>
+        )}
+        {connected && !unread && (
           <p className="flex items-center gap-2 text-small text-ink-secondary">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
             {range === '1h' ? `${seconds}초마다 갱신 중 · 기록은 ${every} 단위` : `${every}마다 기록 중`}

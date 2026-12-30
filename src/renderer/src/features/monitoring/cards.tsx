@@ -186,7 +186,7 @@ export function DiskPanel({ data, now, disks, old }: CardsData & { disks: DiskUs
     <Panel
       title="디스크"
       value={root ? `${percentOf(root.used, root.total)}%` : '—'}
-      sub={old ? '마지막 값' : (changed(data) ?? (sorted.length > 1 ? `마운트 ${sorted.length}개` : undefined))}
+      sub={!disks ? undefined : old ? '마지막 값' : (changed(data) ?? (sorted.length > 1 ? `마운트 ${sorted.length}개` : undefined))}
     >
       {!disks ? (
         <p className="text-body text-ink-secondary">{now?.disksFailed ? '디스크를 읽지 못했어요' : '아직 읽지 않았어요'}</p>

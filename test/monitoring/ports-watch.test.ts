@@ -228,3 +228,14 @@ test('목록을 읽는 차례를 기다리는 동안 화면을 잠그면 비밀�
   assert.equal((await asking).ok, false)
   assert.deepEqual([s.admin.silent(s.server), s.sudo.received()], [false, []])
 })
+
+test('이름 찾기가 도는 동안 화면을 잠그면 까닭을 말한다', { skip }, async (t) => {
+  const s = await setup(t, 'password')
+  assert.ok(await s.pass(0))
+  s.sudo.hook(`${s.unhide}\nsleep 0.6`)
+  const asking = s.watch.unlock('a', Buffer.from(s.sudo.password))
+  await until(() => s.sudo.received().length === 1, '비밀번호')
+  s.admin.forgetAll()
+  const got = await asking
+  assert.deepEqual([got.ok, !got.ok && got.message], [false, '화면이 잠겨서 이름을 보지 않았어요. 다시 넣어 주세요'])
+})

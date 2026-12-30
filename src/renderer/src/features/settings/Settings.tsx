@@ -150,6 +150,8 @@ export function SettingsBody({ onDone }: { onDone: (message: string) => void }) 
     const result = await (secrets ? api.data.clearSecrets() : api.data.clearMonitoring())
     // 화면의 개수가 바뀌어 버튼이 꺼질 때까지 기다린다
     if (result.ok) {
+      // 용량과 개수는 저절로 바뀌지 않는다
+      await refreshUsage()
       await whenData((d) =>
         secrets ? !d.usage?.passwordCount && !d.usage?.passphraseCount && !d.usage?.secretCopies : !d.usage?.monitoringBytes
       )

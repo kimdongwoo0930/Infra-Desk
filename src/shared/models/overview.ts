@@ -209,6 +209,8 @@ export interface ServerCheck {
   nowMs?: number
   /** drops */
   count?: number
+  /** drops: 끊긴 때(벽시계), 오래된 것부터. 마지막 몇 개만 */
+  times?: number[]
   /** slow, loss, drops: 여러 서버가 같이 그렇다 */
   shared?: boolean
 }
@@ -217,6 +219,8 @@ export interface ServerOverview {
   /** 지금 해당하는 것. 심한 차례. 없으면 빠진다 */
   checks?: ServerCheck[]
   snapshot: ServerSnapshot | null // null = 아직 한 번도 못 읽음 → 고스트
+  /** 이어서 못 읽고 있는 까닭. 연결은 돼 있다 */
+  unread?: 'timeout' | 'failed'
   lastHour: MetricPoint[] // 비어 있는 시각은 점이 없다 → 빈 구간
   attempts: ConnectionAttempt[] // 응답 없는 서버의 "연결 기록"
 }

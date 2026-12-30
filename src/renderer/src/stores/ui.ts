@@ -4,6 +4,7 @@ import type { HistoryRange, LeftoverNotice, RestoredScreen, ScreenLayout, Server
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { screenTabKind, type ScreenTabKind } from '../../../shared/rules/screenTab'
+import type { ProgramSort } from '../lib/programOrder'
 import { api, features, terminalSupport } from '../api'
 import { confirmCloseFile } from '../features/editor/save'
 import { docKey, dropDoc, holdDocs, useDocs } from '../features/editor/store'
@@ -47,6 +48,8 @@ interface UiState {
   fontNotice: number
   /** 모니터링 탭에서 고른 기간. 서버마다가 아니라 앱에 하나 */
   monitoringRange: HistoryRange
+  /** 많이 쓰는 프로그램의 차례. 개요의 CPU·메모리 줄에서 열면 그 차례다. 적어 두지 않는다 */
+  programSort: ProgramSort
   /** 창이 좁을 때는 저장된 설정 대신 이 값으로 파일 패널을 연다 */
   narrow: boolean
   narrowRight: boolean
@@ -69,6 +72,7 @@ export const useUi = create<UiState>()(() => ({
   tmuxLater: {},
   fontNotice: 0,
   monitoringRange: '1h',
+  programSort: 'cpu',
   narrow: false,
   narrowRight: false,
   restored: false
@@ -88,6 +92,12 @@ function setTabs(serverId: string, change: (current: ServerTabs) => ServerTabs):
 }
 
 export const goHome = (): void => useUi.setState({ view: { kind: 'home' } })
+
+/** 모니터링 탭을 연다. about이 메모리나 CPU면 많이 쓰는 프로그램을 그 차례로 */
+export function openMonitoring(serverId: string, about?: string): void {
+  if (about === 'cpu' || about === 'memory') useUi.setState({ programSort: about })
+  openTab(serverId, 'monitoring')
+}
 
 /** 마지막에 보던 탭이 열린다. tabId를 주면 그 탭으로 */
 export function selectServer(serverId: string, tabId?: string): void {

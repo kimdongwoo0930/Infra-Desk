@@ -248,17 +248,31 @@ test('"언제부터": 마운트마다 따로다. 새로 붙인 디스크와 inod
   assert.equal(since('/usb'), undefined)
 })
 
-test('"언제부터": 끊김은 세 번째로 끊긴 때를 늘 적는다', async () => {
+test('끊김은 "언제부터" 없이 끊긴 때를 마지막 다섯 개까지 준다. 시계를 되돌려도 앞날이 아니다', async () => {
   const h = setup()
-  h.checks.dropped('a')
-  h.checks.dropped('a')
-  await h.time.run(60_000)
-  h.checks.dropped('a')
-  const third = h.time.clock.now()
-  h.links.set('a', {})
+  const at: number[] = []
+  for (let i = 0; i < 7; i++) {
+    await h.time.run(60_000)
+    h.checks.dropped('a')
+    at.push(h.time.clock.now())
+  }
+  const drops = h.one('drops')!
+  assert.deepEqual([drops.since, drops.count, drops.times], [undefined, 7, at.slice(2)])
+  const back = at[3]!
+  h.time.turn(back - h.time.clock.now())
+  h.checks.sync()
+  assert.ok(h.one('drops')!.times!.every((time) => time <= back))
+})
+
+test('켠 뒤 처음 설정을 바꿔도 "언제부터"는 그대로다', async () => {
+  const h = setup()
+  await h.feed({ cpu: 1 }, FULL)
+  await h.feed({ cpu: 99 }, FULL)
+  const since = h.one('cpu')!.since
+  assert.equal(typeof since, 'number')
   await h.time.run(60_000)
   h.checks.settingsChanged()
-  assert.equal(h.one('drops')!.since, third)
+  assert.equal(h.one('cpu')!.since, since)
 })
 
 /** days일 동안 하루 gbPerDay씩 느는 기록. 응답 시간은 ms */

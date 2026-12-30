@@ -1,6 +1,6 @@
 // 서버마다 지금 해당하는 것. 읽은 값과 끊김을 받아 두고(메모리에만), 규칙은 rules.ts. Electron을 가져오지 않는다
-import type { DiskUsage, MetricsReading, ServerCheck } from '../../../shared/models/overview'
-import { checkDangerPercent, checkTickMs, dropsCount, dropsWindowMs, iowaitCheckPercent, justDroppedMs, lossCheckPercent, stealCheckPercent, usualEveryMs } from '../../config/monitoring'
+import type { DiskGrowth, DiskUsage, MetricsReading, ServerCheck } from '../../../shared/models/overview'
+import { checkDangerPercent, checkTickMs, dropsCount, dropsShownTimes, dropsWindowMs, iowaitCheckPercent, justDroppedMs, lossCheckPercent, stealCheckPercent, usualEveryMs } from '../../config/monitoring'
 import type { History } from '../history/store'
 import type { Clock } from '../monitor'
 import { bySeverity, checkKey, diskChecks, diskKeys, NETWORK, over, sharedTrouble, slow, whole, type Found } from './rules'
@@ -34,6 +34,8 @@ interface Entry {
   swap?: number
   disks?: DiskUsage[]
   usual: Usual
+  /** 기록을 읽어 usual을 낸 적이 있다 */
+  remembered?: true
   /** 기록을 마지막으로 읽은 때(mono) */
   usualAt: number
   /** 켜져 있는 것. key → 줄 */
@@ -42,8 +44,8 @@ interface Entry {
   clear: Set<string>
   /** 앞의 판단에 쓴 선 */
   lines?: CheckLines
-  /** 뜻밖에 끊긴 때(mono) */
-  drops: number[]
+  /** 뜻밖에 끊긴 때. 창은 mono로 세고, 화면에는 wall을 적는다 */
+  drops: { at: number; wall: number }[]
   /** 화면에 알린 모양 */
   told: string
 }
@@ -131,16 +133,17 @@ export function createChecks({ servers, connection, lines, history, changed, clo
         judged.push(...diskKeys(entry.disks, entry.usual.growth))
       }
     }
-    entry.drops = entry.drops.filter((at) => at > now - dropsWindowMs)
-    if (entry.drops.length >= dropsCount) found.push({ kind: 'drops', count: entry.drops.length })
+    entry.drops = entry.drops.filter(({ at }) => at > now - dropsWindowMs)
+    // 시계를 되돌렸어도 앞날로 적지 않는다
+    if (entry.drops.length >= dropsCount) found.push({ kind: 'drops', count: entry.drops.length, times: entry.drops.slice(-dropsShownTimes).map(({ wall }) => Math.min(wall, clock.now())) })
 
     const next = new Map<string, ServerCheck>()
     for (const check of found) {
       const key = checkKey(check)
       const before = entry.on.get(key)
-      // 켜지는 것을 본 때만 "언제부터"가 있다. 끊김은 세 번째로 끊긴 때를 안다
-      const seen = check.kind === 'drops' || (entry.clear.has(key) && !redrawn.has(check.kind as 'cpu'))
-      const since = before ? before.since : seen ? clock.now() : undefined
+      // 켜지는 것을 본 때만 "언제부터"가 있다. 끊김은 끊긴 때를 따로 적어서 없다
+      const seen = entry.clear.has(key) && !redrawn.has(check.kind as 'cpu')
+      const since = check.kind === 'drops' ? undefined : before ? before.since : seen ? clock.now() : undefined
       // 시계를 되돌렸으면 "언제부터"가 앞날이 되지 않게
       next.set(key, since === undefined ? check : { ...check, since: Math.min(since, clock.now()) })
     }
@@ -151,7 +154,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
 
   const considered = (): string[] => {
     const since = clock.mono() - justDroppedMs
-    return servers().filter((id) => connection(id) !== undefined || (entries.get(id)?.drops.at(-1) ?? -Infinity) > since)
+    return servers().filter((id) => connection(id) !== undefined || (entries.get(id)?.drops.at(-1)?.at ?? -Infinity) > since)
   }
   const isShared = (): boolean => sharedTrouble(considered(), (id) => [...(entries.get(id)?.on.values() ?? [])])
 
@@ -166,7 +169,8 @@ export function createChecks({ servers, connection, lines, history, changed, clo
   function tell(): void {
     for (const id of entries.keys()) {
       const entry = entries.get(id)!
-      const shape = view(id).map((c) => `${checkKey(c)} ${c.shared ?? ''} ${c.danger ?? ''}`).join()
+      // 끊긴 서버는 값을 읽지 않아서 새로 끊긴 때도 여기서 알린다
+      const shape = view(id).map((c) => `${checkKey(c)} ${c.shared ?? ''} ${c.danger ?? ''} ${entry.drops.at(-1)?.at ?? ''}`).join()
       if (shape === entry.told) continue
       entry.told = shape
       changed(id)
@@ -181,6 +185,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
       .then((found) => {
         if (stopped || entries.get(id) !== entry) return
         entry.usual = usualOf(found)
+        entry.remembered = true
         judge(entry)
         tell()
       })
@@ -213,6 +218,12 @@ export function createChecks({ servers, connection, lines, history, changed, clo
     view,
     sync,
 
+    /** 남은 기록에서 낸 디스크의 빠르기. 아직 내지 않았으면 undefined */
+    growth(id: string): { growth?: DiskGrowth } | undefined {
+      const entry = entries.get(id)
+      return entry?.remembered ? { growth: entry.usual.growth } : undefined
+    },
+
     /** 빠른 읽기 한 번. 읽지 못한 값은 없다 */
     reading(id: string, reading: Pick<MetricsReading, 'cpu' | 'memory' | 'swap' | 'retransPercent' | 'responseMs'>): void {
       const entry = entryOf(id)
@@ -244,7 +255,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
     /** 살아 있던 연결이 뜻밖에 끊겼다 */
     dropped(id: string): void {
       const entry = entryOf(id)
-      entry.drops.push(clock.mono())
+      entry.drops.push({ at: clock.mono(), wall: clock.now() })
       update(id)
     },
 
@@ -267,6 +278,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
     cleared(): void {
       for (const entry of entries.values()) {
         entry.usual = {}
+        delete entry.remembered
         entry.usualAt = -Infinity
       }
       sync()

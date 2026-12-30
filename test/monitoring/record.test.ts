@@ -168,3 +168,21 @@ test('접속하는 곳을 바꾸면 작은 그래프를 비우고, 다시 켜도
   h.monitor.moved('a')
   assert.deepEqual([h.monitor.overview('a').lastHour, h.monitor.overview('a').snapshot], [[], null])
 })
+
+test('두 번 이어서 못 읽으면 까닭을 주고, 한 번 읽으면 없앤다', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(2000)
+  h.state.fail = true
+  await h.run(60_000)
+  assert.equal(h.monitor.overview('a').unread, undefined)
+  await h.run(60_000)
+  assert.equal(h.monitor.overview('a').unread, 'failed')
+  h.state.hang = true
+  await h.run(60_000)
+  assert.equal(h.monitor.overview('a').unread, 'timeout')
+  h.state.hang = h.state.fail = false
+  await h.run(600_000)
+  assert.equal(h.monitor.overview('a').unread, undefined)
+})

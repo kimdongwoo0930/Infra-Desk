@@ -377,14 +377,16 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
       const got = server && admin.receive(server, password)
       const wanted = (): boolean => asking.get(id) === mine && (got?.valid() ?? false)
       try {
+        /** 창을 닫은 것이 아니라 잠겨서 안 보낸 것이면 까닭을 말한다 */
+        const stopped = (): Result<never> => fail(got && !got.valid() && asking.get(id) === mine ? '화면이 잠겨서 이름을 보지 않았어요. 다시 넣어 주세요' : '그만뒀어요')
         return await byUser(id, async (server, entry): Promise<Result<true>> => {
-          if (!wanted()) return fail('그만뒀어요')
+          if (!wanted()) return stopped()
           try {
             const failure = await asRoot(server, entry, { password, wanted })
-            if (!wanted()) return fail('그만뒀어요')
+            if (!wanted()) return stopped()
             if (failure) return fail(failure)
           } catch (error) {
-            return fail(wanted() ? messageOf(error) : '그만뒀어요')
+            return wanted() ? fail(messageOf(error)) : stopped()
           }
           publish(id, entry, entry.view.portsAt)
           return { ok: true, value: true }

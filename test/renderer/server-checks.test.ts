@@ -9,7 +9,7 @@ const line = (check: Omit<ServerCheck, 'since'>): string => checkLine({ ...check
 
 test('무엇이 문제인지 글만으로 안다', () => {
   assert.equal(line({ kind: 'cpu', percent: 96 }), 'CPU를 많이 쓰고 있어요 · 5분 평균 96%')
-  assert.equal(line({ kind: 'steal', percent: 23 }), '서버를 빌려준 쪽에서 CPU를 덜 주고 있어요 · 뺏긴 몫 23%')
+  assert.equal(line({ kind: 'steal', percent: 23 }), '서버를 빌려준 쪽에서 CPU를 덜 주고 있어요 · 다른 이용자가 쓴 몫 23%')
   assert.equal(line({ kind: 'iowait', percent: 41 }), '디스크가 느려서 기다리고 있어요 · 41%')
   assert.equal(line({ kind: 'memory', percent: 93 }), '메모리가 거의 찼어요 · 93%')
   assert.equal(line({ kind: 'memory', percent: 93, swap: 1.2 * GB }), '메모리가 거의 찼어요 · 93% · 스왑 1.2 GB')
@@ -39,4 +39,11 @@ test('말풍선은 심한 것 다섯 줄까지. 긴 마운트 이름은 가운�
   const mount = long.slice(0, long.indexOf('에 '))
   assert.equal([...mount].length, 40)
   assert.ok(mount.startsWith('/mnt/') && mount.includes('…') && mount.endsWith('/끝'), mount)
+})
+
+test('선을 낮춰서 켜진 메모리는 "거의 찼어요"라고 하지 않고, 끊김에는 끊긴 때를 적는다', () => {
+  assert.equal(line({ kind: 'memory', percent: 72 }), '메모리를 많이 쓰고 있어요 · 72%')
+  assert.equal(line({ kind: 'memory', percent: 90 }), '메모리가 거의 찼어요 · 90%')
+  const at = (minute: number): number => new Date().setHours(16, minute, 0, 0)
+  assert.equal(line({ kind: 'drops', count: 3, times: [at(2), at(20), at(41)] }), '최근 1시간에 3번 끊겼어요 · 16:02 · 16:20 · 16:41')
 })
