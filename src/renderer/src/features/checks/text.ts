@@ -1,5 +1,7 @@
 // "확인할 것"의 글. 판단은 main(monitoring/checks)이 한다
 import type { CheckKind, ServerCheck } from '../../../../shared/models/overview'
+import { middled } from '../../../../shared/rules/text'
+import { checkMountShownChars, checkTipRows } from '../../config/lists'
 import { size } from '../../lib/format'
 
 const SHARED = '여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요'
@@ -18,20 +20,29 @@ export const WHY: Record<CheckKind, string> = {
   drops: '저절로 끊긴 것만 세요. 서버와 인터넷을 확인해 보세요'
 }
 
-export function checkText(check: ServerCheck): { title: string; value?: string } {
-  const { kind, percent = 0, mount = '', fullInDays, bytesPerDay = 0, swap, usualMs, nowMs, count, free = 0 } = check
+/** mount가 있으면 문장은 mount 뒤에 title을 붙인 것이다. 카드가 마운트 이름만 코드 글꼴로 그린다 */
+interface CheckText {
+  mount?: string
+  title: string
+  value?: string
+}
+
+export function checkText(check: ServerCheck): CheckText {
+  const { kind, percent = 0, mount: at = '', fullInDays, bytesPerDay = 0, swap, usualMs, nowMs, count, free = 0 } = check
   const perDay = `하루 ${size(bytesPerDay)}씩`
-  const text: Record<CheckKind, () => { title: string; value?: string }> = {
+  const mount = middled(at, checkMountShownChars)
+  const text: Record<CheckKind, () => CheckText> = {
     cpu: () => ({ title: 'CPU를 많이 쓰고 있어요', value: `5분 평균 ${percent}%` }),
     steal: () => ({ title: '서버를 빌려준 쪽에서 CPU를 덜 주고 있어요', value: `뺏긴 몫 ${percent}%` }),
     iowait: () => ({ title: '디스크가 느려서 기다리고 있어요', value: `${percent}%` }),
     memory: () => ({ title: '메모리가 거의 찼어요', value: swap ? `${percent}% · 스왑 ${size(swap)}` : `${percent}%` }),
     disk: () => ({
-      title: `${mount}에 ${size(free)} 남았어요`,
+      mount,
+      title: `에 ${size(free)} 남았어요`,
       value: fullInDays === undefined ? `${percent}%` : `${percent}% · 약 ${fullInDays}일 뒤 가득 차요, ${perDay}`
     }),
-    inode: () => ({ title: `${mount}에 만들 수 있는 파일 수가 거의 찼어요`, value: `${percent}%` }),
-    growth: () => ({ title: `${mount}가 약 ${fullInDays}일 뒤 가득 차요`, value: perDay }),
+    inode: () => ({ mount, title: `에 만들 수 있는 파일 수가 거의 찼어요`, value: `${percent}%` }),
+    growth: () => ({ mount, title: `가 약 ${fullInDays}일 뒤 가득 차요`, value: perDay }),
     slow: () => ({ title: '인터넷이 평소보다 느려요', value: `평소 ${usualMs} ms, 지금 ${nowMs} ms` }),
     loss: () => ({ title: '보낸 데이터가 자꾸 다시 보내져요', value: `${percent}%` }),
     drops: () => ({ title: `최근 1시간에 ${count}번 끊겼어요` })
@@ -41,9 +52,18 @@ export function checkText(check: ServerCheck): { title: string; value?: string }
   return { ...found, value: found.value ? `${found.value} · ${SHARED}` : SHARED }
 }
 
-export const checkLine = (check: ServerCheck): string => {
-  const { title, value } = checkText(check)
-  return value ? `${title} · ${value}` : title
+export const checkTitle = (check: ServerCheck): string => {
+  const { mount = '', title } = checkText(check)
+  return `${mount}${title}`
 }
+
+export const checkLine = (check: ServerCheck): string => {
+  const { value } = checkText(check)
+  return value ? `${checkTitle(check)} · ${value}` : checkTitle(check)
+}
+
+/** 말풍선의 글. checks는 심한 것부터다 */
+export const checkTip = (checks: readonly ServerCheck[]): string =>
+  [...checks.slice(0, checkTipRows).map(checkLine), ...(checks.length > checkTipRows ? [`외 ${checks.length - checkTipRows}개`] : [])].join('\n')
 
 export const checkKey = (check: ServerCheck): string => `${check.kind} ${check.mount ?? ''}`

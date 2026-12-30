@@ -1,7 +1,7 @@
 // "확인할 것"의 글
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkLine } from '../../src/renderer/src/features/checks/text'
+import { checkLine, checkTip } from '../../src/renderer/src/features/checks/text'
 import type { ServerCheck } from '../../src/shared/models/overview'
 
 const GB = 1024 ** 3
@@ -28,4 +28,15 @@ test('무엇이 문제인지 글만으로 안다', () => {
 test('여러 서버가 같이 그러면 끝에 덧붙인다', () => {
   assert.equal(line({ kind: 'drops', count: 3, shared: true }), '최근 1시간에 3번 끊겼어요 · 여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요')
   assert.equal(line({ kind: 'loss', percent: 6.2, shared: true }), '보낸 데이터가 자꾸 다시 보내져요 · 6.2% · 여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요')
+})
+
+test('말풍선은 심한 것 다섯 줄까지. 긴 마운트 이름은 가운데를 줄인다', () => {
+  const disks = Array.from({ length: 32 }, (_, i): ServerCheck => ({ kind: 'disk', mount: `/m${i}`, free: GB, percent: 99, since: 0 }))
+  assert.equal(checkTip(disks.slice(0, 5)).split('\n').length, 5)
+  const lines = checkTip(disks).split('\n')
+  assert.deepEqual([lines.length, lines[0], lines[5]], [6, checkLine(disks[0]!), '외 27개'])
+  const long = line({ kind: 'inode', mount: `/mnt/${'a'.repeat(200)}/끝`, percent: 95 })
+  const mount = long.slice(0, long.indexOf('에 '))
+  assert.equal([...mount].length, 40)
+  assert.ok(mount.startsWith('/mnt/') && mount.includes('…') && mount.endsWith('/끝'), mount)
 })

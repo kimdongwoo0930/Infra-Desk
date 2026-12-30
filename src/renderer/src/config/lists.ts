@@ -8,3 +8,9 @@ export const tailscaleBandNames = 2
 export const portsFoldRows = 6
 /** 많이 쓰는 프로그램에서 처음 보이는 줄 */
 export const programFoldRows = 5
+/** "확인할 것"의 말풍선에 적는 줄. 심한 것부터이고 나머지는 "외 N개" */
+export const checkTipRows = 5
+/** "확인할 것" 카드를 접어 두는 줄 수 */
+export const checkFoldRows = 8
+/** "확인할 것"의 글에서 마운트 이름이 이보다 길면 가운데를 줄인다 */
+export const checkMountShownChars = 40
