@@ -245,6 +245,14 @@ test('확인하는 중에 그만두면 맞는 비밀번호여도 기억하지 �
   assert.equal(s.files.remembersAdmin(s.id), false)
 })
 
+test('연결을 기다리는 동안 화면을 잠그면 비밀번호를 보내지 않는다', { skip }, async (t) => {
+  const s = await practice(t)
+  const asking = s.unlock()
+  s.files.forgetAdmin()
+  assert.equal(code(await asking), 'cancelled')
+  assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
+})
+
 test('확인과 다시 보기는 쓴 때를 미루지 않는다', { skip }, async (t) => {
   const s = await opened(t, { adminIdleMs: 1200 })
   for (let i = 0; i < 9; i++) {

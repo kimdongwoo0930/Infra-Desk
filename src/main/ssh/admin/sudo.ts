@@ -28,6 +28,8 @@ export interface Launch {
   script: (sudo: string, marks: Marks) => Script
   /** 부른 쪽의 것. 여기서는 읽기만 한다 */
   password?: Buffer
+  /** 물음이 온 그때 아직 보내도 되는지. 그사이 그만뒀거나 화면을 잠갔으면 보내지 않는다 */
+  allowed?: () => boolean
   waitMs: number
   noiseMaxBytes: number
 }
@@ -46,7 +48,7 @@ const count = (text: Buffer, mark: string): number => {
  * asked는 sudo가 물어서 비밀번호를 보냈는지. 물었는데 시작했으면 그 비밀번호가 맞는 것이다
  */
 export async function launch<T>(
-  { target, sudo, script, password, waitMs, noiseMaxBytes }: Launch,
+  { target, sudo, script, password, allowed, waitMs, noiseMaxBytes }: Launch,
   started: (channel: ClientChannel, rest: Buffer) => T
 ): Promise<{ value: T; asked: boolean }> {
   const marks = newMarks()
@@ -85,7 +87,7 @@ export async function launch<T>(
       // 두 번 물었으면 틀린 것이다. 다시 보내지 않는다(계정이 잠길 수 있다)
       if (asked >= 2) return fail('wrong')
       if (asked === 1 && !sent) {
-        if (!password) return fail('need-password')
+        if (!password || (allowed && !allowed())) return fail('need-password')
         sent = true
         const line = Buffer.concat([password, Buffer.from('\n')])
         channel.write(line, () => line.fill(0))

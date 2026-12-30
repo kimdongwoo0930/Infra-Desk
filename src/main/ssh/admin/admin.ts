@@ -50,6 +50,14 @@ export interface AdminWork {
   run(script: Script, limits: RootLimits): Promise<CommandResult>
 }
 
+/** 창에서 받아 아직 다 쓰지 않은 비밀번호 */
+export interface Received {
+  /** 받은 뒤로 화면 잠금·잠자기·끄기나 서버의 삭제·바뀜이 없었다 */
+  valid: () => boolean
+  /** 다 썼다. 비밀번호를 0으로 채운다 */
+  done: () => void
+}
+
 /** 붙든 통로. 전송이 쓴다 */
 export interface Hold extends AdminWork {
   /** 다 썼다. 여러 번 불러도 한 번만 */
@@ -120,6 +128,17 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       found.catch(() => probes.delete(connection))
     }
     return found
+  }
+
+  /** 창에서 받아 아직 다 쓰지 않은 것. 무효가 되면 바로 0으로 채운다 */
+  const received = new Set<{ serverId: string; bound: Bound; password: Buffer }>()
+
+  function revoke(gone: (one: { serverId: string; bound: Bound }) => boolean): void {
+    for (const one of received) {
+      if (!gone(one)) continue
+      one.password.fill(0)
+      received.delete(one)
+    }
   }
 
   /** 서버마다 통로를 붙들고 있는 수. 비밀번호를 새로 받아도 이어 센다 */
@@ -193,11 +212,11 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     return grant
   }
 
-  async function start(server: Server, connection: VerifiedConnection, password: Buffer | undefined): Promise<{ session: Session; asked: boolean }> {
+  async function start(server: Server, connection: VerifiedConnection, password: Buffer | undefined, allowed?: () => boolean): Promise<{ session: Session; asked: boolean }> {
     const { sftpServer } = await probe(server, connection)
     if (!sftpServer) throw new SudoError('failed')
     const { value, asked } = await launch(
-      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminSftpScript(program, marks, sftpServer) },
+      { target: targetOf(server, connection, log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminSftpScript(program, marks, sftpServer) },
       (channel, rest) => {
         // 우리가 말을 걸기 전이라 아무것도 없어야 한다
         if (rest.length) throw new SudoError('failed')
@@ -272,14 +291,14 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     password: Buffer | undefined,
     script: Script,
     { signal, timeoutMs, stop }: RootLimits,
-    { sent = () => {}, launched = () => {}, requester }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester } = {}
+    { sent = () => {}, launched = () => {}, requester, allowed }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
     const open = Boolean(stop || script.stoppable)
     return launch(
-      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
+      { target: targetOf(server, connection, log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
@@ -430,7 +449,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       const channel = channelAt(grant, connection)
       begin(grant, channel)
       try {
-        const made = await start(server, connection, password)
+        const made = await start(server, connection, password, wanted)
         channel.opening = Promise.resolve(made.session)
         // 묻지 않았으면(NOPASSWD) 맞는지 모르는 것이라 기억하지 않는다
         if (!wanted()) {
@@ -460,21 +479,25 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       const held = password ?? (remembered ? grant.password : undefined)
       const copy = held && Buffer.from(held)
       grant.active++
+      /** sudo가 묻고 시작해서 맞다고 안 때 */
+      let proved: number | undefined
       try {
         return await run(server, connection, copy, script, limits, {
           sent: () => copy?.fill(0),
           requester: passive ? 'app' : 'user',
-          launched: (asked) => {
-            if (!password || !asked || !wanted() || grants.get(server.id) !== grant) return
-            grant.password = Buffer.from(password)
-            grant.unlocked = Date.now()
-          }
+          allowed: password && wanted,
+          launched: (asked) => void (asked && (proved = Date.now()))
         })
       } catch (error) {
         if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
         throw error
       } finally {
         copy?.fill(0)
+        // 글이 끝난 뒤에 기억한다. 도는 동안 그만뒀거나 잠갔으면 남지 않는다
+        if (password && proved !== undefined && wanted() && grants.get(server.id) === grant) {
+          grant.password = Buffer.from(password)
+          grant.unlocked = proved
+        }
         grant.active--
         if (!passive) grant.used = Date.now()
         if (grants.get(server.id) === grant) {
@@ -489,11 +512,28 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       return found && sameBound(found.bound, boundTo(server)) ? found.probe : undefined
     },
     forget,
+    /** 창에서 비밀번호를 받은 그 자리에서 부른다(연결이나 차례를 기다리기 전에). 무효가 된 것은 sudo에 보내지 않는다 */
+    receive(server: Server, password: Buffer): Received {
+      const one = { serverId: server.id, bound: boundTo(server), password }
+      received.add(one)
+      return {
+        valid: () => received.has(one),
+        done: () => {
+          password.fill(0)
+          received.delete(one)
+        }
+      }
+    },
     forgetAll(): void {
+      revoke(() => true)
       for (const id of [...grants.keys()]) forget(id)
     },
     /** 서버를 지웠거나 주소·사용자·호스트 키가 바뀌었으면 지운다 */
     serversChanged(current: (serverId: string) => Server | undefined): void {
+      revoke(({ serverId, bound }) => {
+        const now = current(serverId)
+        return !now || !sameBound(bound, boundTo(now))
+      })
       for (const [id, grant] of [...grants]) {
         const now = current(id)
         if (!now || !sameBound(grant.bound, boundTo(now))) forget(id)

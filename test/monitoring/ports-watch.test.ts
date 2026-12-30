@@ -109,7 +109,7 @@ async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 500
     current = { ...current }
     watch.sync()
   }
-  return { proc, reconnect, watch, pass, names, restart, sudo, sudoCalls, logged, admin, open: watch.want('a', () => true) }
+  return { server: saved, unhide: `chmod 755 '${closed}'`, proc, reconnect, watch, pass, names, restart, sudo, sudoCalls, logged, admin, open: watch.want('a', () => true) }
 }
 
 test('비밀번호 sudo: 한 번만 알아보고, 누르기 전에는 root로 하지 않는다. 틀리면 말하고, 맞으면 기억한다', { skip }, async (t) => {
@@ -198,4 +198,30 @@ test('sudo를 묻다가 끊기면 다음 연결에서 한 번 더 묻는다', { 
   s.reconnect()
   assert.ok(await s.pass(MINUTE))
   assert.deepEqual([s.watch.view('a')!.portNames, s.sudoCalls()], ['ask', 1])
+})
+
+test('이름 찾기가 도는 동안 창을 닫으면 맞는 비밀번호여도 기억하지 않고 이름도 보이지 않는다', { skip }, async (t) => {
+  const s = await setup(t, 'password')
+  assert.ok(await s.pass(0))
+  s.sudo.hook(`${s.unhide}\nsleep 0.6`)
+  const asking = s.watch.unlock('a', Buffer.from(s.sudo.password))
+  await until(() => s.sudo.received().length === 1, '비밀번호')
+  s.watch.cancel('a')
+  const got = await asking
+  assert.deepEqual([got.ok, !got.ok && got.message], [false, '그만뒀어요'])
+  assert.deepEqual([s.admin.silent(s.server), s.names()], [false, ['sshd', null]])
+})
+
+test('목록을 읽는 차례를 기다리는 동안 화면을 잠그면 비밀번호를 보내지 않는다', { skip }, async (t) => {
+  const s = await setup(t, 'password')
+  assert.ok(await s.pass(0))
+  const reading = s.pass(MINUTE)
+  const typed = Buffer.from(s.sudo.password)
+  const asking = s.watch.unlock('a', typed)
+  s.admin.forgetAll()
+  // 잠그는 그 자리에서 지운다
+  assert.ok(typed.every((byte) => byte === 0))
+  await reading
+  assert.equal((await asking).ok, false)
+  assert.deepEqual([s.admin.silent(s.server), s.sudo.received()], [false, []])
 })

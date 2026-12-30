@@ -561,7 +561,10 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       const bytes = Buffer.from(password, 'utf8')
       const asking = Symbol()
       unlocking.set(serverId, asking)
-      const wanted = (): boolean => unlocking.get(serverId) === asking
+      const saved = data.servers.get(serverId)
+      // 연결을 기다리는 동안 화면을 잠가도 무효가 되게 지금 맡긴다
+      const got = saved && admin.receive(saved, bytes)
+      const wanted = (): boolean => unlocking.get(serverId) === asking && (got?.valid() ?? false)
       try {
         return await ask(
           serverId,
@@ -587,8 +590,9 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
           { ...FILE_MESSAGES, disconnected: '연결이 끊겼어요', failed: '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요' }
         )
       } finally {
+        if (unlocking.get(serverId) === asking) unlocking.delete(serverId)
+        got?.done()
         bytes.fill(0)
-        if (wanted()) unlocking.delete(serverId)
       }
     },
     /** 비밀번호를 확인하는 중에 창을 닫았다. 맞았어도 기억하지 않는다 */

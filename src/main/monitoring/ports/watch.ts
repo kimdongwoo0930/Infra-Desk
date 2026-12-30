@@ -29,7 +29,7 @@ export interface PortsWatchOptions {
   server: (id: string) => Server | undefined
   connection: (id: string) => VerifiedConnection | undefined
   info: (id: string) => ServerInfo | undefined
-  admin: Pick<Admin, 'script' | 'probe' | 'known' | 'ready'>
+  admin: Pick<Admin, 'script' | 'probe' | 'known' | 'ready' | 'receive'>
   /** 일반 권한의 읽기를 적는 곳. failuresOnly로 감싼 것을 준다. 관리자 권한의 것은 admin이 늘 적는다 */
   log: Recorder
   changed: (id: string) => void
@@ -256,6 +256,8 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     if (entry.stop !== stop) return false
     // 끝을 모르고 끝난 것은 시간을 넘긴 것
     if (result.ok && result.exit === null) entry.namesAfter = retryAt()
+    // 도는 동안 그만뒀으면 읽은 이름도 버린다
+    if (how?.wanted && !how.wanted()) return false
     const found = result.ok && result.exit === 0 ? parseNames(result.stdout) : undefined
     if (!found) return false
     for (const socket of left) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: true })
@@ -357,19 +359,25 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     async unlock(id: string, password: Buffer): Promise<Result<true>> {
       const mine = Symbol()
       asking.set(id, mine)
-      const wanted = (): boolean => asking.get(id) === mine
+      const server = serverOf(id)
+      // 차례를 기다리는 동안 화면을 잠가도 무효가 되게 지금 맡긴다
+      const got = server && admin.receive(server, password)
+      const wanted = (): boolean => asking.get(id) === mine && got!.valid()
       try {
         return await byUser(id, async (server, entry): Promise<Result<true>> => {
           if (!wanted()) return fail('그만뒀어요')
           try {
-            if (!(await asRoot(server, entry, { password, wanted }))) return fail(SLOW)
+            const read = await asRoot(server, entry, { password, wanted })
+            if (!wanted()) return fail('그만뒀어요')
+            if (!read) return fail(SLOW)
           } catch (error) {
-            return fail(messageOf(error))
+            return fail(wanted() ? messageOf(error) : '그만뒀어요')
           }
           publish(id, entry, entry.view.portsAt)
           return { ok: true, value: true }
         })
       } finally {
+        got?.done()
         password.fill(0)
       }
     },
