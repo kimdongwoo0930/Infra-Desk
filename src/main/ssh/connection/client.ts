@@ -102,6 +102,8 @@ export interface VerifiedConnection {
   onClose(listener: () => void): void
   /** 로그인한 연결에 신호를 하나 보낸다. 시간 안에 답이 없으면 끊는다 */
   probe(timeoutMs: number): void
+  /** 살피는 신호의 왕복 시간(ms). 늦거나 끊기면 undefined. 연결은 끊지 않는다 */
+  roundTrip(timeoutMs: number): Promise<number | undefined>
   close(): void
 }
 
@@ -182,6 +184,15 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
       },
       reply: () => new Promise((resolve) => (lost ? resolve(lost) : (waiting = resolve)))
     }
+    /**
+     * 살피는 신호 하나를 보낸다. ssh2에는 답을 알려주는 ping이 없어서 살피는 신호와 같은 줄에 선다.
+     * 답은 보낸 차례대로 온다. 연결이 닫혀도 replied가 불린다. 그때는 Error를 받는다
+     */
+    const ping = (replied: (error?: unknown) => void): void => {
+      const internal = client as unknown as { _protocol: { ping(): void }; _callbacks: ((error?: unknown) => void)[] }
+      internal._callbacks.push(replied)
+      internal._protocol.ping()
+    }
     let loggedIn = false
     const connection: VerifiedConnection = {
       login(plan) {
@@ -247,15 +258,29 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           silent = true
           close()
         }, timeoutMs)
-        // ssh2에는 답을 알려주는 ping이 없다. 살피는 신호와 같은 줄에 선다. 연결이 닫혀도 불린다
-        const internal = client as unknown as { _protocol: { ping(): void }; _callbacks: (() => void)[] }
         try {
-          internal._callbacks.push(() => clearTimeout(timer))
-          internal._protocol.ping()
+          ping(() => clearTimeout(timer))
         } catch {
           clearTimeout(timer)
           close()
         }
+      },
+      roundTrip(timeoutMs) {
+        if (!authenticated || lost) return Promise.resolve(undefined)
+        return new Promise((resolve) => {
+          const sent = performance.now()
+          // 늦은 답의 자리는 줄에 남는다. 빼면 뒤의 답이 앞의 것에 붙는다
+          const timer = setTimeout(() => resolve(undefined), timeoutMs)
+          const done = (value: number | undefined): void => {
+            clearTimeout(timer)
+            resolve(value)
+          }
+          try {
+            ping((error) => done(lost || error instanceof Error ? undefined : performance.now() - sent))
+          } catch {
+            done(undefined)
+          }
+        })
       },
       close: () => close()
     }
