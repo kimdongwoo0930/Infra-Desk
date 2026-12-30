@@ -579,6 +579,8 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
               await admin.unlock(server, connection, bytes, wanted)
             } catch (error) {
               if (!(error instanceof SudoError)) throw error
+              // 묻기 전에 그만뒀거나 잠가서 안 보낸 것은 틀린 비밀번호가 아니다
+              if (!wanted()) throw new FileError('cancelled')
               throw new FileError(error.kind === 'wrong' || error.kind === 'need-password' ? 'wrong-password' : sudoFailure(error).kind)
             }
             if (!wanted()) throw new FileError('cancelled')

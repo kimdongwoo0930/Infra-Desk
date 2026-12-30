@@ -41,7 +41,7 @@ async function until(done: () => boolean, what: string): Promise<void> {
   assert.ok(done(), what)
 }
 
-async function practice(t: TestContext, { mode = 'password' as SudoMode, linux = true, ...options }: FilesOptions & { mode?: SudoMode; linux?: boolean } = {}) {
+async function practice(t: TestContext, { mode = 'password' as SudoMode, linux = true, held = false, ...options }: FilesOptions & { mode?: SudoMode; linux?: boolean; held?: boolean } = {}) {
   const root = realpathSync(tempDir())
   const vault = join(root, 'vault')
   mkdirSync(vault)
@@ -60,7 +60,13 @@ async function practice(t: TestContext, { mode = 'password' as SudoMode, linux =
   })
   const front = await proxy(t, server.port)
   const knownHosts = `[127.0.0.1]:${front.port} ${server.host.line}\n`
-  const made = await filesAt(t, front.port, { knownHosts, sudo: sudo.path, ...options }, { kind: 'key-path', path: server.key.path }, userInfo().username)
+  // 비밀번호를 묻기 전에 머물게 하는 앞싸개. 가짜 sudo를 절대 경로로 부른다. hold가 있는 동안
+  const wrapped = join(sudo.dir, 'sudo-held')
+  if (held) {
+    writeFileSync(wrapped, `#!/bin/sh\nd=\${0%/*}\ncase "$*" in "-k -n "*) ;; *) [ -e "$d/hold" ] && touch "$d/at"; while [ -e "$d/hold" ]; do /bin/sleep 0.03; done;; esac\nexec "$d/sudo" "$@"\n`)
+    chmodSync(wrapped, 0o755)
+  }
+  const made = await filesAt(t, front.port, { knownHosts, sudo: held ? wrapped : sudo.path, ...options }, { kind: 'key-path', path: server.key.path }, userInfo().username)
   const id = made.saved.id
   return { ...made, id, root, vault, path, sudo, server, cut: front.cut, unlock: () => made.files.unlock(id, PASSWORD) }
 }
@@ -251,6 +257,31 @@ test('연결을 기다리는 동안 화면을 잠그면 비밀번호를 보내�
   s.files.forgetAdmin()
   assert.equal(code(await asking), 'cancelled')
   assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
+})
+
+test('sudo가 묻기 전에 잠그면 보내지 않고, 틀렸다고 하지 않는다', { skip }, async (t) => {
+  const s = await practice(t, { held: true })
+  writeFileSync(join(s.sudo.dir, 'hold'), '')
+  const asking = s.unlock()
+  await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
+  s.files.forgetAdmin()
+  rmSync(join(s.sudo.dir, 'hold'))
+  assert.equal(code(await asking), 'cancelled')
+  assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
+})
+
+test('기억한 비밀번호로 시작한 일도 sudo가 묻기 전에 잠그면 보내지 않는다', { skip }, async (t) => {
+  const s = await practice(t, { held: true, adminChannelIdleMs: 50 })
+  ok(await s.unlock())
+  await sleep(300)
+  const sent = s.sudo.received().length
+  writeFileSync(join(s.sudo.dir, 'hold'), '')
+  const listing = s.files.list(s.id, s.vault)
+  await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
+  s.files.forgetAdmin()
+  rmSync(join(s.sudo.dir, 'hold'))
+  assert.equal(code(await listing), 'need-admin')
+  assert.equal(s.sudo.received().length, sent)
 })
 
 test('확인과 다시 보기는 쓴 때를 미루지 않는다', { skip }, async (t) => {
