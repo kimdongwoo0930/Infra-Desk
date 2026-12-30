@@ -1,7 +1,7 @@
 // 느린 읽기(commands/monitoring의 slow)를 읽는다: 디스크의 크기와 inode
 import type { DiskUsage } from '../../shared/models/overview'
 import { shown } from '../../shared/rules/text'
-import { disksMax, mountNameMaxChars } from '../config/monitoring'
+import { disksMax, lineMaxChars, mountNameMaxChars } from '../config/monitoring'
 import { body, count, sections } from './sample'
 
 /** 속일 수 없게 안 보이는 글자를 빼고 자른다. 줄바꿈도 빠진다 */
@@ -38,23 +38,56 @@ export function parseLinuxDisks(stdout: string): DiskUsage[] | undefined {
   return found
 }
 
-const MOUNTED = /^(\/dev\/disk\S+) on [\s\S]*? \(([^()\n]*)\)$/gm
-/** 마운트 이름은 다음 항목이 시작하기 전까지다(이름에 줄바꿈이 있을 수 있다) */
-const DF = /^(\/dev\/disk\S+) +(\d+) +(\d+) +(\d+) +\d+% +(\d+) +(\d+) +(?:\d+%|-) +(\/[\s\S]*?)(?=\n\/dev\/|\n\S[^\n]*? +\d+ +\d+ +\d+ +\d+% |(?![\s\S]))/gm
+// mount와 df는 한 줄씩 읽는다. 마운트 이름에 줄바꿈이 있으면 여러 줄에 걸친다.
+// 여러 줄을 한 정규식으로 읽으면 긴 글에서 길이의 제곱만큼 걸린다
+const MOUNT_START = /^(\/dev\/disk\S+) on /
+const MOUNT_FLAGS = / \(([^()]*)\)$/
+const DF_ROW = /^(\/dev\/disk\S+) +(\d+) +(\d+) +(\d+) +\d+% +(\d+) +(\d+) +(?:\d+%|-) +(\/.*)$/
+/** 다른 장치의 줄. 이름에 빈칸이 있는 것("map auto_home")도 */
+const DF_OTHER = / \d+ +\d+ +\d+ +\d+% /
+
+/** 장치와 그 옵션 */
+function mounts(text: string): [device: string, flags: string][] {
+  const found: [string, string][] = []
+  let device: string | undefined
+  for (const line of text.split('\n')) {
+    device = MOUNT_START.exec(line)?.[1] ?? device
+    const flags = device === undefined ? undefined : MOUNT_FLAGS.exec(line)?.[1]
+    if (flags === undefined) continue
+    found.push([device!, flags])
+    device = undefined
+  }
+  return found
+}
+
+/** df의 항목. 마지막 칸(마운트 이름)은 다음 항목의 줄이 나오기 전까지 */
+function dfRows(text: string): string[][] {
+  const found: string[][] = []
+  let current: string[] | undefined
+  for (const line of text.split('\n')) {
+    const row = DF_ROW.exec(line)
+    if (row) found.push((current = row.slice(1)))
+    else if (line.startsWith('/dev/') || (/^\S/.test(line) && DF_OTHER.test(line))) current = undefined
+    // 이름은 어차피 자른다. 끝없이 붙이지 않는다
+    else if (current && current[6]!.length < lineMaxChars) current[6] += `\n${line}`
+  }
+  return found
+}
+
 const DATA = '/System/Volumes/Data'
 
 export function parseMacDisks(stdout: string): DiskUsage[] | undefined {
   const text = body(stdout)
   if (text === undefined) return undefined
-  const found = sections(text)
+  const found = sections(text, ['mount', 'df'])
   const readOnly = new Set<string>()
   const types = new Map<string, string>()
-  for (const [, device, flags] of (found.get('mount') ?? '').matchAll(MOUNTED)) {
-    const list = flags!.split(', ')
-    types.set(device!, list[0]!)
-    if (list.includes('read-only')) readOnly.add(device!)
+  for (const [device, flags] of mounts(found.get('mount') ?? '')) {
+    const list = flags.split(', ')
+    types.set(device, list[0]!)
+    if (list.includes('read-only')) readOnly.add(device)
   }
-  const rows = [...(found.get('df') ?? '').matchAll(DF)].map(([, device, blocks, used, available, iused, ifree, mount]) => ({
+  const rows = dfRows(found.get('df') ?? '').map(([device, blocks, used, available, iused, ifree, mount]) => ({
     device: device!,
     mount: mount!,
     total: count(blocks),

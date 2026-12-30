@@ -1,5 +1,5 @@
 // 한 번 읽은 날것. 쌓인 값(카운터)은 앞의 것과 견줘야 뜻이 있다(rates.ts)
-import { deviceNameMaxChars } from '../config/monitoring'
+import { deviceNameMaxChars, lineMaxChars } from '../config/monitoring'
 import { BEGIN, END } from '../commands/monitoring/common/frame'
 import { shown } from '../../shared/rules/text'
 
@@ -41,20 +41,26 @@ export function decimal(text: string | undefined): number | undefined {
 
 export const deviceName = (text: string): string => shown(text.trim(), deviceNameMaxChars)
 
-/** 표시 사이의 글. 끝 표시가 없으면(잘린 출력) undefined */
+/**
+ * 표시 사이의 글. 끝 표시가 없으면(잘린 출력) undefined. 표시는 한 줄 전체일 때만이다(이름에 그 글이 든 마운트가 있을 수 있다).
+ * 너무 긴 줄은 버린다
+ */
 export function body(stdout: string): string | undefined {
-  const from = stdout.lastIndexOf(BEGIN)
-  const to = stdout.indexOf(END, from)
+  const lines = stdout.replace(/\r/g, '').split('\n')
+  const from = lines.lastIndexOf(BEGIN)
+  const to = lines.indexOf(END, from + 1)
   if (from < 0 || to < 0) return undefined
-  return stdout.slice(from + BEGIN.length, to).replace(/\r/g, '').replace(/^\n|\n$/g, '')
+  return lines.slice(from + 1, to).filter((line) => line.length <= lineMaxChars).join('\n')
 }
 
-/** "@@이름" 줄로 나뉜 글 */
-export function sections(text: string): Map<string, string> {
-  const found = new Map<string, string>()
-  for (const part of `\n${text}`.split('\n@@').slice(1)) {
-    const at = part.indexOf('\n')
-    found.set(at < 0 ? part : part.slice(0, at), at < 0 ? '' : part.slice(at + 1))
+/** names의 "@@이름" 줄로 나뉜 글. 다른 "@@" 줄은 글의 일부다 */
+export function sections(text: string, names: readonly string[]): Map<string, string> {
+  const found = new Map<string, string[]>()
+  let current: string[] | undefined
+  for (const line of text.split('\n')) {
+    const name = line.startsWith('@@') ? line.slice(2) : undefined
+    if (name !== undefined && names.includes(name)) found.set(name, (current = []))
+    else current?.push(line)
   }
-  return found
+  return new Map([...found].map(([name, lines]) => [name, lines.join('\n')]))
 }

@@ -8,7 +8,7 @@ const UNIT: Record<string, number> = { K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1
 export function parseMac(stdout: string): Sample | undefined {
   const text = body(stdout)
   if (text === undefined) return undefined
-  const found = sections(text)
+  const found = sections(text, ['vm', 'sysctl', 'net', 'disk', 'cpu'])
   const part = (name: string): string[] => (found.get(name) ?? '').split('\n')
   const sample: Sample = {}
 
