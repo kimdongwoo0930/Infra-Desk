@@ -1,0 +1,4 @@
+/** CPU에서 다른 이용자가 쓴 몫(steal)이 이것(%)을 넘으면 말풍선에 알린다 */
+export const stealNoteOver = 5
+/** inode를 이것(%)보다 많이 쓴 디스크는 그 줄에 알린다 */
+export const inodeNoteOver = 90

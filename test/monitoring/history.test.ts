@@ -96,6 +96,20 @@ test('keepDays가 지난 날만, 이름이 맞는 보통 파일만 지운다. �
   assert.ok(!left().includes(old[1]!))
 })
 
+test('보관 기간을 줄이면 같은 날에도 바로 지운다', async () => {
+  const dir = join(tempDir(), 'monitoring')
+  let keep = 7
+  const history = createHistory({ dir, keepDays: () => keep, report: () => {}, now: () => NOW })
+  mkdirSync(join(dir, A), { recursive: true })
+  const names = [3, 0].map((days) => `${dayOf(NOW - days * DAY)}.jsonl`)
+  for (const name of names) writeFileSync(join(dir, A, name), '')
+  await history.cleanup()
+  assert.equal(readdirSync(join(dir, A)).length, 2)
+  keep = 1
+  await history.cleanup()
+  assert.deepEqual(readdirSync(join(dir, A)), [names[1]])
+})
+
 test('서버를 지우면 그 서버의 것만. 줄 서 있던 것과 뒤에 온 것이 되살리지 않는다', async () => {
   const { dir, history } = make()
   await history.append(B, line(NOW))

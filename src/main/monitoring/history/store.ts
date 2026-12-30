@@ -136,8 +136,9 @@ export function createHistory({ dir, keepDays, report, now = Date.now }: History
   const cleanIfNewDay = (): Promise<void> =>
     queue.run(async () => {
       const today = dayOf(now())
-      if (today === cleanedOn) return
-      cleanedOn = today
+      const done = `${today} ${keepDays()}`
+      if (done === cleanedOn) return
+      cleanedOn = done
       await clean(today).catch(failed)
     })
 
@@ -187,6 +188,9 @@ export function createHistory({ dir, keepDays, report, now = Date.now }: History
       for (const id of await servers().catch(() => [])) for (const file of await files(id).catch(() => [])) total += file.size
       return total
     },
+
+    /** 날짜나 보관 기간이 달라졌으면 지난 것을 지운다 */
+    cleanup: cleanIfNewDay,
 
     /** 켤 때. 지난 것을 지우고, 켜 둔 채로 날짜가 바뀌는 것을 본다 */
     start(): void {

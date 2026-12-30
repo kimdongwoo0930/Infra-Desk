@@ -192,3 +192,11 @@ test('한 번 못 읽으면 앞의 값을 두고, 이어서 두 번이면 비운
   await h.run(5000)
   assert.deepEqual([now().cpuPercent, now().responseMs], [30, undefined])
 })
+
+test('홈에 보낼 %: CPU, 메모리, "/"의 디스크', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(2000)
+  assert.deepEqual(h.monitor.summary('a'), { readAt: h.monitor.summary('a')!.readAt, cpuPercent: 10, memoryPercent: 25, diskPercent: 50 })
+})

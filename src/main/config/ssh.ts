@@ -96,3 +96,6 @@ export const addressChangeMinMs = 30_000
 /** 저절로 하는 연결이 서버 하나에 agentSignWindowMs 동안 agent에 서명을 부탁하는 횟수. 늘리면 1Password의 승인 창이 그만큼 자주 뜬다 */
 export const agentSignsMax = 3
 export const agentSignWindowMs = 10 * 60_000
+
+/** 서버마다 메모리에 두는 연결 기록의 수 */
+export const attemptsKept = 20

@@ -13,6 +13,7 @@ import type { DataService } from '../../store/dataService'
 import { createSignLine, userAsking, type SignLine } from '../connection/signLine'
 import { createAgentGate, type Turn } from './agentGate'
 import { autoConnect, type AutoConnect } from './autoConnect'
+import { createAttempts } from './attempts'
 import { createBoard, type BoardOptions } from './board'
 import { hold, type Held } from './holder'
 import { retryDelayMs } from './retry'
@@ -44,6 +45,8 @@ export interface PoolOptions extends BoardOptions {
   resumed?: () => void
   /** 서버 목록이 바뀌었을 때 */
   listChanged?: () => void
+  /** 연결해 본 것이 하나 더 생겼다 */
+  attempted?: (serverId: string) => void
   /** 서버의 조회 연결이 연결됐다. 그 연결로 할 일이 있는 쪽 */
   connected?: (serverId: string, connection: VerifiedConnection) => void
   /** 이 컴퓨터에 네트워크가 있는지. 있다고 인터넷이 된다는 뜻은 아니다 */
@@ -135,8 +138,9 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 const retryable = (status: ServerStatus | undefined): boolean =>
   !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, connected, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, connected, attempted, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
+  const attempts = createAttempts((id) => attempted?.(id))
   const states = new Map<string, State>()
   /** 차례를 기다리는 서버 */
   const waiting = new Set<string>()
@@ -448,7 +452,11 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
       // 사용자가 누른 것은 세지 않지만 차례는 같이 선다
       asking: turn?.ask ?? pressedAsking,
       // 그만둔 시도의 연결은 받지 않는다
-      handOver: (connection, info, notes, signed) => state.auto === attempt && take(id, state, { connection, info, notes, signed })
+      handOver: (connection, info, notes, signed) => {
+        const taken = state.auto === attempt && take(id, state, { connection, info, notes, signed })
+        if (taken) attempts.record(id, { kind: 'connected', since: Date.now() })
+        return taken
+      }
     })
     state.auto = attempt
     void attempt.done
@@ -462,6 +470,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
           const { keep } = state
           state.auto = state.keep = undefined
           const result = turn?.spent && status?.kind === 'input-needed' && status.need === 'agent' ? spent : status
+          attempts.record(id, result)
           settle(id, state, keep ? kept(keep, result) : result)
         }
         pump()
@@ -563,6 +572,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     states.delete(id)
     gate.reset(id)
     board.forget(id)
+    attempts.forget(id)
     syncPoll()
   }
 
@@ -579,6 +589,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     state.agentHeld = false
     gate.reset(id)
     board.forget(id)
+    attempts.forget(id)
   }
 
   const api = {
@@ -678,6 +689,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     /** 예약해 둔 다시 연결의 수 */
     scheduled: (): number => [...states.values()].filter((s) => s.timer).length,
     statuses: board.statuses,
+    attempts: attempts.get,
     infos: board.infos,
     hostKeyPassed,
 
@@ -731,6 +743,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     checkFinished(id: string, status: ServerStatus | undefined): void {
       const state = states.get(id)
       if (!state) return
+      attempts.record(id, status)
       const next = status ?? state.before
       state.checking = false
       state.before = undefined

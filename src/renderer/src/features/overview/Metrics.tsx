@@ -2,6 +2,8 @@
 import { features } from '../../api'
 import { type MetricPoint, type ServerSnapshot, type ServerStatus } from '../../../../shared/models'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { Tip } from '../../components/ui/Tip'
+import { stealNoteOver } from '../../config/metrics'
 import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
 import { recoverFocus } from '../../lib/focus'
 import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
@@ -17,6 +19,10 @@ interface Metric {
   value: string
   points?: SparkPoint[]
   max?: number
+  /** 값 앞의 표시. read는 화면 낭독기가 대신 읽는 말 */
+  mark?: { text: string; read: string }
+  /** 말풍선 */
+  tip?: string
 }
 
 export function Metrics({
@@ -45,12 +51,13 @@ export function Metrics({
 
   return (
     <div className="grid grid-cols-2 gap-3 @[45rem]:grid-cols-4">
-      {metrics.map((m) => (
+      {metrics.map((m) => {
+        return (
+          <Tip key={m.title} text={m.tip}>
         <button
-          key={m.title}
           type="button"
-          // 화면 낭독기는 이 이름만 읽는다
-          aria-label={`${m.title} ${m.value === '—' ? m.corner || '값 없음' : m.value}, 모니터링 열기`}
+          // 화면 낭독기는 이 이름만 읽는다. 값이 바뀌어도 알리지 않는다
+          aria-label={[m.title, m.mark?.read, m.value === '—' ? m.corner || '값 없음' : `${m.value}${m.mark && m.corner !== m.mark.read ? `, ${m.corner}` : ''}`].filter(Boolean).join(' ') + ', 모니터링 열기'}
           onClick={() => {
             openTab(serverId, 'monitoring')
             recoverFocus()
@@ -62,7 +69,10 @@ export function Metrics({
             <span className="flex-none text-small text-ink-muted">{m.title}</span>
             <span className="text-caption text-ink-muted tabular-nums">{m.corner}</span>
           </span>
-          <span className="mt-2 block w-full truncate text-title tabular-nums">{m.value}</span>
+          <span className="mt-2 block w-full truncate text-title tabular-nums">
+            {m.mark && <span className="text-ink-muted">{m.mark.text} </span>}
+            {m.value}
+          </span>
           <span className="mt-2 block h-9 w-full">
             {!m.points ? null : note ? (
               <span className="text-small text-ink-muted">{note}</span>
@@ -71,10 +81,15 @@ export function Metrics({
             )}
           </span>
         </button>
-      ))}
+          </Tip>
+        )
+      })}
     </div>
   )
 }
+
+/** 1 GB가 안 되면 MB */
+const bytes = (value: number): string => (value >= 1024 ** 3 ? `${gigabytes(value)} GB` : `${Math.round(value / 1024 ** 2)} MB`)
 
 function build(
   snapshot: ServerSnapshot | null,
@@ -112,19 +127,25 @@ function build(
       ? { title: '업타임', corner: facts.bootedAt === undefined ? '' : last(duration(snapshot.readAt - facts.bootedAt)), value: '—' }
       : {
           title: '네트워크',
-          ...now('받음', rx),
+          // 응답 시간을 모르면 "받음"
+          ...now(snapshot.responseMs === undefined ? '받음' : `응답 ${Math.max(1, Math.round(snapshot.responseMs))} ms`, rx),
+          ...(rx === undefined && snapshot.responseMs !== undefined && !stale && { corner: `응답 ${Math.max(1, Math.round(snapshot.responseMs))} ms` }),
+          ...(rx !== undefined && !stale && { mark: { text: '↓', read: '받음' } }),
           points: series((p) => p.rx),
           max: Math.max(rxMax, 1)
         }
 
+  const { cpuSteal, swap } = snapshot
   return [
     {
       title: 'CPU',
+      ...(!stale && cpuSteal !== undefined && cpuSteal > stealNoteOver && { tip: `다른 이용자가 쓴 몫 ${Math.round(cpuSteal)}%` }),
       ...now(collecting ? '방금' : '최근 1시간', cpuPercent === undefined ? undefined : `${cpuPercent}%`),
       points: series((p) => p.cpu)
     },
     {
       title: '메모리',
+      ...(!stale && swap && swap.used > 0 && { tip: `스왑 ${bytes(swap.used)} / ${bytes(swap.total)}를 쓰고 있어요` }),
       ...now(ram ? `${gigabytes(ram.used)} / ${gigabytes(ram.total)} GB` : '', percent(ram)),
       points: series((p) => p.memory)
     },

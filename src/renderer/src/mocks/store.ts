@@ -108,7 +108,14 @@ export const summaryChannel = channel(() => {
   const all: Record<string, ServerSummary> = {}
   for (const [id, { snapshot }] of Object.entries(state.details)) {
     if (snapshot && state.statuses[id]?.kind === 'connected') {
-      all[id] = { cpuPercent: snapshot.cpuPercent, readAt: snapshot.readAt }
+      const { cpuPercent, memory, disks, readAt } = snapshot
+      const root = disks?.find((d) => d.mount === '/')
+      all[id] = {
+        cpuPercent,
+        ...(memory && { memoryPercent: Math.round((memory.used / memory.total) * 100) }),
+        ...(root && { diskPercent: Math.round((root.used / root.total) * 100) }),
+        readAt
+      }
     }
   }
   return all

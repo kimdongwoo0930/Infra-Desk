@@ -1,4 +1,4 @@
-// 서버의 개요 탭. 상태 안내 → 지표 4칸 → 2x2. 값을 읽지 않는 동안(metrics 꺼짐)은 지표가 "—"이고 고스트가 없다
+// 서버의 개요 탭. 상태 안내 → 지표 4칸 → 2x2(컨테이너가 꺼져 있으면 연결 정보가 그 자리로). 값을 읽지 않는 동안(metrics 꺼짐)은 지표가 "—"이고 고스트가 없다
 import { LoaderCircle, Terminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Server, ServerSnapshot, ServerStatus } from '../../../../shared/models'
@@ -47,7 +47,7 @@ export function Overview({ server }: { server: Server }) {
           <div className={PANELS}>
             <GhostCard title="디스크" rows={2} />
             <GhostCard title="열린 포트" rows={4} />
-            <GhostCard title="컨테이너" rows={4} />
+            {features.containers && <GhostCard title="컨테이너" rows={4} />}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
           <Reading />
@@ -67,7 +67,7 @@ export function Overview({ server }: { server: Server }) {
             {features.metrics && shown.kind === 'unreachable' ? (
               <AttemptsCard attempts={overview?.attempts ?? []} />
             ) : (
-              snapshot && <ContainersCard server={server} snapshot={snapshot} stale={stale} />
+              features.containers && snapshot && <ContainersCard server={server} snapshot={snapshot} stale={stale} />
             )}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>

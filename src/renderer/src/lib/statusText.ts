@@ -1,17 +1,8 @@
 // 상태의 이름표. React와 api를 가져오지 않는다 (시험에서 바로 부른다)
 import type { BlockReason, ServerStatus } from '../../../shared/models'
+import { statusText } from '../../../shared/rules/statusText'
 
-export const statusText: Record<ServerStatus['kind'], string> = {
-  connected: '연결됨',
-  'trust-needed': '지문 확인 필요',
-  'input-needed': '입력 필요',
-  'key-changed': '지문 바뀜',
-  checking: '확인 중',
-  unreachable: '응답 없음',
-  'auth-failed': '인증 실패',
-  'tailscale-off': 'Tailscale 꺼짐',
-  unknown: '확인 안 함'
-}
+export { statusText }
 
 /** 바뀐 것이 아니라 키를 믿을 수 없어 막은 것 */
 const SHUT: BlockReason[] = ['revoked', 'stored-broken']

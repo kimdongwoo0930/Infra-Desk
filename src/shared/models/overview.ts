@@ -134,5 +134,8 @@ export interface ServerOverview {
 /** 왼쪽 목록처럼 여러 서버의 값을 한 번에 볼 때 */
 export interface ServerSummary {
   cpuPercent?: number
+  memoryPercent?: number
+  /** "/"의 것 */
+  diskPercent?: number
   readAt: number
 }

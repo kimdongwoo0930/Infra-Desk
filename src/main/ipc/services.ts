@@ -104,6 +104,7 @@ export function createServices(onSettings: () => void) {
       leftovers.serversChanged()
       monitor?.sync()
     },
+    attempted: (serverId) => monitorViews.changed(serverId),
     connected: (serverId, connection) => {
       void leftovers.connected(serverId, connection).catch(() => {})
       files.connected(serverId)
@@ -135,6 +136,7 @@ export function createServices(onSettings: () => void) {
       reader: (id, connection, mac) => createReader({ target: { connection, server: { id, name: data.servers.get(id)?.name ?? '' }, log }, mac }),
       settings: () => data.settings.get().monitoring,
       history,
+      attempts: pool.attempts,
       changed: monitorViews.changed
     })
     history.start()
@@ -281,6 +283,8 @@ export function createServices(onSettings: () => void) {
     },
     settingsChanged: () => {
       monitor?.sync()
+      // 보관 기간을 줄였으면 바로 지운다
+      if (monitoring) void history.cleanup()
       onSettings()
       sendToWindows(EVENTS.settingsChanged, data.settings.get())
     }

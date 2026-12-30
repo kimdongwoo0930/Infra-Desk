@@ -1,6 +1,6 @@
 // 서버의 값을 언제 읽고 무엇을 기록할지. 연결된 서버는 간격마다 읽고, 연결이 안 된 서버는 간격마다 까닭을 적는다.
 // 간격은 "누가 얼마마다 원하는지"(want) 가운데 가장 짧은 것이고, 아무도 없으면 일반 간격이다. Electron을 가져오지 않는다
-import type { HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
+import type { ConnectionAttempt, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
 import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
@@ -41,6 +41,8 @@ export interface MonitorOptions {
   reader: (id: string, connection: VerifiedConnection, mac: boolean) => Pick<Reader, 'fast' | 'slow'>
   settings: () => { normalMin: number; watchingSec: number }
   history: Pick<History, 'append' | 'read'>
+  /** 앱을 켠 뒤 연결해 본 것. 새것부터 */
+  attempts?: (id: string) => ConnectionAttempt[]
   /** 그 서버의 보이는 값이 바뀌었다 */
   changed: (id: string) => void
   clock?: Clock
@@ -73,7 +75,7 @@ interface Entry {
   average: ReturnType<typeof createAverage>
 }
 
-export function createMonitor({ servers, connection, status, info, reader, settings, history, changed, clock = realClock }: MonitorOptions) {
+export function createMonitor({ servers, connection, status, info, reader, settings, history, attempts = () => [], changed, clock = realClock }: MonitorOptions) {
   const entries = new Map<string, Entry>()
   const wants = new Map<string, Set<Every>>()
   let asleep = false
@@ -370,14 +372,21 @@ export function createMonitor({ servers, connection, status, info, reader, setti
 
     overview(id: string): ServerOverview {
       const entry = entries.get(id)
-      return { snapshot: entry?.snapshot ?? null, lastHour: entry?.recent ?? [], attempts: [] }
+      return { snapshot: entry?.snapshot ?? null, lastHour: entry?.recent ?? [], attempts: attempts(id) }
     },
 
     summary(id: string): ServerSummary | null {
       const snapshot = entries.get(id)?.snapshot
       // 연결이 없으면 옛 값을 지금 값처럼 보이지 않게
       if (!snapshot || !entries.get(id)?.connection) return null
-      return { readAt: snapshot.readAt, ...(snapshot.cpuPercent !== undefined && { cpuPercent: snapshot.cpuPercent }) }
+      const { cpuPercent, memory, disks } = snapshot
+      const root = disks?.find((d) => d.mount === '/')
+      return {
+        readAt: snapshot.readAt,
+        ...(cpuPercent !== undefined && { cpuPercent }),
+        ...(memory && memory.total > 0 && { memoryPercent: Math.round((memory.used / memory.total) * 100) }),
+        ...(root && root.total > 0 && { diskPercent: Math.round((root.used / root.total) * 100) })
+      }
     },
 
     async history(id: string, range: HistoryRange): Promise<MonitoringHistory> {

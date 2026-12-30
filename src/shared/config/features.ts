@@ -31,7 +31,7 @@ export interface Features {
 export const REAL_FEATURES: Features = {
   connectionCheck: true,
   serverStatus: true,
-  metrics: false,
+  metrics: true,
   sshConfig: true,
   tailscale: true,
   files: true,

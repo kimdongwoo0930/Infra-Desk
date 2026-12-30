@@ -4,7 +4,7 @@ import { PenLine } from 'lucide-react'
 import { formatAddress } from '../../lib/address'
 import { useState, type ReactNode } from 'react'
 import { agentLabel } from '../../../../shared/rules/agentName'
-import type { ConnectionAttempt, Server, ServerSnapshot } from '../../../../shared/models'
+import type { ConnectionAttempt, DiskUsage, Server, ServerSnapshot } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { cx } from '../../components/ui/cx'
@@ -15,6 +15,7 @@ import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../
 import { useOnline } from '../../lib/online'
 import { useData } from '../../stores/data'
 import { portsFoldRows } from '../../config/lists'
+import { inodeNoteOver } from '../../config/metrics'
 
 function Folded<T>({ items, label, children }: { items: T[]; label: string; children: (item: T) => ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -37,6 +38,9 @@ const Empty = ({ children }: { children: ReactNode }) => <p className="text-body
 /** 읽지 않은 것. "없어요"와 다르다 */
 const Unread = () => <Empty>아직 읽지 않았어요</Empty>
 
+/** "/" 먼저, 나머지는 이름순 */
+const rootFirst = (a: DiskUsage, b: DiskUsage): number => Number(b.mount === '/') - Number(a.mount === '/') || a.mount.localeCompare(b.mount)
+
 export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
   const { disks } = snapshot
   if (!disks)
@@ -47,9 +51,10 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
     )
   return (
     <Card title="디스크" sub={stale ? '마지막 값' : `마운트 ${disks.length}개`}>
-      <Folded items={disks} label="마운트">
+      <Folded items={[...disks].sort(rootFirst)} label="마운트">
         {(disk) => {
           const percent = percentOf(disk.used, disk.total)
+          const inodes = disk.inodes ? percentOf(disk.inodes.used, disk.inodes.total) : 0
           return (
             <li key={disk.mount}>
               <p className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2">
@@ -64,6 +69,7 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
                 </span>
               </p>
               <UsageBar label={`${disk.mount} 사용률`} percent={percent} stale={stale} />
+              {inodes > inodeNoteOver && <p className={cx('mt-1 text-small', stale ? 'text-ink-muted' : 'text-warning')}>파일 개수 한도 {inodes}%</p>}
             </li>
           )
         }}

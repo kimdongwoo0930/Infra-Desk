@@ -1,10 +1,9 @@
-// 홈 화면 방식은 아직 정하지 않았다. 서버가 없을 때만 시작 화면을 보여준다
+// 서버가 없으면 시작 화면, 있으면 모든 서버의 표. 나머지 홈의 모습은 아직 정하지 않았다
 import { File, Info, PenLine } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ImportHost, Result, SshConfigList, TailscaleList } from '../../../../shared/models'
 import { api, features } from '../../api'
 import { cx } from '../../components/ui/cx'
-import { EmptyState } from '../../components/ui/EmptyState'
 import { OffReason } from '../../components/ui/OffReason'
 import { TailscaleIcon } from '../../components/ui/icons'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -12,6 +11,7 @@ import { LogoTile } from '../../layout/Logo'
 import { osText } from '../../lib/osText'
 import { fail } from '../../../../shared/rules/serverRules'
 import { useData } from '../../stores/data'
+import { ServerTable } from './ServerTable'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 import { importRows } from '../add-server/importRows'
 import { deviceRows } from '../add-server/tailscaleRows'
@@ -30,8 +30,13 @@ export function Home() {
   const empty = useData((s) => s.servers.length === 0)
   if (loaded && empty) return <AddStart />
   return (
-    <div aria-label="홈" className="flex min-h-full items-center justify-center">
-      {loaded && <EmptyState title="왼쪽 목록에서 서버를 골라주세요" />}
+    <div aria-label="홈" className="min-h-full p-7">
+      {loaded && (
+        <>
+          <h1 className="sr-only">홈</h1>
+          <ServerTable />
+        </>
+      )}
     </div>
   )
 }
