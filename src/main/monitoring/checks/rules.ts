@@ -1,6 +1,7 @@
 // 언제 켜지고 꺼지는지. 깜빡이지 않게 꺼지는 선은 켜지는 선보다 낮다. 순수한 계산
 import type { CheckKind, DiskGrowth, DiskUsage, ServerCheck } from '../../../shared/models/overview'
-import { checkDangerPercent, checkOffBelowPercent, growthCheckDays, inodeCheckPercent, slowOffOverMs, slowOffTimes, slowOverMs, slowTimes } from '../../config/monitoring'
+import { usageDangerPercent } from '../../../shared/config/usage'
+import { checkOffBelowPercent, growthCheckDays, inodeCheckPercent, slowOffOverMs, slowOffTimes, slowOverMs, slowTimes } from '../../config/monitoring'
 
 /** 켜져 있던 것(on)은 선이 낮다 */
 export const over = (percent: number, line: number, on: boolean): boolean =>
@@ -36,7 +37,7 @@ export function diskChecks(disks: readonly DiskUsage[], growth: DiskGrowth | und
         mount,
         percent: whole(percent),
         free: Math.max(0, available ?? total - used),
-        ...(percent >= checkDangerPercent && { danger: true }),
+        ...(whole(percent) >= usageDangerPercent && { danger: true }),
         ...(soon?.mount === mount && { fullInDays: soon.fullInDays, bytesPerDay: soon.bytesPerDay })
       })
     }

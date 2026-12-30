@@ -1,5 +1,6 @@
 import { cx } from './cx'
-import { usageDangerPercent, usageWarnPercent } from '../../config/graph'
+import { usageDangerPercent } from '../../../../shared/config/usage'
+import { usageWarnPercent } from '../../config/graph'
 
 /** 80% 미만 회색, 80~89% warning, 90% 이상 danger. 마지막 값(stale)은 항상 회색 */
 export function UsageBar({ percent, label, stale }: { percent: number; label: string; stale?: boolean }) {

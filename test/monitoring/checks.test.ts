@@ -102,12 +102,24 @@ test('값이 없는 것(맥의 steal·iowait·재전송)은 그 줄이 없을 �
   assert.equal(h.one('cpu')!.percent, 99)
 })
 
-test('메모리: 스왑을 쓰면 같이, 95% 이상이면 빨갛게. 심한 차례로 선다', async () => {
+test('메모리: 스왑을 쓰면 같이, 90% 이상이면 빨갛게. 심한 차례로 선다', async () => {
   const h = setup()
   await h.feed({ cpu: 99, memory: 96, swapGb: 1.2 }, FULL)
   assert.deepEqual(h.kinds(), ['memory', 'cpu'])
   assert.equal(h.one('memory')!.danger, true)
   assert.equal(h.one('memory')!.swap, 1.2 * GB)
+})
+
+test('디스크·메모리의 빨강은 막대와 같은 90%부터. 화면에 적는 정수로 견주고, 선을 낮춰 켜진 것은 빨갛지 않다', async () => {
+  const h = setup()
+  h.lines.disk = 70
+  h.lines.memory = 70
+  await h.feed({ cpu: 1, memory: 89 }, FULL)
+  h.checks.disks('a', [disk(89.4, {}, '/low'), disk(89.5, {}, '/edge'), disk(70, {}, '/lowered')])
+  const red = () => h.checks.view('a').map((c) => [c.mount ?? c.kind, c.danger ?? false])
+  assert.deepEqual(red(), [['/edge', true], ['/low', false], ['/lowered', false], ['memory', false]])
+  await h.feed({ cpu: 1, memory: 90 }, FULL)
+  assert.equal(h.one('memory')!.danger, true)
 })
 
 test('"언제부터"는 켜진 때에 머물고, 시계를 되돌리면 앞날이 되지 않는다', async () => {
@@ -226,7 +238,7 @@ test('디스크와 inode: 창 없이 바로, 마운트마다, 낮은 선에서 �
   h.checks.disks('a', [disk(92), disk(96, {}, '/'), disk(10, { inodes: { used: 95, total: 100 } }, '/var')])
   assert.deepEqual(
     h.checks.view('a').map((c) => [c.kind, c.mount, c.percent, c.danger ?? false]),
-    [['disk', '/', 96, true], ['disk', '/data', 92, false], ['inode', '/var', 95, false]]
+    [['disk', '/', 96, true], ['disk', '/data', 92, true], ['inode', '/var', 95, false]]
   )
   h.checks.disks('a', [disk(85), disk(84.9, {}, '/'), disk(10, { inodes: { used: 85, total: 100 } }, '/var')])
   assert.deepEqual(h.checks.view('a').map((c) => [c.kind, c.mount]), [['disk', '/data'], ['inode', '/var']])

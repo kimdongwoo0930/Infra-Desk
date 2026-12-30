@@ -1,8 +1,8 @@
 // "확인할 것"의 글. 판단은 main(monitoring/checks)이 한다
 import type { CheckKind, ServerCheck } from '../../../../shared/models/overview'
+import { usageDangerPercent } from '../../../../shared/config/usage'
 import { middled } from '../../../../shared/rules/text'
 import { checkMountShownChars, checkTipRows } from '../../config/lists'
-import { memoryFullPercent } from '../../config/metrics'
 import { clock, size } from '../../lib/format'
 
 const SHARED = '여러 서버의 연결이 같이 나빠요. 이 컴퓨터의 인터넷일 수 있어요'
@@ -36,7 +36,7 @@ export function checkText(check: ServerCheck): CheckText {
     cpu: () => ({ title: 'CPU를 많이 쓰고 있어요', value: `5분 평균 ${percent}%` }),
     steal: () => ({ title: '서버를 빌려준 쪽에서 CPU를 덜 주고 있어요', value: `다른 이용자가 쓴 몫 ${percent}%` }),
     iowait: () => ({ title: '디스크가 느려서 기다리고 있어요', value: `${percent}%` }),
-    memory: () => ({ title: percent < memoryFullPercent ? '메모리를 많이 쓰고 있어요' : '메모리가 거의 찼어요', value: swap ? `${percent}% · 스왑 ${size(swap)}` : `${percent}%` }),
+    memory: () => ({ title: percent < usageDangerPercent ? '메모리를 많이 쓰고 있어요' : '메모리가 거의 찼어요', value: swap ? `${percent}% · 스왑 ${size(swap)}` : `${percent}%` }),
     disk: () => ({
       mount,
       title: `에 ${size(free)} 남았어요`,

@@ -8,8 +8,6 @@ export const sparklineViewHeight = 40
 export const graphMinSpanMs = 10 * minuteMs
 /** 사용률이 이 값(%) 이상이면 막대를 warning 색으로 (디자인 규칙) */
 export const usageWarnPercent = 80
-/** 사용률이 이 값(%) 이상이면 막대를 danger 색으로 (디자인 규칙) */
-export const usageDangerPercent = 90
 /** 모니터링 그래프의 높이(px) */
 export const chartHeight = 150
 /** 가로 눈금의 글 사이에 두는 틈(px). 이보다 붙는 눈금은 건너뛴다 */

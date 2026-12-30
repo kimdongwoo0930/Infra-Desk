@@ -1,6 +1,7 @@
 // 서버마다 지금 해당하는 것. 읽은 값과 끊김을 받아 두고(메모리에만), 규칙은 rules.ts. Electron을 가져오지 않는다
 import type { DiskGrowth, DiskUsage, MetricsReading, ServerCheck } from '../../../shared/models/overview'
-import { checkDangerPercent, checkTickMs, dropsCount, dropsShownTimes, dropsWindowMs, iowaitCheckPercent, justDroppedMs, lossCheckPercent, stealCheckPercent, usualEveryMs } from '../../config/monitoring'
+import { checkTickMs, dropsCount, dropsShownTimes, dropsWindowMs, iowaitCheckPercent, justDroppedMs, lossCheckPercent, stealCheckPercent, usualEveryMs } from '../../config/monitoring'
+import { usageDangerPercent } from '../../../shared/config/usage'
 import type { History } from '../history/store'
 import type { Clock } from '../monitor'
 import { bySeverity, checkKey, diskChecks, diskKeys, NETWORK, over, sharedTrouble, slow, whole, type Found } from './rules'
@@ -112,7 +113,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
           // 재전송은 한 자리 아래까지(버림)
           percent: kind === 'loss' ? Math.floor(value * 10) / 10 : whole(value),
           ...(kind === 'memory' && entry.swap ? { swap: entry.swap } : {}),
-          ...(kind === 'memory' && value >= checkDangerPercent ? { danger: true } : {})
+          ...(kind === 'memory' && whole(value) >= usageDangerPercent ? { danger: true } : {})
         })
     }
     if (entry.link) {

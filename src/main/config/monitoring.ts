@@ -102,8 +102,6 @@ export const stealCheckPercent = 10
 export const iowaitCheckPercent = 30
 export const lossCheckPercent = 5
 export const inodeCheckPercent = 90
-/** 디스크·메모리가 이 이상이면 빨갛게 */
-export const checkDangerPercent = 95
 /** 이 안(일)에 가득 차면 알린다 */
 export const growthCheckDays = 7
 /** 응답 시간: 평소의 slowTimes배 이상이고 slowOverMs 이상 크면 켜지고, slowOffTimes배와 평소+slowOffOverMs 가운데 큰 것 아래면 꺼진다 */
