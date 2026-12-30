@@ -25,13 +25,15 @@ test('다른 프로세스가 안쪽 폴더를 쉬지 않고 만들고 지워도 
   writeFileSync(join(dir, 'kept'), '')
   const other = spawn(process.execPath, ['-e', churn, dir], { stdio: ['ignore', 'pipe', 'inherit'] })
   const exited = new Promise((resolve) => other.on('close', resolve))
-  t.after(async () => {
+  let reads = 0
+  // t.after는 임시 폴더를 지우는 것(tempDir이 먼저 걸었다)보다 늦게 돈다. 그 프로세스가 끝난 것을 여기서 기다린다
+  try {
+    await new Promise((resolve) => other.stdout.once('data', resolve))
+    for (const end = Date.now() + 500; Date.now() < end; reads++) assert.ok(namesUnder(dir).includes('kept'))
+  } finally {
     other.kill('SIGKILL')
     await exited
-  })
-  await new Promise((resolve) => other.stdout.once('data', resolve))
-  let reads = 0
-  for (const end = Date.now() + 500; Date.now() < end; reads++) assert.ok(namesUnder(dir).includes('kept'))
+  }
   assert.ok(reads > 10, `${reads}`)
 })
 

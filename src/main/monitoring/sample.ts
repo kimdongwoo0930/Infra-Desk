@@ -50,7 +50,8 @@ export function body(stdout: string): string | undefined {
   const from = lines.lastIndexOf(BEGIN)
   const to = lines.indexOf(END, from + 1)
   if (from < 0 || to < 0) return undefined
-  return lines.slice(from + 1, to).filter((line) => line.length <= lineMaxChars).join('\n')
+  // 빈 줄은 뜻이 없고, 줄바꿈만 긴 글은 나누는 일이 되풀이돼 느리다
+  return lines.slice(from + 1, to).filter((line) => line && line.length <= lineMaxChars).join('\n')
 }
 
 /** names의 "@@이름" 줄로 나뉜 글. 다른 "@@" 줄은 글의 일부다 */
