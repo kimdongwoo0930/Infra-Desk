@@ -34,10 +34,20 @@ function Folded<T>({ items, label, children }: { items: T[]; label: string; chil
 
 const Empty = ({ children }: { children: ReactNode }) => <p className="text-body text-ink-secondary">{children}</p>
 
+/** 읽지 않은 것. "없어요"와 다르다 */
+const Unread = () => <Empty>아직 읽지 않았어요</Empty>
+
 export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
+  const { disks } = snapshot
+  if (!disks)
+    return (
+      <Card title="디스크">
+        <Unread />
+      </Card>
+    )
   return (
-    <Card title="디스크" sub={stale ? '마지막 값' : `마운트 ${snapshot.disks.length}개`}>
-      <Folded items={snapshot.disks} label="마운트">
+    <Card title="디스크" sub={stale ? '마지막 값' : `마운트 ${disks.length}개`}>
+      <Folded items={disks} label="마운트">
         {(disk) => {
           const percent = percentOf(disk.used, disk.total)
           return (
@@ -64,12 +74,19 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
 }
 
 export function PortsCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
+  const { ports } = snapshot
+  if (!ports)
+    return (
+      <Card title="열린 포트">
+        <Unread />
+      </Card>
+    )
   return (
-    <Card title="열린 포트" sub={stale ? '마지막 값' : `${snapshot.ports.length}개`}>
-      {snapshot.ports.length === 0 ? (
+    <Card title="열린 포트" sub={stale ? '마지막 값' : `${ports.length}개`}>
+      {ports.length === 0 ? (
         <Empty>열린 포트가 없어요</Empty>
       ) : (
-        <Folded items={snapshot.ports} label="열린 포트">
+        <Folded items={ports} label="열린 포트">
           {(port) => {
             const process = port.process ? `${port.process}${port.docker ? ' (docker)' : ''}` : '알 수 없음'
             return (
@@ -90,6 +107,12 @@ export function PortsCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale
 
 export function ContainersCard({ server, snapshot, stale }: { server: Server; snapshot: ServerSnapshot; stale: boolean }) {
   const { containers, readAt } = snapshot
+  if (!containers)
+    return (
+      <Card title="컨테이너">
+        <Unread />
+      </Card>
+    )
   const items = containers.kind === 'ok' ? containers.items : []
   const sub = stale ? '마지막 값' : items.length > 0 ? `실행 ${items.filter((c) => c.running).length} / ${items.length}` : undefined
   return (

@@ -22,3 +22,19 @@ export const disksMax = 32
 export const deviceNameMaxChars = 32
 /** 마운트 이름의 글자 수 */
 export const mountNameMaxChars = 200
+/** 빠른 읽기를 두 번(사이 pairGapMs) 하는 것은 막 붙었을 때와, 간격이 maxGapSec보다 길 때. 앞의 것과 견줄 수 있게 */
+export const pairGapMs = 1_000
+/** 보고 있는 서버의 디스크를 읽는 간격(ms). 보고 있지 않으면 일반 간격 */
+export const slowReadWatchedMs = 60_000
+/** 깨어난 뒤 연결을 살피는 동안 기다렸다 읽는다(ms) */
+export const wakeReadDelayMs = 5_000
+/** 마운트별 쓴 양을 기록에 넣는 간격(ms). 늘리면 기록이 작아지고 늘어나는 빠르기가 거칠어진다 */
+export const diskRecordEveryMs = 60 * 60_000
+/** 기록 파일 하나(하루)의 상한(byte). 넘으면 그날은 더 적지 않고, 읽을 때도 여기까지만 */
+export const historyDayMaxBytes = 4 * 1024 * 1024
+/** 기록을 읽을 때 한 번에 읽는 크기(byte). 늘리면 읽는 동안 앱이 더 멈칫한다 */
+export const historyReadBytes = 32 * 1024
+/** 지난 기록을 지우는 때를 보는 간격(ms) */
+export const historyCleanupCheckMs = 60 * 60_000
+/** 이보다 앞선 시각의 줄은 믿지 않는다(ms). 시계를 되돌린 뒤의 줄 */
+export const historyFutureSlackMs = 5 * 60_000

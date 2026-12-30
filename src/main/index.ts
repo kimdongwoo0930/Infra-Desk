@@ -189,6 +189,12 @@ function applyTheme(next: ThemeName): void {
   }
 }
 
+function handleOverview(): void {
+  ipcMain.on(IPC.overviewNow, (event, serverId: unknown) => {
+    event.returnValue = fromOurWindow(event) ? services.monitorViews.now(serverId) : null
+  })
+}
+
 function handleTheme(): void {
   ipcMain.on(IPC.initialTheme, (event) => {
     const fullScreen = BrowserWindow.fromWebContents(event.sender)?.isFullScreen() === true
@@ -229,6 +235,8 @@ function createWindow(): void {
   const block = (event: { preventDefault(): void }): void => {
     if (unsaved.blocksClose(guarded(window))) event.preventDefault()
   }
+  // 가리거나 접은 창은 "보고 있는 것"이 아니다
+  for (const event of ['show', 'hide', 'minimize', 'restore'] as const) window.on(event as 'show', () => services.monitorViews.visibility(id))
   window.on('close', block)
   // Windows의 로그아웃·종료
   window.on('query-session-end', (event) => {
@@ -254,6 +262,7 @@ app.on('web-contents-created', (_event, contents) => {
     services.checks.cancelOwner(id)
     services.data.keys.cancelAdd(id)
     services.terminals.closeOwner(id)
+    services.monitorViews.closeOwner(id)
     services.transfers.lookCancelAll()
   }
   contents.on('did-start-navigation', (details) => {
@@ -281,6 +290,7 @@ void app.whenReady().then(() => {
   // 창을 만들기 전에 지난번 테마를 입힌다
   applyTheme(savedTheme())
   handleTheme()
+  handleOverview()
   handleCopyText()
   handleZoom()
   handleEdit()
@@ -291,7 +301,16 @@ void app.whenReady().then(() => {
   createWindow()
   // 창이 먼저 뜨고 그 뒤에 자동 연결을 시작한다
   services.pool.start()
-  watchPower(services.pool.sleep, services.pool.wake)
+  watchPower(
+    () => {
+      services.pool.sleep()
+      services.monitorPower.sleep()
+    },
+    () => {
+      services.pool.wake()
+      services.monitorPower.wake()
+    }
+  )
   if (adminForgetOnLock) watchLock(services.files.forgetAdmin)
 
   app.on('activate', () => {
@@ -312,18 +331,21 @@ app.on('before-quit', (event) => {
 app.on('will-quit', (event) => {
   windowless.leaving()
   drain.stop()
+  // 연결을 닫기 전에 읽기를 그만둔다
+  services.monitorPower.stop()
   services.terminals.closeAll()
   services.files.closeAll()
   services.transfers.closeAll()
   services.pool.closeAll()
   services.checks.cancelAll()
   // 그만둔 명령의 기록까지 위에서 줄에 섰다
-  const { data, commandLog, transfers } = services
+  const { data, commandLog, transfers, history } = services
   flushBeforeQuit(
     event,
     [
       { busy: () => data.busy, idle: () => data.idle() },
       { busy: () => commandLog.busy, idle: () => commandLog.idle() },
+      { busy: () => history.busy, idle: () => history.idle() },
       { busy: () => transfers.saving, idle: () => transfers.idle() }
     ],
     () => app.quit()

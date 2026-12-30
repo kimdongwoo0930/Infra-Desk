@@ -14,6 +14,8 @@ export const terminalSupport: TerminalSupport | null = realTerminal(window.api.t
 const LEGACY_SETTINGS = 'infradesk.settings'
 
 const { store } = window.api
+/** 개발 중에 preload를 다시 켜기 전의 앱과 시험의 가짜에는 없다 */
+const monitoring = window.api.monitoring
 
 const unavailable = async (message: string) => fail('unavailable', message)
 
@@ -123,14 +125,33 @@ export const api: InfraDeskApi = {
     openTailscale: async () => store.importFrom.openTailscale()
   },
   overview: {
-    watch(_serverId, cb) {
-      cb({ snapshot: null, lastHour: [], attempts: [] })
-      return () => {}
+    watch(serverId, cb) {
+      // 읽어 둔 것은 화면을 그리기 전에. 그래야 고스트가 한 번 깜빡이지 않는다
+      cb(monitoring?.now(serverId) ?? { snapshot: null, lastHour: [], attempts: [] })
+      if (!monitoring) return () => {}
+      const stop = monitoring.onOverview(({ id, overview }) => id === serverId && cb(overview))
+      void monitoring.watch(serverId)
+      return () => {
+        stop()
+        void monitoring.unwatch(serverId)
+      }
     },
     summaries(cb: (all: Record<string, ServerSummary>) => void) {
-      cb({})
-      return () => {}
+      let all: Record<string, ServerSummary> = {}
+      cb(all)
+      if (!monitoring) return () => {}
+      const stop = monitoring.onSummary(({ id, summary }) => {
+        const { [id]: old, ...rest } = all
+        if (!summary && !old) return
+        all = summary ? { ...rest, [id]: summary } : rest
+        cb(all)
+      })
+      void monitoring.summaries().then((known) => cb((all = { ...known, ...all })))
+      return stop
     }
+  },
+  monitoring: {
+    history: async (serverId, range) => monitoring?.history(serverId, range) ?? { from: 0, to: 0, stepMs: 0, buckets: [] }
   },
   files: {
     home: (serverId) => later(async () => window.api.files.home(serverId)),
@@ -170,8 +191,7 @@ export const api: InfraDeskApi = {
   },
   data: {
     usage: () => store.data.usage(),
-    // 모니터링 기록은 아직 쌓지 않는다
-    clearMonitoring: async () => ({ ok: true, value: undefined }),
+    clearMonitoring: () => later(async () => store.data.clearMonitoring()),
     clearSecrets: () => store.data.clearSecrets(),
     openFolder: () => store.data.openFolder()
   },

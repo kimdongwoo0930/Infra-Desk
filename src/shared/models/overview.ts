@@ -57,15 +57,16 @@ export type ContainerSummary =
   | { kind: 'no-docker' }
   | { kind: 'no-permission' }
 
+/** 읽은 것만 있다. 없는 칸은 "아직·읽지 못함"이다. 빈 목록("열린 포트 없음")과 다르다 */
 export interface ServerSnapshot {
   readAt: number // 응답이 없으면 "마지막 14:19"에 쓴다
-  facts: ServerFacts
-  cpuPercent: number
-  memory: { used: number; total: number }
-  disks: DiskUsage[]
-  network: { rxPerSec: number; txPerSec: number }
-  ports: OpenPort[]
-  containers: ContainerSummary
+  facts: Partial<ServerFacts>
+  cpuPercent?: number
+  memory?: { used: number; total: number }
+  disks?: DiskUsage[]
+  network?: { rxPerSec: number; txPerSec: number }
+  ports?: OpenPort[]
+  containers?: ContainerSummary
   responseMs?: number
   cpuSteal?: number
   cpuIowait?: number
@@ -74,13 +75,14 @@ export interface ServerSnapshot {
   retransPercent?: number
 }
 
+/** 작은 그래프의 점. CPU·메모리·디스크는 %, rx·tx·diskRead·diskWrite·diskIo는 byte/초, swap은 % */
 export interface MetricPoint {
   at: number
-  cpu: number
-  memory: number
-  disk: number
-  rx: number
-  tx: number
+  cpu?: number
+  memory?: number
+  disk?: number
+  rx?: number
+  tx?: number
   /** 이 점을 남길 때의 읽는 간격(분). 빈 구간을 이 값으로 판단한다 */
   intervalMin: number
   responseMs?: number
@@ -91,6 +93,30 @@ export interface MetricPoint {
   diskRead?: number
   diskWrite?: number
   diskIo?: number
+}
+
+export type HistoryRange = '1h' | '24h' | '7d'
+
+/** 값 대신 남는 까닭. off는 줄이 없는 구간(앱이 꺼져 있었거나 컴퓨터가 잠듦) */
+export type HistoryGap = 'off' | 'down' | 'auth' | 'tailscale' | 'offline' | 'read'
+
+export type HistoryMetric = 'cpu' | 'memory' | 'disk' | 'rx' | 'tx' | 'diskRead' | 'diskWrite' | 'diskIo' | 'responseMs' | 'cpuSteal' | 'cpuIowait' | 'swap' | 'retransPercent'
+
+export interface HistoryBucket {
+  /** 칸이 시작하는 때. 1h는 줄을 적은 때 */
+  at: number
+  /** 칸의 [평균, 최고] */
+  values?: Partial<Record<HistoryMetric, [number, number]>>
+  /** 값이 하나도 없는 칸의 까닭 */
+  gap?: HistoryGap
+}
+
+export interface MonitoringHistory {
+  from: number
+  to: number
+  /** 칸의 길이. 1h는 0(적은 그대로) */
+  stepMs: number
+  buckets: HistoryBucket[]
 }
 
 export interface ConnectionAttempt {
@@ -107,6 +133,6 @@ export interface ServerOverview {
 
 /** 왼쪽 목록처럼 여러 서버의 값을 한 번에 볼 때 */
 export interface ServerSummary {
-  cpuPercent: number
+  cpuPercent?: number
   readAt: number
 }

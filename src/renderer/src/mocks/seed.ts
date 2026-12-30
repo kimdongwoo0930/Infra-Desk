@@ -114,10 +114,10 @@ export function toPoint(s: ServerSnapshot, at: number, intervalMin: number): Met
   return {
     at,
     cpu: s.cpuPercent,
-    memory: (s.memory.used / s.memory.total) * 100,
-    disk: s.disks[0] ? (s.disks[0].used / s.disks[0].total) * 100 : 0,
-    rx: s.network.rxPerSec,
-    tx: s.network.txPerSec,
+    memory: s.memory && (s.memory.used / s.memory.total) * 100,
+    disk: s.disks?.[0] ? (s.disks[0].used / s.disks[0].total) * 100 : 0,
+    rx: s.network?.rxPerSec,
+    tx: s.network?.txPerSec,
     intervalMin
   }
 }
@@ -128,7 +128,7 @@ export function makeDetail(id: string, readAt: number, withHistory = true): Deta
   const history = Array.from({ length: count }, (_, i) => {
     const point = toPoint(snapshot, readAt - (count - 1 - i) * MINUTE, 1)
     const wave = i === count - 1 ? 1 : 1 + Math.sin(i / 3) * 0.12
-    return { ...point, cpu: point.cpu * wave, rx: point.rx * wave, tx: point.tx * wave }
+    return { ...point, cpu: point.cpu! * wave, rx: point.rx! * wave, tx: point.tx! * wave }
   })
   return { snapshot, base: snapshot, history, attempts: [], failures: 0 }
 }

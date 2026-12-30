@@ -99,7 +99,7 @@ function outcome(check: ConnectionCheck, id: CheckStepId): Omit<CheckStep, 'id'>
       return failure === 'auth' ? { state: 'failed', ...AUTH_FAILURE[auth.kind], ...(auth.kind === 'password' && { reason: 'password-rejected' as const }) } : { state: 'ok', detail: '로그인했어요' }
     case 'facts': {
       const { facts } = makeSnapshot(name, Date.now())
-      const days = Math.round((Date.now() - facts.bootedAt) / DAY)
+      const days = Math.round((Date.now() - facts.bootedAt!) / DAY)
       return { state: 'ok', detail: `${name} · ${facts.os} · ${facts.arch} · 업타임 ${days}일` }
     }
   }

@@ -22,6 +22,11 @@ import { createTailscaleReader } from '../importFrom/tailscale/read'
 import { watchTailscale } from '../importFrom/tailscale/watch'
 import { tailscaleWatchMs } from '../config/importFrom'
 import { createSignLine } from '../ssh/connection/signLine'
+import { failuresOnly } from '../log/failuresOnly'
+import { createHistory } from '../monitoring/history/store'
+import { createMonitor, type Monitor } from '../monitoring/monitor'
+import { createReader } from '../monitoring/reader'
+import { createMonitorViews, monitorChannels } from './monitorHandlers'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
 import { homeDir, MOCK, sudoProgram, useTestCipher } from '../system/env'
@@ -66,6 +71,11 @@ export function createServices(onSettings: () => void) {
     tailscaleOn: tailscaleUp,
     agentSocket: () => defaultAgentSocket(platform().os, process.env)
   }
+  // 모니터링이 꺼져 있으면 서버에 아무것도 보내지 않고 파일도 만들지 않는다
+  const monitoring = REAL_FEATURES.metrics && !MOCK
+  let monitor: Monitor | undefined
+  const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
+
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
   const signLine = createSignLine()
   const pool = createPool({
@@ -76,7 +86,10 @@ export function createServices(onSettings: () => void) {
     networkKey,
     // 상태 읽기가 꺼져 있으면 자동 연결도 통과한 연결을 쥐는 것도 하지 않는다. 예시 데이터는 main의 서버를 쓰지 않는다
     enabled: REAL_FEATURES.serverStatus && !MOCK,
-    statusesChanged: (all) => sendToWindows(EVENTS.statusesChanged, all),
+    statusesChanged: (all) => {
+      sendToWindows(EVENTS.statusesChanged, all)
+      monitor?.sync()
+    },
     infosChanged: (all) => sendToWindows(EVENTS.infosChanged, all),
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     resumed: () => {
@@ -89,13 +102,43 @@ export function createServices(onSettings: () => void) {
       transfers.serversChanged()
       terminals.serversChanged()
       leftovers.serversChanged()
+      monitor?.sync()
     },
     connected: (serverId, connection) => {
       void leftovers.connected(serverId, connection).catch(() => {})
       files.connected(serverId)
       transfers.connected(serverId)
+      monitor?.sync()
     }
   })
+
+  const serverIds = (): string[] => data.servers.list().map((server) => server.id)
+  const monitorViews = createMonitorViews({
+    monitor: () => monitor,
+    servers: serverIds,
+    watchingSec: () => data.settings.get().monitoring.watchingSec,
+    windows: () => BrowserWindow.getAllWindows().map((window) => window.webContents.id),
+    visible: (owner) => {
+      const contents = webContents.fromId(owner)
+      const window = contents && BrowserWindow.fromWebContents(contents)
+      return Boolean(window && window.isVisible() && !window.isMinimized())
+    },
+    send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload)
+  })
+  if (monitoring) {
+    const log = failuresOnly(commandLog)
+    monitor = createMonitor({
+      servers: serverIds,
+      connection: (id) => pool.connection(id),
+      status: (id) => pool.statuses()[id],
+      info: (id) => pool.infos()[id],
+      reader: (id, connection, mac) => createReader({ target: { connection, server: { id, name: data.servers.get(id)?.name ?? '' }, log }, mac }),
+      settings: () => data.settings.get().monitoring,
+      history,
+      changed: monitorViews.changed
+    })
+    history.start()
+  }
 
   // tmux는 기능과 설정이 모두 켜져 있을 때
   const useTmux = (): boolean => REAL_FEATURES.tmux && data.settings.get().terminal.useTmux
@@ -225,7 +268,19 @@ export function createServices(onSettings: () => void) {
       const [mayRemain] = await Promise.all([terminals.endSaved(id), transfers.removing(id)])
       return mayRemain
     },
+    monitoring: {
+      usage: () => history.usage(),
+      clear: async () => {
+        await history.clear()
+        monitor?.cleared()
+      },
+      removed: async (id) => {
+        monitor?.sync()
+        await history.removeServer(id)
+      }
+    },
     settingsChanged: () => {
+      monitor?.sync()
       onSettings()
       sendToWindows(EVENTS.settingsChanged, data.settings.get())
     }
@@ -233,7 +288,7 @@ export function createServices(onSettings: () => void) {
 
   /** more: 창과 켜고 끄는 일처럼 index.ts가 갖고 있는 채널 */
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean, more: Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>>): void {
-    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen) })
+    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -242,5 +297,15 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, terminals, files, transfers, commandLog, listen }
+    /** 잠자기, 끄기 */
+  const monitorPower = {
+    sleep: (): void => monitor?.sleep(),
+    wake: (): void => monitor?.wake(),
+    stop: (): void => {
+      monitor?.stop()
+      history.stop()
+    }
+  }
+
+  return { data, checks, pool, terminals, files, transfers, commandLog, history, monitorViews, monitorPower, listen }
 }

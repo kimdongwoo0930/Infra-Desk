@@ -6,7 +6,7 @@ import { data } from './data'
 import { files } from './files'
 import { importFrom } from './importFrom'
 import { keys } from './keys'
-import { overview, startTicking } from './overview'
+import { monitoring, overview, startTicking } from './overview'
 import { groups, servers } from './servers'
 import { getSettings, settingsChannel, updateSettings } from './settings'
 import { transfers } from './transfers'
@@ -24,6 +24,7 @@ export function createMockApi(): InfraDeskApi {
     check,
     importFrom,
     overview,
+    monitoring,
     files,
     transfers,
     data,

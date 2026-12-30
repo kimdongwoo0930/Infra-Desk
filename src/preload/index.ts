@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
+import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type MonitoringBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { QuitBridge } from '../shared/bridge/quit'
 import type { Os } from '../shared/config/os'
@@ -68,6 +68,7 @@ const store: DataBridge = {
   data: {
     usage: call(INVOKE.dataUsage),
     clearSecrets: call(INVOKE.dataClearSecrets),
+    clearMonitoring: call(INVOKE.dataClearMonitoring),
     openFolder: call(INVOKE.dataOpenFolder)
   },
   problems: {
@@ -82,6 +83,16 @@ const store: DataBridge = {
     openTailscale: call(INVOKE.tailscaleOpen)
   },
   onDataChanged: (cb) => listen(EVENTS.dataChanged, () => cb())
+}
+
+const monitoring: MonitoringBridge = {
+  now: (serverId) => ipcRenderer.sendSync(IPC.overviewNow, serverId),
+  watch: call(INVOKE.overviewWatch),
+  unwatch: call(INVOKE.overviewUnwatch),
+  summaries: call(INVOKE.overviewSummaries),
+  history: call(INVOKE.monitoringHistory),
+  onOverview: (cb) => listen(EVENTS.overviewChanged, cb),
+  onSummary: (cb) => listen(EVENTS.summaryChanged, cb)
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다
@@ -176,6 +187,7 @@ const bridge: PreloadBridge = {
   quit,
   leftovers,
   screen,
+  monitoring,
   os: initial?.os ?? 'mac',
   testData: initial?.testData === true,
   initialTheme: initial?.theme === 'light' ? 'light' : 'dark',

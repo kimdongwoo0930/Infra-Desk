@@ -118,9 +118,9 @@ function Head({
         ...origin,
         facts.os,
         facts.arch,
-        `${facts.cores}코어`,
-        stale ? `${clock(snapshot!.readAt)}에 읽은 값이에요` : `업타임 ${duration(snapshot!.readAt - facts.bootedAt)}`
-      ]
+        facts.cores === undefined ? '' : `${facts.cores}코어`,
+        stale ? `${clock(snapshot!.readAt)}에 읽은 값이에요` : facts.bootedAt === undefined ? '' : `업타임 ${duration(snapshot!.readAt - facts.bootedAt)}`
+      ].filter(Boolean)
     : [...origin, ...known.filter(Boolean)]
   const line = parts.join(' · ')
 

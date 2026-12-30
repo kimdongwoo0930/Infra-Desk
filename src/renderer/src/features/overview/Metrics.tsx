@@ -83,8 +83,12 @@ function build(
   collecting: boolean
 ): Metric[] {
   const stale = status !== 'connected'
-  const series = (pick: (p: MetricPoint) => number) =>
-    history.map((p) => ({ at: p.at, value: pick(p), interval: p.intervalMin * minuteMs }))
+  // 값이 없는 점은 뺀다. 그 자리는 간격이 벌어지면 끊겨 보인다
+  const series = (pick: (p: MetricPoint) => number | undefined) =>
+    history.flatMap((p) => {
+      const value = pick(p)
+      return value === undefined ? [] : [{ at: p.at, value, interval: p.intervalMin * minuteMs }]
+    })
   const titles = ['CPU', '메모리', '디스크 (/)', status === 'unreachable' || status === 'auth-failed' ? '업타임' : '네트워크']
   // 모니터링이 아직 없다. 빈 값이 못 읽은 것처럼 보이지 않게
   if (!features.metrics) return titles.map((title) => ({ title, corner: '아직 할 수 없어요', value: '—' }))
@@ -92,40 +96,41 @@ function build(
     return titles.map((title) => ({ title, corner: '', value: '—', points: title === '업타임' ? undefined : [] }))
   }
 
-  const root = snapshot.disks.find((d) => d.mount === '/') ?? snapshot.disks[0]
-  const memory = percentOf(snapshot.memory.used, snapshot.memory.total)
-  const disk = root ? percentOf(root.used, root.total) : 0
+  const { disks, memory: ram, network, cpuPercent, facts } = snapshot
+  const root = disks?.find((d) => d.mount === '/') ?? disks?.[0]
   const last = (value: string): string => `마지막 ${clock(snapshot.readAt)} · ${value}`
-  const now = (corner: string, value: string, lastValue: string) =>
-    stale ? { corner: last(lastValue), value: '—' } : { corner, value }
+  // 읽지 못한 값은 "—". 0으로 보이지 않게
+  const now = (corner: string, value: string | undefined) =>
+    value === undefined ? { corner: '', value: '—' } : stale ? { corner: last(value), value: '—' } : { corner, value }
+  const percent = (part?: { used: number; total: number }) => (part ? `${percentOf(part.used, part.total)}%` : undefined)
 
   // 단위는 최근 1시간의 최댓값으로 정해서 갱신마다 바뀌지 않게 한다
-  const rxMax = Math.max(...history.map((p) => p.rx), 0) || snapshot.network.rxPerSec
-  const rx = rate(snapshot.network.rxPerSec, rxMax)
+  const rxMax = Math.max(...history.map((p) => p.rx ?? 0), 0)
+  const rx = network && rate(network.rxPerSec, rxMax || network.rxPerSec)
   const fourth: Metric =
     titles[3] === '업타임'
-      ? { title: '업타임', corner: last(duration(snapshot.readAt - snapshot.facts.bootedAt)), value: '—' }
+      ? { title: '업타임', corner: facts.bootedAt === undefined ? '' : last(duration(snapshot.readAt - facts.bootedAt)), value: '—' }
       : {
           title: '네트워크',
-          ...now('받음', rx, rx),
+          ...now('받음', rx),
           points: series((p) => p.rx),
-          max: Math.max(...history.map((p) => p.rx), 1)
+          max: Math.max(rxMax, 1)
         }
 
   return [
     {
       title: 'CPU',
-      ...now(collecting ? '방금' : '최근 1시간', `${snapshot.cpuPercent}%`, `${snapshot.cpuPercent}%`),
+      ...now(collecting ? '방금' : '최근 1시간', cpuPercent === undefined ? undefined : `${cpuPercent}%`),
       points: series((p) => p.cpu)
     },
     {
       title: '메모리',
-      ...now(`${gigabytes(snapshot.memory.used)} / ${gigabytes(snapshot.memory.total)} GB`, `${memory}%`, `${memory}%`),
+      ...now(ram ? `${gigabytes(ram.used)} / ${gigabytes(ram.total)} GB` : '', percent(ram)),
       points: series((p) => p.memory)
     },
     {
       title: '디스크 (/)',
-      ...now(root ? `${gigabytes(root.used)} / ${gigabytes(root.total)} GB` : '', `${disk}%`, `${disk}%`),
+      ...now(root ? `${gigabytes(root.used)} / ${gigabytes(root.total)} GB` : '', percent(root)),
       points: series((p) => p.disk)
     },
     fourth

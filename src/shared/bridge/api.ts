@@ -25,6 +25,8 @@ import type {
   ServerDraft,
   ServerGroup,
   ServerInfo,
+  HistoryRange,
+  MonitoringHistory,
   ServerOverview,
   ServerRemoved,
   ServerStatus,
@@ -105,6 +107,10 @@ export interface InfraDeskApi {
     watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
     /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
     summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
+  }
+  monitoring: {
+    /** 기록. 1h는 적은 그대로, 24h는 5분, 7d는 1시간 평균 */
+    history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge

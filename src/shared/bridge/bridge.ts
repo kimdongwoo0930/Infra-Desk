@@ -8,6 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
+import type { HistoryRange, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
 import type { RestoredScreen, ScreenLayout } from '../models/screen'
@@ -32,7 +33,9 @@ export const IPC = {
   /** 화면이 main에: 포커스가 있는 곳에 복사·붙여넣기 */
   edit: 'window:edit',
   /** main이 화면에: 창이 전체 화면인지 */
-  fullScreen: 'window:full-screen'
+  fullScreen: 'window:full-screen',
+  /** 화면이 main에: 읽어 둔 서버의 값. 첫 그림 전에 필요해서 동기로 */
+  overviewNow: 'overview:now'
 } as const
 
 /** 화면이 부르고 main이 답하는 것. 여기 있는 채널만 열려 있다 */
@@ -70,6 +73,11 @@ export const INVOKE = {
   keysRemove: 'keys:remove',
   dataUsage: 'data:usage',
   dataClearSecrets: 'data:clear-secrets',
+  dataClearMonitoring: 'data:clear-monitoring',
+  overviewWatch: 'overview:watch',
+  overviewUnwatch: 'overview:unwatch',
+  overviewSummaries: 'overview:summaries',
+  monitoringHistory: 'monitoring:history',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -137,6 +145,8 @@ export type InvokeChannel = (typeof INVOKE)[keyof typeof INVOKE]
 /** main이 화면에 알리는 것 */
 export const EVENTS = {
   dataChanged: 'data:changed',
+  overviewChanged: 'overview:changed',
+  summaryChanged: 'overview:summary-changed',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -214,6 +224,7 @@ export interface DataBridge {
   data: {
     usage(): Promise<DataUsage>
     clearSecrets(): Promise<Result<void>>
+    clearMonitoring(): Promise<Result<void>>
     /** 데이터 폴더만 연다. 경로를 받지 않는다 */
     openFolder(): Promise<Result<void>>
   }
@@ -302,6 +313,17 @@ export interface ScreenBridge {
 }
 
 /** 서버에 남아 아직 돌고 있는 터미널. 세션 이름은 화면에 오지 않는다 */
+export interface MonitoringBridge {
+  /** 지금 읽어 둔 것. 기다리지 않고 답한다 */
+  now(serverId: string): ServerOverview | null
+  watch(serverId: string): Promise<void>
+  unwatch(serverId: string): Promise<void>
+  summaries(): Promise<Record<string, ServerSummary>>
+  history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
+  onOverview(cb: (changed: { id: string; overview: ServerOverview }) => void): Unsubscribe
+  onSummary(cb: (changed: { id: string; summary: ServerSummary | null }) => void): Unsubscribe
+}
+
 export interface LeftoverBridge {
   list(): Promise<LeftoverNotice[]>
   /** 끝낸 것을 확인하지 못하면 false */
@@ -317,6 +339,7 @@ export interface PreloadBridge {
   terminal: TerminalBridge
   leftovers: LeftoverBridge
   screen: ScreenBridge
+  monitoring: MonitoringBridge
   /** 화면 글을 고를 때 */
   os: Os
   /** 시험용 암호화로 켰다. 화면에 계속 표시한다 */

@@ -6,7 +6,8 @@ import { hourMs, minuteMs, secondMs } from '../config/time'
  * 실제 간격이 읽는 간격의 1.5배를 넘지 않아서, 멀쩡한 기록이 빈 구간으로 보이지 않는다
  */
 export const recordDue = (lastAt: number | undefined, now: number, readMin: number, tickSec: number): boolean =>
-  lastAt === undefined || now - lastAt >= readMin * minuteMs - (tickSec * secondMs) / 2
+  // 시계가 되돌아갔으면 바로. 안 그러면 되돌아간 만큼 기록이 멈춘다
+  lastAt === undefined || now < lastAt || now - lastAt >= readMin * minuteMs - (tickSec * secondMs) / 2
 
 /** 작은 그래프에 쓸 만큼만 둔다. 한 시간보다 앞의 점도 하나는 남겨 선을 잇는다 */
 export function keepLastHour<T extends { at: number }>(history: T[], now: number): T[] {

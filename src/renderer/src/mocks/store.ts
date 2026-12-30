@@ -100,7 +100,7 @@ export const readInfos = (): Record<string, ServerInfo> =>
   Object.fromEntries(
     Object.entries(state.details).flatMap(([id, { snapshot }]) => {
       const name = state.servers.find((s) => s.id === id)?.name
-      return snapshot && name ? [[id, { os: snapshot.facts.os, arch: snapshot.facts.arch, hostname: name, bootedAt: snapshot.facts.bootedAt }]] : []
+      return snapshot && name ? [[id, { os: snapshot.facts.os!, arch: snapshot.facts.arch!, hostname: name, bootedAt: snapshot.facts.bootedAt }]] : []
     })
   )
 

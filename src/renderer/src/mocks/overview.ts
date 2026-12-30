@@ -6,7 +6,7 @@ import { getSettings } from './settings'
 import { toPoint } from './seed'
 import { overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
 import { retryLater } from './retry'
-import { MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
+import { HOUR, MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
 
 const jitter = (value: number, ratio: number): number => value * (1 + (Math.random() * 2 - 1) * ratio)
 
@@ -14,12 +14,9 @@ function read(base: ServerSnapshot, now: number): ServerSnapshot {
   return {
     ...base,
     readAt: now,
-    cpuPercent: Math.min(100, Math.round(jitter(base.cpuPercent, 0.2))),
-    memory: { ...base.memory, used: jitter(base.memory.used, 0.01) },
-    network: {
-      rxPerSec: jitter(base.network.rxPerSec, 0.25),
-      txPerSec: jitter(base.network.txPerSec, 0.25)
-    }
+    ...(base.cpuPercent !== undefined && { cpuPercent: Math.min(100, Math.round(jitter(base.cpuPercent, 0.2))) }),
+    ...(base.memory && { memory: { ...base.memory, used: jitter(base.memory.used, 0.01) } }),
+    ...(base.network && { network: { rxPerSec: jitter(base.network.rxPerSec, 0.25), txPerSec: jitter(base.network.txPerSec, 0.25) } })
   }
 }
 
@@ -60,6 +57,22 @@ export function startTicking(): void {
     tick()
     startTicking()
   }, getSettings().monitoring.watchingSec * SECOND)
+}
+
+export const monitoring: InfraDeskApi['monitoring'] = {
+  async history(serverId, range) {
+    const to = Date.now()
+    const from = to - (range === '1h' ? HOUR : range === '24h' ? 24 * HOUR : 7 * 24 * HOUR)
+    const points = state.details[serverId]?.history ?? []
+    return {
+      from,
+      to,
+      stepMs: range === '1h' ? 0 : range === '24h' ? 5 * MINUTE : HOUR,
+      buckets: points
+        .filter((p) => p.at >= from)
+        .map(({ at, intervalMin: _, ...values }) => ({ at, values: Object.fromEntries(Object.entries(values).map(([key, v]) => [key, [v, v]])) }))
+    }
+  }
 }
 
 export const overview: InfraDeskApi['overview'] = {

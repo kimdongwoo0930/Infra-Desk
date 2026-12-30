@@ -11,6 +11,9 @@ import { parseMac } from './parseMac'
 import { values } from './rates'
 import type { Sample } from './sample'
 
+/** sample은 기록의 평균을 내는 데만. 화면에는 보내지 않는다 */
+export type FastRead = MetricsReading & { sample?: Sample }
+
 export interface ReaderOptions {
   /** log에는 failuresOnly로 감싼 것을 준다 */
   target: Target & { connection: Pick<VerifiedConnection, 'channel' | 'roundTrip'> }
@@ -18,9 +21,11 @@ export interface ReaderOptions {
   maxGapSec?: number
 }
 
+export type Reader = ReturnType<typeof createReader>
+
 export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: ReaderOptions) {
   let before: Sample | undefined
-  let fast: Promise<MetricsReading> | undefined
+  let fast: Promise<FastRead> | undefined
   let slow: Promise<DiskUsage[] | undefined> | undefined
 
   async function run(command: Command, signal: AbortSignal, timeoutMs: number): Promise<string | undefined> {
@@ -28,17 +33,17 @@ export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: Rea
     return result.ok ? result.stdout : undefined
   }
 
-  async function readFast(signal: AbortSignal): Promise<MetricsReading> {
+  async function readFast(signal: AbortSignal): Promise<FastRead> {
     // 명령의 출력이 앞에 쌓이지 않았을 때 잰다
     const response = await target.connection.roundTrip(roundTripTimeoutMs)
     const sent = performance.now() / 1000
     const stdout = await run(fastCommand(mac), signal, fastReadTimeoutMs)
     const sample = stdout === undefined ? undefined : (mac ? parseMac : parseLinux)(stdout)
-    const reading: MetricsReading = { readAt: Date.now(), ok: sample !== undefined, ...(response !== undefined && { responseMs: response }) }
+    const reading: FastRead = { readAt: Date.now(), ok: sample !== undefined, ...(response !== undefined && { responseMs: response }) }
     if (!sample) return reading
     // 서버의 시계를 못 읽었으면 이 컴퓨터의 단조 시계로
     sample.time ??= sent
-    Object.assign(reading, values(sample, before, { minSec: minGapSec, maxSec }))
+    Object.assign(reading, values(sample, before, { minSec: minGapSec, maxSec }), { sample })
     // 너무 빨리 다시 읽은 것은 기준으로 삼지 않는다. 계속 빨리 부르면 비율이 영영 안 나온다
     const since = before && before.bootId === sample.bootId ? sample.time - before.time! : undefined
     if (since === undefined || since < 0 || since >= minGapSec) before = sample
@@ -47,7 +52,7 @@ export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: Rea
 
   return {
     /** 읽는 중이면 그 읽기를 같이 기다린다 */
-    fast: (signal: AbortSignal): Promise<MetricsReading> => (fast ??= readFast(signal).finally(() => (fast = undefined))),
+    fast: (signal: AbortSignal): Promise<FastRead> => (fast ??= readFast(signal).finally(() => (fast = undefined))),
     slow: (signal: AbortSignal): Promise<DiskUsage[] | undefined> =>
       (slow ??= run(slowCommand(mac), signal, slowReadTimeoutMs)
         .then((stdout) => (stdout === undefined ? undefined : (mac ? parseMacDisks : parseLinuxDisks)(stdout)))

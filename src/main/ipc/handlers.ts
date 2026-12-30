@@ -37,13 +37,20 @@ export interface HandlerDeps {
   /** 서버·그룹·키 목록이 바뀌었다 */
   dataChanged: () => void
   settingsChanged: () => void
+  /** 모니터링 기록 */
+  monitoring?: {
+    usage: () => Promise<number>
+    clear: () => Promise<void>
+    /** 목록에서 지운 서버 */
+    removed: (id: string) => Promise<void>
+  }
   /** 서버를 목록에서 지우기 직전에 */
   /** 끝난 것을 확인하지 못한 터미널이 있으면 true */
   beforeServerRemoved?: (id: string) => Promise<boolean>
 }
 
 /** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts, 전송은 transferHandlers.ts, 끄기는 quit/channels.ts가 맡는다 */
-export type Handlers = Record<Exclude<InvokeChannel, `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}` | `quit:${string}`>, (...args: unknown[]) => unknown>
+export type Handlers = Record<Exclude<InvokeChannel, `overview:${string}` | `monitoring:${string}` | `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}` | `quit:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 
@@ -58,7 +65,7 @@ function withoutDownloadDir(patch: unknown): unknown {
 }
 
 /** owner는 요청을 보낸 창. 확인은 시작한 창만 다룬다 */
-export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged, beforeServerRemoved }: HandlerDeps): (owner: number) => Handlers {
+export function createHandlers({ data, checks, pool, log, readSshConfig, readTailscale, tailscale, offered, pickKeyFile, takeProblems, openDataFolder, dataChanged, settingsChanged, beforeServerRemoved, monitoring }: HandlerDeps): (owner: number) => Handlers {
   /** 저장에 성공했으면 화면에 다시 읽으라고 알린다 */
   const changed = async <T>(work: Promise<Result<T>>): Promise<Result<T>> => {
     const result = await work
@@ -139,6 +146,7 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
       // 끝내다 실패해도 지운다. 남았을 수 있다고 알린다
       const terminalsMayRemain = (await beforeServerRemoved?.(id).catch(() => true)) ?? false
       const result = await changed(data.servers.remove(id))
+      if (result.ok) await monitoring?.removed(id)
       return result.ok ? { ok: true, value: { terminalsMayRemain } } : result
     },
 
@@ -161,7 +169,15 @@ export function createHandlers({ data, checks, pool, log, readSshConfig, readTai
     [INVOKE.keysRename]: (id, name) => (isId(id) && isText(name) ? changed(data.keys.rename(id, name)) : invalid()),
     [INVOKE.keysRemove]: (id) => (isId(id) ? changed(data.keys.remove(id)) : invalid()),
 
-    [INVOKE.dataUsage]: async () => ({ ...data.usage(), commandCount: await log.count() }),
+    [INVOKE.dataUsage]: async () => ({ ...data.usage(), commandCount: await log.count(), ...(monitoring && { monitoringBytes: await monitoring.usage() }) }),
+    [INVOKE.dataClearMonitoring]: async () => {
+      try {
+        await monitoring?.clear()
+      } catch {
+        return fail('write-failed', '모니터링 기록을 다 지우지 못했어요')
+      }
+      return { ok: true, value: undefined }
+    },
     // 일부만 지워도 화면이 다시 세어야 한다
     [INVOKE.dataClearSecrets]: async () => {
       const result = await data.clearSecrets()
