@@ -77,6 +77,23 @@ test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, tim
   assert.equal(ours().length, 0, '치움')
 })
 
+test('끊긴 직후 정리하기 전에 취소하고 바로 다시 연결돼도, 그 정리가 끝나면 치운다', { skip, timeout: 60_000 }, async (t) => {
+  const s = await boxed(t, { resumeMin: MB, online: () => true, idleMs: () => 60_000 }, { slow: { rate: 2 * MB } })
+  const local = join(tempDir(), 'big')
+  writeFileSync(local, randomBytes(8 * MB))
+  const look = ok(await s.transfers.lookUpload(s.id, s.at(), [local]))
+  ok(await s.transfers.start(s.id, look.ticket, []))
+  const line = () => s.transfers.list()[0]!
+  await until(() => line().bytesDone > 2 * MB, '올리는 중', 20_000)
+  const ours = (): string[] => readdirSync(s.at()).filter((name) => name.startsWith('.infradesk-'))
+  assert.equal(ours().length, 1)
+  // 도는 파일이 끊긴 것을 알기 전에 취소와 다시 연결이 온다. 다시 연결은 이 한 번뿐이다
+  s.proxy!.cut()
+  s.transfers.cancel(line().id)
+  s.transfers.connected(s.id)
+  await until(() => ours().length === 0, '치움', 15_000)
+})
+
 test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 그 폴더의 임시 파일을 치우지 않는다', { skip, timeout: 60_000 }, async (t) => {
   const s = await boxed(t, { retryMs: [60_000], idleMs: () => 60_000 }, { bin: true, slow: {} })
   // 덮는 글 둘(첫 파일 하나, 그사이 모인 나머지)을 저마다 첫 파일에서 붙든다

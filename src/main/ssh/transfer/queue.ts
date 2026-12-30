@@ -46,6 +46,11 @@ export interface QueueOptions extends Pick<FileLinksOptions, 'connect'> {
   filesPerChannel?: number
   /** 채널이 열렸을 때와 닫기 전. 남긴 임시 파일을 지운다 */
   tidy?: (server: Server, session: Session, connection: VerifiedConnection, root?: Hands) => Promise<void>
+  /**
+   * 버리거나 끝난 줄의 마지막 파일까지 끝났다. 취소할 때 도는 중이던 파일은 이때에야 지우지 못한 것을 적는다.
+   * 그보다 먼저 다시 연결됐으면 치울 때가 따로 없다
+   */
+  drained?: (serverId: string) => void
   /** 저절로 하는 로그인. 없으면 connect */
   quietConnect?: QueueOptions['connect']
   /** 조회 연결이 연결돼 있다. 아니면 스스로 다시 하지 않는다 */
@@ -126,7 +131,7 @@ interface Look {
 
 const kindOf = (error: unknown): string | undefined => (typeof error === 'object' && error !== null ? (error as { kind?: string }).kind : undefined)
 
-export function createQueue({ data, log, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy, admin }: QueueOptions) {
+export function createQueue({ data, log, holdAwake, reveal, changed, connect, quietConnect = connect, online = () => false, retryMs = resumeRetryMs, retryResetBytes = resumeRetryResetBytes, retryResetMs = resumeRetryResetMs, busyRetryMs = resumeBusyRetryMs, dirty = () => {}, idleMs, openMs = sftpOpenTimeoutMs, requestMs = sftpRequestTimeoutMs, notifyMs = transferNotifyMs, filesPerServer = transferFilesPerServer, filesPerChannel = transferFilesPerChannel, tidy, drained, admin }: QueueOptions) {
   /** 다음에 맺는 연결이 저절로 하는 것인 서버 */
   const quiet = new Set<string>()
   const links = createFileLinks({
@@ -552,6 +557,7 @@ export function createQueue({ data, log, holdAwake, reveal, changed, connect, qu
     wrapUp(line)
     if (line.active === 0 && !(open(line) && line.ledger.pending)) releaseRoot(line)
     if (line.again && line.active === 0 && line.shown.state === 'paused') restartAgain(line)
+    if (line.active === 0 && !unfinished(line)) drained?.(line.server.id)
   }
 
   /** 줄의 파일 하나를 옮긴다. 남은 일이 있으면 그것은 따로 끝난다 */

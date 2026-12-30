@@ -14,7 +14,7 @@ import { createUploads, type UploadOptions, type UploadPlan } from './upload'
 import { keptTemps, localNode, under, uploadHead, uploadTemp } from './upload/plan'
 import { transferRemoveTidyMs } from '../../config/transfer'
 
-export interface TransfersOptions extends Omit<QueueOptions, 'tidy' | 'dirty'>, Omit<DownloadOptions, 'data' | 'use' | 'keepParts'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen' | 'recorded'> {
+export interface TransfersOptions extends Omit<QueueOptions, 'tidy' | 'dirty' | 'drained'>, Omit<DownloadOptions, 'data' | 'use' | 'keepParts'>, Omit<UploadOptions, 'data' | 'use' | 'useOpen' | 'recorded'> {
   /** 시험에서 작은 값을 쓴다 */
   removeTidyMs?: number
   /** 못 끝낸 것을 적어 두는 데이터 폴더. 없으면 적지 않고, 끄면 이어 할 수 없다 */
@@ -39,7 +39,7 @@ export function createTransfers(options: TransfersOptions) {
           saveMs: options.saveMs,
           snapshot: () => ({ lines: queue.saved(), extras: { ...uploads!.kept(), parts: downloads.parts() } })
         })
-  const queue = createQueue({ ...options, tidy: (server, session, connection, root) => uploads!.tidy(server, session, connection, root), dirty: (soon) => store?.changed(soon) })
+  const queue = createQueue({ ...options, tidy: (server, session, connection, root) => uploads!.tidy(server, session, connection, root), dirty: (soon) => store?.changed(soon), drained: (serverId) => sweepLater(serverId) })
   const downloads = createDownloads({ ...options, use: queue.use, keepParts: store !== undefined })
   const up = (uploads = createUploads({ ...options, use: queue.use, useOpen: queue.useOpen, recorded: () => store?.flush() ?? Promise.resolve() }))
   const { revealPath, reveal, use, useOpen, useOnline, closeAll, look, stopServerLines, start, restore, saved, cancel, cancelAll, connected, ...rest } = queue
