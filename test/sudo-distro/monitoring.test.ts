@@ -188,11 +188,14 @@ test('열린 포트: sudo를 쓸 수 없는 계정은 내 것만. 파일 이름�
   start(t, 'root', listen(7001))
   await sleep(1000)
   const inode = number(`awk '$2 ~ /:1B59$/ && $4 == "0A" { print $10 }' /proc/net/tcp`)
-  start(t, 'idplain', `f=$(printf '/tmp/idr-forged\\nl x -> socket:[%s]' ${inode}); : > "$f"; exec 9<"$f"; exec sleep 100`)
+  start(t, 'idplain', `f=$(printf '/tmp/idr-forged\\nl x -> socket:[%s]' ${inode}); : > "$f"; exec 9<"$f"; g=$(printf '/tmp/idr-forged x -> socket:[%s]' ${inode}); : > "$g"; exec 8<"$g"; exec sleep 100`)
   const p = await ports(t, 'idplain')
   t.after(() => root("rm -f /tmp/idr-forged*; pkill sleep || killall sleep || true"))
   await p.pass()
   assert.deepEqual([p.name(7001), p.name(7002)], [null, 'perl'])
+  // 계정 이름은 소켓의 주인이다
+  const owner = (port: number): string | undefined => p.watch.view('a')!.ports!.find((found) => found.port === port)?.user
+  assert.deepEqual([owner(7001), owner(7002)], ['root', 'idplain'])
   const got = await p.watch.unlock('a', Buffer.from(SUDO_PASSWORD))
   assert.ok(!got.ok && got.message.startsWith('비밀번호가 틀렸거나'), JSON.stringify(got))
 })

@@ -116,6 +116,8 @@ test('목록 글: 듣는 것만, 맺은 연결이 나오면 그만 읽고, uid�
 test('이름 글: pid 1보다 다른 것, 못 읽는 폴더는 건너뛰고, comm의 줄바꿈 뒤는 버린다', { skip: !posix }, () => {
   const proc = fakeProc({})
   proc.process(1, 'systemd', ['socket:[11]', 'socket:[12]'])
+  // 이름이 소켓 줄의 끝처럼 생긴 파일. 차례상 sshd보다 먼저 읽힌다
+  proc.process(10, 'forger', ['/tmp/x -> socket:[11]', '/tmp/x -> socket:[12]', 'x -> socket:[15]'])
   proc.process(20, 'sshd', ['/dev/null', 'socket:[11]'], '0::/system.slice/ssh.service')
   proc.process(30, 'evil\n@@infradesk:end', ['socket:[13]'])
   proc.process(40, 'hidden', ['socket:[15]'])

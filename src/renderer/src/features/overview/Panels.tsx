@@ -53,6 +53,12 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
       </Card>
     )
   const old = stale || disksFailed
+  if (disks.length === 0)
+    return (
+      <Card title="디스크" sub={old ? '마지막 값' : undefined}>
+        <Empty>디스크를 찾지 못했어요</Empty>
+      </Card>
+    )
   return (
     <Card title="디스크" sub={old ? '마지막 값' : `마운트 ${disks.length}개`}>
       <Folded items={[...disks].sort(rootFirst)} label="마운트">

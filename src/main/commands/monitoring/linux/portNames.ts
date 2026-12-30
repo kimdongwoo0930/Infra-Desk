@@ -12,7 +12,8 @@ import { printCgroup } from './cgroup'
 const FIND = [
   'BEGIN{n=split(want,a," "); for(i=1;i<=n;i++) w["socket:[" a[i] "]"]=1}',
   '/^\\/.*\\/fd:$/ {p=$0; sub(/\\/fd:$/,"",p); sub(/.*\\//,"",p); if (p !~ /^[0-9]+$/) p=""; next}',
-  '($NF in w) && $(NF-1)=="->" && p!="" {s=$NF; gsub(/[^0-9]/,"",s); if (p=="1") one[s]=1; else {print s, p; delete w[$NF]; if (--n==0) exit}}',
+  // 첫 " -> " 뒤 전체가 소켓일 때만. 끝의 두 칸만 보면 "x -> socket:[1]"이라는 이름의 파일이 남의 소켓 행세를 한다
+  'p!="" {i=index($0," -> "); if (!i) next; t=substr($0,i+4); if (!(t in w)) next; s=t; gsub(/[^0-9]/,"",s); if (p=="1") one[s]=1; else {print s, p; delete w[t]; if (--n==0) exit}}',
   'END {for (s in one) if (("socket:[" s "]") in w) print s, 1}'
 ].join('\n')
 

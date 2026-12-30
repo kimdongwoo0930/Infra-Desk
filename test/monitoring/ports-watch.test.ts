@@ -1,7 +1,7 @@
 // 열린 포트를 읽는 때와 sudo: 진짜 sshd(127.0.0.1)에 가짜 /proc를 읽히고 가짜 sudo를 쓴다. 이 컴퓨터의 sudo는 부르지 않는다.
 // 서버의 sudo 기록에 남는 줄은 가짜 sudo가 불린 수다
 import assert from 'node:assert/strict'
-import { chmodSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { chmodSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +20,7 @@ import { until } from '../helpers/pool'
 const skip = skipSshd || process.platform === 'win32'
 const MINUTE = 60_000
 
-async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 5000 } = {}) {
+async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 5000, lostProbes = 0 } = {}) {
   const server = await practiceSshd(t)
   const socket = connect(server.port, '127.0.0.1')
   await new Promise((resolve) => socket.once('connect', resolve))
@@ -46,6 +46,10 @@ async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 500
   const log = { record: (entry: CommandEntry) => void logged.push(entry) }
   const admin = createAdmin({ sudo: sudo.path, log, waitMs })
   t.after(() => admin.forgetAll())
+  // 처음 몇 번은 답을 못 받은 셈(묻다가 끊김)
+  let lost = lostProbes
+  const flaky = { ...admin, probe: (...args: Parameters<typeof admin.probe>) => (lost-- > 0 ? Promise.reject(new Error('끊김')) : admin.probe(...args)) }
+  let current = opened.connection
   const saved = { id: 'a', name: 'practice', host: '127.0.0.1', port: server.port, user: userInfo().username } as Server
 
   let skew = 0
@@ -55,9 +59,9 @@ async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 500
   const watch = createPortsWatch({
     servers: () => ['a'],
     server: () => saved,
-    connection: () => opened.connection,
+    connection: () => current,
     info: () => ({ os: 'Ubuntu 24.04', arch: 'x86_64', hostname: 'h' }),
-    admin,
+    admin: flaky,
     log,
     changed: () => void changes++,
     at: { proc: proc.dir, passwd: proc.passwd },
@@ -100,7 +104,12 @@ async function setup(t: TestContext, mode: SudoMode, { self = 1000, waitMs = 500
   }
   // 인자의 글이 여러 줄이라 -k로 시작하는 줄만 센다
   const sudoCalls = (): number => sudo.calls().filter((line) => line.startsWith('-k ')).length
-  return { watch, pass, names, restart, sudo, sudoCalls, logged, admin, open: watch.want('a', () => true) }
+  /** 끊겼다가 새 연결로 */
+  const reconnect = (): void => {
+    current = { ...current }
+    watch.sync()
+  }
+  return { proc, reconnect, watch, pass, names, restart, sudo, sudoCalls, logged, admin, open: watch.want('a', () => true) }
 }
 
 test('비밀번호 sudo: 한 번만 알아보고, 누르기 전에는 root로 하지 않는다. 틀리면 말하고, 맞으면 기억한다', { skip }, async (t) => {
@@ -163,4 +172,30 @@ test('답하지 않는 sudo: 화면은 두고, 다시 저절로 부르지 않는
   assert.ok(!got.ok && got.message === '이 서버의 sudo는 앱에서 쓸 수 없어요', JSON.stringify(got))
   assert.ok(await s.pass(MINUTE))
   assert.equal(s.sudoCalls(), 2)
+})
+
+test('다시 켠 서버: 연결이 끊겼다 붙어도 옛 이름을 남기지 않는다', { skip }, async (t) => {
+  const s = await setup(t, 'password', { self: 0 })
+  assert.ok(await s.pass(0))
+  assert.equal(s.names()[0], 'sshd')
+  // 같은 inode를 다른 것이 쓴다
+  writeFileSync(join(s.proc.dir, '100', 'comm'), 'other\n')
+  s.reconnect()
+  assert.ok(await s.pass(MINUTE))
+  assert.equal(s.names()[0], 'sshd')
+  writeFileSync(join(s.proc.dir, 'sys/kernel/random/boot_id'), 'boot-2\n')
+  s.reconnect()
+  assert.ok(await s.pass(MINUTE))
+  assert.equal(s.names()[0], 'other')
+})
+
+test('sudo를 묻다가 끊기면 다음 연결에서 한 번 더 묻는다', { skip }, async (t) => {
+  const s = await setup(t, 'password', { lostProbes: 1 })
+  assert.ok(await s.pass(0))
+  assert.ok(await s.pass(MINUTE))
+  // 같은 연결에서는 다시 묻지 않는다
+  assert.deepEqual([s.watch.view('a')!.portNames, s.sudoCalls()], [undefined, 0])
+  s.reconnect()
+  assert.ok(await s.pass(MINUTE))
+  assert.deepEqual([s.watch.view('a')!.portNames, s.sudoCalls()], ['ask', 1])
 })

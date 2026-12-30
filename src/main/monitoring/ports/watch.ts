@@ -38,12 +38,6 @@ export interface PortsWatchOptions {
   at?: { proc: string; passwd: string }
 }
 
-/** 시간을 넘기면 서버에 멈춘 프로세스가 남았을 수 있다. 처음은 쉬고, 또 넘기면 앱을 끌 때까지 하지 않는다 */
-interface Rest {
-  timeouts: number
-  after: number
-}
-
 interface Entry {
   bound: Bound
   connection?: VerifiedConnection
@@ -59,12 +53,15 @@ interface Entry {
   /** 소켓(inode·포트·uid)마다 찾은 것. program이 없으면 찾아도 없던 것. asRoot면 관리자 권한으로도 찾았다 */
   programs: Map<string, { program?: Program; asRoot: boolean }>
   sudo?: Probe['sudo']
-  /** 이 앱이 sudo를 쓸 수 있는지 이미 물었다(서버의 기록에 한 줄이 남는다) */
-  asked: boolean
+  /** sudo를 쓸 수 있는지 물은 연결(서버의 기록에 한 줄이 남는다). 답을 못 받았으면 다음 연결에서 한 번 더 묻는다 */
+  askedOn?: VerifiedConnection
+  /** 마지막으로 본 부팅. 다시 켜면 연결이 끊겨 list가 비므로 따로 둔다 */
+  bootId?: string
   /** 저절로 root로 찾은 때(mono) */
   autoAt: number
-  listRest: Rest
-  namesRest: Rest
+  /** 시간을 넘긴 읽기를 다시 해도 되는 때(mono). /proc은 디스크처럼 매달리지 않아서 끝까지 쉬지는 않는다 */
+  listAfter: number
+  namesAfter: number
 }
 
 const realClock: Clock = {
@@ -90,8 +87,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
   let stopped = false
 
   const seen = (id: string): boolean => [...(wants.get(id) ?? [])].some((visible) => visible())
-  const newRest = (): Rest => ({ timeouts: 0, after: -Infinity })
-  const timedOut = (rest: Rest): void => void (rest.after = ++rest.timeouts > 1 ? Infinity : clock.mono() + slowRetryAfterTimeoutMs)
+  const retryAt = (): number => clock.mono() + slowRetryAfterTimeoutMs
 
   function reset(entry: Entry, to: VerifiedConnection | undefined): void {
     entry.stop.abort()
@@ -116,7 +112,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     }
     if (!server) return undefined
     if (!entry) {
-      entry = { bound: boundTo(server), stop: new AbortController(), reading: false, queue: Promise.resolve(), startedAt: -Infinity, view: {}, programs: new Map(), asked: false, autoAt: -Infinity, listRest: newRest(), namesRest: newRest() }
+      entry = { bound: boundTo(server), stop: new AbortController(), reading: false, queue: Promise.resolve(), startedAt: -Infinity, view: {}, programs: new Map(), autoAt: -Infinity, listAfter: -Infinity, namesAfter: -Infinity }
       entries.set(id, entry)
     }
     const now = asleep ? undefined : connection(id)
@@ -137,8 +133,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     entry.cancel?.()
     entry.cancel = undefined
     if (stopped || asleep || entry.reading || !entry.connection || !info(id) || !seen(id)) return
-    const due = Math.max(entry.startedAt + gap, entry.listRest.after)
-    if (due === Infinity) return
+    const due = Math.max(entry.startedAt + gap, entry.listAfter)
     entry.cancel = clock.after(Math.max(0, due - clock.mono()), () => {
       entry.cancel = undefined
       const { stop } = entry
@@ -171,7 +166,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const mac = isMacOs(known.os)
     const result = await run(id, entry, mac ? macPortsScript : listScript(fake?.proc, fake?.passwd), portsTimeoutMs)
     if (gone()) return
-    if (result === 'timeout') timedOut(entry.listRest)
+    if (result === 'timeout') entry.listAfter = retryAt()
     const stdout = stdoutOf(result)
     if (mac) {
       const got = stdout === undefined ? undefined : parseMacPorts(stdout)
@@ -183,17 +178,18 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const list = stdout === undefined ? undefined : parseList(stdout)
     if (!list) return failed(id, entry)
     // 다시 켠 서버는 같은 번호를 다른 것에 쓴다
-    if (entry.list?.bootId !== undefined && list.bootId !== entry.list.bootId) entry.programs.clear()
+    if (entry.bootId !== undefined && list.bootId !== entry.bootId) entry.programs.clear()
+    entry.bootId = list.bootId
     entry.list = list
     const open = new Set(list.sockets.map(keyOf))
     for (const key of entry.programs.keys()) if (!open.has(key)) entry.programs.delete(key)
 
     // 이름 찾기는 비싸다. 처음 보는 소켓이 있을 때만
     const fresh = list.sockets.filter((socket) => socket.inode! > 0 && !entry.programs.has(keyOf(socket)))
-    if (fresh.length > 0 && clock.mono() >= entry.namesRest.after) {
+    if (fresh.length > 0 && clock.mono() >= entry.namesAfter) {
       const names = await run(id, entry, namesScript(fresh), portNamesTimeoutMs)
       if (gone()) return
-      if (names === 'timeout') timedOut(entry.namesRest)
+      if (names === 'timeout') entry.namesAfter = retryAt()
       const text = stdoutOf(names)
       const found = text === undefined ? undefined : parseNames(text)
       if (found) for (const socket of fresh) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: false })
@@ -236,13 +232,13 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const { connection: at, stop } = entry
     if (!server || !at || missing(entry).length === 0) return
     let probe = entry.sudo === undefined ? admin.known(server) : undefined
-    if (entry.sudo === undefined && !probe && !entry.asked) {
-      entry.asked = true
+    if (entry.sudo === undefined && !probe && entry.askedOn !== at) {
+      entry.askedOn = at
       probe = await admin.probe(server, at).catch(() => undefined)
     }
     if (probe) entry.sudo = probe.uid === 0 ? 'none' : probe.sudo
     if (entry.stop !== stop || entry.sudo !== 'nopass') return
-    if (clock.mono() - entry.autoAt < sudoNamesEveryMs || clock.mono() < entry.namesRest.after) return
+    if (clock.mono() - entry.autoAt < sudoNamesEveryMs || clock.mono() < entry.namesAfter) return
     entry.autoAt = clock.mono()
     try {
       await asRoot(server, entry, { passive: true, remembered: false })
@@ -259,7 +255,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const result = await admin.script(server, at!, namesScript(left), { signal: stop.signal, timeoutMs: portNamesTimeoutMs }, how)
     if (entry.stop !== stop) return false
     // 끝을 모르고 끝난 것은 시간을 넘긴 것
-    if (result.ok && result.exit === null) timedOut(entry.namesRest)
+    if (result.ok && result.exit === null) entry.namesAfter = retryAt()
     const found = result.ok && result.exit === 0 ? parseNames(result.stdout) : undefined
     if (!found) return false
     for (const socket of left) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: true })
