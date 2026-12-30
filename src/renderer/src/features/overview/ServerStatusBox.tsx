@@ -17,10 +17,11 @@ import { forgetServerCheck, startServerCheck, trustChangedKey, useChecks } from 
 import { announce } from '../check/text'
 import { osText } from '../../lib/osText'
 import { boxOf, type BoxAction, type StatusBox } from './statusBox'
+import { useStatusRequest } from './statusRequest'
 
 /** 누른 뒤 상태가 "확인 중"으로 바뀌기 전에 또 누른 것은 버린다 */
 const rechecking = new Set<string>()
-async function recheck(id: string): Promise<void> {
+export async function recheck(id: string): Promise<void> {
   if (rechecking.has(id)) return
   rechecking.add(id)
   await api.servers.recheck(id)
@@ -80,6 +81,15 @@ export function ServerStatusBox({ server, status, checking }: { server: Server; 
     setWanted(id === 'show-changed')
     void startServerCheck(server.id, id === 'ask-password')
   }
+
+  // 홈의 카드에서 누른 것. 도는 확인이 있으면 그것을 보여주는 것으로 충분하다
+  const pending = useStatusRequest((s) => s.pending)
+  useEffect(() => {
+    const request = useStatusRequest.getState().pending
+    if (request?.serverId !== server.id) return
+    useStatusRequest.setState({ pending: null })
+    if (!running && box?.actions.some((a) => a.id === request.action)) act(request.action)
+  }, [pending, server.id])
 
   const said = running || !box ? announce(check) : box.title
 

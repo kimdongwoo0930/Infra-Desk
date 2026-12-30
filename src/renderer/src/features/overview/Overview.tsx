@@ -12,6 +12,7 @@ import { clock, duration, uptime } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { shownKind, statusLabel, terminalOffReason } from '../../lib/status'
 import { unreadText } from '../../lib/unread'
+import { useNow } from '../../lib/useNow'
 import { useData } from '../../stores/data'
 import { ServerChecks } from '../checks/ServerChecks'
 import { features } from '../../api'
@@ -182,16 +183,6 @@ function Head({
       </p>
     </header>
   )
-}
-
-/** 떠 있는 동안 ms마다 바뀌는 지금 시각 */
-function useNow(ms: number): number {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), ms)
-    return () => window.clearInterval(timer)
-  }, [ms])
-  return now
 }
 
 /** 처음 읽는 동안. 연결 확인 시간 제한이 지나면 오래 걸린다고 알린다 */

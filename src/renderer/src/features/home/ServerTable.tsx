@@ -29,7 +29,6 @@ export function ServerTable() {
   const head = 'h-7.5 px-3 text-label font-semibold whitespace-nowrap text-ink-muted first:pl-4 last:pr-4'
   return (
     <section className="@container min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
-      <h2 className="px-4 py-3 text-body font-bold">모든 서버</h2>
       <table aria-label="모든 서버" className="w-full table-fixed border-collapse text-left text-body">
         <thead>
           <tr className="bg-surface-sunken">

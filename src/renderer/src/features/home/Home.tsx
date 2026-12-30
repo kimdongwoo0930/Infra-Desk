@@ -1,4 +1,4 @@
-// 서버가 없으면 시작 화면, 있으면 모든 서버의 표. 나머지 홈의 모습은 아직 정하지 않았다
+// 서버가 없으면 시작 화면, 있으면 모든 서버를 카드나 표로. 나머지 홈의 모습은 아직 정하지 않았다
 import { File, Info, PenLine } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ImportHost, Result, SshConfigList, TailscaleList } from '../../../../shared/models'
@@ -10,7 +10,9 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { LogoTile } from '../../layout/Logo'
 import { osText } from '../../lib/osText'
 import { fail } from '../../../../shared/rules/serverRules'
-import { useData } from '../../stores/data'
+import { changeSettings, useData } from '../../stores/data'
+import { SegmentedControl } from '../../components/ui/SegmentedControl'
+import { ServerCards } from './ServerCards'
 import { ServerTable } from './ServerTable'
 import { openAddServer, type AddMethod } from '../../stores/ui'
 import { importRows } from '../add-server/importRows'
@@ -34,10 +36,34 @@ export function Home() {
       {loaded && (
         <>
           <h1 className="sr-only">홈</h1>
-          <ServerTable />
+          <AllServers />
         </>
       )}
     </div>
+  )
+}
+
+const VIEWS = [
+  { value: 'cards', label: '카드' },
+  { value: 'table', label: '표' }
+] as const
+
+/** 모든 서버를 카드나 표로. 고른 것은 설정에 남는다 */
+function AllServers() {
+  const count = useData((s) => s.servers.length)
+  const view = useData((s) => s.settings?.general.homeView)
+  // 설정을 읽기 전에 한쪽을 그렸다 바꾸지 않는다
+  if (!view) return null
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-body font-bold">
+          모든 서버<span className="ml-1.5 text-small font-normal text-ink-muted">{count}대</span>
+        </h2>
+        <SegmentedControl label="보는 방식" value={view} onValueChange={(homeView) => changeSettings(() => ({ general: { homeView } }))} options={[...VIEWS]} />
+      </div>
+      {view === 'cards' ? <ServerCards /> : <ServerTable />}
+    </section>
   )
 }
 
