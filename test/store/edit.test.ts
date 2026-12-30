@@ -53,6 +53,34 @@ test('주소나 포트를 바꿔 저장했을 때만 다른 컴퓨터일 수 있
   assert.equal(moved.length, 2)
 })
 
+test('바뀐 호스트 키를 신뢰해 저장하면 같은 주소의 옛 키 서버 모두를 알린다. 처음 신뢰와 같은 키는 알리지 않는다', async () => {
+  let deny = false
+  const write: WriteText = async (handle, text) => {
+    if (deny) throw Object.assign(new Error('x'), { code: 'EPERM' })
+    await handle.writeFile(text)
+  }
+  const moved: string[] = []
+  const data = createData({ dir: tempDir(), home: makeHome(), cipher: testCipher, report: () => {}, write, moved: (id) => moved.push(id) })
+  const add = async (name: string, host = '10.0.0.1') => value(await data.servers.save(draft({ name, host, auth: { kind: 'agent' } }))).id
+  const a = await add('a')
+  const b = await add('b')
+  const elsewhere = await add('c', '10.0.0.9')
+  const old = { type: 'ED25519', fingerprint: 'SHA256:old', trustedAt: 1 }
+  for (const id of [a, b, elsewhere]) value(await data.servers.setHostKey(id, old))
+  value(await data.servers.setHostKey(a, old))
+  assert.deepEqual(moved, [])
+
+  const fresh = { type: 'ECDSA P-256', fingerprint: 'SHA256:new', trustedAt: 2 }
+  deny = true
+  assert.equal((await data.servers.setHostKey(a, fresh)).ok, false)
+  assert.deepEqual(moved, [])
+  deny = false
+  value(await data.servers.setHostKey(a, fresh))
+  assert.deepEqual(moved, [a, b])
+  value(await data.servers.setHostKey(a, fresh))
+  assert.deepEqual(moved, [a, b])
+})
+
 test('주소를 바꾸는 저장 어디에서 꺼져도 "새 주소 + 옛 비밀번호"가 남지 않고, 목록을 못 쓰면 비밀번호가 돌아온다', async () => {
   for (const fresh of [undefined, 'new-password']) {
     let dir = ''

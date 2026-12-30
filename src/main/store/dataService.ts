@@ -32,7 +32,7 @@ export interface DataOptions {
   report: Report
   /** 테스트에서 쓰기 실패를 만든다 */
   write?: WriteText
-  /** 서버의 주소나 포트를 바꿔 저장했다. 다른 컴퓨터일 수 있다 */
+  /** 서버의 주소나 포트를 바꿔 저장했거나, 바뀐 호스트 키를 신뢰해 저장했다. 다른 컴퓨터일 수 있다 */
   moved?: (serverId: string) => void
 }
 
@@ -577,9 +577,13 @@ export function createData({ dir, home, cipher, report, write, moved }: DataOpti
           const server = next.servers.find((s) => s.id === id)
           // 그사이 주소를 바꿨으면 옛 주소의 지문이다
           if (!server || (at && !rules.sameAddress(server, at)) || server.hostKey?.fingerprint === hostKey.fingerprint) return { ok: true, value: false }
+          // 앱이 "바뀜"으로 막던 옛 지문의 서버들. 지문은 신뢰를 거쳐야 여기 오니, 같은 주소의 서버가 다른 지문을 들고 있으면 컴퓨터가 바뀐 것이다
+          const replaced = next.servers.filter((s) => rules.sameAddress(s, server) && s.hostKey && s.hostKey.fingerprint !== hostKey.fingerprint).map((s) => s.id)
           server.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint, trustedAt: Date.now() }
           delete server.previousKey
           await servers.save(next)
+          // 돌려주기 바로 앞에 알린다. 새 연결이 기록을 읽기 전이다
+          for (const changed of replaced) moved?.(changed)
           return { ok: true, value: true }
         }),
       move: (id: string, groupId: string, order: number) =>

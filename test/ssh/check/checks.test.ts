@@ -29,7 +29,7 @@ const OTHER = makeKey()
 const WIN = 1
 const passwordAuth = { kind: 'password', saved: false } as const
 
-function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (all: Record<string, ServerStatus>) => void; cipher?: Cipher; knownHosts?: string; home?: string } = {}) {
+function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (all: Record<string, ServerStatus>) => void; cipher?: Cipher; knownHosts?: string; home?: string; moved?: (serverId: string) => void } = {}) {
   const dir = tempDir()
   const home = extra.home ?? makeHome(extra.knownHosts)
   const problems: Problem[] = []
@@ -37,7 +37,7 @@ function setup(t: TestContext, extra: Partial<CheckDeps> & { statusesChanged?: (
   const pushed: Record<string, ServerStatus>[] = []
   const opened: string[] = []
   let dataChanges = 0
-  const data = createData({ dir, home, cipher: extra.cipher ?? testCipher, report: (p) => problems.push(p) })
+  const data = createData({ dir, home, cipher: extra.cipher ?? testCipher, report: (p) => problems.push(p), moved: extra.moved })
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => home, agentSocket: () => undefined }
   const pool = createPool({
     data,
@@ -323,7 +323,8 @@ test('추가 중: 주소가 같을 때만 지문을 붙이고, 바뀐 키로 막
 test('바뀐 키 신뢰: 저장한 서버의 changed-app, changed-known에서 보여준 지문만', async (t) => {
   for (const source of ['app', 'known_hosts'] as const) {
     const first = await server(t)
-    const s = setup(t, source === 'known_hosts' ? { knownHosts: `[127.0.0.1]:${first.port} ${HOST.line}\n` } : {})
+    const moved: string[] = []
+    const s = setup(t, { moved: (id) => moved.push(id), ...(source === 'known_hosts' && { knownHosts: `[127.0.0.1]:${first.port} ${HOST.line}\n` }) })
     const saved = s.value(await s.data.servers.save(draft(first.port, passwordAuth, { password: PASSWORD })))
     if (source === 'app') await s.data.servers.setHostKey(saved.id, { type: 'ED25519', fingerprint: HOST.fingerprint })
     await first.stop()
@@ -339,6 +340,8 @@ test('바뀐 키 신뢰: 저장한 서버의 changed-app, changed-known에서 �
     await s.data.idle()
     assert.deepEqual([done.hostKeySource, before, s.onDisk()[0]!.hostKey?.fingerprint], ['user', source === 'app' ? HOST.fingerprint : undefined, OTHER.fingerprint])
     assert.equal(s.pool.statuses()[saved.id]!.kind, 'connected')
+    // 앱이 신뢰해 둔 키가 있던 서버만. known_hosts의 키와만 달랐으면 남은 기록이 없다
+    assert.deepEqual(moved, source === 'app' ? [saved.id] : [], source)
     await quiet(t, ssh)
   }
 })

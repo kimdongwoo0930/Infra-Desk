@@ -36,7 +36,7 @@ export interface Line {
   gap?: Exclude<HistoryGap, 'off'>
   /** 마운트별 [이름, 쓴 byte, 전체 byte]. 한 시간에 한 번 */
   disks?: [string, number, number][]
-  /** 접속하는 곳(주소·포트)이 바뀐 때의 표시. 값이 없다. 앞의 줄은 다른 컴퓨터의 것일 수 있다 */
+  /** 접속하는 곳(주소·포트)이나 신뢰하는 호스트 키가 바뀐 때의 표시. 값이 없다. 앞의 줄은 다른 컴퓨터의 것일 수 있다 */
   moved?: true
 }
 
