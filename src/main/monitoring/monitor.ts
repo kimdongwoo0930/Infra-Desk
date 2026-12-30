@@ -8,7 +8,7 @@ import { isMacOs } from '../commands/server/mac/facts'
 import { diskRecordEveryMs, fastBackoffMaxMs, fastTimeoutsBeforeBackoff, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, slowRestAfterCutMs, slowRetryAfterTimeoutMs, wakeReadDelayMs } from '../config/monitoring'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { createAverage } from './history/average'
-import { toPoint, type Line } from './history/format'
+import { sinceMoved, toPoint, type Line } from './history/format'
 import type { History } from './history/store'
 import { historyView } from './history/view'
 import type { FastRead, Reader } from './reader'
@@ -116,7 +116,9 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, restUntil: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, fastFailedAt: -Infinity, timeoutHeld: false, slowFailed: false, recent: [], average: createAverage() }
     entries.set(id, entry)
     // 껐다 켜도 작은 그래프가 이어지게
-    void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((lines) => {
+    void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((all) => {
+      // 접속하는 곳을 바꾸기 앞의 값은 잇지 않는다
+      const { lines } = sinceMoved(all)
       const old = lines.filter((line) => !line.gap && !(entry.recent[0] && line.at >= entry.recent[0].at)).map(toPoint)
       if (entries.get(id) !== entry || old.length === 0) return
       entry.recent = keepLastHour([...old, ...entry.recent], clock.now())
@@ -428,6 +430,13 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     stop(): void {
       stopped = true
       for (const id of [...entries.keys()]) forget(id)
+    },
+
+    /** 접속하는 곳이 바뀌었다. 읽어 둔 값·작은 그래프·평균은 앞 컴퓨터의 것이라 버린다. 다음 sync가 새로 만든다 */
+    moved(id: string): void {
+      if (!entries.has(id)) return
+      forget(id)
+      changed(id)
     },
 
     /** [기록 지우기] 뒤에 */

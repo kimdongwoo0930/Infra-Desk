@@ -382,3 +382,14 @@ test('접속 정보를 고치면 끊김까지 잊는다', () => {
   h.checks.reset('a')
   assert.deepEqual(h.kinds(), [])
 })
+
+test('접속하는 곳을 바꾼 뒤에는 옛 서버의 기록으로 판단하지 않는다', async () => {
+  const change = NOW - HOUR
+  const lines: Line[] = []
+  for (let at = change - 6 * DAY; at < change; at += 600_000) lines.push({ at, intervalMin: 10, values: { responseMs: 5 }, ...(at % HOUR === 0 && { disks: [['/', (300 + (20 * (at - change + 6 * DAY)) / DAY) * GB, 450 * GB]] }) })
+  lines.push({ at: change, intervalMin: 1, values: {}, moved: true })
+  const h = setup({ history: { a: lines } })
+  h.checks.disks('a', [{ mount: '/', total: 450 * GB, used: 20 * GB, available: 430 * GB }])
+  await h.feed({ ms: 120 }, 2 * FULL)
+  assert.deepEqual(h.kinds(), [])
+})

@@ -32,6 +32,8 @@ export interface DataOptions {
   report: Report
   /** 테스트에서 쓰기 실패를 만든다 */
   write?: WriteText
+  /** 서버의 주소나 포트를 바꿔 저장했다. 다른 컴퓨터일 수 있다 */
+  moved?: (serverId: string) => void
 }
 
 const NO_ENCRYPTION = '이 컴퓨터에서 암호화를 쓸 수 없어서 저장하지 않았어요'
@@ -55,7 +57,7 @@ export interface Unlocked {
   remember: boolean
 }
 
-export function createData({ dir, home, cipher, report, write }: DataOptions) {
+export function createData({ dir, home, cipher, report, write, moved }: DataOptions) {
   ensureDir(dir)
   const settings = new SettingsStore(dir, write)
   const servers = serverDoc(dir, write)
@@ -314,6 +316,8 @@ export function createData({ dir, home, cipher, report, write }: DataOptions) {
         report({ title: '서버는 저장했지만 비밀번호를 저장하지 못했어요', body: `${reasonOf(error)}. 다음에 연결할 때 다시 물어요` })
       }
     }
+    // 돌려주기 바로 앞에 알린다. 부른 쪽이 새 연결을 만들기 전이다
+    if (!sameAddress) moved?.(id)
     return { ok: true, value: listServers().find((s) => s.id === id)! }
   }
 

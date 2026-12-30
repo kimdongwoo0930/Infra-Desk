@@ -162,6 +162,8 @@ export interface MonitoringHistory {
   first?: number
   /** 24h, 7d만. 쓴 양이 꾸준히 느는 디스크가 있을 때 */
   growth?: DiskGrowth
+  /** 이 기간에 접속하는 곳(주소·포트)이 바뀐 때. 그 앞의 값과는 견주지 않는다 */
+  moved?: number
 }
 
 export interface DiskGrowth {

@@ -170,7 +170,7 @@ export function createHistory({ dir, keepDays, report, now = Date.now }: History
       for (const { path } of await files(id).catch(() => [])) {
         let found: number | undefined
         // 한 파일 안의 줄은 시계를 되돌리지 않았으면 시각 순서다. 첫 조각이면 충분해서 다 읽지 않는다
-        await readFile(path, (line) => (found = Math.min(found ?? line.at, line.at)), () => found !== undefined).catch(() => {})
+        await readFile(path, (line) => !line.moved && (found = Math.min(found ?? line.at, line.at)), () => found !== undefined).catch(() => {})
         if (found !== undefined) return found
       }
       return undefined

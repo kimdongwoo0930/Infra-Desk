@@ -2,7 +2,7 @@
 import type { DiskGrowth } from '../../../shared/models/overview'
 import { usualMinSpanMs } from '../../config/monitoring'
 import { diskGrowth } from '../history/growth'
-import type { Line } from '../history/format'
+import { sinceMoved, type Line } from '../history/format'
 
 export interface Usual {
   /** 기록이 짧으면 없다 */
@@ -10,8 +10,9 @@ export interface Usual {
   growth?: DiskGrowth
 }
 
-/** lines는 시각 순서 */
-export function usualOf(lines: readonly Line[]): Usual {
+/** lines는 시각 순서. 접속하는 곳이 바뀌었으면 그 뒤의 줄만 본다 */
+export function usualOf(all: readonly Line[]): Usual {
+  const { lines } = sinceMoved(all)
   const times: number[] = []
   let first: number | undefined
   let last = 0

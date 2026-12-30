@@ -1,12 +1,13 @@
 // 모니터링의 카드: CPU, 메모리, 네트워크, 응답 시간, 디스크. 1시간은 지금 값이, 24시간·7일은 그 기간의 평균이 크게
 import type { ReactNode } from 'react'
-import type { DiskUsage, HistoryMetric, HistoryRange, ServerSnapshot } from '../../../../shared/models/overview'
+import type { DiskUsage, HistoryMetric, ServerSnapshot } from '../../../../shared/models/overview'
 import { Tip } from '../../components/ui/Tip'
 import { cx } from '../../components/ui/cx'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { iowaitNoteOver, stealNoteOver } from '../../config/metrics'
 import { niceMax, rateAxis, stats } from '../../lib/chart'
 import { gigabytes, percentOf, rate, size } from '../../lib/format'
+import { changed, PERIOD } from './changed'
 import { TimeChart, type ChartProps, type Series } from './TimeChart'
 import type { Loaded } from './useHistory'
 
@@ -19,7 +20,6 @@ export interface CardsData {
   onCursor: (at: number | undefined) => void
 }
 
-export const PERIOD: Record<HistoryRange, string> = { '1h': '1시간', '24h': '24시간', '7d': '7일' }
 
 export function Panel({ title, tip, value, sub, action, children }: { title: string; tip?: string; value?: string; sub?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
@@ -171,15 +171,6 @@ export function ResponseCard(props: CardsData) {
 
 /** "/" 먼저, 나머지는 이름순 */
 const rootFirst = (a: DiskUsage, b: DiskUsage): number => Number(b.mount === '/') - Number(a.mount === '/') || a.mount.localeCompare(b.mount)
-
-/** 그 기간에 "/"가 몇 %p 달라졌는지. 기간의 처음부터 기록이 있을 때만 */
-function changed(data: Loaded): string | undefined {
-  const first = data.buckets.findIndex((b) => b.values?.disk)
-  const last = data.buckets.findLast((b) => b.values?.disk)
-  if (data.range === '1h' || first < 0 || first > data.buckets.length / 10) return undefined
-  const by = Math.round(last!.values!.disk![0] - data.buckets[first]!.values!.disk![0])
-  return by === 0 ? undefined : `${PERIOD[data.range]} 전보다 ${by > 0 ? '+' : ''}${by}%p`
-}
 
 export function DiskPanel({ data, now, disks, old }: CardsData & { disks: DiskUsage[] | undefined; old: boolean }) {
   const short = data.range === '1h'

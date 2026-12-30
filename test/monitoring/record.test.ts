@@ -157,3 +157,14 @@ test('앱을 켜면 파일의 최근 1시간으로 그래프가 이어진다', a
   h.monitor.cleared()
   assert.deepEqual(h.monitor.overview('a').lastHour, [])
 })
+
+test('접속하는 곳을 바꾸면 작은 그래프를 비우고, 다시 켜도 표시 뒤의 것만 잇는다', async () => {
+  const at = Date.UTC(2026, 5, 1) - 180_000
+  const h = harness({ old: [{ at, intervalMin: 1, values: { cpu: 5 } }, { at: at + 60_000, intervalMin: 1, values: {}, moved: true }, { at: at + 120_000, intervalMin: 1, values: { cpu: 7 } }] })
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(70_000)
+  assert.equal(h.monitor.overview('a').lastHour[0]!.cpu, 7)
+  h.monitor.moved('a')
+  assert.deepEqual([h.monitor.overview('a').lastHour, h.monitor.overview('a').snapshot], [[], null])
+})

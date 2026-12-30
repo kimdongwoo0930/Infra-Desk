@@ -36,11 +36,19 @@ export interface Line {
   gap?: Exclude<HistoryGap, 'off'>
   /** 마운트별 [이름, 쓴 byte, 전체 byte]. 한 시간에 한 번 */
   disks?: [string, number, number][]
+  /** 접속하는 곳(주소·포트)이 바뀐 때의 표시. 값이 없다. 앞의 줄은 다른 컴퓨터의 것일 수 있다 */
+  moved?: true
+}
+
+/** 마지막 표시 뒤의 줄. 앞의 것으로 이어 가는 계산(평소의 응답 시간, 디스크가 늘어나는 빠르기)은 이것만 쓴다. lines는 시각 순서 */
+export function sinceMoved(lines: readonly Line[]): { lines: readonly Line[]; moved?: number } {
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i]!.moved) return { lines: lines.slice(i + 1), moved: lines[i]!.at }
+  return { lines }
 }
 
 const round = (metric: HistoryMetric, value: number): number => (percents.has(metric) || metric === 'responseMs' ? Math.round(value * 10) / 10 : Math.round(value))
 
-export function encode({ at, intervalMin, values, cpuMax, gap, disks }: Line): string {
+export function encode({ at, intervalMin, values, cpuMax, gap, disks, moved }: Line): string {
   const line: Record<string, unknown> = { v: FORMAT, t: at, i: intervalMin }
   for (const metric of METRICS) {
     const value = values[metric]
@@ -49,6 +57,7 @@ export function encode({ at, intervalMin, values, cpuMax, gap, disks }: Line): s
   if (cpuMax !== undefined && values.cpu !== undefined && round('cpu', cpuMax) > round('cpu', values.cpu)) line['cx'] = round('cpu', cpuMax)
   if (gap) line['x'] = gap
   if (disks) line['ds'] = disks
+  if (moved) line['mv'] = 1
   return `${JSON.stringify(line)}\n`
 }
 
@@ -64,7 +73,7 @@ export function decode(text: string): Line | undefined {
   }
   if (typeof raw !== 'object' || raw === null) return undefined
   const found = raw as Record<string, unknown>
-  const { v, t, i, x, cx, ds } = found
+  const { v, t, i, x, cx, ds, mv } = found
   if (v !== FORMAT || !amount(t) || !amount(i) || i < 1 || i > 60) return undefined
   const values: Line['values'] = {}
   for (const metric of METRICS) {
@@ -83,7 +92,8 @@ export function decode(text: string): Line | undefined {
     values,
     ...(amount(cx) && { cpuMax: Math.min(100, cx) }),
     ...(typeof x === 'string' && GAPS.has(x) && { gap: x as Line['gap'] }),
-    ...(disks && { disks })
+    ...(disks && { disks }),
+    ...(mv === 1 && { moved: true as const })
   }
 }
 

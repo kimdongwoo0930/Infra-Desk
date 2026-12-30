@@ -4,8 +4,10 @@ import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileS
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { historyDayMaxBytes } from '../../src/main/config/monitoring'
-import { decode, encode, type Line } from '../../src/main/monitoring/history/format'
+import { decode, encode, sinceMoved, type Line } from '../../src/main/monitoring/history/format'
 import { createHistory, dayOf } from '../../src/main/monitoring/history/store'
+import { historyView } from '../../src/main/monitoring/history/view'
+import { usualOf } from '../../src/main/monitoring/checks/usual'
 import type { Problem } from '../../src/shared/models/app'
 import { tempDir, unixModes } from '../helpers/temp'
 
@@ -162,4 +164,35 @@ test('못 적으면 한 번만 알리고 이어 간다', async () => {
   await history.append(A, line(NOW))
   await history.append(A, line(NOW))
   assert.equal(problems.length, 1)
+})
+
+test('접속하는 곳이 바뀐 표시: 껐다 켜도 남고, 평소의 값과 늘어나는 빠르기는 그 뒤의 줄만. 그래프의 앞 기록은 그대로', async () => {
+  const { dir, history } = make(30)
+  const GB = 1024 ** 3
+  const change = NOW - 2 * DAY
+  const full = (at: number, ms: number, used: number): Line => ({ at, intervalMin: 1, values: { responseMs: ms, disk: used }, disks: [['/', used * GB, 100 * GB]] })
+  for (let at = change - 5 * DAY; at < change; at += DAY / 6) await history.append(A, full(at, 5, 20 + (20 * (at - change + 5 * DAY)) / DAY / 2))
+  await history.append(A, { at: change, intervalMin: 1, values: {}, moved: true })
+  for (let at = change + 60_000; at < NOW; at += DAY / 6) await history.append(A, full(at, 120, 3))
+  const again = createHistory({ dir, keepDays: () => 30, report: () => {}, now: () => NOW })
+  const lines = await again.read(A, 0)
+  assert.equal(lines.filter((l) => l.moved).length, 1)
+  assert.equal(sinceMoved(lines).moved, change)
+  assert.ok(sinceMoved(lines).lines.every((l) => l.at > change))
+  assert.equal(usualOf(lines).responseMs, 120)
+  assert.ok(!usualOf(lines).growth?.fullInDays)
+  const view = await historyView(again, A, '7d', NOW)
+  assert.equal(view.moved, change)
+  assert.equal(view.first, change - 5 * DAY)
+  assert.ok(view.buckets.some((b) => b.at < change - DAY && b.values?.disk), '앞의 기록도 보인다')
+  assert.ok(!view.growth?.fullInDays, JSON.stringify(view.growth))
+  assert.equal((await historyView(again, A, '1h', NOW)).moved, undefined)
+})
+
+test('표시만 있는 파일은 첫 기록으로 세지 않는다', async () => {
+  const { history } = make(30)
+  await history.append(A, { at: NOW - 2 * DAY, intervalMin: 1, values: {}, moved: true })
+  assert.equal(await history.first(A), undefined)
+  await history.append(A, line(NOW))
+  assert.equal(await history.first(A), NOW)
 })

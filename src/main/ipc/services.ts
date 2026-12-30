@@ -57,7 +57,14 @@ export function createServices(onSettings: () => void) {
     dir: app.getPath('userData'),
     home: homeDir(),
     cipher: useTestCipher() ? testCipher : safeStorageCipher,
-    report
+    report,
+    // 새 연결이 기록을 읽기 전에 표시를 줄에 세운다. 읽기는 앞의 쓰기를 기다린다
+    moved: (serverId) => {
+      if (!monitoring) return
+      monitor?.moved(serverId)
+      checkList?.reset(serverId)
+      void history.append(serverId, { at: Date.now(), intervalMin: 1, values: {}, moved: true })
+    }
   })
 
   // 화면의 스위치와 상관없이 켠다

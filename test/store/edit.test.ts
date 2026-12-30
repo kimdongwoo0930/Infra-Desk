@@ -34,6 +34,25 @@ async function after(dir: string, home: string) {
   return { host: server.host, port: server.port, user: server.user, sent: await data.secrets.serverPassword(server.id, server), count: data.usage().passwordCount }
 }
 
+test('주소나 포트를 바꿔 저장했을 때만 다른 컴퓨터일 수 있다고 알린다. 저장하지 못하면 알리지 않는다', async () => {
+  let deny = false
+  const write: WriteText = async (handle, text) => {
+    if (deny) throw Object.assign(new Error('x'), { code: 'EPERM' })
+    await handle.writeFile(text)
+  }
+  const moved: string[] = []
+  const data = createData({ dir: tempDir(), home: makeHome(), cipher: testCipher, report: () => {}, write, moved: (id) => moved.push(id) })
+  const a = value(await data.servers.save(draft({ password: SECRET })))
+  for (const same of [{ name: '새 이름' }, { user: 'other', password: SECRET }, { auth: { kind: 'agent' as const } }]) value(await data.servers.update(a.id, draft(same)))
+  assert.deepEqual(moved, [])
+  value(await data.servers.update(a.id, draft({ host: '10.0.0.2', password: SECRET })))
+  value(await data.servers.update(a.id, draft({ host: '10.0.0.2', port: 2222, password: SECRET })))
+  assert.deepEqual(moved, [a.id, a.id])
+  deny = true
+  assert.equal((await data.servers.update(a.id, draft({ host: '10.0.0.3', password: SECRET }))).ok, false)
+  assert.equal(moved.length, 2)
+})
+
 test('주소를 바꾸는 저장 어디에서 꺼져도 "새 주소 + 옛 비밀번호"가 남지 않고, 목록을 못 쓰면 비밀번호가 돌아온다', async () => {
   for (const fresh of [undefined, 'new-password']) {
     let dir = ''
