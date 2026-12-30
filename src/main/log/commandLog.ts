@@ -1,11 +1,12 @@
 // 앱이 서버에서 실행한 명령을 이 PC에 남긴다. logs/commands-YYYY-MM-DD.jsonl, 한 줄에 하나.
 // 기록하지 못해도 명령은 이어서 한다. 심볼릭 링크를 따라가 쓰거나 지우지 않는다. Electron을 가져오지 않는다
 import { constants } from 'node:fs'
-import { chmod, lstat, mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises'
+import { lstat, readdir, unlink, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Problem } from '../../shared/models/app'
 import { dayMs } from '../../shared/config/time'
-import { errorCode, reasonOf } from '../store/jsonDoc'
+import { reasonOf } from '../store/jsonDoc'
+import { openRegular, ownDir } from '../store/ownFiles'
 import { Queue } from '../store/queue'
 import { platform } from '../system/platform'
 import { commandLogCleanupCheckMs, commandLogDayMaxBytes, commandLogNameMaxChars, commandLogReadBytes } from '../config/files'
@@ -49,31 +50,6 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
     report({ title: '명령 기록을 남기지 못했어요', body: `${reasonOf(error)}. 명령은 그대로 실행했어요` })
   }
 
-  /** 우리 폴더가 아니면(링크 등) 쓰지도 지우지도 않는다 */
-  async function ownDir(): Promise<void> {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    if (!(await lstat(dir)).isDirectory()) throw Object.assign(new Error('not a directory'), { code: 'ENOTDIR' })
-    if (platform().hasFileModes) await chmod(dir, 0o700)
-  }
-
-  /** 보통 파일만 연다. 링크는 따라가지 않고, 다른 곳과 이어진 파일(하드 링크)에는 쓰지 않는다 */
-  async function openRegular(path: string, flags: number): Promise<FileHandle> {
-    // O_NOFOLLOW가 없는 곳(Windows)을 위해 먼저 본다
-    const before = await lstat(path).catch((error) => {
-      if (errorCode(error) === 'ENOENT') return undefined
-      throw error
-    })
-    const blocked = (): Error => Object.assign(new Error('not a regular file'), { code: 'EEXIST' })
-    if (before && !before.isFile()) throw blocked()
-    const handle = await open(path, flags | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600)
-    const stats = await handle.stat()
-    if (!stats.isFile() || stats.nlink > 1) {
-      await handle.close()
-      throw blocked()
-    }
-    return handle
-  }
-
   async function lastBytes(handle: FileHandle, size: number): Promise<string> {
     const length = Math.min(size, TAIL_BYTES)
     const { buffer } = await handle.read(Buffer.alloc(length), 0, length, size - length)
@@ -86,7 +62,7 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
   const marked = async (handle: FileHandle): Promise<boolean> => `\n${await handle.readFile('utf8')}`.includes(`\n${FULL}`)
 
   async function append(at: Date, line: string, always: boolean): Promise<void> {
-    await ownDir()
+    await ownDir(dir)
     const handle = await openRegular(join(dir, `commands-${dayOf(at)}.jsonl`), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT)
     try {
       if (platform().hasFileModes) await handle.chmod(0o600)
@@ -112,7 +88,7 @@ export function createCommandLog({ dir, keepDays, report, now = () => new Date()
 
   /** keepDays가 지난 날의 파일을 지운다. 이름이 정확히 맞는 보통 파일만 */
   async function clean(today: string): Promise<void> {
-    await ownDir()
+    await ownDir(dir)
     const oldest = dayNumber(today) - keepDays()
     for (const name of await readdir(dir)) {
       const match = FILE.exec(name)
