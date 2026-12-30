@@ -105,13 +105,13 @@ const collect = (started: string): string =>
   ].join('\n')
 
 /** 글을 root로. sudo에게 주는 것은 /bin/sh뿐이고 글은 rootInput으로 보낸다. 기록에는 둘 다 남는다 */
-export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script): Script => {
+export const adminScript = (sudo: string, marks: Marks, { label, script, logged, risk }: Script, requester: Script['requester'] = 'user'): Script => {
   const launcher = asRoot(sudo, marks, collect(marks.started))
   return {
     label: `관리자 권한으로 ${label}`,
     script: launcher,
     logged: launcher + rootInput(marks.started, logged ?? script),
-    requester: 'user',
+    requester,
     risk
   }
 }

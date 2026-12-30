@@ -52,3 +52,18 @@ export const slowRestAfterCutMs = 3 * 60_000
 export const fastTimeoutsBeforeBackoff = 2
 /** 늘린 간격의 상한(ms) */
 export const fastBackoffMaxMs = 5 * 60_000
+
+/** 개요를 보고 있는 서버의 열린 포트를 읽는 간격(ms) */
+export const portsReadMs = 60_000
+/** 개요를 열 때 앞의 읽기에서 이만큼은 지나야 다시 읽는다(ms). 서버를 빠르게 옮겨 다녀도 쌓이지 않게 */
+export const portsMinGapMs = 5_000
+/** 열린 포트의 목록을 기다리는 시간(ms) */
+export const portsTimeoutMs = 10_000
+/** 프로그램 이름 찾기를 기다리는 시간(ms). 열린 파일이 많은 서버는 오래 걸린다 */
+export const portNamesTimeoutMs = 15_000
+/** 듣고 있는 소켓을 파일(tcp, tcp6)마다 이만큼까지 읽는다. 늘리면 이름을 찾는 일도 그만큼 는다 */
+export const portsMax = 512
+/** 비밀번호를 묻지 않는 sudo로 저절로 이름을 찾는 간격(ms). 부를 때마다 서버의 sudo 기록에 줄이 남는다 */
+export const sudoNamesEveryMs = 10 * 60_000
+/** 서버가 준 프로그램·유닛·계정 이름의 글자 수 */
+export const programNameMaxChars = 64

@@ -1,6 +1,7 @@
 // 관리자 권한의 창을 띄우는 곳. 한 번에 하나만 띄운다. 비밀번호는 여기를 지나지 않는다(창의 칸에서 바로 main으로)
 import { create } from 'zustand'
 import { adminSaveAsksEachTime } from '../../../../shared/config/limits'
+import type { Result } from '../../../../shared/models/result'
 import { api } from '../../api'
 import { notify } from '../../stores/notices'
 
@@ -13,7 +14,7 @@ export interface SaveTarget {
 /** 열기와 저장이 아닌 파일 일 */
 export type WorkVerb = 'create' | 'rename' | 'paste' | 'delete'
 /** 창이 말하는 일. 전송도 같은 창이다 */
-export type AdminVerb = WorkVerb | 'upload' | 'download'
+export type AdminVerb = WorkVerb | 'upload' | 'download' | 'ports'
 
 export interface TransferTarget {
   /** 창의 표에 적는 것. 업로드는 올릴 곳 하나, 다운로드는 받을 것들 */
@@ -41,6 +42,8 @@ export type SudoAsk = {
   transfer?: TransferTarget
   /** [빼고 다운로드] */
   without?: () => void
+  /** 비밀번호를 파일이 아닌 곳에 건넨다(열린 포트의 이름) */
+  unlock?: (password: string) => Promise<Result<true>>
   done: (ok: boolean) => void
 }
 
@@ -126,3 +129,30 @@ export const askWork = (serverId: string, work: WorkVerb, at: string): Promise<b
 /** 관리자 권한으로 업로드·다운로드 */
 export const askTransfer = (serverId: string, direction: 'upload' | 'download', target: TransferTarget): Promise<TransferChoice> =>
   queued(serverId, target.items[0] ?? '', undefined, direction, target).then((result) => (result === true ? 'admin' : result === false ? 'closed' : result))
+
+/** 열린 포트의 [이름 보기]. 비밀번호를 기억하고 있으면 묻지 않고, 아니면 창을 띄운다. 끝나면(닫으면) 돌아온다 */
+export function askPorts(serverId: string): Promise<void> {
+  const mine = line.then(async () => {
+    const asked = await api.overview.portNames(serverId)
+    if (!asked.ok) return void notify({ tag: `sudo:${serverId}`, tone: 'warning', title: asked.message })
+    if (asked.value === 'done') return
+    await new Promise<void>((resolve) => {
+      useSudo.setState({
+        asking: {
+          serverId,
+          path: '',
+          needsPassword: true,
+          work: 'ports',
+          unlock: (password) => api.overview.portUnlock(serverId, password),
+          done: (ok) => {
+            useSudo.setState({ asking: null })
+            if (!ok) void api.overview.portCancel(serverId).catch(() => {})
+            resolve()
+          }
+        }
+      })
+    })
+  })
+  line = mine.catch(() => {})
+  return line as Promise<void>
+}

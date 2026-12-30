@@ -1,7 +1,7 @@
 // 서버의 값 읽기를 배포판마다(alpine은 busybox의 grep, stat, 셸). root로 직접 읽은 값과 견준다. 리눅스만.
 // 맥은 test/monitoring/sshd.test.ts가 본다. 멈춘 네트워크 드라이브는 컨테이너에서 못 만들어 test/monitoring/commands.test.ts가 가짜로 본다
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { test, type TestContext } from 'node:test'
@@ -12,14 +12,18 @@ import { fastCommand, slowCommand } from '../../src/main/commands/monitoring'
 import { runCommand } from '../../src/main/commands/run'
 import { parseLinux } from '../../src/main/monitoring/parseLinux'
 import { createReader } from '../../src/main/monitoring/reader'
+import { createPortsWatch } from '../../src/main/monitoring/ports/watch'
+import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
+import type { Server } from '../../src/shared/models/server'
+import { until } from '../helpers/pool'
 import type { DiskUsage } from '../../src/shared/models/overview'
-import { CONTAINER, linux, root, SERVER_KEY, SERVER_PORT, skip } from './at'
+import { CONTAINER, linux, root, SERVER_KEY, SERVER_PORT, skip, SUDO_PASSWORD } from './at'
 
-async function ready(t: TestContext) {
+async function ready(t: TestContext, user = 'idplain') {
   const socket = connect(Number(SERVER_PORT), '127.0.0.1')
   await new Promise((resolve) => socket.once('connect', resolve))
-  const opened = await openVerified({ socket, username: 'idplain', algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(10_000) })
+  const opened = await openVerified({ socket, username: user, algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(10_000) })
   assert.ok(opened.ok)
   t.after(() => opened.connection.close())
   const key = ssh2.utils.parseKey(readFileSync(SERVER_KEY!)) as ssh2.ParsedKey
@@ -95,4 +99,100 @@ test('빠른 읽기 한 번에 걸린 시간과 서버의 CPU 시간', { skip: o
     last = result.stdout.split('@@infradesk:end\n')[1]!
   }
   t.diagnostic(`한 번 평균 ${((performance.now() - began) / 10).toFixed(1)}ms, 마지막 times: ${last.trim().replaceAll('\n', ' / ')}`)
+})
+
+// 열린 포트: 듣는 것은 root가 7001, 그 계정이 7002. 7002에 맺은 연결이 많아도 듣는 것은 다 나온다(목록은 맺은 연결이 나오면 그만 읽는다)
+const listen = (port: number, more = ''): string =>
+  `perl -MSocket -e 'socket(S,PF_INET,SOCK_STREAM,0) or die; setsockopt(S,SOL_SOCKET,SO_REUSEADDR,1); bind(S,sockaddr_in(${port},INADDR_LOOPBACK)) or die; listen(S,400) or die; ${more} sleep 120'`
+const connections = 'for (1..200) { socket(my $c,PF_INET,SOCK_STREAM,0); connect($c,sockaddr_in(7002,INADDR_LOOPBACK)); push @k,$c }'
+
+function start(t: TestContext, user: string, script: string): void {
+  execFileSync('docker', ['exec', '-d', '-u', user, CONTAINER!, 'sh', '-c', script])
+  t.after(() => root('pkill perl || killall perl || true'))
+}
+
+async function ports(t: TestContext, user: string) {
+  start(t, 'root', listen(7001))
+  start(t, user, `exec ${listen(7002, connections)}`)
+  await sleep(1500)
+  const { target } = await ready(t, user)
+  const admin = createAdmin({ sudo: 'sudo', log: { record: () => {} } })
+  t.after(() => admin.forgetAll())
+  let skew = 0
+  const timers: { due: number; work: () => void; live: boolean }[] = []
+  const mono = (): number => performance.now() + skew
+  let changes = 0
+  const watch = createPortsWatch({
+    servers: () => ['a'],
+    server: () => ({ id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user }) as Server,
+    connection: () => target.connection,
+    info: () => ({ os: 'Linux', arch: 'x86_64', hostname: 'h' }),
+    admin,
+    log: target.log,
+    changed: () => void changes++,
+    clock: {
+      now: Date.now,
+      mono,
+      after(ms, work) {
+        const timer = { due: mono() + ms, work, live: true }
+        timers.push(timer)
+        return () => void (timer.live = false)
+      }
+    }
+  })
+  t.after(() => watch.stop())
+  async function pass(ms = 0): Promise<void> {
+    skew += ms
+    const before = changes
+    for (const timer of timers.filter((x) => x.live && x.due <= mono())) {
+      timer.live = false
+      timer.work()
+    }
+    await until(() => changes > before && timers.some((x) => x.live), '열린 포트', 40_000)
+  }
+  watch.want('a', () => true)
+  const name = (port: number): string | null | undefined => watch.view('a')!.ports!.find((p) => p.port === port)?.process
+  /** 서버의 sudo 기록에서 이 계정의 줄. sudo-rs는 기록 파일이 없어 늘 0 */
+  const logged = (): number => number(`grep -c "${user} :" /var/log/sudo.log || true`)
+  return { watch, pass, name, logged }
+}
+
+test('열린 포트: root 로그인은 sudo 없이 모두', { skip: off, timeout: 120_000 }, async (t) => {
+  const p = await ports(t, 'root')
+  await p.pass()
+  assert.deepEqual([p.name(7001), p.name(7002), p.watch.view('a')!.portNames], ['perl', 'perl', undefined])
+})
+
+test('열린 포트: NOPASSWD는 저절로 모두 알고, 다시 읽어도 sudo 기록이 늘지 않는다', { skip: off, timeout: 120_000 }, async (t) => {
+  const p = await ports(t, 'idnopass')
+  await p.pass()
+  assert.deepEqual([p.name(7001), p.name(7002)], ['perl', 'perl'])
+  const lines = p.logged()
+  for (let i = 0; i < 3; i++) await p.pass(60_000)
+  assert.equal(p.logged(), lines)
+})
+
+test('열린 포트: 비밀번호 sudo는 내 것만 알고, 비밀번호를 주면 root의 것도', { skip: off, timeout: 120_000 }, async (t) => {
+  const p = await ports(t, 'idadmin')
+  await p.pass()
+  assert.deepEqual([p.name(7001), p.name(7002), p.watch.view('a')!.portNames], [null, 'perl', 'ask'])
+  const lines = p.logged()
+  for (let i = 0; i < 3; i++) await p.pass(60_000)
+  assert.equal(p.logged(), lines)
+  assert.deepEqual(await p.watch.unlock('a', Buffer.from(SUDO_PASSWORD)), { ok: true, value: true })
+  assert.deepEqual([p.name(7001), p.watch.view('a')!.portNames], ['perl', undefined])
+})
+
+test('열린 포트: sudo를 쓸 수 없는 계정은 내 것만. 파일 이름에 넣은 가짜 줄에 속지 않는다', { skip: off, timeout: 120_000 }, async (t) => {
+  // 7001의 inode를 적은 가짜 줄이 이름에 든 파일을 열어 둔다
+  start(t, 'root', listen(7001))
+  await sleep(1000)
+  const inode = number(`awk '$2 ~ /:1B59$/ && $4 == "0A" { print $10 }' /proc/net/tcp`)
+  start(t, 'idplain', `f=$(printf '/tmp/idr-forged\\nl x -> socket:[%s]' ${inode}); : > "$f"; exec 9<"$f"; exec sleep 100`)
+  const p = await ports(t, 'idplain')
+  t.after(() => root("rm -f /tmp/idr-forged*; pkill sleep || killall sleep || true"))
+  await p.pass()
+  assert.deepEqual([p.name(7001), p.name(7002)], [null, 'perl'])
+  const got = await p.watch.unlock('a', Buffer.from(SUDO_PASSWORD))
+  assert.ok(!got.ok && got.message.startsWith('비밀번호가 틀렸거나'), JSON.stringify(got))
 })

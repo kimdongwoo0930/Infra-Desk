@@ -8,7 +8,7 @@ import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
 import { adminChannelIdleMs, adminIdleMs, adminMaxMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
 import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS } from '../../commands/files/common/admin'
-import { runScript, type CommandResult, type Script, type Target } from '../../commands/run'
+import { runScript, type CommandResult, type Requester, type Script, type Target } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
 import { boundTo, sameBound, type Bound } from '../files/bound'
@@ -90,6 +90,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
   const probes = new WeakMap<VerifiedConnection, Promise<Probe>>()
   /** 서버마다 마지막으로 본 것이 '묻지 않는 sudo'였는지 */
   const nopass = new Set<string>()
+  const seen = new Map<string, { bound: Bound; probe: Probe }>()
 
   async function look(server: Server, connection: VerifiedConnection): Promise<Probe> {
     const ran = await runScript(targetOf(server, connection, log), probeScript(sudo), { signal: new AbortController().signal, timeoutMs: waitMs })
@@ -109,10 +110,11 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
   function probe(server: Server, connection: VerifiedConnection): Promise<Probe> {
     let found = probes.get(connection)
     if (!found) {
-      found = look(server, connection).then((seen) => {
-        if (seen.sudo === 'nopass') nopass.add(server.id)
+      found = look(server, connection).then((got) => {
+        if (got.sudo === 'nopass') nopass.add(server.id)
         else nopass.delete(server.id)
-        return seen
+        seen.set(server.id, { bound: boundTo(server), probe: got })
+        return got
       })
       probes.set(connection, found)
       found.catch(() => probes.delete(connection))
@@ -263,14 +265,21 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     channel.rest.unref?.()
   }
 
-  /** sent: 비밀번호를 보낼 일이 끝났다 */
-  function run(server: Server, connection: VerifiedConnection, password: Buffer | undefined, script: Script, { signal, timeoutMs, stop }: RootLimits, sent: () => void = () => {}): Promise<CommandResult> {
+  /** sent: 비밀번호를 보낼 일이 끝났다. launched: 시작했다. asked는 sudo가 물어서 보냈는지 */
+  function run(
+    server: Server,
+    connection: VerifiedConnection,
+    password: Buffer | undefined,
+    script: Script,
+    { signal, timeoutMs, stop }: RootLimits,
+    { sent = () => {}, launched = () => {}, requester }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester } = {}
+  ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
     const open = Boolean(stop || script.stoppable)
     return launch(
-      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script)) },
+      { target: targetOf(server, connection, log), sudo, password, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
@@ -308,7 +317,10 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           if (stop?.aborted) onStop()
           else stop?.addEventListener('abort', onStop, { once: true })
         })
-    ).then(({ value }) => value)
+    ).then(({ value, asked }) => {
+      launched(asked)
+      return value
+    })
   }
 
   return {
@@ -391,7 +403,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
             const copy = now?.password && Buffer.from(now.password)
             if (now) now.used = Date.now()
             try {
-              return await run(server, connection, copy, script, limits, () => copy?.fill(0))
+              return await run(server, connection, copy, script, limits, { sent: () => copy?.fill(0) })
             } catch (error) {
               if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === now) forget(server.id)
               throw error
@@ -430,6 +442,51 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       } finally {
         end(grant, connection, channel)
       }
+    },
+    /**
+     * sftp-server 없이 글 하나만 root로. password는 창에서 받은 것이라 맞으면(sudo가 묻고 시작하면) 기억한다. 부른 쪽이 지운다.
+     * password가 없으면 기억하는 것을 쓰고, remembered가 false면 그것도 쓰지 않는다(NOPASSWD로 저절로 하는 것).
+     * passive는 저절로 하는 것이라 쓴 때를 미루지 않는다. 시작하지 못하면 SudoError
+     */
+    async script(
+      server: Server,
+      connection: VerifiedConnection,
+      script: Script,
+      limits: RootLimits,
+      { password, wanted = () => true, remembered = true, passive = false }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean } = {}
+    ): Promise<CommandResult> {
+      if (password) forget(server.id)
+      const grant = grantOf(server)
+      const held = password ?? (remembered ? grant.password : undefined)
+      const copy = held && Buffer.from(held)
+      grant.active++
+      try {
+        return await run(server, connection, copy, script, limits, {
+          sent: () => copy?.fill(0),
+          requester: passive ? 'app' : 'user',
+          launched: (asked) => {
+            if (!password || !asked || !wanted() || grants.get(server.id) !== grant) return
+            grant.password = Buffer.from(password)
+            grant.unlocked = Date.now()
+          }
+        })
+      } catch (error) {
+        if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
+        throw error
+      } finally {
+        copy?.fill(0)
+        grant.active--
+        if (!passive) grant.used = Date.now()
+        if (grants.get(server.id) === grant) {
+          if (expired(grant)) forget(server.id)
+          else watch(server.id, grant)
+        }
+      }
+    },
+    /** 이 앱이 앞서 본 것. 서버에 아무것도 보내지 않는다. 서버의 주소·사용자·호스트 키가 바뀌었으면 없다 */
+    known(server: Server): Probe | undefined {
+      const found = seen.get(server.id)
+      return found && sameBound(found.bound, boundTo(server)) ? found.probe : undefined
     },
     forget,
     forgetAll(): void {

@@ -63,7 +63,7 @@ export function Overview({ server }: { server: Server }) {
           />
           <div className={PANELS}>
             {snapshot && <DiskCard snapshot={snapshot} stale={stale} />}
-            {snapshot && <PortsCard snapshot={snapshot} stale={stale} />}
+            {snapshot && <PortsCard serverId={server.id} snapshot={snapshot} stale={stale} />}
             {features.metrics && shown.kind === 'unreachable' ? (
               <AttemptsCard attempts={overview?.attempts ?? []} />
             ) : (

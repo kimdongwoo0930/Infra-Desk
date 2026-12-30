@@ -3,12 +3,16 @@
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
 import type { HistoryRange, MonitoringHistory, ServerOverview, ServerSummary } from '../../shared/models/overview'
 import { secondMs } from '../../shared/config/time'
+import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { RANGES } from '../monitoring/history/summarize'
 import type { Monitor } from '../monitoring/monitor'
+import type { PortsWatch } from '../monitoring/ports/watch'
 import { isId } from './validate'
 
 export interface MonitorViewDeps {
   monitor: () => Monitor | undefined
+  /** 열린 포트. 개요를 보는 동안만 따로 읽는다 */
+  ports?: () => PortsWatch | undefined
   servers: () => string[]
   watchingSec: () => number
   /** 열린 창 */
@@ -20,10 +24,16 @@ export interface MonitorViewDeps {
 
 const empty = (): ServerOverview => ({ snapshot: null, lastHour: [], attempts: [] })
 
-export function createMonitorViews({ monitor, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
+export function createMonitorViews({ monitor, ports = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
   /** 창 → 서버 → 화면의 구독 수 */
   const watching = new Map<number, Map<string, { count: number; release: () => void }>>()
   const known = (id: unknown): id is string => isId(id) && servers().includes(id)
+
+  function overview(found: Monitor, id: string): ServerOverview {
+    const base = found.overview(id)
+    const view = ports()?.view(id)
+    return view && base.snapshot ? { ...base, snapshot: { ...base.snapshot, ...view } } : base
+  }
 
   function watch(owner: number, id: unknown): void {
     const found = monitor()
@@ -32,8 +42,18 @@ export function createMonitorViews({ monitor, servers, watchingSec, windows, vis
     watching.set(owner, mine)
     const entry = mine.get(id)
     if (entry) entry.count++
-    else mine.set(id, { count: 1, release: found.want(id, () => (visible(owner) ? watchingSec() * secondMs : undefined)) })
-    send(owner, EVENTS.overviewChanged, { id, overview: found.overview(id) })
+    else {
+      const release = found.want(id, () => (visible(owner) ? watchingSec() * secondMs : undefined))
+      const releasePorts = ports()?.want(id, () => visible(owner))
+      mine.set(id, {
+        count: 1,
+        release: () => {
+          release()
+          releasePorts?.()
+        }
+      })
+    }
+    send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
   }
 
   function unwatch(owner: number, id: unknown): void {
@@ -57,7 +77,10 @@ export function createMonitorViews({ monitor, servers, watchingSec, windows, vis
     watch,
     unwatch,
     summaries,
-    now: (id: unknown): ServerOverview => (known(id) ? (monitor()?.overview(id) ?? empty()) : empty()),
+    now(id: unknown): ServerOverview {
+      const found = monitor()
+      return found && known(id) ? overview(found, id) : empty()
+    },
 
     async history(id: unknown, range: unknown): Promise<MonitoringHistory> {
       const found = monitor()
@@ -77,11 +100,12 @@ export function createMonitorViews({ monitor, servers, watchingSec, windows, vis
       if (!found) return
       const shown = visible(owner)
       for (const id of watching.get(owner)?.keys() ?? []) {
+        ports()?.poke(id)
         if (!shown) {
           found.replan(id)
           continue
         }
-        send(owner, EVENTS.overviewChanged, { id, overview: found.overview(id) })
+        send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
         found.poke(id)
       }
       // 가려진 동안 보내지 않은 것
@@ -95,7 +119,7 @@ export function createMonitorViews({ monitor, servers, watchingSec, windows, vis
       for (const owner of windows()) {
         if (!visible(owner)) continue
         send(owner, EVENTS.summaryChanged, { id, summary: found.summary(id) })
-        if (watching.get(owner)?.has(id)) send(owner, EVENTS.overviewChanged, { id, overview: found.overview(id) })
+        if (watching.get(owner)?.has(id)) send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
       }
     }
   }
@@ -103,6 +127,20 @@ export function createMonitorViews({ monitor, servers, watchingSec, windows, vis
 }
 
 export type MonitorViews = ReturnType<typeof createMonitorViews>
+
+/** [이름 보기]. 비밀번호의 모양은 파일 쪽(fileHandlers)과 같이 본다 */
+export const portChannels = (ports: () => PortsWatch | undefined, known: (id: unknown) => id is string) => {
+  const no = { ok: false as const, code: 'failed', message: '할 수 없어요' }
+  return {
+    [INVOKE.overviewPortNames]: (id: unknown) => (known(id) ? (ports()?.names(id) ?? no) : no),
+    // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
+    [INVOKE.overviewPortUnlock]: (id: unknown, password: unknown) =>
+      known(id) && typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password)
+        ? (ports()?.unlock(id, Buffer.from(password, 'utf8')) ?? no)
+        : no,
+    [INVOKE.overviewPortCancel]: (id: unknown) => void (known(id) && ports()?.cancel(id))
+  } satisfies Record<string, (...args: never[]) => unknown>
+}
 
 /** ipcMain에 올리는 모양 */
 export const monitorChannels = (views: MonitorViews, owner: number) =>

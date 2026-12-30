@@ -49,7 +49,12 @@ export interface OpenPort {
   port: number
   process: string | null // null = 알 수 없음
   docker: boolean
-  address: string
+  /** 듣고 있는 주소. 밖에서 접속할 수 있는 것 먼저 */
+  addresses: string[]
+  /** systemd 유닛 */
+  unit?: string
+  /** 포트를 연 계정 */
+  user?: string
 }
 
 export type ContainerSummary =
@@ -70,6 +75,14 @@ export interface ServerSnapshot {
   disksFailed?: boolean
   network?: { rxPerSec: number; txPerSec: number }
   ports?: OpenPort[]
+  /** ports를 읽은 때. 개요를 보는 동안에만 따로 읽는다 */
+  portsAt?: number
+  /** 마지막으로 포트를 읽지 못했다. ports가 있으면 앞의 값이다 */
+  portsFailed?: boolean
+  /** 서버에 포트가 더 있는데 정한 수까지만 읽었다 */
+  portsCapped?: boolean
+  /** 'ask': 이름을 모르는 포트가 있고 sudo 비밀번호로 볼 수 있다 */
+  portNames?: 'ask'
   containers?: ContainerSummary
   responseMs?: number
   cpuSteal?: number

@@ -107,6 +107,10 @@ export interface InfraDeskApi {
     watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
     /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
     summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
+    /** 열린 포트의 [이름 보기]. 묻지 않고 할 수 있으면 하고 'done', 비밀번호를 받아야 하면 'password' */
+    portNames(serverId: string): Promise<Result<'done' | 'password'>>
+    portUnlock(serverId: string, password: string): Promise<Result<true>>
+    portCancel(serverId: string): Promise<void>
   }
   monitoring: {
     /** 기록. 1h는 적은 그대로, 24h는 5분, 7d는 1시간 평균 */

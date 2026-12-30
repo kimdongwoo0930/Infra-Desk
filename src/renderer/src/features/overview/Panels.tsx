@@ -4,7 +4,7 @@ import { PenLine } from 'lucide-react'
 import { formatAddress } from '../../lib/address'
 import { useState, type ReactNode } from 'react'
 import { agentLabel } from '../../../../shared/rules/agentName'
-import type { ConnectionAttempt, DiskUsage, Server, ServerSnapshot } from '../../../../shared/models'
+import type { ConnectionAttempt, DiskUsage, OpenPort, Server, ServerSnapshot } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { cx } from '../../components/ui/cx'
@@ -15,6 +15,8 @@ import { UsageBar } from '../../components/ui/UsageBar'
 import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { useData } from '../../stores/data'
+import { recoverFocus } from '../../lib/focus'
+import { askPorts } from '../sudo/ask'
 import { portsFoldRows } from '../../config/lists'
 import { inodeNoteOver } from '../../config/metrics'
 
@@ -81,34 +83,87 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
   )
 }
 
-export function PortsCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
-  const { ports } = snapshot
+/** 주소가 어디에서 접속할 수 있는 것인지. 그 밖의 주소는 주소만 */
+const reachOf = (address: string): string | undefined =>
+  ['0.0.0.0', '::', '*'].includes(address)
+    ? '다른 컴퓨터에서도 접속할 수 있는 주소예요(방화벽이 막을 수 있어요)'
+    : /^(127\.|::1$|::ffff:127\.)/.test(address)
+      ? '이 서버 안에서만 접속할 수 있어요'
+      : undefined
+
+function PortRow({ port }: { port: OpenPort }) {
+  const name = port.docker ? 'Docker 컨테이너' : (port.process ?? '알 수 없음')
+  const { unit, user } = port
+  // 유닛은 이름만으로 무엇인지 모를 때(python3)를 위한 것. 서로 품으면 말풍선에만
+  const beside = unit && !unit.toLowerCase().includes(name.toLowerCase()) && !name.toLowerCase().includes(unit.toLowerCase())
+  const account = !port.process && user
+  const full = [name, unit === name ? undefined : (unit ?? (account || undefined))].filter(Boolean).join(' · ')
+  const [first = ''] = port.addresses
+  const where = [port.addresses.join(', '), reachOf(first)].filter(Boolean).join(' · ')
+  return (
+    <li className="flex items-baseline gap-3">
+      <code className="w-14 flex-none text-code">{port.port}</code>
+      <Tip text={full}>
+        <span tabIndex={0} className="min-w-0 flex-1 truncate text-body">
+          <span className={cx(!port.process && 'text-ink-muted')}>{name}</span>
+          {beside && <span className="text-ink-muted"> · {unit}</span>}
+          {account && <span className="text-ink-muted"> · {account}</span>}
+        </span>
+      </Tip>
+      <Tip text={where}>
+        <code tabIndex={0} className="max-w-[45%] min-w-0 flex-none truncate text-code text-ink-muted">
+          {first}
+        </code>
+      </Tip>
+    </li>
+  )
+}
+
+export function PortsCard({ serverId, snapshot, stale }: { serverId: string; snapshot: ServerSnapshot; stale: boolean }) {
+  const { ports, portsFailed, portsCapped, portNames } = snapshot
+  const [busy, setBusy] = useState(false)
   if (!ports)
     return (
       <Card title="열린 포트">
-        <Unread />
+        {portsFailed ? <Empty>포트를 읽지 못했어요</Empty> : <Unread />}
       </Card>
     )
+  const old = stale || portsFailed
   return (
-    <Card title="열린 포트" sub={stale ? '마지막 값' : `${ports.length}개`}>
+    <Card
+      title="열린 포트"
+      sub={old ? '마지막 값' : `${ports.length}개${portsCapped ? ' 넘게' : ''}`}
+      action={
+        portNames === 'ask' && !stale ? (
+          <Button
+            size="sm"
+            aria-busy={busy}
+            aria-disabled={busy || undefined}
+            // 읽는 동안에는 눌린 채
+            className={busy ? 'bg-surface-hover' : undefined}
+            onClick={() => {
+              if (busy) return
+              setBusy(true)
+              void askPorts(serverId).finally(() => {
+                setBusy(false)
+                // 이름을 다 알면 버튼이 사라진다
+                recoverFocus()
+              })
+            }}
+          >
+            이름 보기
+          </Button>
+        ) : undefined
+      }
+    >
       {ports.length === 0 ? (
         <Empty>열린 포트가 없어요</Empty>
       ) : (
         <Folded items={ports} label="열린 포트">
-          {(port) => {
-            const process = port.process ? `${port.process}${port.docker ? ' (docker)' : ''}` : '알 수 없음'
-            return (
-              <li key={`${port.address}:${port.port}`} className="flex items-baseline gap-3">
-                <code className="w-14 flex-none text-code">{port.port}</code>
-                <span title={process} className={cx('min-w-0 flex-1 truncate text-body', !port.process && 'text-ink-muted')}>
-                  {process}
-                </span>
-                <code className="flex-none text-code text-ink-muted">{port.address}</code>
-              </li>
-            )
-          }}
+          {(port) => <PortRow key={`${port.port}:${port.process}:${port.user}:${port.addresses[0]}`} port={port} />}
         </Folded>
       )}
+      {old && snapshot.portsAt !== undefined && <p className="mt-2 text-small text-ink-muted">{clock(snapshot.portsAt)}에 읽은 값이에요</p>}
     </Card>
   )
 }

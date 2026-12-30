@@ -77,6 +77,9 @@ export const INVOKE = {
   overviewWatch: 'overview:watch',
   overviewUnwatch: 'overview:unwatch',
   overviewSummaries: 'overview:summaries',
+  overviewPortNames: 'overview:port-names',
+  overviewPortUnlock: 'overview:port-unlock',
+  overviewPortCancel: 'overview:port-cancel',
   monitoringHistory: 'monitoring:history',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
@@ -320,6 +323,10 @@ export interface MonitoringBridge {
   unwatch(serverId: string): Promise<void>
   summaries(): Promise<Record<string, ServerSummary>>
   history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
+  /** 열린 포트의 [이름 보기]. 묻지 않고 할 수 있으면 하고 'done', 비밀번호를 받아야 하면 'password' */
+  portNames(serverId: string): Promise<Result<'done' | 'password'>>
+  portUnlock(serverId: string, password: string): Promise<Result<true>>
+  portCancel(serverId: string): Promise<void>
   onOverview(cb: (changed: { id: string; overview: ServerOverview }) => void): Unsubscribe
   onSummary(cb: (changed: { id: string; summary: ServerSummary | null }) => void): Unsubscribe
 }

@@ -26,7 +26,9 @@ import { failuresOnly } from '../log/failuresOnly'
 import { createHistory } from '../monitoring/history/store'
 import { createMonitor, type Monitor } from '../monitoring/monitor'
 import { createReader } from '../monitoring/reader'
-import { createMonitorViews, monitorChannels } from './monitorHandlers'
+import { createMonitorViews, monitorChannels, portChannels } from './monitorHandlers'
+import { createPortsWatch, type PortsWatch } from '../monitoring/ports/watch'
+import { isId } from './validate'
 import { createCommandLog } from '../log/commandLog'
 import { REAL_FEATURES } from '../../shared/config/features'
 import { homeDir, MOCK, sudoProgram, useTestCipher } from '../system/env'
@@ -74,6 +76,7 @@ export function createServices(onSettings: () => void) {
   // 모니터링이 꺼져 있으면 서버에 아무것도 보내지 않고 파일도 만들지 않는다
   const monitoring = REAL_FEATURES.metrics && !MOCK
   let monitor: Monitor | undefined
+  let ports: PortsWatch | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
@@ -89,8 +92,12 @@ export function createServices(onSettings: () => void) {
     statusesChanged: (all) => {
       sendToWindows(EVENTS.statusesChanged, all)
       monitor?.sync()
+      ports?.sync()
     },
-    infosChanged: (all) => sendToWindows(EVENTS.infosChanged, all),
+    infosChanged: (all) => {
+      sendToWindows(EVENTS.infosChanged, all)
+      ports?.sync()
+    },
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     resumed: () => {
       terminals.probe()
@@ -103,6 +110,7 @@ export function createServices(onSettings: () => void) {
       terminals.serversChanged()
       leftovers.serversChanged()
       monitor?.sync()
+      ports?.sync()
     },
     attempted: (serverId) => monitorViews.changed(serverId),
     connected: (serverId, connection) => {
@@ -110,12 +118,14 @@ export function createServices(onSettings: () => void) {
       files.connected(serverId)
       transfers.connected(serverId)
       monitor?.sync()
+      ports?.sync()
     }
   })
 
   const serverIds = (): string[] => data.servers.list().map((server) => server.id)
   const monitorViews = createMonitorViews({
     monitor: () => monitor,
+    ports: () => ports,
     servers: serverIds,
     watchingSec: () => data.settings.get().monitoring.watchingSec,
     windows: () => BrowserWindow.getAllWindows().map((window) => window.webContents.id),
@@ -158,8 +168,20 @@ export function createServices(onSettings: () => void) {
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
   })
 
-  // 파일과 전송이 같이 쓴다. 비밀번호의 기억과 지우는 때가 하나다
+  // 파일, 전송, 열린 포트의 이름 보기가 같이 쓴다. 비밀번호의 기억과 지우는 때가 하나다
   const admin = createAdmin({ sudo: sudoProgram(), log: commandLog })
+
+  if (monitoring) {
+    ports = createPortsWatch({
+      servers: serverIds,
+      server: (id) => data.servers.get(id) ?? undefined,
+      connection: (id) => pool.connection(id),
+      info: (id) => pool.infos()[id],
+      admin,
+      log: failuresOnly(commandLog),
+      changed: monitorViews.changed
+    })
+  }
 
   const files = createServerFiles({
     data,
@@ -278,6 +300,7 @@ export function createServices(onSettings: () => void) {
       },
       removed: async (id) => {
         monitor?.sync()
+        ports?.sync()
         await history.removeServer(id)
       }
     },
@@ -292,7 +315,7 @@ export function createServices(onSettings: () => void) {
 
   /** more: 창과 켜고 끄는 일처럼 index.ts가 갖고 있는 채널 */
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean, more: Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>>): void {
-    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner) })
+    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner), ...portChannels(() => ports, (id): id is string => isId(id) && serverIds().includes(id)) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -303,9 +326,16 @@ export function createServices(onSettings: () => void) {
 
     /** 잠자기, 끄기 */
   const monitorPower = {
-    sleep: (): void => monitor?.sleep(),
-    wake: (): void => monitor?.wake(),
+    sleep: (): void => {
+      monitor?.sleep()
+      ports?.sleep()
+    },
+    wake: (): void => {
+      monitor?.wake()
+      ports?.wake()
+    },
     stop: (): void => {
+      ports?.stop()
       monitor?.stop()
       history.stop()
     }

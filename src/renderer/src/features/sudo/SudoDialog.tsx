@@ -21,7 +21,8 @@ const WORK: Record<AdminVerb, { title: string; button: string; body: string }> =
   // 지울 것은 다음 창에서 보고 확인한다
   delete: { title: '관리자 권한이 필요해요', button: '관리자 권한으로 보기', body: '일반 권한으로는 삭제할 수 없어요. 지울 것을 관리자 권한으로 먼저 살펴봐요.' },
   upload: { title: '관리자 권한으로 업로드할까요?', button: '관리자 권한으로 업로드', body: '일반 권한으로는 이 폴더에 쓸 수 없어요. 새로 올린 것은 root 소유가 돼요.' },
-  download: { title: '관리자 권한으로 다운로드할까요?', button: '관리자 권한으로 다운로드', body: '' }
+  download: { title: '관리자 권한으로 다운로드할까요?', button: '관리자 권한으로 다운로드', body: '' },
+  ports: { title: '관리자 권한으로 이름을 볼까요?', button: '관리자 권한으로 보기', body: '다른 계정이 연 포트의 프로그램 이름은 일반 권한으로 볼 수 없어요.' }
 }
 
 const titleOf = (ask: SudoAsk | null): string => {
@@ -100,7 +101,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
     setTyped(false)
     setBusy(true)
     setError(undefined)
-    const result = await api.files.unlock(ask.serverId, value)
+    const result = await (ask.unlock ?? ((password: string) => api.files.unlock(ask.serverId, password)))(value)
     // 기다리는 동안 취소했다
     if (useSudo.getState().asking !== ask) return
     setBusy(false)
@@ -161,11 +162,16 @@ function Target({ ask: { path, save, work, transfer }, server }: { ask: SudoAsk;
     <dl className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-1 rounded-md border border-line bg-bg px-3 py-2.5 text-small">
       <dt className="text-ink-muted">서버</dt>
       <dd className="break-all">{server}</dd>
-      <dt className="text-ink-muted">{save ? '파일' : work === 'upload' ? '올릴 곳' : work === 'download' ? '받을 것' : work ? '자리' : '여는 곳'}</dt>
-      <dd className="font-mono break-all">
-        {revealed(path)}
-        {work === 'download' && transfer && transfer.items.length > 1 && <span className="font-sans"> 외 {(transfer.items.length - 1).toLocaleString('ko-KR')}개</span>}
-      </dd>
+      {/* 포트의 이름 보기는 경로가 없다 */}
+      {work !== 'ports' && (
+        <>
+          <dt className="text-ink-muted">{save ? '파일' : work === 'upload' ? '올릴 곳' : work === 'download' ? '받을 것' : work ? '자리' : '여는 곳'}</dt>
+          <dd className="font-mono break-all">
+            {revealed(path)}
+            {work === 'download' && transfer && transfer.items.length > 1 && <span className="font-sans"> 외 {(transfer.items.length - 1).toLocaleString('ko-KR')}개</span>}
+          </dd>
+        </>
+      )}
       {save && (
         <>
           <dt className="text-ink-muted">유지</dt>

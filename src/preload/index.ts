@@ -91,6 +91,9 @@ const monitoring: MonitoringBridge = {
   unwatch: call(INVOKE.overviewUnwatch),
   summaries: call(INVOKE.overviewSummaries),
   history: call(INVOKE.monitoringHistory),
+  portNames: call(INVOKE.overviewPortNames),
+  portUnlock: call(INVOKE.overviewPortUnlock),
+  portCancel: call(INVOKE.overviewPortCancel),
   onOverview: (cb) => listen(EVENTS.overviewChanged, cb),
   onSummary: (cb) => listen(EVENTS.summaryChanged, cb)
 }

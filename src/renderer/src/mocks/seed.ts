@@ -100,7 +100,7 @@ export function makeSnapshot(id: string, readAt: number): ServerSnapshot {
     memory: { used: spec.memory[0] * GB, total: spec.memory[1] * GB },
     disks: spec.disks.map(([mount, used, total]) => ({ mount, used: used * GB, total: total * GB })),
     network: { rxPerSec: spec.rxMB * MB, txPerSec: spec.rxMB * 0.3 * MB },
-    ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, address })),
+    ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, addresses: [address] })),
     containers:
       spec.containers === 'no-permission'
         ? { kind: 'no-permission' }

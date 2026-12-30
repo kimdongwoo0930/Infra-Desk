@@ -92,5 +92,9 @@ export const overview: InfraDeskApi['overview'] = {
       overviewWatchers.delete(send)
     }
   },
-  summaries: (cb) => summaryChannel.subscribe(cb)
+  summaries: (cb) => summaryChannel.subscribe(cb),
+  // 예시의 포트는 이름을 다 안다
+  portNames: async () => ({ ok: true, value: 'done' }),
+  portUnlock: async () => ({ ok: true, value: true }),
+  portCancel: async () => {}
 }

@@ -13,7 +13,7 @@ import { createData } from '../../src/main/store/dataService'
 import { testCipher } from '../../src/main/store/testCipher'
 import { INVOKE } from '../../src/shared/bridge/bridge'
 import { quitChannels } from '../../src/main/quit/channels'
-import { monitorChannels } from '../../src/main/ipc/monitorHandlers'
+import { monitorChannels, portChannels } from '../../src/main/ipc/monitorHandlers'
 import { transferChannels } from '../../src/main/ipc/transferHandlers'
 import { tempDir } from '../helpers/temp'
 
@@ -71,7 +71,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null, async () => null)), ...Object.keys(quitChannels({} as never)), ...Object.keys(monitorChannels({} as never, 1))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null, async () => null)), ...Object.keys(quitChannels({} as never)), ...Object.keys(monitorChannels({} as never, 1)), ...Object.keys(portChannels(() => undefined, (_id): _id is string => true))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 
@@ -139,4 +139,14 @@ test('서버를 지우기 직전에 열린 탭의 세션을 끝낼 틈을 준다
   await handlers[INVOKE.serversRemove](made.value.id)
   assert.deepEqual(seen, [`${made.value.id}:true`])
   assert.equal(data.servers.get(made.value.id), undefined)
+})
+
+test('열린 포트의 비밀번호: 모르는 서버, 빈 것, 긴 것, 줄바꿈이 든 것은 넘기지 않는다', () => {
+  const got: string[] = []
+  const channels = portChannels(() => ({ unlock: (_id: string, password: Buffer) => void got.push(password.toString()) }) as never, (id): id is string => id === 'a')
+  const unlock = channels[INVOKE.overviewPortUnlock]
+  for (const bad of [['b', 'pw'], ['a', ''], ['a', 'a\nb'], ['a', 'a\0'], ['a', 'x'.repeat(5000)], ['a', 1], [1, 'pw']]) unlock(bad[0], bad[1])
+  assert.deepEqual(got, [])
+  unlock('a', 'pw')
+  assert.deepEqual(got, ['pw'])
 })
