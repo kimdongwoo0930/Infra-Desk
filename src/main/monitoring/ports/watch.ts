@@ -373,7 +373,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
       const server = serverOf(id)
       // 차례를 기다리는 동안 화면을 잠가도 무효가 되게 지금 맡긴다
       const got = server && admin.receive(server, password)
-      const wanted = (): boolean => asking.get(id) === mine && got!.valid()
+      const wanted = (): boolean => asking.get(id) === mine && (got?.valid() ?? false)
       try {
         return await byUser(id, async (server, entry): Promise<Result<true>> => {
           if (!wanted()) return fail('그만뒀어요')

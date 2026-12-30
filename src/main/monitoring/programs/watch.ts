@@ -137,6 +137,11 @@ export function createProgramsWatch({ server: serverOf, connection, info, log, c
       return false
     }
     const first = !mac && !entry.before
+    // 탭을 다시 열거나 다시 보인 때. CPU를 낼 두 번째 읽기까지 앞의 표를 둔다
+    if (first && entry.view.programs) {
+      entry.before = sample
+      return true
+    }
     const processes = measure(sample, entry.before)
     entry.before = mac ? undefined : sample
 

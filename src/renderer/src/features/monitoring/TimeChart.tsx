@@ -82,10 +82,10 @@ export const TimeChart = memo(function TimeChart({ summary, axis, range, buckets
   let taken = -Infinity
   const ticks = timeTicks(axis.from, axis.to, range).flatMap(({ at: time, label }) => {
     const px = x(time)
-    // 양 끝의 글이 잘리지 않게
-    const anchor: 'start' | 'middle' | 'end' = px < LEFT + 20 ? 'start' : px > LEFT + plot - 20 ? 'end' : 'middle'
+    // 오른쪽 끝의 글만 잘린다. 왼쪽은 세로축 자리가 있어 가운데에 맞춘다
+    const anchor: 'middle' | 'end' = px > LEFT + plot - 20 ? 'end' : 'middle'
     const wide = label.length * CHAR
-    const start = anchor === 'start' ? px : anchor === 'end' ? px - wide : px - wide / 2
+    const start = anchor === 'end' ? px - wide : px - wide / 2
     if (start < taken + tickGap) return []
     taken = start + wide
     return [{ time, label, px, anchor }]

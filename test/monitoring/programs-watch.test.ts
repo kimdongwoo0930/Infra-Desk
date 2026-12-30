@@ -95,4 +95,21 @@ test('두 번 읽어 CPU를 내고, 계정은 처음 보는 것만 묻고, 안 �
   assert.ok(logged.every((entry) => entry.requester === 'app' && entry.risk === 'read'))
   close()
   assert.equal(await pass(60_000), false)
+
+  // 다시 열면 CPU를 낼 두 번째 읽기까지 앞의 표를 둔다
+  const before = row()
+  const seen = changes
+  watch.want('a', () => true)
+  skew += 1000
+  for (const timer of timers.filter((x) => x.live && x.due <= mono())) {
+    timer.live = false
+    timer.work()
+  }
+  await until(() => timers.some((x) => x.live), '첫 읽기', 10_000)
+  assert.deepEqual([changes, row()], [seen, before])
+  total += 400
+  used += 200
+  write()
+  assert.ok(await pass(1000))
+  assert.equal(row().cpu, 50)
 })
