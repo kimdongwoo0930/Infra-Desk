@@ -200,3 +200,54 @@ test('홈에 보낼 %: CPU, 메모리, "/"의 디스크', async () => {
   await h.run(2000)
   assert.deepEqual(h.monitor.summary('a'), { readAt: h.monitor.summary('a')!.readAt, cpuPercent: 10, memoryPercent: 25, diskPercent: 50 })
 })
+
+test('느린 읽기가 시간을 넘긴 서버: 10분 쉬고, 또 넘기면 다시 연결해도 읽지 않는다. 앞의 디스크 값은 둔다', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  h.monitor.want('a', 5000)
+  await h.run(10_000)
+  const now = () => h.monitor.overview('a').snapshot!
+  const readAt = now().disksAt
+  assert.equal(now().disksFailed, undefined)
+  h.state.disks = 'timeout'
+  h.slows.length = 0
+  await h.run(60_000)
+  assert.equal(h.slows.length, 1)
+  assert.deepEqual([now().disksFailed, now().disksAt, now().disks?.length, h.monitor.summary('a')!.diskPercent], [true, readAt, 1, undefined])
+  await h.run(9 * 60_000)
+  assert.equal(h.slows.length, 1)
+  await h.run(2 * 60_000)
+  assert.equal(h.slows.length, 2)
+  // 다시 연결해도 서버의 것은 기억한다
+  h.down('a', { kind: 'unreachable', since: 0, reason: 'timeout', detail: '', hints: [] })
+  h.monitor.sync()
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(3 * 3_600_000)
+  assert.equal(h.slows.length, 2)
+})
+
+test('빠른 읽기가 이어서 시간을 넘기면 간격을 두 배씩 5분까지. 한 번 되면 원래대로', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  h.monitor.want('a', 5000)
+  await h.run(11_000)
+  h.state.hang = true
+  h.reads.length = 0
+  await h.run(1_300_000)
+  assert.deepEqual(gaps(h.reads).slice(0, 8), [5, 10, 20, 40, 80, 160, 300, 300])
+  // 다시 보기 시작해도 당기지 않는다
+  const count = h.reads.length
+  h.monitor.poke('a')
+  await h.run(2000)
+  assert.equal(h.reads.length, count)
+  // 간격을 늘린 동안의 줄은 그만큼을 덮는다
+  assert.equal(h.lines.at(-1)!.line.intervalMin, 5)
+  h.state.hang = false
+  await h.run(300_000)
+  h.reads.length = 0
+  await h.run(20_000)
+  assert.deepEqual(gaps(h.reads), [5, 5, 5])
+})

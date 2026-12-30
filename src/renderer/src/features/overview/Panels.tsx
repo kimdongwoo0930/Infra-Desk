@@ -42,15 +42,16 @@ const Unread = () => <Empty>아직 읽지 않았어요</Empty>
 const rootFirst = (a: DiskUsage, b: DiskUsage): number => Number(b.mount === '/') - Number(a.mount === '/') || a.mount.localeCompare(b.mount)
 
 export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale: boolean }) {
-  const { disks } = snapshot
+  const { disks, disksFailed } = snapshot
   if (!disks)
     return (
       <Card title="디스크">
-        <Unread />
+        {disksFailed ? <Empty>디스크를 읽지 못했어요</Empty> : <Unread />}
       </Card>
     )
+  const old = stale || disksFailed
   return (
-    <Card title="디스크" sub={stale ? '마지막 값' : `마운트 ${disks.length}개`}>
+    <Card title="디스크" sub={old ? '마지막 값' : `마운트 ${disks.length}개`}>
       <Folded items={[...disks].sort(rootFirst)} label="마운트">
         {(disk) => {
           const percent = percentOf(disk.used, disk.total)
@@ -68,13 +69,13 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
                   </span>
                 </span>
               </p>
-              <UsageBar label={`${disk.mount} 사용률`} percent={percent} stale={stale} />
-              {inodes > inodeNoteOver && <p className={cx('mt-1 text-small', stale ? 'text-ink-muted' : 'text-warning')}>파일 개수 한도 {inodes}%</p>}
+              <UsageBar label={`${disk.mount} 사용률`} percent={percent} stale={old} />
+              {inodes > inodeNoteOver && <p className={cx('mt-1 text-small', old ? 'text-ink-muted' : 'text-warning')}>파일 개수 한도 {inodes}%</p>}
             </li>
           )
         }}
       </Folded>
-      {stale && <p className="mt-2 text-small text-ink-muted">{clock(snapshot.readAt)}에 읽은 값이에요</p>}
+      {old && <p className="mt-2 text-small text-ink-muted">{clock(snapshot.disksAt ?? snapshot.readAt)}에 읽은 값이에요</p>}
     </Card>
   )
 }

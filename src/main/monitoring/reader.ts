@@ -12,7 +12,9 @@ import { values } from './rates'
 import type { Sample } from './sample'
 
 /** sample은 기록의 평균을 내는 데만. 화면에는 보내지 않는다 */
-export type FastRead = MetricsReading & { sample?: Sample }
+export type FastRead = MetricsReading & { sample?: Sample; timedOut?: true }
+/** 'timeout'은 서버에 멈춘 프로세스가 남았을 수 있는 것이라 다른 실패와 나눈다 */
+export type SlowRead = DiskUsage[] | 'timeout' | undefined
 
 export interface ReaderOptions {
   /** log에는 failuresOnly로 감싼 것을 준다 */
@@ -26,20 +28,18 @@ export type Reader = ReturnType<typeof createReader>
 export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: ReaderOptions) {
   let before: Sample | undefined
   let fast: Promise<FastRead> | undefined
-  let slow: Promise<DiskUsage[] | undefined> | undefined
+  let slow: Promise<SlowRead> | undefined
 
-  async function run(command: Command, signal: AbortSignal, timeoutMs: number): Promise<string | undefined> {
-    const result = await runCommand(target, command, { signal, timeoutMs, maxBytes: readMaxBytes })
-    return result.ok ? result.stdout : undefined
-  }
+  const run = (command: Command, signal: AbortSignal, timeoutMs: number) => runCommand(target, command, { signal, timeoutMs, maxBytes: readMaxBytes })
 
   async function readFast(signal: AbortSignal): Promise<FastRead> {
     // 명령의 출력이 앞에 쌓이지 않았을 때 잰다
     const response = await target.connection.roundTrip(roundTripTimeoutMs)
     const sent = performance.now() / 1000
-    const stdout = await run(fastCommand(mac), signal, fastReadTimeoutMs)
+    const result = await run(fastCommand(mac), signal, fastReadTimeoutMs)
+    const stdout = result.ok ? result.stdout : undefined
     const sample = stdout === undefined ? undefined : (mac ? parseMac : parseLinux)(stdout)
-    const reading: FastRead = { readAt: Date.now(), ok: sample !== undefined, ...(response !== undefined && { responseMs: response }) }
+    const reading: FastRead = { readAt: Date.now(), ok: sample !== undefined, ...(!result.ok && result.code === 'timeout' && { timedOut: true as const }), ...(response !== undefined && { responseMs: response }) }
     if (!sample) return reading
     // 서버의 시계를 못 읽었으면 이 컴퓨터의 단조 시계로
     sample.time ??= sent
@@ -53,9 +53,12 @@ export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: Rea
   return {
     /** 읽는 중이면 그 읽기를 같이 기다린다 */
     fast: (signal: AbortSignal): Promise<FastRead> => (fast ??= readFast(signal).finally(() => (fast = undefined))),
-    slow: (signal: AbortSignal): Promise<DiskUsage[] | undefined> =>
+    slow: (signal: AbortSignal): Promise<SlowRead> =>
       (slow ??= run(slowCommand(mac), signal, slowReadTimeoutMs)
-        .then((stdout) => (stdout === undefined ? undefined : (mac ? parseMacDisks : parseLinuxDisks)(stdout)))
+        .then((result): SlowRead => {
+          if (result.ok) return (mac ? parseMacDisks : parseLinuxDisks)(result.stdout)
+          return result.code === 'timeout' ? 'timeout' : undefined
+        })
         .finally(() => (slow = undefined)))
   }
 }

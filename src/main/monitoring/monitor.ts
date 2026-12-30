@@ -5,7 +5,7 @@ import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
 import { isMacOs } from '../commands/server/mac/facts'
-import { diskRecordEveryMs, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, wakeReadDelayMs } from '../config/monitoring'
+import { diskRecordEveryMs, fastBackoffMaxMs, fastTimeoutsBeforeBackoff, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, slowRetryAfterTimeoutMs, wakeReadDelayMs } from '../config/monitoring'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { createAverage } from './history/average'
 import { toPoint, type Line } from './history/format'
@@ -69,6 +69,13 @@ interface Entry {
   /** 이어서 실패한 읽기와, 응답 시간을 못 잰 수 */
   misses: number
   rttMisses: number
+  /** 시간을 넘긴 수와 디스크를 다시 읽을 수 있는 때(mono). 다시 연결해도 서버의 것은 남아서 서버마다 기억한다 */
+  fastTimeouts: number
+  slowTimeouts: number
+  slowAfter: number
+  /** 마지막 느린 읽기가 안 됐다. disksAt은 쥔 디스크 값을 읽은 때 */
+  slowFailed: boolean
+  disksAt?: number
   recent: MetricPoint[]
   recordedAt?: number
   disksRecordedAt?: number
@@ -87,10 +94,16 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     const all = [...(wants.get(id) ?? [])].map((every) => (typeof every === 'function' ? every() : every)).filter((ms) => ms !== undefined)
     return all.length > 0 ? Math.min(...all) : undefined
   }
-  const interval = (id: string): number => Math.min(wanted(id) ?? Infinity, normalMs())
+  const interval = (id: string): number => {
+    const base = Math.min(wanted(id) ?? Infinity, normalMs())
+    const late = (entries.get(id)?.fastTimeouts ?? 0) - fastTimeoutsBeforeBackoff + 1
+    // 답이 늦는 서버는 덜 자주. 원래 간격이 상한보다 길면 그대로
+    return late > 0 ? Math.max(base, Math.min(base * 2 ** late, fastBackoffMaxMs)) : base
+  }
+  const backingOff = (entry: Entry): boolean => entry.fastTimeouts >= fastTimeoutsBeforeBackoff
 
   function create(id: string): Entry {
-    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, recent: [], average: createAverage() }
+    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, slowFailed: false, recent: [], average: createAverage() }
     entries.set(id, entry)
     // 껐다 켜도 작은 그래프가 이어지게
     void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((lines) => {
@@ -162,19 +175,22 @@ export function createMonitor({ servers, connection, status, info, reader, setti
   function record(id: string, entry: Entry, gap: Line['gap'], tickMs: number): void {
     const now = clock.now()
     const { normalMin } = settings()
+    // 간격을 늘린 동안의 줄은 그만큼을 덮는다. 안 그러면 줄 사이가 "앱 꺼짐"으로 보인다
+    const covers = backingOff(entry) ? Math.min(60, Math.max(normalMin, Math.ceil(tickMs / minuteMs))) : normalMin
     if (!recordDue(entry.recordedAt, now, normalMin, tickMs / secondMs)) return
     let line: Line
     if (entry.average.empty || !entry.connection) {
       if (!gap) return
       entry.average.reset()
-      line = { at: now, intervalMin: normalMin, values: {}, gap }
+      line = { at: now, intervalMin: covers, values: {}, gap }
     } else {
       // 간격이 늦어질 수 있어 두 배까지 견준다
       const { values, cpuMax } = entry.average.take(normalMin * 60 * 2)
-      const disks = entry.snapshot?.disks
+      // 읽지 못하는 동안의 디스크는 옛 값이라 적지 않는다
+      const disks = entry.slowFailed ? undefined : entry.snapshot?.disks
       const root = disks?.find((d) => d.mount === '/')
       if (root) values.disk = (root.used / root.total) * 100
-      line = { at: now, intervalMin: normalMin, values, ...(cpuMax !== undefined && { cpuMax }) }
+      line = { at: now, intervalMin: covers, values, ...(cpuMax !== undefined && { cpuMax }) }
       const since = entry.disksRecordedAt === undefined ? Infinity : now - entry.disksRecordedAt
       if (disks?.length && (since >= diskRecordEveryMs || since < 0)) {
         line.disks = disks.map((d) => [d.mount, d.used, d.total])
@@ -244,7 +260,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       entry.reader = reader(id, entry.connection, isMacOs(known.os))
     }
     const { reader: from, stop } = entry
-    const every = interval(id)
+    let every = interval(id)
     entry.reading = true
     entry.startedAt = clock.mono()
     slow(id, entry, every)
@@ -252,12 +268,15 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     // 그사이 연결이 바뀌었거나 그만뒀다
     if (entry.stop !== stop || stop.signal.aborted || entries.get(id) !== entry) return
     entry.reading = false
+    if (got?.timedOut) entry.fastTimeouts++
+    else if (got?.ok) entry.fastTimeouts = 0
+    every = interval(id)
     // 막 붙었거나 간격이 길면 1초 뒤 한 번 더 읽어야 비율이 나온다
     const pair = !entry.second && (!entry.primed || every > maxGapSec * secondMs)
     entry.second = pair && got?.ok === true
     entry.primed = true
     if (got) {
-      const { sample, ...reading } = got
+      const { sample, timedOut: _, ...reading } = got
       // 짝의 첫 읽기에 비율이 없으면 앞의 값을 잠깐 그대로 둔다
       if (!entry.second || !entry.snapshot) show(id, entry, reading)
       if (got.ok) entry.average.add(reading, sample)
@@ -269,7 +288,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
 
   function slow(id: string, entry: Entry, tickMs: number): void {
     const every = wanted(id) === undefined ? normalMs() : slowReadWatchedMs
-    if (entry.slowing || !entry.reader || clock.mono() - entry.slowAt < every - tickMs / 2) return
+    if (entry.slowing || !entry.reader || clock.mono() < entry.slowAfter || clock.mono() - entry.slowAt < every - tickMs / 2) return
     const { reader: from, stop } = entry
     entry.slowing = true
     entry.slowAt = clock.mono()
@@ -277,12 +296,17 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       .slow(stop.signal)
       .catch(() => undefined)
       .then((disks) => {
+        // 연결이 바뀌었어도 서버에 남은 것은 센다
+        if (disks === 'timeout') entry.slowAfter = ++entry.slowTimeouts > 1 ? Infinity : clock.mono() + slowRetryAfterTimeoutMs
         if (entry.stop !== stop || entries.get(id) !== entry) return
         entry.slowing = false
+        entry.slowFailed = !Array.isArray(disks)
         // 실패하면 앞의 값을 둔다
-        if (!disks) return
-        entry.snapshot = { readAt: clock.now(), facts: {}, ...entry.snapshot, disks }
-        changed(id)
+        if (Array.isArray(disks)) {
+          entry.disksAt = clock.now()
+          entry.snapshot = { readAt: clock.now(), facts: {}, ...entry.snapshot, disks }
+        }
+        if (entry.snapshot) changed(id)
       })
   }
 
@@ -309,7 +333,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
   /** 다시 보이거나 막 보기 시작했다. 읽은 지 1초가 지났으면 바로 */
   function poke(id: string): void {
     const entry = entries.get(id)
-    if (!entry?.connection || entry.reading || stopped || asleep) return plan(id)
+    if (!entry?.connection || entry.reading || stopped || asleep || backingOff(entry)) return plan(id)
     entry.cancel?.()
     entry.cancel = clock.after(Math.max(0, entry.startedAt + pairGapMs - clock.mono()), () => {
       entry.cancel = undefined
@@ -372,7 +396,9 @@ export function createMonitor({ servers, connection, status, info, reader, setti
 
     overview(id: string): ServerOverview {
       const entry = entries.get(id)
-      return { snapshot: entry?.snapshot ?? null, lastHour: entry?.recent ?? [], attempts: attempts(id) }
+      const held = entry?.snapshot
+      const snapshot = held ? { ...held, ...(entry.disksAt !== undefined && { disksAt: entry.disksAt }), ...(entry.slowFailed && { disksFailed: true as const }) } : null
+      return { snapshot, lastHour: entry?.recent ?? [], attempts: attempts(id) }
     },
 
     summary(id: string): ServerSummary | null {
@@ -380,7 +406,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       // 연결이 없으면 옛 값을 지금 값처럼 보이지 않게
       if (!snapshot || !entries.get(id)?.connection) return null
       const { cpuPercent, memory, disks } = snapshot
-      const root = disks?.find((d) => d.mount === '/')
+      const root = entries.get(id)!.slowFailed ? undefined : disks?.find((d) => d.mount === '/')
       return {
         readAt: snapshot.readAt,
         ...(cpuPercent !== undefined && { cpuPercent }),

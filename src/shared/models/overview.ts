@@ -64,6 +64,10 @@ export interface ServerSnapshot {
   cpuPercent?: number
   memory?: { used: number; total: number }
   disks?: DiskUsage[]
+  /** disks를 읽은 때. 다른 값보다 덜 자주 읽는다 */
+  disksAt?: number
+  /** 마지막으로 디스크를 읽지 못했다. disks가 있으면 앞의 값이다 */
+  disksFailed?: boolean
   network?: { rxPerSec: number; txPerSec: number }
   ports?: OpenPort[]
   containers?: ContainerSummary

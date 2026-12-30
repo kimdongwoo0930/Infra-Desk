@@ -16,3 +16,6 @@ export const commandLogReadBytes = 64 * 1024
 export const commandLogNameMaxChars = 64
 /** 켜 둔 채 날짜가 바뀌었는지 보는 간격(ms) */
 export const commandLogCleanupCheckMs = 60 * 60_000
+
+/** 주기 읽기의 실패를 서버와 명령마다 한 시간에 이만큼까지 적는다. 실패와 성공을 번갈아 하면 하루 한도가 찬다 */
+export const failureLinesPerHour = 4

@@ -13,6 +13,7 @@ import { runCommand } from '../../src/main/commands/run'
 import { parseLinux } from '../../src/main/monitoring/parseLinux'
 import { createReader } from '../../src/main/monitoring/reader'
 import { openVerified } from '../../src/main/ssh/connection/client'
+import type { DiskUsage } from '../../src/shared/models/overview'
 import { CONTAINER, linux, root, SERVER_KEY, SERVER_PORT, skip } from './at'
 
 async function ready(t: TestContext) {
@@ -71,7 +72,7 @@ test('디스크: "/"는 있고, tmpfs는 없고, 두 곳에 붙인 볼륨은 하
   const raw = await runCommand(target, slowCommand(false), { signal })
   assert.ok(raw.ok)
   console.log(raw.stdout)
-  const disks = (await reader.slow(signal))!
+  const disks = (await reader.slow(signal)) as DiskUsage[]
   const mounts = disks.map((d) => d.mount)
   const top = disks.find((d) => d.mount === '/')!
   assert.equal(top.total, number('stat -f -c %S /') * number('stat -f -c %b /'))

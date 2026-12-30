@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { runCommand, type Command, type Target } from '../../src/main/commands/run'
 import type { CommandEntry } from '../../src/main/log/record'
 
@@ -48,4 +50,32 @@ test('성공, 거절, 너무 큼, 시간 넘김, 취소, 이미 끊긴 연결', 
   )
   assert.deepEqual(Object.keys(entries[0]!).sort(), ['command', 'exit', 'label', 'ms', 'requester', 'result', 'risk', 'server'])
   assert.ok(!JSON.stringify(entries).includes('secret-in-error'))
+})
+
+test('끝난 명령은 출력을 쥐지 않는다. 닫히지 않는 채널에 뒤에 온 글도', async () => {
+  setFlagsFromString('--expose-gc')
+  const gc = runInNewContext('gc') as () => void
+  // 채널은 닫아도 'close'가 오지 않아 귀가 남는다
+  const fake = channel()
+  const target: Target = {
+    server: { id: 'a', name: 'b' },
+    log: { record: () => {} },
+    connection: { channel: async () => fake as unknown as Awaited<ReturnType<Target['connection']['channel']>> }
+  }
+  const stop = new AbortController()
+  const done = runCommand(target, command, { signal: stop.signal })
+  await new Promise(setImmediate)
+  const send = (): WeakRef<Buffer> => {
+    const data = Buffer.alloc(1024 * 1024)
+    fake.emit('data', data)
+    return new WeakRef(data)
+  }
+  const before = send()
+  stop.abort()
+  await done
+  const after = send()
+  await new Promise(setImmediate)
+  gc()
+  assert.deepEqual([before.deref(), after.deref()], [undefined, undefined])
+  assert.ok(fake.listenerCount('data') > 0)
 })

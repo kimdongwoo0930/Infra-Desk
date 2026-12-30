@@ -92,6 +92,8 @@ function send(
       done = true
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
+      // 닫히지 않는 채널이 귀를 통해 붙들고 있을 수 있다
+      out.length = 0
       try {
         // 그만둘 때 서버의 글이 알게
         if (keepStdin) channel?.end()
@@ -130,7 +132,7 @@ function send(
         // 기다리다 그만둔 뒤에 열렸으면 바로 닫는다
         if (done) return void opened.close()
         opened
-          .on('data', (data: Buffer) => count(data) && out.push(data))
+          .on('data', (data: Buffer) => !done && count(data) && out.push(data))
           .on('exit', (code: number | null) => (exit = code))
           .on('error', () => {})
           // 답이 빠르면 'exit'는 여기 붙기 전에 지나간다. ssh2는 'close'에도 종료 코드를 준다

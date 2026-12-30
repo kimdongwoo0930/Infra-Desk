@@ -10,6 +10,7 @@ import type { CommandEntry } from '../../src/main/log/record'
 import { failuresOnly } from '../../src/main/log/failuresOnly'
 import { createReader } from '../../src/main/monitoring/reader'
 import { openVerified } from '../../src/main/ssh/connection/client'
+import type { DiskUsage } from '../../src/shared/models/overview'
 import { practiceSshd, skipSshd } from '../helpers/sftp-sshd'
 
 async function connection(t: TestContext) {
@@ -37,7 +38,7 @@ test('이 Mac의 값을 읽는다', { skip: skipSshd || process.platform !== 'da
   assert.ok(second.network && second.diskIo)
   const sysctl = (name: string): number => Number(execFileSync('sysctl', ['-n', name], { encoding: 'utf8' }))
   assert.deepEqual([second.cores, second.memory!.total], [sysctl('hw.ncpu'), sysctl('hw.memsize')])
-  const disks = (await reader.slow(signal))!
+  const disks = (await reader.slow(signal)) as DiskUsage[]
   assert.equal(disks[0]!.mount, '/')
   assert.ok(disks.every((d) => d.total > 0 && d.used <= d.total && !d.mount.startsWith('/System/')))
   assert.equal(logged.length, 0)
