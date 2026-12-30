@@ -3,7 +3,7 @@ import type { Settings } from '../models/settings'
 
 /** 처음 켰을 때의 값. 바꿔도 이미 저장한 설정은 그대로다 */
 export const DEFAULT_SETTINGS: Settings = {
-  version: 5,
+  version: 6,
   general: {
     theme: null,
     leftPanel: true,
@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: Settings = {
     leftWidth: 240,
     rightWidth: 300,
     restoreSession: true,
+    homeView: 'table',
     updateCheckHours: 6
   },
   servers: { checkTimeoutSec: 10, idleCloseMin: 5, retryMaxMin: 5, keepaliveSec: 30 },

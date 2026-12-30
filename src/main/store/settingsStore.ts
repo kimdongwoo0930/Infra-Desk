@@ -26,6 +26,11 @@ const addCheckLines = (old: Raw): Raw => {
   return { ...old, ...(isRecord(old['monitoring']) && { monitoring: { cpuCheckPercent, memoryCheckPercent, diskCheckPercent, ...old['monitoring'] } }) }
 }
 
+const addHomeView = (old: Raw): Raw => ({
+  ...old,
+  ...(isRecord(old['general']) && { general: { homeView: DEFAULT_SETTINGS.general.homeView, ...old['general'] } })
+})
+
 export class SettingsStore {
   private readonly doc: JsonDoc<Settings>
   private readonly themePath: string
@@ -43,8 +48,8 @@ export class SettingsStore {
       parse: parseSettings,
       serialize: ({ version: _version, ...rest }) => rest,
       fallback: () => structuredClone(DEFAULT_SETTINGS),
-      // 1 → 2: 패널 폭이 생겼다. 2 → 3: 연결 신호 간격이 생겼다. 3 → 4: 받은 파일의 표시가 생겼다. 4 → 5: "확인할 것"의 선이 생겼다
-      migrations: { 1: (old: Raw) => ({ ...salvageSettings(old) }), 2: addKeepalive, 3: addMarkDownloads, 4: addCheckLines },
+      // 1 → 2: 패널 폭이 생겼다. 2 → 3: 연결 신호 간격이 생겼다. 3 → 4: 받은 파일의 표시가 생겼다. 4 → 5: "확인할 것"의 선이 생겼다. 5 → 6: 홈을 보는 방식이 생겼다
+      migrations: { 1: (old: Raw) => ({ ...salvageSettings(old) }), 2: addKeepalive, 3: addMarkDownloads, 4: addCheckLines, 5: addHomeView },
       startNote: '기본값으로 시작해요',
       write
     })

@@ -2,7 +2,7 @@ import type { ThemeName } from '../bridge/bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {
-  version: 5
+  version: 6
   general: {
     theme: ThemeName | null // null이면 첫 실행 화면
     leftPanel: boolean
@@ -10,6 +10,8 @@ export interface Settings {
     leftWidth: number
     rightWidth: number
     restoreSession: boolean
+    /** 홈의 "모든 서버"를 보는 방식 */
+    homeView: 'table' | 'cards'
     updateCheckHours: number
   }
   servers: { checkTimeoutSec: number; idleCloseMin: number; retryMaxMin: number; keepaliveSec: number }

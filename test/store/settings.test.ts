@@ -123,7 +123,7 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   const dir = tempDir()
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 1 }))
   assert.equal(open(dir).problems.length, 0)
-  assert.equal(file(dir).version, 5)
+  assert.equal(file(dir).version, 6)
   assert.equal(existsSync(join(dir, 'settings.json.v1.backup')), true)
 
   writeFileSync(join(dir, 'settings.json'), '{')
@@ -169,7 +169,7 @@ test('연결 신호 간격이 없던 파일은 기본값으로 채우고 다른 
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  assert.deepEqual(store.get(), { ...old, version: 5, servers: { ...old.servers, keepaliveSec: 30 } })
+  assert.deepEqual(store.get(), { ...old, version: 6, servers: { ...old.servers, keepaliveSec: 30 } })
   assert.equal(file(dir).servers.keepaliveSec, 30)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v2.backup'), 'utf8')).version, 2)
 })
@@ -191,7 +191,7 @@ test('0.0.3의 설정 파일을 열면 받은 파일의 표시만 켠 채로 더
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  const now = { ...old, version: 5, files: { ...old.files, markDownloads: true }, monitoring: { ...old.monitoring, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 } }
+  const now = { ...old, version: 6, general: { ...old.general, homeView: 'table' }, files: { ...old.files, markDownloads: true }, monitoring: { ...old.monitoring, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 } }
   assert.deepEqual(store.get(), now)
   assert.deepEqual(file(dir), now)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v3.backup'), 'utf8')).version, 3)
@@ -213,4 +213,17 @@ test('"확인할 것"의 선이 없던 4 파일은 90으로 채우고 바꾸기 
   assert.equal(problems.length, 0)
   assert.deepEqual(store.get().monitoring, { ...DEFAULT_SETTINGS.monitoring, keepDays: 30 })
   assert.equal(existsSync(join(dir, 'settings.json.v4.backup')), true)
+})
+
+test('홈을 보는 방식이 없던 5 파일은 표로 채우고, 고른 것은 다시 켜도 남는다. "하던 화면 이어가기"를 꺼도 같다', async () => {
+  const dir = tempDir()
+  const { homeView: _new, ...general } = DEFAULT_SETTINGS.general
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 5, general: { ...general, theme: 'light' } }))
+  const { store, problems } = open(dir)
+  assert.equal(problems.length, 0)
+  assert.deepEqual([store.get().general.homeView, store.get().general.theme], ['table', 'light'])
+  assert.equal(existsSync(join(dir, 'settings.json.v5.backup')), true)
+  await store.update({ general: { homeView: 'cards', restoreSession: false } })
+  await store.update({ general: { homeView: 'grid' } })
+  assert.equal(open(dir).store.get().general.homeView, 'cards')
 })
