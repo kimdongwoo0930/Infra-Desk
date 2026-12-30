@@ -20,7 +20,7 @@ for (const end = Date.now() + 10_000; Date.now() < end; ) {
 }
 `
 
-test('다른 프로세스가 안쪽 폴더를 쉬지 않고 만들고 지워도 던지지 않고, 늘 있는 파일은 늘 보인다', async (t) => {
+test('다른 프로세스가 안쪽 폴더를 쉬지 않고 만들고 지워도 던지지 않고, 늘 있는 파일은 늘 보인다', async () => {
   const dir = tempDir()
   writeFileSync(join(dir, 'kept'), '')
   const other = spawn(process.execPath, ['-e', churn, dir], { stdio: ['ignore', 'pipe', 'inherit'] })
