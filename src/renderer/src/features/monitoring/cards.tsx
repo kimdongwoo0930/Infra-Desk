@@ -6,7 +6,7 @@ import { cx } from '../../components/ui/cx'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { iowaitNoteOver, stealNoteOver } from '../../config/metrics'
 import { niceMax, rateAxis, stats } from '../../lib/chart'
-import { gigabytes, percentOf, rate, size } from '../../lib/format'
+import { percentOf, rate, size, usedOfTotal } from '../../lib/format'
 import { changed, PERIOD } from './changed'
 import { TimeChart, type ChartProps, type Series } from './TimeChart'
 import type { Loaded } from './useHistory'
@@ -110,7 +110,7 @@ export function MemoryCard(props: CardsData) {
   const swap = now?.swap
   const sub =
     data.range === '1h'
-      ? [ram && `${gigabytes(ram.used)} / ${gigabytes(ram.total)} GB`, swap && swap.used > 0 && `스왑 ${swap.used >= 1024 ** 3 ? `${gigabytes(swap.used)} GB` : `${Math.round(swap.used / 1024 ** 2)} MB`}`].filter(Boolean).join(' · ')
+      ? [ram && usedOfTotal(ram.used, ram.total), swap && swap.used > 0 && `스왑 ${size(swap.used)}`].filter(Boolean).join(' · ')
       : longSub(data)
   return (
     <Panel title="메모리" value={headline(data, 'memory', ram ? percentOf(ram.used, ram.total) : undefined, percent)} sub={sub}>
@@ -202,7 +202,7 @@ export function DiskPanel({ data, now, disks, old }: CardsData & { disks: DiskUs
                   {disk.mount}
                 </code>
                 <span className="ml-auto text-body whitespace-nowrap text-ink-secondary tabular-nums">
-                  {gigabytes(disk.used)} / {gigabytes(disk.total)} GB · <b className="text-ink">{percentOf(disk.used, disk.total)}%</b>
+                  {usedOfTotal(disk.used, disk.total)} · <b className="text-ink">{percentOf(disk.used, disk.total)}%</b>
                 </span>
               </p>
               <UsageBar label={`${disk.mount} 사용률`} percent={percentOf(disk.used, disk.total)} stale={old} />

@@ -31,8 +31,16 @@ const short = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(
 
 export const gigabytes = (bytes: number): string => short(bytes / GB)
 
-/** 1 GB부터 GB */
-export const size = (bytes: number): string => (bytes >= GB ? `${gigabytes(bytes)} GB` : `${Math.round(bytes / MB)} MB`)
+/** 1 GB부터 GB. 0이 아닌데 "0 MB"로 적지 않는다 */
+export const size = (bytes: number): string => (bytes >= GB ? `${gigabytes(bytes)} GB` : `${bytes > 0 ? Math.max(1, Math.round(bytes / MB)) : 0} MB`)
+
+/** "13.1 / 44.1 GB". 단위가 다르면 각각 적는다("300 MB / 44.1 GB") */
+export const usedOfTotal = (used: number, total: number): string => {
+  const first = size(used)
+  const second = size(total)
+  const [amount, unit] = first.split(' ')
+  return `${second.endsWith(` ${unit}`) ? amount : first} / ${second}`
+}
 
 /** reference로 단위를 정한다. 1 MB/s부터 MB/s */
 export const rate = (bytes: number, reference = bytes): string =>

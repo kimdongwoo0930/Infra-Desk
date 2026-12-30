@@ -6,7 +6,7 @@ import { Tip } from '../../components/ui/Tip'
 import { stealNoteOver } from '../../config/metrics'
 import { Sparkline, type SparkPoint } from '../../components/ui/Sparkline'
 import { recoverFocus } from '../../lib/focus'
-import { clock, duration, gigabytes, percentOf, rate } from '../../lib/format'
+import { clock, duration, percentOf, rate, size, usedOfTotal } from '../../lib/format'
 import { measureHistory } from '../../lib/history'
 import { useData } from '../../stores/data'
 import { openMonitoring } from '../../stores/ui'
@@ -86,9 +86,6 @@ export function Metrics({
   )
 }
 
-/** 1 GB가 안 되면 MB */
-const bytes = (value: number): string => (value >= 1024 ** 3 ? `${gigabytes(value)} GB` : `${Math.round(value / 1024 ** 2)} MB`)
-
 function build(
   snapshot: ServerSnapshot | null,
   history: MetricPoint[],
@@ -143,13 +140,13 @@ function build(
     },
     {
       title: '메모리',
-      ...(!stale && swap && swap.used > 0 && { tip: `스왑 ${bytes(swap.used)} / ${bytes(swap.total)}를 쓰고 있어요` }),
-      ...now(ram ? `${gigabytes(ram.used)} / ${gigabytes(ram.total)} GB` : '', percent(ram)),
+      ...(!stale && swap && swap.used > 0 && { tip: `스왑 ${size(swap.used)} / ${size(swap.total)}를 쓰고 있어요` }),
+      ...now(ram ? usedOfTotal(ram.used, ram.total) : '', percent(ram)),
       points: series((p) => p.memory)
     },
     {
       title: '디스크 (/)',
-      ...now(root ? `${gigabytes(root.used)} / ${gigabytes(root.total)} GB` : '', percent(root)),
+      ...now(root ? usedOfTotal(root.used, root.total) : '', percent(root)),
       points: series((p) => p.disk)
     },
     fourth

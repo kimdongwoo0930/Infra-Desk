@@ -6,7 +6,7 @@ import { cx } from '../../components/ui/cx'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Tip } from '../../components/ui/Tip'
 import { programFoldRows } from '../../config/lists'
-import { gigabytes } from '../../lib/format'
+import { size } from '../../lib/format'
 import { ordered, programKey, type ProgramSort } from '../../lib/programOrder'
 import { useUi } from '../../stores/ui'
 import { Panel } from './cards'
@@ -17,7 +17,6 @@ const SORTS: { value: ProgramSort; label: string }[] = [
 ]
 
 const share = (value: number | undefined): string => (value === undefined ? '—' : `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)}%`)
-const size = (bytes: number): string => (bytes >= 1024 ** 3 ? `${gigabytes(bytes)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
 
 export function Programs({ connected, programs, failed }: { connected: boolean; programs: ServerSnapshot['programs']; failed: boolean }) {
   const sort = useUi((s) => s.programSort)

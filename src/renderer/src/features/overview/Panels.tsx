@@ -12,7 +12,7 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { StatusDot } from '../../components/ui/StatusDot'
 import { Tip } from '../../components/ui/Tip'
 import { UsageBar } from '../../components/ui/UsageBar'
-import { clock, duration, gigabytes, monthDay, percentOf, sameDay } from '../../lib/format'
+import { clock, duration, monthDay, percentOf, sameDay, size } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { useData } from '../../stores/data'
 import { recoverFocus } from '../../lib/focus'
@@ -72,9 +72,9 @@ export function DiskCard({ snapshot, stale }: { snapshot: ServerSnapshot; stale:
                   {disk.mount}
                 </code>
                 <span className="ml-auto text-right text-body text-ink-secondary tabular-nums">
-                  <span className="whitespace-nowrap">{gigabytes(disk.used)} GB /</span>{' '}
+                  <span className="whitespace-nowrap">{size(disk.used)} /</span>{' '}
                   <span className="whitespace-nowrap">
-                    {gigabytes(disk.total)} GB · <b className="text-ink">{percent}%</b>
+                    {size(disk.total)} · <b className="text-ink">{percent}%</b>
                   </span>
                 </span>
               </p>
