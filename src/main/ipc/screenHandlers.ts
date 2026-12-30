@@ -2,7 +2,7 @@
 // 세션 이름은 여기서도 화면에 보내지 않는다. Electron을 가져오지 않는다
 import { INVOKE } from '../../shared/bridge/bridge'
 import type { RestoredScreen, ScreenLayout } from '../../shared/models/screen'
-import { fileTabPath } from '../../shared/rules/fileTab'
+import { screenTabKind } from '../../shared/rules/screenTab'
 import type { DataService } from '../store/dataService'
 import { parseLayout } from '../store/screenData'
 
@@ -17,14 +17,24 @@ export function createScreenHandlers(data: DataService) {
   function restore(): RestoredScreen {
     const layout = data.screen.get()
     const known = new Set(data.servers.list().map((server) => server.id))
-    const result: RestoredScreen = { after, view: layout.view && known.has(layout.view) ? layout.view : null, servers: {}, terminals: {}, suspect: data.screen.opening() }
+    const result: RestoredScreen = {
+      after,
+      view: layout.view && known.has(layout.view) ? layout.view : null,
+      servers: {},
+      terminals: {},
+      suspect: data.screen.opening(),
+      ...(layout.monitoringRange && { monitoringRange: layout.monitoringRange })
+    }
     after = 'reopen'
     for (const id of known) {
       const saved = data.terminal.tabs(id)
       const terminals = Object.fromEntries(saved.map(({ no, session }) => [`terminal-${no}`, { tmux: session !== undefined }]))
       const entry = layout.servers[id]
       // 끝난 셸과 열지 못한 탭은 기록이 없어서 빠진다
-      const tabs = (entry?.tabs ?? []).filter((tab) => tab === 'edit' || fileTabPath(tab) !== undefined || Object.hasOwn(terminals, tab))
+      const tabs = (entry?.tabs ?? []).filter((tab) => {
+        const kind = screenTabKind(tab)
+        return kind === 'terminal' ? Object.hasOwn(terminals, tab) : kind !== undefined
+      })
       // 모양을 적기 전에 꺼진 것
       tabs.push(...Object.keys(terminals).filter((tab) => !tabs.includes(tab)))
       const tree = entry?.tree

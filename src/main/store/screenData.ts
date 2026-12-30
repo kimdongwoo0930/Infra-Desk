@@ -4,13 +4,12 @@ import type { ScreenLayout, ServerLayout, TreeLayout } from '../../shared/models
 import { fileTabsMax, idMaxChars, openingMax, treeExpandedMax } from '../../shared/config/limits'
 import { fileTabPath } from '../../shared/rules/fileTab'
 import { isCleanPath } from '../../shared/rules/path'
+import { screenTabKind } from '../../shared/rules/screenTab'
 import { screenWriteDelayMs } from '../config/app'
 import { terminalsMax } from '../config/terminal'
 import { isRecord, JsonDoc, type Raw, type Report, type WriteText } from './jsonDoc'
 import { Queue } from './queue'
 
-/** 파일 탭 말고 되살릴 수 있는 탭. 아직 없는 기능의 탭은 적지 않는다 */
-export const SCREEN_TAB = /^(terminal-[1-9]\d{0,5}|edit|monitoring)$/
 /** 터미널 전부와 편집, 모니터링 하나씩과 파일 전부 */
 const TABS_MAX = terminalsMax + 2 + fileTabsMax
 const SERVERS_MAX = 1000
@@ -36,7 +35,7 @@ export function parseLayout(raw: unknown): ScreenLayout | null {
   for (const [id, entry] of Object.entries(raw['servers']).slice(0, SERVERS_MAX)) {
     if (!isKey(id) || !isRecord(entry) || !Array.isArray(entry['tabs'])) continue
     let files = 0
-    const tabs = [...new Set(entry['tabs'].filter((tab): tab is string => typeof tab === 'string' && (SCREEN_TAB.test(tab) || fileTabPath(tab) !== undefined)))]
+    const tabs = [...new Set(entry['tabs'].filter((tab): tab is string => typeof tab === 'string' && screenTabKind(tab) !== undefined))]
       .filter((tab) => fileTabPath(tab) === undefined || ++files <= fileTabsMax)
       .slice(0, TABS_MAX)
     const active = entry['active']

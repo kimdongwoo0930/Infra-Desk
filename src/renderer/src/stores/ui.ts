@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { HistoryRange, LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
+import { screenTabKind, type ScreenTabKind } from '../../../shared/rules/screenTab'
 import { api, features, terminalSupport } from '../api'
 import { confirmCloseFile } from '../features/editor/save'
 import { docKey, dropDoc, holdDocs, useDocs } from '../features/editor/store'
@@ -336,15 +337,20 @@ function applyScreen({ view, servers, terminals, after, suspect, monitoringRange
   const tabs: Record<string, ServerTabs> = {}
   for (const [serverId, layout] of Object.entries(servers)) {
     if (!layout.tabs.length) continue
+    // 종류마다 어떻게 되살리는지. 종류를 더하면 여기도 적어야 한다
+    const back: Record<ScreenTabKind, (id: string) => ServerTab | undefined> = {
+      edit: (id) => ({ id, kind: 'edit' }),
+      monitoring: (id) => (features.metrics ? { id, kind: 'monitoring' } : undefined),
+      file: (id) => (features.editor ? { id, kind: 'file', path: fileTabPath(id)!, dirty: false } : undefined),
+      terminal: (id) => ({ id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } })
+    }
     const restored = layout.tabs.flatMap((id): ServerTab[] => {
-      if (id === 'edit') return [{ id, kind: 'edit' }]
-      if (id === 'monitoring') return features.metrics ? [{ id, kind: 'monitoring' }] : []
-      const path = fileTabPath(id)
-      if (path !== undefined) return features.editor ? [{ id, kind: 'file', path, dirty: false }] : []
-      if (!id.startsWith('terminal-')) return []
-      return [{ id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } }]
+      const kind = screenTabKind(id)
+      const tab = kind && back[kind](id)
+      return tab ? [tab] : []
     })
-    tabs[serverId] = { serverId, tabs: [...freshTabs(serverId).tabs, ...restored], activeId: layout.active }
+    const all = [...freshTabs(serverId).tabs, ...restored]
+    tabs[serverId] = { serverId, tabs: all, activeId: all.some((tab) => tab.id === layout.active) ? layout.active : 'overview' }
   }
   useUi.setState({ tabs, view: view ? { kind: 'server', serverId: view } : { kind: 'home' } })
 }
@@ -373,7 +379,7 @@ function layoutOf({ view, beforeAdd, beforeSettings, tabs, monitoringRange }: Ui
     servers: Object.fromEntries(
       [...ids].map((id) => {
         const mine = tabs[id]
-        const written = mine?.tabs.filter((tab) => tab.kind === 'terminal' || tab.kind === 'edit' || tab.kind === 'file' || tab.kind === 'monitoring').map((tab) => tab.id)
+        const written = mine?.tabs.map((tab) => tab.id).filter((tabId) => screenTabKind(tabId) !== undefined)
         const tree = trees[id]
         return [id, { tabs: written ?? [], active: mine?.activeId ?? 'overview', ...(tree && { tree }) }]
       })
