@@ -2,7 +2,6 @@
 import { LoaderCircle, Terminal } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Server, ServerSnapshot, ServerStatus } from '../../../../shared/models'
-import type { ServerOverview } from '../../../../shared/models/overview'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { OffReason } from '../../components/ui/OffReason'
@@ -38,6 +37,8 @@ export function Overview({ server }: { server: Server }) {
   const loading = features.metrics && (!overview || (!snapshot && (shown.kind === 'connected' || shown.kind === 'checking')))
   const stale = shown.kind !== 'connected' && shown.kind !== 'checking'
   const keyChanged = status.kind === 'key-changed' || shown.kind === 'key-changed'
+  // 연결은 됐는데 값을 못 읽는 까닭. 지표의 "—"가 스크롤 없이 설명되게 그 위에 둔다
+  const unread = features.metrics && status.kind === 'connected' ? overview?.unread : undefined
 
   return (
     <div className="@container flex flex-col gap-4 p-7">
@@ -46,6 +47,12 @@ export function Overview({ server }: { server: Server }) {
       <ServerStatusBox server={server} status={shown} checking={checking} />
 
       <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} onOpen={(check) => openMonitoring(server.id, check.kind)} />
+
+      {unread && (
+        <p role="status" className="text-small text-warning">
+          {unreadText(unread)}
+        </p>
+      )}
 
       {loading ? (
         <>
@@ -56,7 +63,7 @@ export function Overview({ server }: { server: Server }) {
             {features.containers && <GhostCard title="컨테이너" rows={4} />}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
-          <Reading />
+          {!unread && <Reading />}
         </>
       ) : (
         <>
@@ -77,7 +84,7 @@ export function Overview({ server }: { server: Server }) {
             )}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>
-          {features.metrics && status.kind === 'connected' && <Refreshing unread={overview?.unread} />}
+          {features.metrics && status.kind === 'connected' && !unread && <Refreshing />}
         </>
       )}
     </div>
@@ -204,14 +211,8 @@ function Reading() {
   )
 }
 
-function Refreshing({ unread }: { unread: ServerOverview['unread'] }) {
+function Refreshing() {
   const seconds = useData((s) => s.settings?.monitoring.watchingSec)
-  if (unread)
-    return (
-      <p role="status" className="text-small text-warning">
-        {unreadText(unread)}
-      </p>
-    )
   return (
     <p className="flex items-center gap-2 text-small text-ink-muted">
       <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />
