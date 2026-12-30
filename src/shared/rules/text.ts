@@ -22,6 +22,8 @@ export const middled = (value: string, max: number): string => {
 
 /** 안 보이는 것: 제어·서식·사설·안 정해진 글자(C), 줄 바꿈, 화면에 그려지지 않는 글자, 점자 빈칸, 주석·자리 글자, 보통 빈칸이 아닌 빈칸 */
 const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffc]|(?! )\p{Zs}/gu
+/** 빈칸이나 안 보이는 글자뿐이다 */
+export const unseen = (value: string): boolean => value.replace(HIDDEN, '').trim() === ''
 /** 앞이 그림 글자(꾸밈·살색 붙은 것까지) */
 const AFTER_PICTURE = /\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?$/u
 /** 글자를 잇거나 떼는 데 U+200C·200D를 쓰는 글 */

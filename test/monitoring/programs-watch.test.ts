@@ -112,4 +112,15 @@ test('두 번 읽어 CPU를 내고, 계정은 처음 보는 것만 묻고, 안 �
   write()
   assert.ok(await pass(1000))
   assert.equal(row().cpu, 50)
+
+  // 답이 늦는 서버: 걸린 시간만큼 쉰 뒤에
+  skew += 10_000
+  for (const timer of timers.filter((x) => x.live && x.due <= mono())) {
+    timer.live = false
+    timer.work()
+    // 읽는 데 6초가 걸린 것으로
+    skew += 6000
+  }
+  await until(() => timers.some((x) => x.live), '늦은 읽기', 10_000)
+  assert.ok(timers.find((x) => x.live)!.due - mono() > 5000)
 })

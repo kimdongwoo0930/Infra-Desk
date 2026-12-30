@@ -97,7 +97,14 @@ export interface ServerSnapshot {
   /** 'ask': 이름을 모르는 포트가 있고 sudo 비밀번호로 볼 수 있다 */
   portNames?: 'ask'
   /** 모니터링 탭을 보는 동안에만 읽는다. own이면 내 계정의 것만 보이는 서버 */
-  programs?: { rows: ProgramRow[]; own?: boolean }
+  programs?: {
+    rows: ProgramRow[]
+    own?: boolean
+    /** 프로그램이 많아서 상한까지만 읽었다 */
+    capped?: boolean
+    /** 두 읽기 사이에 시작하고 끝난 것이 쓴 몫(%). 눈에 띌 때만 */
+    unseen?: number
+  }
   /** 마지막으로 읽지 못했다. programs가 있으면 앞의 값이다 */
   programsFailed?: boolean
   containers?: ContainerSummary

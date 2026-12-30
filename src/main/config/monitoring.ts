@@ -84,5 +84,9 @@ export const processesTimeoutMs = 8_000
 export const processesAskMax = 200
 /** 화면에 보내는 줄의 수(CPU와 메모리의 차례마다) */
 export const processRowsMax = 20
+/** 서버가 1초의 틱 수를 말하지 않으면(getconf가 없음) 이 값으로. 리눅스는 100 */
+export const clockTicks = 100
+/** 서버가 바쁜데 표의 합이 이만큼(%p) 모자라면 "짧게 돌고 끝난 프로그램"이라고 적는다 */
+export const programUnseenOver = 10
 /** 서버가 준 프로그램·유닛·계정 이름의 글자 수 */
 export const programNameMaxChars = 64

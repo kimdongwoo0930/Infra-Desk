@@ -12,7 +12,7 @@ import { pairGapMs, processesMaxBytes, processesTimeoutMs, slowRetryAfterTimeout
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../../ssh/connection/client'
 import type { Clock } from '../monitor'
-import { identity, measure, programRows, toAsk } from './group'
+import { identity, measure, programRows, toAsk, unseenShare } from './group'
 import { parseLinuxProcesses, parseMacProcesses, parseProcessInfo, type ProcessOwner, type ProcessSample } from './parse'
 
 /** 화면의 값에 얹는 것 */
@@ -107,6 +107,8 @@ export function createProgramsWatch({ server: serverOf, connection, info, log, c
         .then((again) => {
           if (entry.stop !== stop) return
           entry.reading = false
+          // 답이 늦는 서버는 적어도 걸린 시간만큼 쉰다. 바쁜 서버를 더 바쁘게 하지 않는다
+          entry.after = Math.max(entry.after, clock.mono() + (clock.mono() - entry.startedAt))
           plan(id, again ? pairGapMs : undefined)
         })
     })
@@ -143,12 +145,14 @@ export function createProgramsWatch({ server: serverOf, connection, info, log, c
       return true
     }
     const processes = measure(sample, entry.before)
+    const unseen = unseenShare(sample, entry.before, processes)
     entry.before = mac ? undefined : sample
 
     if (!mac) {
       const ids = new Set(sample.processes.map(identity))
       for (const key of entry.owners.keys()) if (!ids.has(key)) entry.owners.delete(key)
-      const unknown = toAsk(processes).filter((p) => !entry.owners.has(identity(p)))
+      // 모르는 것 가운데서 고른다. 많으면 읽을 때마다 조금씩 다 알게 된다
+      const unknown = toAsk(processes.filter((p) => !entry.owners.has(identity(p))))
       if (unknown.length > 0) {
         const text = await run(id, entry, processInfoScript(unknown.map((p) => p.pid), fake?.proc, fake?.passwd))
         if (gone()) return false
@@ -157,7 +161,7 @@ export function createProgramsWatch({ server: serverOf, connection, info, log, c
         if (found) for (const p of unknown) entry.owners.set(identity(p), found.get(p.pid) ?? {})
       }
     }
-    entry.view = { programs: { rows: programRows(processes, (p) => entry.owners.get(identity(p))), ...(sample.own && { own: true }) } }
+    entry.view = { programs: { rows: programRows(processes, (p) => entry.owners.get(identity(p))), ...(sample.own && { own: true }), ...(sample.capped && { capped: true }), ...(unseen !== undefined && { unseen }) } }
     changed(id)
     return first
   }

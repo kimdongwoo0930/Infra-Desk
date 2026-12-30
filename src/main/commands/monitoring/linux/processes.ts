@@ -27,6 +27,9 @@ export function processListScript(proc = '/proc'): Script {
       // 전체 CPU 시간. 두 번 읽은 차이로 나누면 서버 전체에서의 몫이 된다
       `read -r c rest < ${at}/stat && echo "cpu $rest"`,
       'echo "page $(getconf PAGESIZE 2>/dev/null)"',
+      // 앞의 읽기보다 늦게 시작한 것을 가른다
+      `read -r up rest < ${at}/uptime && echo "uptime $up"`,
+      'echo "hz $(getconf CLK_TCK 2>/dev/null)"',
       // 내 것만 보이게 막은 서버(hidepid)
       `[ -r ${at}/1/stat ] || echo hidden`,
       `cat ${at}/[0-9]*/stat 2>/dev/null | awk ${shQuoted(STAT)}`

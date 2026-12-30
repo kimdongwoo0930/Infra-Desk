@@ -82,6 +82,8 @@ export function Programs({ connected, programs, failed }: { connected: boolean; 
               {open ? '접기' : '더 보기'}
             </Button>
           )}
+          {programs.unseen !== undefined && <p className="mt-2 text-small text-ink-muted">짧게 돌고 끝난 프로그램이 {programs.unseen}%를 썼어요</p>}
+          {programs.capped && <p className="mt-2 text-small text-ink-muted">프로그램이 많아서 일부만 봤어요</p>}
           {programs.own && <p className="mt-2 text-small text-ink-muted">내 계정의 프로그램만 보여요</p>}
         </>
       )}

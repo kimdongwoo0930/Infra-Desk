@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { processInfoScript, processListScript } from '../../src/main/commands/monitoring/linux/processes'
 import { macProcessesScript } from '../../src/main/commands/monitoring/mac/processes'
 import { processesAskMax, processRowsMax, programNameMaxChars } from '../../src/main/config/monitoring'
-import { measure, programRows, toAsk, type Measured } from '../../src/main/monitoring/programs/group'
+import { measure, programRows, toAsk, unseenShare, type Measured } from '../../src/main/monitoring/programs/group'
 import { parseLinuxProcesses, parseMacProcesses, parseProcessInfo } from '../../src/main/monitoring/programs/parse'
 import { ordered, programKey } from '../../src/renderer/src/lib/programOrder'
 import { fakeProc } from '../helpers/fake-proc'
@@ -67,6 +67,31 @@ test('나쁜 이름과 많은 줄', () => {
   assert.equal(parseLinuxProcesses('nothing'), undefined)
 })
 
+test('이름이 비어 보여도 표에서 빠지지 않는다. 상한을 넘으면 알린다', () => {
+  const names = ['', '  ', '\u200b\u200b', '\u3164', '\u2800']
+  const got = parseLinuxProcesses(framed('cpu 1 1 1 1', ...names.map((name, i) => `p ${i + 1} 1 1 1 ${name}`), 'more'))!
+  assert.deepEqual(got.processes.map((p) => p.name), names.map((_, i) => `이름 없음 (pid ${i + 1})`))
+  assert.equal(got.capped, true)
+  assert.equal(parseLinuxProcesses(framed('cpu 1 1 1 1', ...Array.from({ length: 8001 }, (_, i) => `p ${i + 1} 1 1 1 w`)))!.capped, true)
+  assert.equal(parseLinuxProcesses(framed('cpu 1 1 1 1', 'p 1 1 1 1 w'))!.capped, undefined)
+  // 맥
+  const mac = parseMacProcesses(framed('cores 2', '  7 me 10.0 100 \u200b', '  8 me 0.0 100 ', '  9 me 0.0 100'))!
+  assert.deepEqual(mac.processes.map((p) => p.name), ['이름 없음 (pid 7)', '이름 없음 (pid 8)', '이름 없음 (pid 9)'])
+})
+
+test('앞의 읽기 뒤에 시작한 것은 쓴 틱이 모두 그사이의 것. 상한 때문에 못 본 옛것은 0', () => {
+  const before = { own: false, total: 1000, busy: 100, uptime: 100, hz: 100, processes: [] }
+  const now = { own: false, total: 1500, busy: 400, uptime: 105, hz: 100, processes: [process_(1, 'new', 200, 1, '10100'), process_(2, 'old', 9000, 1, '500')] }
+  const measured = measure(now, before)
+  assert.deepEqual(measured.map((p) => p.cpu), [40, 0])
+  // 바쁜 몫 60% 가운데 표의 것 40%
+  assert.equal(unseenShare(now, before, measured), 20)
+  assert.equal(unseenShare({ ...now, busy: 340 }, before, measured), undefined)
+  assert.equal(unseenShare({ ...now, own: true }, before, measured), undefined)
+  assert.equal(unseenShare({ ...now, capped: true }, before, measured), undefined)
+  assert.equal(unseenShare(now, undefined, measured), undefined)
+})
+
 const process_ = (pid: number, name: string, ticks: number, memory = 1, start = '1'): Measured => ({ pid, name, ticks, memory, start })
 
 test('CPU는 두 번의 차이를 서버 전체의 시간으로 나눈다. 새로 생긴 것과 같은 pid의 다른 것은 0', () => {
@@ -86,9 +111,9 @@ test('같은 이름·유닛·계정은 합치고, 묻는 것은 많이 쓰는 �
   assert.ok(asked.some((p) => p.pid === 1) && asked.some((p) => p.pid === 2) && asked.some((p) => p.name === 'nginx'))
   const owners = new Map([[1, { user: 'me', unit: 'bot' }], [2, { user: 'me', unit: 'other' }]])
   const rows = programRows([...workers, ...bots], (p) => owners.get(p.pid) ?? (p.pid === 10 ? { user: 'www' } : undefined))
-  // 줄의 차례는 화면이 정한다
+  // 묻지 않은 것은 남의 줄에 들어가지 않는다. 줄의 차례는 화면이 정한다
   const found = rows.map((r) => [r.name, r.unit, r.user, r.count, r.memory]).sort((a, b) => String(a.slice(0, 2)).localeCompare(String(b.slice(0, 2))))
-  assert.deepEqual(found, [['nginx', undefined, 'www', 500, 5000], ['python3', 'bot', 'me', 1, 5], ['python3', 'other', 'me', 1, 7]])
+  assert.deepEqual(found, [['nginx', undefined, undefined, 499, 4990], ['nginx', undefined, 'www', 1, 10], ['python3', 'bot', 'me', 1, 5], ['python3', 'other', 'me', 1, 7]].sort((a, b) => String(a.slice(0, 2)).localeCompare(String(b.slice(0, 2)))))
   const many = Array.from({ length: 100 }, (_, i) => ({ ...process_(i + 1, `p${i}`, 0, 1000 - i), cpu: i }))
   assert.equal(programRows(many, () => undefined).length, processRowsMax * 2)
 })
