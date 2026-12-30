@@ -270,19 +270,40 @@ test('sudo가 묻기 전에 잠그면 보내지 않고, 틀렸다고 하지 않�
   assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
 })
 
-test('기억한 비밀번호로 시작한 일도 sudo가 묻기 전에 잠그면 보내지 않는다', { skip }, async (t) => {
-  const s = await practice(t, { held: true, adminChannelIdleMs: 50 })
-  ok(await s.unlock())
-  await sleep(300)
-  const sent = s.sudo.received().length
-  writeFileSync(join(s.sudo.dir, 'hold'), '')
-  const listing = s.files.list(s.id, s.vault)
-  await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
-  s.files.forgetAdmin()
-  rmSync(join(s.sudo.dir, 'hold'))
-  assert.equal(code(await listing), 'need-admin')
-  assert.equal(s.sudo.received().length, sent)
-})
+// 잠그기 전에 시킨 저장은 끝까지 한다. 다만 비밀번호를 기억하지 않는다
+for (const when of ['통로를 여는 중', '임시 파일을 쓰는 중', '덮는 글을 보내기 직전'] as const) {
+  test(`관리자 저장: ${when}에 잠가도 끝까지 하고, 그 뒤에는 다시 묻는다`, { skip }, async (t) => {
+    const opening = when === '통로를 여는 중'
+    const s = await opened(t, { held: true, ...(opening && { adminChannelIdleMs: 50 }) })
+    // 통로가 닫힌 뒤면 저장이 sudo를 부르는 첫 자리가 통로이고, 열려 있으면 덮는 글이다
+    if (opening) await sleep(300)
+    const content = when === '임시 파일을 쓰는 중' ? 'port=81\n'.repeat(1_000_000) : 'port=81\n'
+    const writing = when === '임시 파일을 쓰는 중'
+    if (!writing) writeFileSync(join(s.sudo.dir, 'hold'), '')
+    // root의 임시 파일은 /tmp에 생긴다
+    const temporaries = (): string[] => readdirSync('/tmp').filter((name) => /^infradesk-[0-9a-f]{24}$/.test(name))
+    const before = new Set(temporaries())
+    const made = (): boolean => temporaries().some((name) => !before.has(name))
+    const saving = s.files.save(s.id, s.path, s.file.ticket, content, true)
+    if (writing) {
+      let over = false
+      void saving.then(() => (over = true))
+      while (!made() && !over) await sleep(1)
+      assert.ok(!over, '임시 파일을 보기 전에 저장이 끝났어요')
+      s.files.forgetAdmin()
+      assert.equal(s.content(), 'port=80\n')
+    } else {
+      await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
+      s.files.forgetAdmin()
+      rmSync(join(s.sudo.dir, 'hold'))
+    }
+    const result = await saving
+    assert.equal(ok(result).kind, 'saved', JSON.stringify(result))
+    assert.equal(s.content(), content)
+    assert.equal(s.files.remembersAdmin(s.id), false)
+    assert.equal(code(await s.files.save(s.id, s.path, (ok(result) as { ticket: number }).ticket, 'port=82\n', true)), 'need-admin')
+  })
+}
 
 test('확인과 다시 보기는 쓴 때를 미루지 않는다', { skip }, async (t) => {
   const s = await opened(t, { adminIdleMs: 1200 })

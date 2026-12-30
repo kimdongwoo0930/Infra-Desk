@@ -114,3 +114,13 @@ test('답을 다 받아야 하는 글: 64KB를 넘어도 상한까지는 받고,
   const over = await s.admin.script(s.server, s.files, big, limits(), { maxBytes: 100 * 1024 })
   assert.deepEqual(over, { ok: false, code: 'too-big' })
 })
+
+test('기억한 것으로 막 시작한 읽는 글은 잠그면 보내지 않는다', { skip: skipSshd }, async (t) => {
+  const s = await practice(t)
+  await s.unlock()
+  const sent = s.sudo.received().length
+  const asking = s.admin.script(s.server, s.files, script, limits())
+  s.admin.forgetAll()
+  await assert.rejects(asking, (error) => error instanceof SudoError && error.kind === 'need-password')
+  assert.equal(s.sudo.received().length, sent)
+})

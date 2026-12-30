@@ -252,8 +252,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         return open(server, grant, connection, channel, password)
       })
     }
-    // 기억한 것으로 시작한 일도 그사이 지웠으면(잠금) 보내지 않는다
-    const opening = start(server, connection, password, () => grants.get(server.id) === grant).then((made) => made.session)
+    const opening = start(server, connection, password).then((made) => made.session)
     channel.opening = opening
     opening.catch((error: unknown) => {
       if (channel.opening === opening) channel.opening = undefined
@@ -383,7 +382,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         return await work({
           session,
           run: (script, limits) =>
-            run(server, connection, password, script, limits, { allowed: () => grants.get(server.id) === grant }).catch((error: unknown) => {
+            run(server, connection, password, script, limits).catch((error: unknown) => {
               // 서버에서 비밀번호를 바꿨으면 여기서 처음 안다. 다시 보내지 않게 지운다
               if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
               throw error
