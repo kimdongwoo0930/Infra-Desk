@@ -106,14 +106,24 @@ const listen = (port: number, more = ''): string =>
   `perl -MSocket -e 'socket(S,PF_INET,SOCK_STREAM,0) or die; setsockopt(S,SOL_SOCKET,SO_REUSEADDR,1); bind(S,sockaddr_in(${port},INADDR_LOOPBACK)) or die; listen(S,400) or die; ${more} sleep 120'`
 const connections = 'for (1..200) { socket(my $c,PF_INET,SOCK_STREAM,0); connect($c,sockaddr_in(7002,INADDR_LOOPBACK)); push @k,$c }'
 
-function start(t: TestContext, user: string, script: string): void {
-  execFileSync('docker', ['exec', '-d', '-u', user, CONTAINER!, 'sh', '-c', script])
-  t.after(() => root('pkill perl || killall perl || true'))
+// 띄운 것은 pid로 끝낸다(pkill·killall이 없는 배포판이 있고, 남의 perl은 두어야 한다). 끝났고 port가 빈 것을 보고 다음으로 간다.
+// script의 마지막은 exec여야 pid가 그대로다
+let started = 0
+function start(t: TestContext, user: string, script: string, port?: number): void {
+  const file = `/tmp/idr-pid.${++started}`
+  execFileSync('docker', ['exec', '-d', '-u', user, CONTAINER!, 'sh', '-c', `echo $$ > ${file}; ${script}`])
+  const listening = port === undefined ? 'false' : `awk '$2 ~ /:${port.toString(16).toUpperCase().padStart(4, '0')}$/ && $4 == "0A" { f = 1 } END { exit !f }' /proc/net/tcp`
+  t.after(() =>
+    void root(`p=$(cat ${file}) || exit 1; kill $p 2>/dev/null; i=0
+while { [ -d /proc/$p ] && ! grep -q '^State:.*Z' /proc/$p/status; } || ${listening}; do
+  i=$((i+1)); [ $i -gt 50 ] && { echo "$p가 끝나지 않았어요" >&2; exit 1; }; sleep 0.1
+done; rm -f ${file}`)
+  )
 }
 
 async function ports(t: TestContext, user: string) {
-  start(t, 'root', listen(7001))
-  start(t, user, `exec ${listen(7002, connections)}`)
+  start(t, 'root', `exec ${listen(7001)}`, 7001)
+  start(t, user, `exec ${listen(7002, connections)}`, 7002)
   await sleep(1500)
   const { target } = await ready(t, user)
   const admin = createAdmin({ sudo: 'sudo', log: { record: () => {} } })
@@ -185,12 +195,12 @@ test('열린 포트: 비밀번호 sudo는 내 것만 알고, 비밀번호를 주
 
 test('열린 포트: sudo를 쓸 수 없는 계정은 내 것만. 파일 이름에 넣은 가짜 줄에 속지 않는다', { skip: off, timeout: 120_000 }, async (t) => {
   // 7001의 inode를 적은 가짜 줄이 이름에 든 파일을 열어 둔다
-  start(t, 'root', listen(7001))
+  start(t, 'root', `exec ${listen(7001)}`, 7001)
   await sleep(1000)
   const inode = number(`awk '$2 ~ /:1B59$/ && $4 == "0A" { print $10 }' /proc/net/tcp`)
   start(t, 'idplain', `f=$(printf '/tmp/idr-forged\\nl x -> socket:[%s]' ${inode}); : > "$f"; exec 9<"$f"; g=$(printf '/tmp/idr-forged x -> socket:[%s]' ${inode}); : > "$g"; exec 8<"$g"; exec sleep 100`)
   const p = await ports(t, 'idplain')
-  t.after(() => root("rm -f /tmp/idr-forged*; pkill sleep || killall sleep || true"))
+  t.after(() => void root('rm -f /tmp/idr-forged*'))
   await p.pass()
   assert.deepEqual([p.name(7001), p.name(7002)], [null, 'perl'])
   // 계정 이름은 소켓의 주인이다
