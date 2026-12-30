@@ -18,8 +18,8 @@ export const checkKey = (check: Pick<ServerCheck, 'kind' | 'mount'>): string => 
 export type Found = Omit<ServerCheck, 'since' | 'shared'>
 
 const percentOf = (part: number, whole: number): number => (part / whole) * 100
-/** 화면에 적는 정수. 선을 넘지 않았는데 반올림으로 넘어 보이지 않게 버린다 */
-export const whole = Math.floor
+/** 화면에 적는 정수. 디스크 카드·홈의 표와 같은 셈이어야 같은 값이 두 수로 보이지 않는다 */
+export const whole = Math.round
 
 /** 디스크·inode·곧 가득 참. 창이 필요 없다. on은 앞에 켜져 있던 것의 key */
 export function diskChecks(disks: readonly DiskUsage[], growth: DiskGrowth | undefined, diskLine: number, on: ReadonlySet<string>): Found[] {

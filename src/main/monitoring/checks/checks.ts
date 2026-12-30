@@ -96,7 +96,7 @@ export function createChecks({ servers, connection, lines, history, changed, clo
       if (value !== undefined && over(value, line, was(kind)))
         found.push({
           kind,
-          // 재전송은 한 자리 아래까지
+          // 재전송은 한 자리 아래까지(버림)
           percent: kind === 'loss' ? Math.floor(value * 10) / 10 : whole(value),
           ...(kind === 'memory' && entry.swap ? { swap: entry.swap } : {}),
           ...(kind === 'memory' && value >= checkDangerPercent ? { danger: true } : {})

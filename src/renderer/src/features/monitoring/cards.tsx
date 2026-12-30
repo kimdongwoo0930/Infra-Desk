@@ -6,7 +6,7 @@ import { cx } from '../../components/ui/cx'
 import { UsageBar } from '../../components/ui/UsageBar'
 import { iowaitNoteOver, stealNoteOver } from '../../config/metrics'
 import { niceMax, rateAxis, stats } from '../../lib/chart'
-import { gigabytes, percentOf, rate } from '../../lib/format'
+import { gigabytes, percentOf, rate, size } from '../../lib/format'
 import { TimeChart, type ChartProps, type Series } from './TimeChart'
 import type { Loaded } from './useHistory'
 
@@ -229,7 +229,7 @@ export function DiskPanel({ data, now, disks, old }: CardsData & { disks: DiskUs
       </dl>
       {growth && (
         <p className="mt-2 text-small break-keep text-ink-muted">
-          <code className="text-code break-all">{growth.mount}</code>에서 하루 평균 {growthSize(growth.bytesPerDay)}씩 늘고 있어요
+          <code className="text-code break-all">{growth.mount}</code>에서 하루 평균 {size(growth.bytesPerDay)}씩 늘고 있어요
           {growth.fullInDays !== undefined && `. 이대로면 약 ${growth.fullInDays}일 뒤 가득 차요`}
         </p>
       )}
@@ -237,4 +237,3 @@ export function DiskPanel({ data, now, disks, old }: CardsData & { disks: DiskUs
   )
 }
 
-const growthSize = (bytes: number): string => (bytes >= 1024 ** 3 ? `${gigabytes(bytes)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)

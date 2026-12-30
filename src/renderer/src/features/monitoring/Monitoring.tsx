@@ -10,6 +10,7 @@ import { osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { settledStatus } from '../../stores/statusWatch'
 import { useUi } from '../../stores/ui'
+import { ServerChecks } from '../checks/ServerChecks'
 import { boxOf } from '../overview/statusBox'
 import { CpuCard, DiskPanel, MemoryCard, NetworkCard, PERIOD, ResponseCard, type CardsData } from './cards'
 import { Programs } from './Programs'
@@ -55,6 +56,7 @@ export function Monitoring({ server }: { server: Server }) {
   return (
     <div className="@container flex flex-col gap-4 p-7">
       <Head server={server} connected={status.kind === 'connected'} snapshot={snapshot} range={range} />
+      <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} />
       {!connected && (
         <p role="status" className="text-body text-ink-secondary">
           {offline ?? (shown.kind === 'tailscale-off' ? 'Tailscale이 꺼져 있어요' : '연결돼 있지 않아요')}

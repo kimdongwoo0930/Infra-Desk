@@ -31,7 +31,7 @@ export function Tip({
                 side={side}
                 sideOffset={4}
                 collisionPadding={8}
-                className="z-50 max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep text-ink shadow-pop"
+                className="z-50 max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep whitespace-pre-line text-ink shadow-pop"
               >
                 {text}
               </Tooltip.Content>

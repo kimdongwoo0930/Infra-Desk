@@ -27,6 +27,7 @@ import { IconButton } from '../components/ui/IconButton'
 import { isComposing } from '../components/ui/ime'
 import type { MenuEntry } from '../components/ui/menuEntries'
 import { StatusDot } from '../components/ui/StatusDot'
+import { CheckMark } from '../features/checks/CheckMark'
 import { useReturnFocus } from '../lib/focus'
 import { useOnline } from '../lib/online'
 import { keyText } from '../lib/osText'
@@ -273,6 +274,7 @@ function ServerRow({
 }) {
   const status = useData((s) => statusOf(s.statuses, server.id))
   const cpu = useData((s) => s.summaries[server.id]?.cpuPercent)
+  const checks = useData((s) => s.summaries[server.id]?.checks)
   // 점과 글만. 메뉴와 이름 색은 쥔 연결을 따른다
   const shown = shownKind(status, useOnline())
   const label = useData((s) => statusLabel(shown, s.statuses[server.id]))
@@ -373,6 +375,7 @@ function ServerRow({
               <Badge tone="accent">새로 추가</Badge>
             )}
           </span>
+          <CheckMark checks={checks} />
           <span className={cx('flex-none text-small font-normal', selected ? 'text-ink' : 'text-ink-muted')}>
             {shown === 'unknown' ? '' : shown === 'connected' && features.metrics ? (cpu === undefined ? '—' : `${cpu}%`) : label}
           </span>

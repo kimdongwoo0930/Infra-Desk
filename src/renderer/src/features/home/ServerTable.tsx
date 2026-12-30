@@ -8,6 +8,7 @@ import { recoverFocus } from '../../lib/focus'
 import { useOnline } from '../../lib/online'
 import { shownKind, statusLabel, statusOf, type StatusKind } from '../../lib/status'
 import { serversInGroup, useData } from '../../stores/data'
+import { CheckMark } from '../checks/CheckMark'
 import { selectServer, useUi } from '../../stores/ui'
 
 const MEMORY = 'hidden @[34rem]:table-cell'
@@ -103,8 +104,13 @@ function Row({ server }: { server: Server }) {
           </button>
         </span>
       </td>
-      <td title={label} className={cx(CELL, 'truncate', TONE[shown] ?? 'text-ink-secondary')}>
-        {label}
+      <td className={cx(CELL, TONE[shown] ?? 'text-ink-secondary')}>
+        <span className="flex items-center gap-1.5">
+          <span title={label} className="min-w-0 truncate">
+            {label}
+          </span>
+          <CheckMark checks={summary?.checks} focusable />
+        </span>
       </td>
       <Usage name={`${server.name} CPU`} percent={values?.cpuPercent} />
       <Usage name={`${server.name} 메모리`} percent={values?.memoryPercent} className={MEMORY} />

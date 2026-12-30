@@ -12,6 +12,7 @@ import { clock, duration, uptime } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { shownKind, statusLabel, terminalOffReason } from '../../lib/status'
 import { useData } from '../../stores/data'
+import { ServerChecks } from '../checks/ServerChecks'
 import { features } from '../../api'
 import { settledStatus } from '../../stores/statusWatch'
 import { openTab } from '../../stores/ui'
@@ -22,6 +23,7 @@ import { useOverview } from './useOverview'
 import { minuteMs, secondMs } from '../../../../shared/config/time'
 
 const SOURCES = { manual: '직접 입력', 'ssh-config': 'ssh config', tailscale: 'Tailscale' }
+const NONE: never[] = []
 const PANELS = 'grid grid-cols-1 gap-3 @[40rem]:grid-cols-2'
 
 export function Overview({ server }: { server: Server }) {
@@ -40,6 +42,8 @@ export function Overview({ server }: { server: Server }) {
       <Head server={server} status={status.kind} snapshot={snapshot} stale={stale} loading={loading} />
 
       <ServerStatusBox server={server} status={shown} checking={checking} />
+
+      <ServerChecks key={server.id} checks={overview && (overview.checks ?? NONE)} onOpen={() => openTab(server.id, 'monitoring')} />
 
       {loading ? (
         <>

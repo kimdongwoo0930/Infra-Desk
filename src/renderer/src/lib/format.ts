@@ -31,6 +31,9 @@ const short = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(
 
 export const gigabytes = (bytes: number): string => short(bytes / GB)
 
+/** 1 GB부터 GB */
+export const size = (bytes: number): string => (bytes >= GB ? `${gigabytes(bytes)} GB` : `${Math.round(bytes / MB)} MB`)
+
 /** reference로 단위를 정한다. 1 MB/s부터 MB/s */
 export const rate = (bytes: number, reference = bytes): string =>
   reference >= MB ? `${(bytes / MB).toFixed(1)} MB/s` : `${Math.round(bytes / 1024)} KB/s`

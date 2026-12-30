@@ -11,7 +11,7 @@ export const SECTIONS = [
   { id: 'servers', label: '서버 & 연결', description: '키, 호스트 키, 연결 시간' },
   { id: 'terminal', label: '터미널', description: '글자 크기, tmux와 세션' },
   { id: 'files', label: '파일', description: '트리, 에디터, 전송' },
-  { id: 'monitoring', label: '모니터링', description: '읽는 간격과 기록' },
+  { id: 'monitoring', label: '모니터링', description: '읽는 간격, 기록, 확인할 것' },
   { id: 'containers', label: '컨테이너', description: '갱신, 로그, 환경변수' },
   { id: 'confirm', label: '확인 창', description: '실행 전에 한 번 더 묻는 창' },
   { id: 'data', label: '데이터 & 보안', description: '보관 기간과 저장한 비밀값' },
@@ -161,6 +161,9 @@ export const ITEMS: Item[] = [
     action: 'clear-monitoring',
     empty: (c) => !c.usage?.monitoringBytes
   }),
+  item('monitoring', '확인할 것', 'cpuCheck', 'CPU', '5분 평균이 이 이상이면 개요에 보여줘요', count('monitoring.cpuCheckPercent', '%')),
+  item('monitoring', '확인할 것', 'memoryCheck', '메모리', '5분 평균이 이 이상이면 개요에 보여줘요', count('monitoring.memoryCheckPercent', '%')),
+  item('monitoring', '확인할 것', 'diskCheck', '디스크', '이 이상 차면 개요에 보여줘요', count('monitoring.diskCheckPercent', '%')),
 
   item('containers', '목록', 'refresh', '탭을 보고 있을 때 갱신', (c) => `개요의 요약은 평소 간격(${c.settings.monitoring.normalMin}분)으로 갱신해요`, count('containers.refreshSec', '초')),
   item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
