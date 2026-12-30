@@ -20,7 +20,7 @@ test('screen.json의 이상한 파일 탭은 버리고, 수에 상한을 둔다'
   const layout = parseLayout({
     view: 's',
     servers: {
-      s: { tabs: ['terminal-1', 'file:/a', 'file:/a', 'file:../x', 'file:/a/../etc/shadow', 7, null, 'monitoring'], active: 'file:/a' },
+      s: { tabs: ['terminal-1', 'file:/a', 'file:/a', 'file:../x', 'file:/a/../etc/shadow', 7, null, 'no-such-tab'], active: 'file:/a' },
       t: { tabs: [...many, 'terminal-1', 'edit'], active: many.at(-1) }
     }
   })!
