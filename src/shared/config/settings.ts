@@ -3,7 +3,7 @@ import type { Settings } from '../models/settings'
 
 /** 처음 켰을 때의 값. 바꿔도 이미 저장한 설정은 그대로다 */
 export const DEFAULT_SETTINGS: Settings = {
-  version: 4,
+  version: 5,
   general: {
     theme: null,
     leftPanel: true,
@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   servers: { checkTimeoutSec: 10, idleCloseMin: 5, retryMaxMin: 5, keepaliveSec: 30 },
   terminal: { fontSizePx: 13, useTmux: true, cleanupHours: 12, suggestTmux: true },
   files: { showHidden: true, editMaxMB: 10, downloadDir: '~/Downloads', markDownloads: true, onSameName: 'ask' },
-  monitoring: { normalMin: 1, watchingSec: 5, keepDays: 7 },
+  monitoring: { normalMin: 1, watchingSec: 5, keepDays: 7, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 },
   containers: { refreshSec: 5, logLines: 500, maskEnv: true },
   confirm: { closeTerminal: true, closeUnsaved: true, stopContainer: true, composeRedeploy: true },
   data: { keepLogDays: 30 }
@@ -36,6 +36,9 @@ export const SETTING_RANGES = {
   'monitoring.normalMin': [1, 60],
   'monitoring.watchingSec': [2, 60],
   'monitoring.keepDays': [1, 90],
+  'monitoring.cpuCheckPercent': [50, 99],
+  'monitoring.memoryCheckPercent': [50, 99],
+  'monitoring.diskCheckPercent': [50, 99],
   'containers.refreshSec': [2, 60],
   'containers.logLines': [100, 5000],
   'data.keepLogDays': [1, 365]

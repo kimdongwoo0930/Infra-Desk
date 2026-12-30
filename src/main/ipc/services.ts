@@ -23,6 +23,7 @@ import { watchTailscale } from '../importFrom/tailscale/watch'
 import { tailscaleWatchMs } from '../config/importFrom'
 import { createSignLine } from '../ssh/connection/signLine'
 import { failuresOnly } from '../log/failuresOnly'
+import { createChecks, type Checks } from '../monitoring/checks/checks'
 import { createHistory } from '../monitoring/history/store'
 import { createMonitor, type Monitor } from '../monitoring/monitor'
 import { createReader } from '../monitoring/reader'
@@ -79,6 +80,7 @@ export function createServices(onSettings: () => void) {
   let monitor: Monitor | undefined
   let ports: PortsWatch | undefined
   let programs: ProgramsWatch | undefined
+  let checkList: Checks | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
@@ -96,6 +98,7 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      checkList?.sync()
     },
     infosChanged: (all) => {
       sendToWindows(EVENTS.infosChanged, all)
@@ -116,8 +119,11 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      checkList?.sync()
     },
     attempted: (serverId) => monitorViews.changed(serverId),
+    dropped: (serverId) => checkList?.dropped(serverId),
+    loginChanged: (serverId) => checkList?.reset(serverId),
     connected: (serverId, connection) => {
       void leftovers.connected(serverId, connection).catch(() => {})
       files.connected(serverId)
@@ -125,6 +131,7 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      checkList?.sync()
     }
   })
 
@@ -133,6 +140,7 @@ export function createServices(onSettings: () => void) {
     monitor: () => monitor,
     ports: () => ports,
     programs: () => programs,
+    checks: () => checkList,
     servers: serverIds,
     watchingSec: () => data.settings.get().monitoring.watchingSec,
     windows: () => BrowserWindow.getAllWindows().map((window) => window.webContents.id),
@@ -145,7 +153,19 @@ export function createServices(onSettings: () => void) {
   })
   if (monitoring) {
     const log = failuresOnly(commandLog)
+    const found = createChecks({
+      servers: serverIds,
+      connection: (id) => pool.connection(id),
+      lines: () => {
+        const { cpuCheckPercent: cpu, memoryCheckPercent: memory, diskCheckPercent: disk } = data.settings.get().monitoring
+        return { cpu, memory, disk }
+      },
+      history,
+      changed: monitorViews.changed
+    })
+    checkList = found
     monitor = createMonitor({
+      observed: found,
       servers: serverIds,
       connection: (id) => pool.connection(id),
       status: (id) => pool.statuses()[id],
@@ -312,16 +332,19 @@ export function createServices(onSettings: () => void) {
       clear: async () => {
         await history.clear()
         monitor?.cleared()
+        checkList?.cleared()
       },
       removed: async (id) => {
         monitor?.sync()
         ports?.sync()
         programs?.sync()
+        checkList?.sync()
         await history.removeServer(id)
       }
     },
     settingsChanged: () => {
       monitor?.sync()
+      checkList?.settingsChanged()
       // 보관 기간을 줄였으면 바로 지운다
       if (monitoring) void history.cleanup()
       onSettings()
@@ -344,6 +367,7 @@ export function createServices(onSettings: () => void) {
   const monitorPower = {
     sleep: (): void => {
       monitor?.sleep()
+      checkList?.sleep()
       ports?.sleep()
       programs?.sleep()
     },
@@ -355,6 +379,7 @@ export function createServices(onSettings: () => void) {
     stop: (): void => {
       ports?.stop()
       programs?.stop()
+      checkList?.stop()
       monitor?.stop()
       history.stop()
     }

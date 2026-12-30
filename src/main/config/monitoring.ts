@@ -90,3 +90,35 @@ export const clockTicks = 100
 export const programUnseenOver = 10
 /** 서버가 준 프로그램·유닛·계정 이름의 글자 수 */
 export const programNameMaxChars = 64
+
+/** "확인할 것". CPU·메모리·디스크의 선은 설정에 있다 */
+/** CPU·메모리·응답 시간 같은 것을 보는 창(ms). 다 차기 전에는 말하지 않는다 */
+export const checkWindowMs = 5 * 60_000
+/** 값 사이가 이보다 벌어지면(ms) 창을 처음부터 다시 채운다. 읽는 간격이 이보다 길면 보고 있을 때만 판단한다 */
+export const checkMaxGapMs = 150_000
+/** 켜지는 선보다 이만큼(%p) 내려가야 꺼진다. 선의 절반보다 크게 내려가라고 하지는 않는다 */
+export const checkOffBelowPercent = 5
+export const stealCheckPercent = 10
+export const iowaitCheckPercent = 30
+export const lossCheckPercent = 5
+export const inodeCheckPercent = 90
+/** 디스크·메모리가 이 이상이면 빨갛게 */
+export const checkDangerPercent = 95
+/** 이 안(일)에 가득 차면 알린다 */
+export const growthCheckDays = 7
+/** 응답 시간: 평소의 slowTimes배 이상이고 slowOverMs 이상 크면 켜지고, slowOffTimes배와 평소+slowOffOverMs 가운데 큰 것 아래면 꺼진다 */
+export const slowTimes = 3
+export const slowOverMs = 100
+export const slowOffTimes = 2
+export const slowOffOverMs = 50
+/** 평소의 응답 시간을 말하려면 기록이 이만큼은 있어야 한다(ms) */
+export const usualMinSpanMs = 3 * 60 * 60_000
+/** 남은 기록을 다시 읽어 평소의 응답 시간과 디스크가 늘어나는 빠르기를 내는 간격(ms) */
+export const usualEveryMs = 60 * 60_000
+/** dropsWindowMs 안에 dropsCount번 이상 끊기면 알린다 */
+export const dropsCount = 3
+export const dropsWindowMs = 60 * 60_000
+/** 끊긴 지 이 안(ms)이면 "여러 서버가 같이"를 셀 때 아직 넣는다 */
+export const justDroppedMs = 5 * 60_000
+/** 읽은 것이 없어도 판단을 다시 보는 간격(ms). 지난 끊김이 빠지는 때 */
+export const checkTickMs = 30_000

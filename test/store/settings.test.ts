@@ -38,6 +38,9 @@ test('범위 밖의 숫자, 틀린 형식, 모르는 값은 저장하지 않는�
     { terminal: { fontSizePx: 25 } },
     { monitoring: { keepDays: 1.5 } },
     { monitoring: { keepDays: '7' } },
+    { monitoring: { cpuCheckPercent: 49 } },
+    { monitoring: { memoryCheckPercent: 100 } },
+    { monitoring: { diskCheckPercent: 90.5 } },
     { general: { theme: 'sepia' } },
     { general: { updateCheckHours: 2 } },
     { general: null },
@@ -120,7 +123,7 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   const dir = tempDir()
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 1 }))
   assert.equal(open(dir).problems.length, 0)
-  assert.equal(file(dir).version, 4)
+  assert.equal(file(dir).version, 5)
   assert.equal(existsSync(join(dir, 'settings.json.v1.backup')), true)
 
   writeFileSync(join(dir, 'settings.json'), '{')
@@ -166,7 +169,7 @@ test('연결 신호 간격이 없던 파일은 기본값으로 채우고 다른 
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  assert.deepEqual(store.get(), { ...old, version: 4, servers: { ...old.servers, keepaliveSec: 30 } })
+  assert.deepEqual(store.get(), { ...old, version: 5, servers: { ...old.servers, keepaliveSec: 30 } })
   assert.equal(file(dir).servers.keepaliveSec, 30)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v2.backup'), 'utf8')).version, 2)
 })
@@ -188,7 +191,7 @@ test('0.0.3의 설정 파일을 열면 받은 파일의 표시만 켠 채로 더
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  const now = { ...old, version: 4, files: { ...old.files, markDownloads: true } }
+  const now = { ...old, version: 5, files: { ...old.files, markDownloads: true }, monitoring: { ...old.monitoring, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 } }
   assert.deepEqual(store.get(), now)
   assert.deepEqual(file(dir), now)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v3.backup'), 'utf8')).version, 3)
@@ -200,4 +203,14 @@ test('연결 신호 간격은 10초에서 300초', async () => {
     await store.update({ servers: { keepaliveSec: 30 } })
     assert.equal((await store.update({ servers: { keepaliveSec: value } })).servers.keepaliveSec, kept)
   }
+})
+
+test('"확인할 것"의 선이 없던 4 파일은 90으로 채우고 바꾸기 전 파일을 남긴다', () => {
+  const dir = tempDir()
+  const { cpuCheckPercent: _c, memoryCheckPercent: _m, diskCheckPercent: _d, ...monitoring } = DEFAULT_SETTINGS.monitoring
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 4, monitoring: { ...monitoring, keepDays: 30 } }))
+  const { store, problems } = open(dir)
+  assert.equal(problems.length, 0)
+  assert.deepEqual(store.get().monitoring, { ...DEFAULT_SETTINGS.monitoring, keepDays: 30 })
+  assert.equal(existsSync(join(dir, 'settings.json.v4.backup')), true)
 })

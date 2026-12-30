@@ -47,6 +47,13 @@ export interface PoolOptions extends BoardOptions {
   listChanged?: () => void
   /** 연결해 본 것이 하나 더 생겼다 */
   attempted?: (serverId: string) => void
+  /**
+   * 살아 있던 조회 연결이 뜻밖에 끊겼다. 우리가 닫은 것(사용자, 주소 수정), 잠자기, 이 컴퓨터가 오프라인이거나
+   * 네트워크를 옮긴 것, Tailscale이 꺼진 것은 세지 않는다
+   */
+  dropped?: (serverId: string) => void
+  /** 접속 정보가 바뀌어 앞의 연결과 상태를 버렸다 */
+  loginChanged?: (serverId: string) => void
   /** 서버의 조회 연결이 연결됐다. 그 연결로 할 일이 있는 쪽 */
   connected?: (serverId: string, connection: VerifiedConnection) => void
   /** 이 컴퓨터에 네트워크가 있는지. 있다고 인터넷이 된다는 뜻은 아니다 */
@@ -138,7 +145,7 @@ function kept(keep: ServerStatus, status: ServerStatus | undefined): ServerStatu
 const retryable = (status: ServerStatus | undefined): boolean =>
   !status || status.kind === 'unreachable' || status.kind === 'connected' || status.kind === 'tailscale-off'
 
-export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, connected, attempted, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
+export function createPool({ data, enabled, stepOptions, dataChanged, resumed, listChanged, connected, attempted, dropped, loginChanged, statusesChanged, infosChanged, maxConnecting = autoConnectMax, stableMs = stableConnectionMs, isOnline = () => true, probeMs = wakeProbeMs, pollMs = networkPollMs, lostMs = lostGraceMs, quickDropMs = dropQuickMs, wokeMs = wokeReturnMs, networkKey = () => '', addressMinMs = addressChangeMinMs, agentWindowMs = agentSignWindowMs, signLine = createSignLine() }: PoolOptions) {
   const board = createBoard({ statusesChanged, infosChanged })
   const attempts = createAttempts((id) => attempted?.(id))
   const states = new Map<string, State>()
@@ -541,6 +548,9 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
       else show(id, state, status)
       return
     }
+    // 깨어나거나 네트워크가 바뀐 뒤 살펴서 안 것(graceUntil)은 그때의 일이다
+    const tailscaleDown = (state.server.viaTailscale || isTailscaleName(state.server.host)) && !tailscaleOn()
+    if (!asleep && at >= graceUntil && isOnline() && networkKey() === seenKey && !tailscaleDown) dropped?.(id)
     // 오래 붙어 있은 적이 없으면 "언제부터"는 처음 끊긴 때 그대로
     if (lasted >= stableMs) state.flapping = undefined
     board.lost(id, state.flapping ?? at)
@@ -590,6 +600,7 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     gate.reset(id)
     board.forget(id)
     attempts.forget(id)
+    loginChanged?.(id)
   }
 
   const api = {

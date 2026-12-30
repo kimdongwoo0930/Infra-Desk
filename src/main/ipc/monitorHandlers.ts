@@ -5,6 +5,7 @@ import type { HistoryRange, MonitoringHistory, ServerOverview, ServerSummary } f
 import { secondMs } from '../../shared/config/time'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { RANGES } from '../monitoring/history/summarize'
+import type { Checks } from '../monitoring/checks/checks'
 import type { Monitor } from '../monitoring/monitor'
 import type { PortsWatch } from '../monitoring/ports/watch'
 import type { ProgramsWatch } from '../monitoring/programs/watch'
@@ -16,6 +17,8 @@ export interface MonitorViewDeps {
   ports?: () => PortsWatch | undefined
   /** 많이 쓰는 프로그램. 모니터링 탭을 보는 동안만 */
   programs?: () => ProgramsWatch | undefined
+  /** "확인할 것" */
+  checks?: () => Checks | undefined
   servers: () => string[]
   watchingSec: () => number
   /** 열린 창 */
@@ -27,7 +30,7 @@ export interface MonitorViewDeps {
 
 const empty = (): ServerOverview => ({ snapshot: null, lastHour: [], attempts: [] })
 
-export function createMonitorViews({ monitor, ports = () => undefined, programs = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
+export function createMonitorViews({ monitor, ports = () => undefined, programs = () => undefined, checks = () => undefined, servers, watchingSec, windows, visible, send }: MonitorViewDeps) {
   /** 창 → "서버 id 화면" → 구독 수 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
   const watched = (owner: number): Set<string> => new Set([...(watching.get(owner)?.values() ?? [])].map((entry) => entry.id))
@@ -35,7 +38,16 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
 
   function overview(found: Monitor, id: string): ServerOverview {
     const base = found.overview(id)
-    return base.snapshot ? { ...base, snapshot: { ...base.snapshot, ...ports()?.view(id), ...programs()?.view(id) } } : base
+    const list = checks()?.view(id) ?? []
+    const snapshot = base.snapshot && { ...base.snapshot, ...ports()?.view(id), ...programs()?.view(id) }
+    return { ...base, snapshot, ...(list.length > 0 && { checks: list }) }
+  }
+
+  /** 끊긴 서버는 값이 없어도 확인할 것(끊김)은 있을 수 있다 */
+  function summary(found: Monitor, id: string): ServerSummary | null {
+    const base = found.summary(id)
+    const list = checks()?.view(id) ?? []
+    return list.length > 0 ? { readAt: 0, ...base, checks: list } : base
   }
 
   /** tab은 모니터링 탭. 개요와 같은 간격으로 읽고, 열린 포트는 개요만, 많이 쓰는 프로그램은 이 탭만 */
@@ -75,8 +87,8 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
     const found = monitor()
     if (!found) return {}
     return Object.fromEntries(servers().flatMap((id) => {
-      const summary = found.summary(id)
-      return summary ? [[id, summary]] : []
+      const one = summary(found, id)
+      return one ? [[id, one]] : []
     }))
   }
 
@@ -117,7 +129,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
         found.poke(id)
       }
       // 가려진 동안 보내지 않은 것
-      if (shown) for (const id of servers()) send(owner, EVENTS.summaryChanged, { id, summary: found.summary(id) })
+      if (shown) for (const id of servers()) send(owner, EVENTS.summaryChanged, { id, summary: summary(found, id) })
     },
 
     /** 그 서버의 값이 바뀌었다 */
@@ -126,7 +138,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
       if (!found) return
       for (const owner of windows()) {
         if (!visible(owner)) continue
-        send(owner, EVENTS.summaryChanged, { id, summary: found.summary(id) })
+        send(owner, EVENTS.summaryChanged, { id, summary: summary(found, id) })
         if (watched(owner).has(id)) send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
       }
     }

@@ -1,6 +1,6 @@
 // 서버의 값을 언제 읽고 무엇을 기록할지. 연결된 서버는 간격마다 읽고, 연결이 안 된 서버는 간격마다 까닭을 적는다.
 // 간격은 "누가 얼마마다 원하는지"(want) 가운데 가장 짧은 것이고, 아무도 없으면 일반 간격이다. Electron을 가져오지 않는다
-import type { ConnectionAttempt, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
+import type { ConnectionAttempt, DiskUsage, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
 import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
@@ -45,6 +45,11 @@ export interface MonitorOptions {
   attempts?: (id: string) => ConnectionAttempt[]
   /** 그 서버의 보이는 값이 바뀌었다 */
   changed: (id: string) => void
+  /** "확인할 것"이 읽은 값을 받는다 */
+  observed?: {
+    reading: (id: string, reading: FastRead) => void
+    disks: (id: string, disks: DiskUsage[]) => void
+  }
   clock?: Clock
 }
 
@@ -87,7 +92,7 @@ interface Entry {
   average: ReturnType<typeof createAverage>
 }
 
-export function createMonitor({ servers, connection, status, info, reader, settings, history, attempts = () => [], changed, clock = realClock }: MonitorOptions) {
+export function createMonitor({ servers, connection, status, info, reader, settings, history, attempts = () => [], changed, observed, clock = realClock }: MonitorOptions) {
   const entries = new Map<string, Entry>()
   const wants = new Map<string, Set<Every>>()
   let asleep = false
@@ -313,6 +318,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       // 짝의 첫 읽기에 비율이 없으면 앞의 값을 잠깐 그대로 둔다
       if (!entry.second || !entry.snapshot) show(id, entry, reading)
       if (got.ok) entry.average.add(reading, sample)
+      observed?.reading(id, got)
     } else show(id, entry, { ok: false, readAt: clock.now() })
     if (!entry.second) record(id, entry, got?.ok ? undefined : 'read', every)
     changed(id)
@@ -343,6 +349,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
           entry.timeoutHeld = false
           entry.disksAt = clock.now()
           entry.snapshot = { readAt: clock.now(), facts: {}, ...entry.snapshot, disks }
+          observed?.disks(id, disks)
         }
         if (entry.snapshot) changed(id)
       })

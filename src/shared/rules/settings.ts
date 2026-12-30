@@ -77,11 +77,11 @@ export const applyPatch = (current: Settings, patch: DeepPartial<Settings> | unk
   parseSettings(mergeSettings(current, patch))
 
 /**
- * 예전에 저장한 값(1~4)을 지금 모양으로. 틀린 필드만 기본값이나 범위 안의 값이 되고 나머지는 남는다.
+ * 예전에 저장한 값(1~5)을 지금 모양으로. 틀린 필드만 기본값이나 범위 안의 값이 되고 나머지는 남는다.
  * 설정이 아니면 null
  */
 export function salvageSettings(old: unknown): Settings | null {
-  if (!isObject(old) || ![1, 2, 3, DEFAULT_SETTINGS.version].includes(old['version'] as never)) return null
+  if (!isObject(old) || ![1, 2, 3, 4, DEFAULT_SETTINGS.version].includes(old['version'] as never)) return null
   const merged = mergeSettings(DEFAULT_SETTINGS, { ...old, version: DEFAULT_SETTINGS.version })
   return shape(merged, DEFAULT_SETTINGS, '', true) as Settings
 }

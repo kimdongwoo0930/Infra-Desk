@@ -182,7 +182,38 @@ export interface ConnectionAttempt {
   text: string
 }
 
+export type CheckKind = 'drops' | 'disk' | 'inode' | 'memory' | 'cpu' | 'slow' | 'loss' | 'iowait' | 'steal' | 'growth'
+
+/** "확인할 것" 한 줄의 값. 글은 화면이 만든다 */
+export interface ServerCheck {
+  kind: CheckKind
+  /** 해당하게 된 때 */
+  since: number
+  /** 빨갛게 보일 만큼 심하다 */
+  danger?: boolean
+  /** %. cpu, steal, iowait, memory, disk, inode, loss */
+  percent?: number
+  /** disk, inode, growth */
+  mount?: string
+  /** disk: 남은 byte */
+  free?: number
+  /** disk, growth: 이대로면 가득 차기까지 */
+  fullInDays?: number
+  bytesPerDay?: number
+  /** memory: 쓴 스왑(byte) */
+  swap?: number
+  /** slow */
+  usualMs?: number
+  nowMs?: number
+  /** drops */
+  count?: number
+  /** slow, loss, drops: 여러 서버가 같이 그렇다 */
+  shared?: boolean
+}
+
 export interface ServerOverview {
+  /** 지금 해당하는 것. 심한 차례. 없으면 빠진다 */
+  checks?: ServerCheck[]
   snapshot: ServerSnapshot | null // null = 아직 한 번도 못 읽음 → 고스트
   lastHour: MetricPoint[] // 비어 있는 시각은 점이 없다 → 빈 구간
   attempts: ConnectionAttempt[] // 응답 없는 서버의 "연결 기록"
@@ -194,5 +225,7 @@ export interface ServerSummary {
   memoryPercent?: number
   /** "/"의 것 */
   diskPercent?: number
+  /** 끊긴 서버에는 끊김만 있다 */
+  checks?: ServerCheck[]
   readAt: number
 }
