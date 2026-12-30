@@ -146,6 +146,8 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
         .finally(() => {
           if (entry.stop !== stop) return
           entry.reading = false
+          // 답이 늦는 서버는 적어도 걸린 시간만큼 쉰다
+          entry.listAfter = Math.max(entry.listAfter, clock.mono() + (clock.mono() - entry.startedAt))
           plan(id)
         })
     })

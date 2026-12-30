@@ -230,7 +230,7 @@ export function sortLeftovers({ now, panes, processes }: Leftovers, { pc, held, 
   const sorted: Sorted = { end: [], running: [], ours: sessions.size }
   const alive = new Set(processes?.map((p) => p.pid))
   for (const [session, mine] of sessions) {
-    const quiet = now - Math.max(...mine.map((pane) => pane.activity))
+    const quiet = now - mine.reduce((latest, pane) => Math.max(latest, pane.activity), -Infinity)
     if (mine.some((pane) => pane.attached) || held(session) || quiet <= quietSec) continue
     // 프로세스를 모르면 셸 뒤에서 도는 것이 있는지 모른다. 건드리지도 알리지도 않는다
     if (!processes || !mine.every((pane) => alive.has(pane.pid))) continue

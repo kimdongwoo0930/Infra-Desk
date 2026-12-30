@@ -60,6 +60,8 @@ interface Entry {
   slowing: boolean
   /** 마지막으로 읽기(또는 까닭 적기)를 시작한 때(mono) */
   startedAt: number
+  /** 읽기가 걸린 시간만큼 쉬고 다시 읽을 수 있는 때(mono) */
+  restUntil: number
   slowAt: number
   /** 다음 읽기는 pairGapMs 뒤에 한 번 더 하는 짝의 둘째 */
   second: boolean
@@ -106,7 +108,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
   const backingOff = (entry: Entry): boolean => entry.fastTimeouts >= fastTimeoutsBeforeBackoff
 
   function create(id: string): Entry {
-    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, fastFailedAt: -Infinity, timeoutHeld: false, slowFailed: false, recent: [], average: createAverage() }
+    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, restUntil: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, fastFailedAt: -Infinity, timeoutHeld: false, slowFailed: false, recent: [], average: createAverage() }
     entries.set(id, entry)
     // 껐다 켜도 작은 그래프가 이어지게
     void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((lines) => {
@@ -131,7 +133,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     entry.connection = to
     entry.reader = undefined
     entry.reading = entry.slowing = entry.second = entry.primed = false
-    entry.startedAt = entry.slowAt = -Infinity
+    entry.startedAt = entry.slowAt = entry.restUntil = -Infinity
     entry.misses = entry.rttMisses = 0
   }
 
@@ -167,7 +169,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     entry.cancel?.()
     entry.cancel = undefined
     let due: number
-    if (entry.connection) due = entry.second ? entry.startedAt + pairGapMs : entry.startedAt + interval(id)
+    if (entry.connection) due = Math.max(entry.second ? entry.startedAt + pairGapMs : entry.startedAt + interval(id), entry.restUntil)
     else {
       if (!gapOf(id)) return
       // 마지막 줄에서 일반 간격 뒤
@@ -294,6 +296,8 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     // 그사이 연결이 바뀌었거나 그만뒀다
     if (entry.stop !== stop || stop.signal.aborted || entries.get(id) !== entry) return
     entry.reading = false
+    // 답이 늦는 서버는 적어도 걸린 시간만큼 쉰다. 틈 없이 이어 읽지 않는다
+    entry.restUntil = clock.mono() + (clock.mono() - entry.startedAt)
     if (!got?.ok) entry.fastFailedAt = clock.mono()
     else if (entry.timeoutHeld) countTimeout(entry)
     entry.timeoutHeld = false
@@ -369,7 +373,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     const entry = entries.get(id)
     if (!entry?.connection || entry.reading || stopped || asleep || backingOff(entry)) return plan(id)
     entry.cancel?.()
-    entry.cancel = clock.after(Math.max(0, entry.startedAt + pairGapMs - clock.mono()), () => {
+    entry.cancel = clock.after(Math.max(0, Math.max(entry.startedAt + pairGapMs, entry.restUntil) - clock.mono()), () => {
       entry.cancel = undefined
       void read(id, entry)
     })

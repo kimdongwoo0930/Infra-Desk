@@ -122,7 +122,8 @@ export function MemoryCard(props: CardsData) {
 export function NetworkCard(props: CardsData) {
   const { data, now } = props
   // 평균 선만 그려서 축도 평균의 최고에 맞춘다
-  const top = Math.max(0, ...data.buckets.flatMap((b) => [b.values?.rx?.[0] ?? 0, b.values?.tx?.[0] ?? 0]))
+  // 기록이 아주 많아도 던지지 않게 펼치지 않는다
+  const top = data.buckets.reduce((most, b) => Math.max(most, b.values?.rx?.[0] ?? 0, b.values?.tx?.[0] ?? 0), 0)
   const { max, size, unit } = rateAxis(top)
   // 축의 글은 단위 하나로. 눈금 함수가 그대로면 그래프를 다시 그리지 않는다
   const tick = TICKS[unit]

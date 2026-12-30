@@ -118,7 +118,7 @@ function build(
   const percent = (part?: { used: number; total: number }) => (part ? `${percentOf(part.used, part.total)}%` : undefined)
 
   // 단위는 최근 1시간의 최댓값으로 정해서 갱신마다 바뀌지 않게 한다
-  const rxMax = Math.max(...history.map((p) => p.rx ?? 0), 0)
+  const rxMax = history.reduce((most, p) => Math.max(most, p.rx ?? 0), 0)
   const rx = network && rate(network.rxPerSec, rxMax || network.rxPerSec)
   const fourth: Metric =
     titles[3] === '업타임'

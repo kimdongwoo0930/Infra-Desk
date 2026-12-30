@@ -102,15 +102,15 @@ test('간격이 150초보다 길면 때마다 1초 사이로 두 번 읽어 지�
   assert.equal(h.monitor.overview('a').snapshot!.cpuPercent, 10)
 })
 
-test('간격보다 오래 걸리는 서버: 겹치지 않고, 끝난 뒤에 한 번', async () => {
+test('간격보다 오래 걸리는 서버: 겹치지 않고, 끝난 뒤 걸린 만큼 쉬고 한 번', async () => {
   const h = harness()
   h.state.takes = 3000
   h.connect('a')
   h.monitor.sync()
   h.monitor.want('a', 1000)
   await h.run(30_000)
-  assert.ok(gaps(h.reads).every((gap) => gap === 3), String(gaps(h.reads)))
-  assert.ok(h.reads.length <= 11)
+  assert.ok(gaps(h.reads).every((gap) => gap === 6), String(gaps(h.reads)))
+  assert.ok(h.reads.length <= 6)
 })
 
 test('끊기면 옛 읽기를 그만두고, 다시 붙으면 새로. 지운 서버는 떨어진다', async () => {
