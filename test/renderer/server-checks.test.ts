@@ -20,7 +20,7 @@ test('무엇이 문제인지 글만으로 안다', () => {
   )
   assert.equal(line({ kind: 'inode', mount: '/data', percent: 95 }), '/data에 만들 수 있는 파일 수가 거의 찼어요 · 95%')
   assert.equal(line({ kind: 'growth', mount: '/data', fullInDays: 5, bytesPerDay: 1.1 * GB }), '/data가 약 5일 뒤 가득 차요 · 하루 1.1 GB씩')
-  assert.equal(line({ kind: 'slow', usualMs: 32, nowMs: 180 }), '인터넷이 평소보다 느려요 · 평소 32 ms, 지금 180 ms')
+  assert.equal(line({ kind: 'slow', usualMs: 32, nowMs: 180 }), '응답이 평소보다 느려요 · 평소 32 ms, 지금 180 ms')
   assert.equal(line({ kind: 'loss', percent: 6.2 }), '보낸 데이터가 자꾸 다시 보내져요 · 6.2%')
   assert.equal(line({ kind: 'drops', count: 3 }), '최근 1시간에 3번 끊겼어요')
 })
