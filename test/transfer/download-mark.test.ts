@@ -13,6 +13,7 @@ import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
 import { cutAt, line, options, slow, SIZE } from './resume-setup'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const skip = skipBoxed || process.platform !== 'darwin'
 
@@ -201,7 +202,7 @@ test('큰 파일은 붙이는 동안 끊겨도 받은 임시 파일을 두고 �
   ok(await s.transfers.start(s.id, look.ticket, []))
   await until(() => calls === 1, '붙이는 중', 20_000)
   s.proxy!.cut()
-  await until(() => line(s).state === 'paused', '멈춤')
+  await stops(() => line(s).state === 'paused', '멈춤')
   release()
   await new Promise((done) => setTimeout(done, 200))
   assert.ok(!s.files().includes('big'))

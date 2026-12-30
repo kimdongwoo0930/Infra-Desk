@@ -9,6 +9,7 @@ import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const mode = (path: string): number => statSync(path).mode & 0o7777
 
@@ -193,7 +194,7 @@ for (const how of ['취소', '모두 취소', '서버 주소 고침'] as const) 
     ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
     await until(() => statSync(s.at('conf')).size === 1000, '쓰는 중')
     s.proxy!.cut()
-    await until(() => line().state === 'paused', '멈춤')
+    await stops(() => line().state === 'paused', '멈춤')
     s.transfers.resume(line().id)
     await until(() => line().state === 'running', '확인 중')
     await new Promise((resolve) => setTimeout(resolve, 500))

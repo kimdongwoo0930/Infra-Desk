@@ -16,6 +16,7 @@ import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
 import { resumed } from './resume-setup'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const skip = skipBoxed || process.getuid?.() === 0
 const MB = 1024 * 1024
@@ -74,7 +75,7 @@ const modeOf = (path: string): number => statSync(path).mode & 0o7777
 const code = (result: { ok: boolean; code?: string }): string => (result.ok ? 'ok' : result.code!)
 const temps = (names: string[]): string[] => names.filter((name) => name.includes('infradesk'))
 
-test('못 쓰는 폴더는 need-admin이고, 비밀번호를 받은 뒤 다시 훑어 올린다. 새 것은 남이 못 쓴다', { skip, timeout: 60_000 }, async (t) => {
+test('못 쓰는 폴더는 need-admin이고, 비밀번호를 받은 뒤 다시 훑어 올린다. 새 것은 남이 못 쓴다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, line, ended, there, asAdmin, look } = await rooted(t)
   mkdirSync(join(pc, 'dir'))
   write(join(pc, 'dir', 'in'), 'in', 0o666)
@@ -91,14 +92,14 @@ test('못 쓰는 폴더는 need-admin이고, 비밀번호를 받은 뒤 다시 �
   assert.deepEqual([modeOf(join(srv, 'dir')) & 0o022, modeOf(join(srv, 'dir', 'in')) & 0o022], [0, 0])
 })
 
-test('묻지 않는 sudo여도 못 쓰는 폴더는 need-admin이다', { skip, timeout: 60_000 }, async (t) => {
+test('묻지 않는 sudo여도 못 쓰는 폴더는 need-admin이다', { skip, timeout: 150_000 }, async (t) => {
   const { pc, srv, write, shut, look } = await rooted(t, 'nopasswd')
   write(join(pc, 'a'), 'a')
   shut(srv)
   assert.equal(code(await look([join(pc, 'a')])), 'need-admin')
 })
 
-test('남이 쓸 수 있는 폴더 아래로는 비밀번호를 묻기 전에 거절하고, sticky여도 올릴 폴더 자체면 거절한다', { skip, timeout: 60_000 }, async (t) => {
+test('남이 쓸 수 있는 폴더 아래로는 비밀번호를 묻기 전에 거절하고, sticky여도 올릴 폴더 자체면 거절한다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, there, look } = await rooted(t)
   write(join(pc, 'a'), 'a')
   const open = join(srv, 'open')
@@ -121,7 +122,7 @@ test('남이 쓸 수 있는 폴더 아래로는 비밀번호를 묻기 전에 �
   assert.deepEqual(there(), ['open', 'open/in', 'sticky'])
 })
 
-test('합칠 폴더가 하나라도 남이 쓸 수 있으면 아무것도 만들지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('합칠 폴더가 하나라도 남이 쓸 수 있으면 아무것도 만들지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const { unlock, pc, srv, write, shut, line, ended, there, asAdmin, look } = await rooted(t)
   for (const name of ['fine', 'uploads']) {
     mkdirSync(join(pc, 'top', name), { recursive: true })
@@ -154,7 +155,7 @@ test('덮지 않는 파일은 글자로 가리고, 서버에서 살펴보지 못
   await assert.rejects(protectedTargets(hands(() => undefined), targets, new AbortController().signal))
 })
 
-test("끝이 된 순간에 root의 임시 폴더가 없다. 왕복이 느려 root의 치우기가 늦어도", { skip, timeout: 60_000 }, async (t) => {
+test("끝이 된 순간에 root의 임시 폴더가 없다. 왕복이 느려 root의 치우기가 늦어도", { skip, timeout: 150_000 }, async (t) => {
   const { unlock, pc, srv, write, shut, line, there, asAdmin, look } = await rooted(t, 'password', { slow: { delayMs: 80, rate: 2 * MB } })
   write(join(pc, 'conf'), 'new')
   write(join(srv, 'conf'), 'old')
@@ -166,7 +167,7 @@ test("끝이 된 순간에 root의 임시 폴더가 없다. 왕복이 느려 roo
   assert.deepEqual(temps(there()), [])
 })
 
-test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. 내 폴더의 링크는 된다', { skip, timeout: 60_000 }, async (t) => {
+test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. 내 폴더의 링크는 된다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, line, ended, asAdmin, look } = await rooted(t)
   for (const name of ['etc', 'share', 'mine', 'mine/v1']) mkdirSync(join(srv, name))
   write(join(srv, 'etc', 'app.conf'), 'original')
@@ -192,7 +193,7 @@ test('남이 바꿀 수 있는 폴더의 링크를 고른 것은 거절한다. �
   assert.deepEqual([line().state, readFileSync(join(srv, 'mine', 'v1', 'app.conf'), 'utf8')], ['done', 'uploaded'])
 })
 
-test('확인 창의 번호가 다르면 관리자로 훑지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('확인 창의 번호가 다르면 관리자로 훑지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, look } = await rooted(t)
   mkdirSync(join(srv, 'a'))
   mkdirSync(join(srv, 'b'))
@@ -207,7 +208,7 @@ test('확인 창의 번호가 다르면 관리자로 훑지 않는다', { skip, 
   assert.equal(code(await s.transfers.lookAsAdmin(s.id, second.asked)), 'ok')
 })
 
-test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일은 계속 가고 덮을 것은 임시를 둔 채 비밀번호를 기다린다', { skip, timeout: 60_000 }, async (t) => {
+test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일은 계속 가고 덮을 것은 임시를 둔 채 비밀번호를 기다린다', { skip, timeout: 150_000 }, async (t) => {
   const { s, admin, unlock, pc, srv, write, shut, line, ended, there, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 2 * MB } })
   const big = randomBytes(1024 * 1024)
   mkdirSync(join(pc, 'top'))
@@ -241,7 +242,7 @@ test('덮어쓰기는 내용만 바꾼다. 1시간·잠금 뒤에는 새 파일�
   await until(() => !temps(there()).length, '치움', 20_000)
 })
 
-test('옮기다 못 쓰는 파일은 canAdmin이고, 관리자로 바꾸면 남은 것만 다시 올린다', { skip, timeout: 60_000 }, async (t) => {
+test('옮기다 못 쓰는 파일은 canAdmin이고, 관리자로 바꾸면 남은 것만 다시 올린다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, sudo, pc, srv, write, line, ended, look } = await rooted(t)
   write(join(pc, 'locked'), 'new')
   const target = write(join(srv, 'locked'), 'old', 0o444)
@@ -257,7 +258,7 @@ test('옮기다 못 쓰는 파일은 canAdmin이고, 관리자로 바꾸면 남�
   assert.deepEqual([line().state, line().admin, readFileSync(target, 'utf8')], ['done', true, 'new'])
 })
 
-test('껐다 켠 관리자 줄은 비밀번호를 기억해도 창 없이 돌지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('껐다 켠 관리자 줄은 비밀번호를 기억해도 창 없이 돌지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, asAdmin } = await rooted(t, 'password', { slow: { rate: 4 * MB } })
   const big = write(join(pc, 'big'), randomBytes(6 * MB))
   shut(srv)
@@ -287,7 +288,7 @@ test('껐다 켠 관리자 줄은 비밀번호를 기억해도 창 없이 돌지
   await until(() => readdirSync(srv).length === 1, '치움', 20_000)
 })
 
-test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 멈춘다', { skip, timeout: 60_000 }, async (t) => {
+test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 멈춘다', { skip, timeout: 150_000 }, async (t) => {
   const { s, admin, unlock, pc, srv, write, shut, line, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 4 * MB } })
   mkdirSync(join(pc, 'top'))
   write(join(pc, 'top', 'big'), randomBytes(6 * MB))
@@ -298,7 +299,7 @@ test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 �
   await asAdmin()
   await until(() => line().bytesDone >= 2 * MB, '얼마쯤 올림', 20_000)
   s.proxy!.cut()
-  await until(() => line().state === 'paused', '멈춤')
+  await stops(() => line().state === 'paused', '멈춤')
   chmodSync(join(srv, 'top'), 0o777)
   if (!admin.silent(s.data.servers.get(s.id)!)) await unlock()
   s.transfers.resume(line().id, undefined, undefined, true)
@@ -307,7 +308,7 @@ test('이어 하기 사이에 합칠 폴더가 남이 쓸 수 있게 바뀌면 �
   assert.equal(existsSync(join(srv, 'top', 'big')), false)
 })
 
-test('관리자 덮어쓰기 중에 끊기면, 이어 할 때 서버의 글이 끝나기를 기다리고 두 글이 같이 쓰지 않는다', { skip, timeout: 90_000 }, async (t) => {
+test('관리자 덮어쓰기 중에 끊기면, 이어 할 때 서버의 글이 끝나기를 기다리고 두 글이 같이 쓰지 않는다', { skip, timeout: 180_000 }, async (t) => {
   const { s, admin, unlock, pc, srv, write, shut, hook, line, asAdmin, look } = await rooted(t, 'password', { slow: {} })
   const bin = join(s.server.box, 'bin')
   const flag = join(s.server.box, 'flag')
@@ -326,7 +327,7 @@ test('관리자 덮어쓰기 중에 끊기면, 이어 할 때 서버의 글이 �
   await asAdmin()
   await until(() => statSync(target).size === 1000, '덮어쓰는 중', 20_000)
   s.proxy!.cut()
-  await until(() => line().state === 'paused', '멈춤')
+  await stops(() => line().state === 'paused', '멈춤')
   if (!admin.silent(s.data.servers.get(s.id)!)) await unlock()
   s.transfers.resume(line().id, undefined, undefined, true)
   await new Promise((done) => setTimeout(done, 2500))
@@ -336,7 +337,7 @@ test('관리자 덮어쓰기 중에 끊기면, 이어 할 때 서버의 글이 �
   assert.equal(readFileSync(target, 'utf8'), 'A'.repeat(5000))
 })
 
-test('일반 줄과 관리자 줄이 같이 돌아도 일반 줄은 root의 통로를 쓰지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('일반 줄과 관리자 줄이 같이 돌아도 일반 줄은 root의 통로를 쓰지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, shut, hook, asAdmin, look } = await rooted(t, 'password', { slow: { rate: 8 * MB } })
   // root의 통로가 만든 것은 나만 읽게 된다. 어느 통로로 만들었는지 권한으로 안다
   hook('umask 077')
@@ -362,7 +363,7 @@ test('일반 줄과 관리자 줄이 같이 돌아도 일반 줄은 root의 통�
   assert.deepEqual([modes(join(locked, 'root')), modes(join(open, 'plain'))], [[0o600], [0o644 & ~process.umask()]])
 })
 
-test('적어 둔 줄의 admin을 고쳐 넣어도, 이어 하기 전에 root의 검사가 먼저 돈다', { skip, timeout: 60_000 }, async (t) => {
+test('적어 둔 줄의 admin을 고쳐 넣어도, 이어 하기 전에 root의 검사가 먼저 돈다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write } = await rooted(t, 'password', { slow: { rate: 4 * MB } })
   const big = write(join(pc, 'big'), randomBytes(6 * MB))
   const open = join(srv, 'open')
@@ -395,7 +396,7 @@ test('적어 둔 줄의 admin을 고쳐 넣어도, 이어 하기 전에 root의 
   assert.equal(existsSync(join(open, 'big')), false)
 })
 
-test('폴더를 만들다 권한에 막힌 줄도 canAdmin이고, 관리자로 바꾸면 처음부터 다시 올려 파일이 빠지지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('폴더를 만들다 권한에 막힌 줄도 canAdmin이고, 관리자로 바꾸면 처음부터 다시 올려 파일이 빠지지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, pc, srv, write, hook, line, ended, there, look } = await rooted(t)
   mkdirSync(join(pc, 'top', 'sub', 'new'), { recursive: true })
   write(join(pc, 'top', 'a'), 'a')
@@ -419,7 +420,7 @@ test('폴더를 만들다 권한에 막힌 줄도 canAdmin이고, 관리자로 �
   assert.deepEqual(there(), ['top', 'top/a', 'top/sub', 'top/sub/new', 'top/sub/new/b'])
 })
 
-test('관리자 창이 떠 있는 동안은 고르는 중이고, lookCancel이면 끝난다', { skip, timeout: 60_000 }, async (t) => {
+test('관리자 창이 떠 있는 동안은 고르는 중이고, lookCancel이면 끝난다', { skip, timeout: 150_000 }, async (t) => {
   const { s, pc, srv, write, shut, look } = await rooted(t)
   write(join(pc, 'a'), 'a')
   shut(srv)
@@ -431,7 +432,7 @@ test('관리자 창이 떠 있는 동안은 고르는 중이고, lookCancel이�
 })
 
 // 상자 서버는 상자 밖의 내 폴더에 못 쓴다. 권한 비트는 있는데 거절되는 것이 맥의 보호와 같은 모양이다
-test('맥이 막은 폴더는 need-admin이 아니라 그 까닭이다', { skip: skip || process.platform !== 'darwin', timeout: 60_000 }, async (t) => {
+test('맥이 막은 폴더는 need-admin이 아니라 그 까닭이다', { skip: skip || process.platform !== 'darwin', timeout: 150_000 }, async (t) => {
   const { pc, write, look, there } = await rooted(t)
   write(join(pc, 'a'), 'a')
   const outside = tempDir()

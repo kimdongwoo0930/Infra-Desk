@@ -9,6 +9,7 @@ import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 export const skip = process.platform === 'win32'
 export const MB = 1024 * 1024
@@ -25,7 +26,7 @@ export const all = (dir: string): string[] => namesUnder(dir).sort()
 export async function cutAt(s: Boxed, bytes: number): Promise<void> {
   await until(() => line(s).bytesDone >= bytes, '어느 만큼 옮김', 20_000)
   s.proxy!.cut()
-  await until(() => line(s).state === 'paused', '멈춤')
+  await stops(() => line(s).state === 'paused', '멈춤')
 }
 
 /**
@@ -86,6 +87,6 @@ export async function cutOverwrite(t: TestContext, seconds: number, then: string
   ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
   await until(() => line(s).finishing === true && statSync(s.at('conf')).size === 1000, '덮어쓰는 중')
   s.proxy!.cut()
-  await until(() => line(s).state === 'paused', '멈춤')
+  await stops(() => line(s).state === 'paused', '멈춤')
   return { s, local }
 }

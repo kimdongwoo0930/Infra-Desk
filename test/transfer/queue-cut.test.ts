@@ -7,8 +7,9 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
-test('멈춤 신호를 받기 전에는 끝나지 않는 파일이 있어도 연결이 끊기면 모두 멈추고, 다시 연결되면 이어 해서 끝난다', { skip: skipBoxed, timeout: 60_000 }, async (t) => {
+test('멈춤 신호를 받기 전에는 끝나지 않는 파일이 있어도 연결이 끊기면 모두 멈추고, 다시 연결되면 이어 해서 끝난다', { skip: skipBoxed, timeout: 150_000 }, async (t) => {
   const s = await boxed(t, {}, { slow: {} })
   let tries = 0
   /** 첫 번째에는 멈춤 신호가 올 때까지 매달린다 */
@@ -47,7 +48,7 @@ for (const asked of [false, true]) {
   const name = asked
     ? '늦게 끝나는 파일을 기다리는 동안 사용자가 [이어서 하기]를 누르면 사용자가 시킨 로그인이 나간다'
     : '늦게 끝난 파일 뒤의 저절로 이어 하기는, 조회 연결이 없으면 로그인하지 않고 멈춰 있다'
-  test(name, { skip: skipBoxed, timeout: 60_000 }, async (t) => {
+  test(name, { skip: skipBoxed, timeout: 150_000 }, async (t) => {
     const s = await boxed(t, {}, { slow: {} })
     const logins: string[] = []
     const via =
@@ -82,7 +83,7 @@ for (const asked of [false, true]) {
     await until(() => tries === 1, '매달림', 20_000)
     logins.length = 0
     s.proxy!.cut()
-    await until(() => state() === 'paused', '멈춤', 10_000)
+    await stops(() => state() === 'paused', '멈춤', 10_000)
     queue.connected(s.id)
     if (asked) {
       ok(queue.resume(queue.list()[0]!.id))

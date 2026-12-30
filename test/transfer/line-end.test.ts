@@ -7,6 +7,7 @@ import { ok } from '../helpers/files'
 import { skipBoxed } from '../helpers/boxed-sshd'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const fake = (name: string, file: Work['file'], ended: Work['ended']): Work => ({
   direction: 'upload',
@@ -48,7 +49,7 @@ async function pausedWhileCovering(t: TestContext, left?: string) {
   const line = () => queue.list().find((one) => one.id === id)!
   await until(() => line().finishing === true, '덮어쓰기에 들어감')
   await send(fake('cut', async () => Promise.reject(Object.assign(new Error(), { kind: 'disconnected' })), undefined))
-  await until(() => line().state === 'paused', '멈춤')
+  await stops(() => line().state === 'paused', '멈춤')
   assert.deepEqual([line().finishing, ended], [true, 0])
   return { queue, id, cover, line, ended: () => ended }
 }

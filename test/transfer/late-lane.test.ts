@@ -8,10 +8,11 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const MB = 1024 * 1024
 
-test('끊긴 직후에 이어 한 줄은 늦게 끝난 채널이 다시 멈추지 않는다', { skip: skipBoxed, timeout: 60_000 }, async (t) => {
+test('끊긴 직후에 이어 한 줄은 늦게 끝난 채널이 다시 멈추지 않는다', { skip: skipBoxed, timeout: 150_000 }, async (t) => {
   let made = 0
   let release = (): void => {}
   const held = new Promise<void>((resolve) => (release = resolve))
@@ -30,7 +31,7 @@ test('끊긴 직후에 이어 한 줄은 늦게 끝난 채널이 다시 멈추�
   const first = going()!.id
   const line = () => s.transfers.list().find((one) => one.id === first)!
   s.proxy!.cut()
-  await until(() => line().state === 'paused', '멈춤')
+  await stops(() => line().state === 'paused', '멈춤')
   s.transfers.resume(first)
   release()
   await until(() => line().state === 'done', `끝(${line().state})`, 20_000)

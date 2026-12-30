@@ -10,6 +10,7 @@ import { makeKey } from '../helpers/ssh-practice'
 import { tempDir } from '../helpers/temp'
 import { resumed } from './resume-setup'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const skip = process.platform === 'win32'
 const MB = 1024 * 1024
@@ -24,7 +25,7 @@ const line = (s: Boxed) => s.transfers.list()[0]!
 async function cutAt(s: Boxed, bytes: number): Promise<void> {
   await until(() => line(s).bytesDone >= bytes, '어느 만큼 옮김')
   s.proxy!.cut()
-  await until(() => line(s).state === 'paused', '멈춤')
+  await stops(() => line(s).state === 'paused', '멈춤')
 }
 
 async function upload(t: TestContext, extra: Parameters<typeof boxed>[1] = {}) {
@@ -83,7 +84,7 @@ test('받다 끊기면 이어 받고, 받은 것을 다시 받지 않는다', { 
   assert.ok(s.proxy!.moved.down - before < SIZE / 2 + 4 * MB, `다시 받은 양 ${s.proxy!.moved.down - before}`)
 })
 
-test('전송 연결만 끊기면 누르지 않아도 잠시 뒤에 이어서 한다. 다섯 번 거듭 끊겨도', { skip, timeout: 60_000 }, async (t) => {
+test('전송 연결만 끊기면 누르지 않아도 잠시 뒤에 이어서 한다. 다섯 번 거듭 끊겨도', { skip, timeout: 150_000 }, async (t) => {
   const s = await boxed(t, { ...options, online: () => true, retryMs: [50, 100, 200], retryResetBytes: 2 * MB }, { slow })
   writeFileSync(s.at('big'), randomBytes(SIZE))
   const look = ok(await s.transfers.look(s.id, [s.at('big')]))

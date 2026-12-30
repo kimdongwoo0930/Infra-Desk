@@ -61,9 +61,13 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
     pipe(far, near, 'down', downRate)
   })
   await new Promise<void>((resolve) => front.listen(0, '127.0.0.1', resolve))
+  /** 마지막 cut()이 부순 수 */
+  let broken = 0
   const cut = (): void => {
+    broken = open.size
     for (const socket of open) socket.destroy()
   }
+  const state = (): { accepted: number; broken: number; open: number } => ({ accepted, broken, open: open.size })
   /** 말없이 죽은 연결. 지금 열린 것은 아무것도 오가지 않고, 새로 거는 것은 통한다 */
   const freeze = (): void => {
     for (const socket of open) {
@@ -78,5 +82,5 @@ export async function slowProxy(t: TestContext, port: number, { delayMs = 0, rat
   })
   const mute = (on: boolean): void => void (muted = on)
   const lag = (ms: number): void => void (lagged = ms)
-  return { mute, lag, port: (front.address() as AddressInfo).port, cut, moved, freeze, accepted: (): number => accepted }
+  return { mute, lag, state, port: (front.address() as AddressInfo).port, cut, moved, freeze, accepted: (): number => accepted }
 }

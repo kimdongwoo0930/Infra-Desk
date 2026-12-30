@@ -15,6 +15,7 @@ import { slowProxy, type Slow } from '../helpers/slow-proxy'
 import { PASSWORD } from '../helpers/ssh-auth'
 import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
+import { watch, watchConnect, watchList, watchProxy } from './stuck'
 
 type Options = Partial<Omit<TransfersOptions, 'data' | 'home' | 'log'>>
 
@@ -30,12 +31,12 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
   const stepOptions = { log: { record: () => {} }, os: 'mac' as const, home: () => base.home, agentSocket: () => undefined }
   const signLine = createSignLine()
   const connect: TransfersOptions['connect'] = (to, signal) => userConnect({ data: base.data, stepOptions, signLine, hostKeyPassed: base.pool.hostKeyPassed, looked: () => {} }, to, signal)
+  watch(() => base.data.settings.get().servers.keepaliveSec)
   /** 같은 데이터로 하나 더. 앱을 다시 켠 것 */
   const reopen = (more: Options = {}) => createTransfers({
     data: base.data,
     log: { record: (entry) => void logged.push(entry.command) },
     home: () => base.home,
-    connect,
     holdAwake: () => {
       awake.held++
       awake.times++
@@ -45,12 +46,16 @@ export async function transfersAt(t: TestContext, port: number, knownHosts: stri
     notifyMs: 20,
     ...options,
     ...more,
+    // 시험이 connect를 바꿔 끼워도 연결이 닫히는 때를 본다
+    connect: watchConnect(more.connect ?? options.connect ?? connect),
+    ...((more.quietConnect ?? options.quietConnect) && { quietConnect: watchConnect((more.quietConnect ?? options.quietConnect)!) }),
     changed: (all) => {
       told.push(all)
       ;(more.changed ?? options.changed)?.(all)
     }
   })
   const transfers = reopen()
+  watchList(() => transfers.list())
   t.after(() => transfers.closeAll())
   const id = saved.id
   const settled = async (): Promise<Transfer[]> => {
@@ -73,6 +78,7 @@ export async function boxed(t: TestContext, options: Options = {}, { bin, restri
   const proxy = slow && (await slowProxy(t, server.port, slow))
   const port = proxy?.port ?? server.port
   const made = await transfersAt(t, port, `[127.0.0.1]:${port} ${server.host.line}\n`, { kind: 'key-path', path: server.key.path }, options, userInfo().username)
+  watchProxy(proxy)
   const source = join(server.box, 'source')
   mkdirSync(source)
   return { ...made, server, proxy, source, at: (...names: string[]) => join(source, ...names), local: (...names: string[]) => join(made.into, ...names) }

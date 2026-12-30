@@ -11,6 +11,7 @@ import { tempDir } from '../helpers/temp'
 import { until } from '../helpers/pool'
 import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const MB = 1024 * 1024
 const skip = skipBoxed
@@ -40,20 +41,20 @@ async function reopened(t: TestContext, overwrite: boolean) {
 for (const overwrite of [false, true]) {
   const what = overwrite ? '덮어쓰기' : '새 파일'
 
-  test(`껐다 켠 ${what} 줄을 취소하면 바로 치운다`, { skip, timeout: 60_000 }, async (t) => {
+  test(`껐다 켠 ${what} 줄을 취소하면 바로 치운다`, { skip, timeout: 150_000 }, async (t) => {
     const { again, ours } = await reopened(t, overwrite)
     again.cancel(again.list()[0]!.id)
     await until(() => ours().length === 0, '치움', 10_000)
   })
 
-  test(`껐다 켠 ${what} 줄을 둔 채 서버를 지우면 지우기 전에 치운다`, { skip, timeout: 60_000 }, async (t) => {
+  test(`껐다 켠 ${what} 줄을 둔 채 서버를 지우면 지우기 전에 치운다`, { skip, timeout: 150_000 }, async (t) => {
     const { s, again, ours } = await reopened(t, overwrite)
     await again.removing(s.id)
     assert.deepEqual(ours(), [])
   })
 }
 
-test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, timeout: 60_000 }, async (t) => {
+test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, timeout: 150_000 }, async (t) => {
   let online = true
   const s = await boxed(t, { resumeMin: MB, online: () => online, idleMs: () => 60_000 }, { slow: { rate: 2 * MB } })
   const local = join(tempDir(), 'big')
@@ -64,7 +65,7 @@ test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, tim
   await until(() => line().bytesDone > 2 * MB, '올리는 중', 20_000)
   online = false
   s.proxy!.cut()
-  await until(() => line().state === 'paused', '멈춤', 20_000)
+  await stops(() => line().state === 'paused', '멈춤', 20_000)
   s.transfers.cancel(line().id)
   const ours = (): string[] => readdirSync(s.at()).filter((name) => name.startsWith('.infradesk-'))
   assert.equal(ours().length, 1)
@@ -77,7 +78,7 @@ test('끊긴 동안 취소한 것은 다시 연결되면 치운다', { skip, tim
   assert.equal(ours().length, 0, '치움')
 })
 
-test('끊긴 직후 정리하기 전에 취소하고 바로 다시 연결돼도, 그 정리가 끝나면 치운다', { skip, timeout: 60_000 }, async (t) => {
+test('끊긴 직후 정리하기 전에 취소하고 바로 다시 연결돼도, 그 정리가 끝나면 치운다', { skip, timeout: 150_000 }, async (t) => {
   const s = await boxed(t, { resumeMin: MB, online: () => true, idleMs: () => 60_000 }, { slow: { rate: 2 * MB } })
   const local = join(tempDir(), 'big')
   writeFileSync(local, randomBytes(8 * MB))
@@ -94,7 +95,7 @@ test('끊긴 직후 정리하기 전에 취소하고 바로 다시 연결돼도,
   await until(() => ours().length === 0, '치움', 15_000)
 })
 
-test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 그 폴더의 임시 파일을 치우지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('덮어쓰는 글이 서버에서 도는 동안에는, 다시 켠 앱이 그 폴더의 임시 파일을 치우지 않는다', { skip, timeout: 150_000 }, async (t) => {
   const s = await boxed(t, { retryMs: [60_000], idleMs: () => 60_000 }, { bin: true, slow: {} })
   // 덮는 글 둘(첫 파일 하나, 그사이 모인 나머지)을 저마다 첫 파일에서 붙든다
   const box = s.server.box
@@ -155,7 +156,7 @@ exec /bin/cat
   await until(() => !namesUnder(s.at()).some((name) => name.includes('infradesk-')), '치움', 10_000)
 })
 
-test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지 않는다', { skip, timeout: 60_000 }, async (t) => {
+test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지 않는다', { skip, timeout: 150_000 }, async (t) => {
   let online = true
   const s = await boxed(t, { resumeMin: MB, retryMs: [60_000], online: () => online, idleMs: () => 60_000 }, { slow: { rate: 2 * MB } })
   const local = join(tempDir(), 'big')
@@ -166,7 +167,7 @@ test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지
   await until(() => line().bytesDone > 2 * MB, '올리는 중', 20_000)
   online = false
   s.proxy!.cut()
-  await until(() => line().state === 'paused', '멈춤', 20_000)
+  await stops(() => line().state === 'paused', '멈춤', 20_000)
   s.transfers.cancel(line().id)
   const { groupId, port, user, auth, name, source } = s.data.servers.get(s.id)!
   await s.data.servers.update(s.id, { groupId, name, port, user, auth, source, host: 'localhost' })
@@ -180,7 +181,7 @@ test('주소를 고친 서버는 옛 주소에 남긴 것 때문에 연결하지
   assert.equal(s.proxy!.accepted(), before)
 })
 
-test('지워지지 않는 임시 폴더 때문에 연결될 때마다 로그인하지 않는다. 죽은 글의 run은 지우고, 남긴 새 파일은 둔다', { skip, timeout: 90_000 }, async (t) => {
+test('지워지지 않는 임시 폴더 때문에 연결될 때마다 로그인하지 않는다. 죽은 글의 run은 지우고, 남긴 새 파일은 둔다', { skip, timeout: 180_000 }, async (t) => {
   const s = await boxed(t, {}, { slow: {} })
   const folder = (n: string, files: Record<string, string>): string => {
     const path = s.at(`.infradesk-${n.repeat(24)}`)

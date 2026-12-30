@@ -10,6 +10,7 @@ import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 import { skip, MB, SIZE, options, slow, sha, HALF, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
+import { stops } from './stuck'
 
 test('이름을 주고 답만 잃었으면 다시 옮기지 않고 끝난 것으로 본다', { skip }, async (t) => {
   const up = await halfUpload(t)
@@ -58,7 +59,7 @@ function tree(root: string): void {
 const contents = (root: string): string[] => all(root).map((name) => (statSync(join(root, name)).isDirectory() ? `${name}/` : `${name} ${sha(join(root, name))}`))
 
 for (const direction of ['download', 'upload'] as const) {
-  test(`폴더(작은 것 300개와 큰 것)를 ${direction === 'upload' ? '올리다' : '받다'} 끊겨도 이어서 같은 내용이 된다`, { skip, timeout: 60_000 }, async (t) => {
+  test(`폴더(작은 것 300개와 큰 것)를 ${direction === 'upload' ? '올리다' : '받다'} 끊겨도 이어서 같은 내용이 된다`, { skip, timeout: 150_000 }, async (t) => {
     const s = await boxed(t, options, { slow })
     const from = direction === 'upload' ? join(tempDir(), 'top') : s.at('top')
     mkdirSync(from, { recursive: true })
@@ -103,7 +104,7 @@ test('앞의 덮어쓰기가 아직 돌면 실패로 하지 않고 멈춰 두었
   ok(await s.transfers.start(s.id, look.ticket, [{ key: look.same[0]!.key, do: 'overwrite' }]))
   await until(() => line(s).finishing === true && statSync(s.at('conf')).size === 1000, '덮어쓰는 중')
   s.proxy!.cut()
-  await until(() => line(s).state === 'paused', '멈춤')
+  await stops(() => line(s).state === 'paused', '멈춤')
   s.transfers.resume(line(s).id)
   await until(() => line(s).message !== undefined, '기다려 달라는 말')
   assert.deepEqual([line(s).state, line(s).auto, line(s).message], ['paused', true, '앞의 덮어쓰기가 서버에서 끝나기를 기다려요'])

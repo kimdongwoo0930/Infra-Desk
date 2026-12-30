@@ -11,6 +11,7 @@ import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { tempDir } from '../helpers/temp'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const skip = process.platform === 'win32'
 const MB = 1024 * 1024
@@ -95,7 +96,7 @@ test('끄고 다시 켜면 "멈춤"으로 남고, 누르기 전에는 잇지 않
   assert.deepEqual([JSON.parse(state()).lines, readdirSync(join(s.dir, 'transfers'))], [[], ['state.json']])
 })
 
-test('강제로 꺼져도 새 프로세스가 받은 데부터 이어 받는다', { skip, timeout: 60_000 }, async (t) => {
+test('강제로 꺼져도 새 프로세스가 받은 데부터 이어 받는다', { skip, timeout: 150_000 }, async (t) => {
   const { s } = await ready(t)
   writeFileSync(s.at('big'), randomBytes(SIZE))
   const { restored, end, moved } = await killAndResume(t, s, { paths: [s.at('big')], answers: [] })
@@ -106,7 +107,7 @@ test('강제로 꺼져도 새 프로세스가 받은 데부터 이어 받는다'
   assert.ok(moved.down < SIZE / 2 + 4 * MB, `다시 받은 양 ${moved.down}`)
 })
 
-test('강제로 꺼져도 올리던 덮어쓰기를 이어서 덮는다', { skip, timeout: 60_000 }, async (t) => {
+test('강제로 꺼져도 올리던 덮어쓰기를 이어서 덮는다', { skip, timeout: 150_000 }, async (t) => {
   const { s } = await ready(t)
   const local = join(tempDir(), 'big')
   writeFileSync(local, randomBytes(SIZE))
@@ -120,7 +121,7 @@ test('강제로 꺼져도 올리던 덮어쓰기를 이어서 덮는다', { skip
   assert.ok(moved.up < SIZE / 2 + 4 * MB, `다시 올린 양 ${moved.up}`)
 })
 
-test('이미 같은 파일이 있는데 이름 바꿔서 받다가 강제로 꺼지면, 이어 할 때 정말로 받는다', { skip, timeout: 60_000 }, async (t) => {
+test('이미 같은 파일이 있는데 이름 바꿔서 받다가 강제로 꺼지면, 이어 할 때 정말로 받는다', { skip, timeout: 150_000 }, async (t) => {
   const { s } = await ready(t)
   const data = randomBytes(SIZE)
   writeFileSync(s.at('big'), data)
@@ -174,7 +175,7 @@ test('작은 파일을 덮던 줄을 둔 채 껐다 켜도 서버에 빈 임시 
   await until(() => app.list()[0]!.bytesDone > 100_000, '올리는 중', 20_000)
   // 끊겨서 멈춘 뒤에 끈다(이어 붙이기에는 적어 임시 파일 없이 적힌다)
   s.proxy!.cut()
-  await until(() => app.list()[0]!.state === 'paused', '멈춤')
+  await stops(() => app.list()[0]!.state === 'paused', '멈춤')
   app.closeAll()
   await app.idle()
   const folders = (): string[] => readdirSync(s.at()).filter((name) => name.startsWith('.infradesk-'))

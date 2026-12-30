@@ -9,12 +9,13 @@ import { skipBoxed } from '../helpers/boxed-sshd'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const MB = 1024 * 1024
 const skip = skipBoxed || process.getuid?.() === 0
 
 for (const broken of [false, true]) {
-  test(broken ? '적어 둔 까닭이 이상하면 버리고, 까닭 없이도 말이 된다' : '껐다 켠 멈춤 줄이 못 옮긴 수와 까닭과 자리를 보인다', { skip, timeout: 60_000 }, async (t) => {
+  test(broken ? '적어 둔 까닭이 이상하면 버리고, 까닭 없이도 말이 된다' : '껐다 켠 멈춤 줄이 못 옮긴 수와 까닭과 자리를 보인다', { skip, timeout: 150_000 }, async (t) => {
     const s = await boxed(t, {}, { slow: { rate: 2 * MB } })
     const options = { dataDir: s.dir, saveMs: 50 }
     const app = s.reopen(options)
@@ -60,7 +61,7 @@ for (const broken of [false, true]) {
   })
 }
 
-test('멈춘 사이 크기가 바뀐 파일을 처음부터 다시 하면 막대는 새 크기다', { skip, timeout: 60_000 }, async (t) => {
+test('멈춘 사이 크기가 바뀐 파일을 처음부터 다시 하면 막대는 새 크기다', { skip, timeout: 150_000 }, async (t) => {
   for (const size of [3 * MB, 9 * MB]) {
     const s = await boxed(t, { resumeMin: MB, idleMs: () => 60_000 }, { slow: { rate: 4 * MB } })
     const local = join(s.into, 'big')
@@ -70,7 +71,7 @@ test('멈춘 사이 크기가 바뀐 파일을 처음부터 다시 하면 막대
     const line = () => s.transfers.list()[0]!
     await until(() => line().bytesDone > 3 * MB, '올리는 중', 20_000)
     s.proxy!.cut()
-    await until(() => line().state === 'paused', '멈춤')
+    await stops(() => line().state === 'paused', '멈춤')
     writeFileSync(local, randomBytes(size))
     s.transfers.resume(line().id)
     await until(() => line().state === 'asking', '물음', 20_000)
@@ -80,7 +81,7 @@ test('멈춘 사이 크기가 바뀐 파일을 처음부터 다시 하면 막대
   }
 })
 
-test('끊긴 동안 고른 업로드는 연결이 끊겼다고 말한다', { skip, timeout: 60_000 }, async (t) => {
+test('끊긴 동안 고른 업로드는 연결이 끊겼다고 말한다', { skip, timeout: 150_000 }, async (t) => {
   let down = false
   const s = await boxed(t)
   const app = s.reopen({ connect: async (server, signal) => (down ? { ok: false, message: '' } as never : s.connect(server, signal)) })

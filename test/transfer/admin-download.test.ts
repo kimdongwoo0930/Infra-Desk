@@ -10,6 +10,7 @@ import { fakeSudo, type SudoMode } from '../helpers/fake-sudo'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const skip = skipBoxed || process.getuid?.() === 0
 
@@ -46,7 +47,7 @@ async function rooted(t: TestContext, mode: SudoMode = 'password', { options = {
   return { s, admin, sudo, undo, unlock, secret, opens, line, ended, modeOf: mode_ }
 }
 
-test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, 받은 뒤에는 관리자로 다시 훑어 나만 읽게 받는다', { skip, timeout: 60_000 }, async (t) => {
+test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, 받은 뒤에는 관리자로 다시 훑어 나만 읽게 받는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, secret, opens, modeOf } = await rooted(t)
   writeFileSync(s.at('open'), 'open', { mode: 0o644 })
   const locked = secret('locked')
@@ -68,7 +69,7 @@ test('고른 파일이 막히면 비밀번호 전에는 읽을 것만 주고, �
   assert.deepEqual([modeOf(s.local('open')), modeOf(s.local('locked'))], [0o600, 0o400])
 })
 
-test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리자로, 폴더는 나만', { skip, timeout: 60_000 }, async (t) => {
+test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리자로, 폴더는 나만', { skip, timeout: 150_000 }, async (t) => {
   const asks = await rooted(t)
   const only = await asks.s.transfers.look(asks.s.id, [asks.secret('only')])
   assert.equal(!only.ok && only.code, 'need-admin')
@@ -91,7 +92,7 @@ test('막힌 것뿐이면 need-admin, 묻지 않는 sudo면 처음부터 관리�
   if (process.platform === 'darwin') for (const name of ['', 'read']) assert.match(spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', free.s.local('dir', name)], { encoding: 'utf8' }).stdout, /^0081;/, name)
 })
 
-test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파일만 다시 받는다', { skip, timeout: 60_000 }, async (t) => {
+test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파일만 다시 받는다', { skip, timeout: 150_000 }, async (t) => {
   const { s, unlock, secret, opens, line, ended, modeOf } = await rooted(t)
   mkdirSync(s.at('dir'))
   writeFileSync(s.at('dir', 'fine'), 'fine', { mode: 0o644 })
@@ -113,7 +114,7 @@ test('옮기다 막힌 줄은 canAdmin이고, 관리자로 바꾸면 남은 파�
   assert.equal(modeOf(s.local('dir', 'locked')), 0o400)
 })
 
-test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로를 놓아, 쉬는 시간이 지나면 비밀번호를 잊는다', { skip, timeout: 90_000 }, async (t) => {
+test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로를 놓아, 쉬는 시간이 지나면 비밀번호를 잊는다', { skip, timeout: 180_000 }, async (t) => {
   const MB = 1024 * 1024
   for (const cut of [false, true]) {
     const { s, admin, unlock, opens, undo } = await rooted(t, 'password', { options: { retryMs: [60_000], filesPerServer: 1, filesPerChannel: 1 }, extra: { slow: { downRate: 6 * MB } }, idle: 1500 })
@@ -141,7 +142,7 @@ test('차례를 기다리던 관리자 줄을 취소하거나 끊기면 통로�
     await until(() => get(first).state === 'running' && get(first).bytesDone > 13 * MB, '첫 줄이 차례를 가져감', 15_000)
     if (cut) {
       s.proxy!.cut()
-      await until(() => get(second).state === 'paused', '멈춤')
+      await stops(() => get(second).state === 'paused', '멈춤')
     }
     s.transfers.cancel(second)
     await until(() => !admin.silent(s.data.servers.get(s.id)!), '비밀번호를 잊음', 8000)

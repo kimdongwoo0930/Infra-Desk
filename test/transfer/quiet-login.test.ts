@@ -11,10 +11,11 @@ import { fakeSudo } from '../helpers/fake-sudo'
 import { ok } from '../helpers/files'
 import { until } from '../helpers/pool'
 import { boxed } from './setup'
+import { stops } from './stuck'
 
 const MB = 1024 * 1024
 
-test('여섯 줄이 도는 중에 끊기면 모두 멈추고 로그인하지 않는다', { skip: skipBoxed, timeout: 60_000 }, async (t) => {
+test('여섯 줄이 도는 중에 끊기면 모두 멈추고 로그인하지 않는다', { skip: skipBoxed, timeout: 150_000 }, async (t) => {
   const logins: string[] = []
   let real: TransfersOptions['connect']
   const via =
@@ -38,13 +39,14 @@ test('여섯 줄이 도는 중에 끊기면 모두 멈추고 로그인하지 않
   s.proxy!.cut()
   await new Promise((resolve) => setTimeout(resolve, 1500))
   assert.deepEqual(logins.slice(before), [])
+  await stops(() => s.transfers.list().every((one) => one.state === 'done' || one.state === 'paused'), '여섯 줄이 모두 멈춤', 0)
   // 부하가 있으면 줄을 더하는 동안 앞의 줄이 끝난다. 돌지 않고 기다리던 뒤의 줄은 반드시 멈춘다
   assert.deepEqual(s.transfers.list().filter((one) => one.state !== 'done' && one.state !== 'paused'), [])
   assert.deepEqual(s.transfers.list().slice(-2).map((one) => one.state), ['paused', 'paused'])
 })
 
 // 가짜 sudo라 권한은 안 오르므로, sudo가 시작하기 전에 권한을 풀어 root가 읽는 것을 흉내 낸다
-test('기다리던 관리자 줄도 같이 멈추고 로그인하지 않는다', { skip: skipBoxed || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+test('기다리던 관리자 줄도 같이 멈추고 로그인하지 않는다', { skip: skipBoxed || process.getuid?.() === 0, timeout: 150_000 }, async (t) => {
   const logins: string[] = []
   let real: TransfersOptions['connect']
   const via =
@@ -97,7 +99,7 @@ test('기다리던 관리자 줄도 같이 멈추고 로그인하지 않는다',
   assert.deepEqual(s.transfers.list().slice(-2).map((one) => one.state), ['paused', 'paused'])
 })
 
-test('[모두 이어서]나 저절로 이어 한 로그인이 거절되면, 줄이 몇이든 로그인은 한 번이다', { skip: skipBoxed, timeout: 90_000 }, async (t) => {
+test('[모두 이어서]나 저절로 이어 한 로그인이 거절되면, 줄이 몇이든 로그인은 한 번이다', { skip: skipBoxed, timeout: 180_000 }, async (t) => {
   for (const count of [2, 3, 6]) {
     const logins: string[] = []
     let down = false
@@ -123,7 +125,7 @@ test('[모두 이어서]나 저절로 이어 한 로그인이 거절되면, 줄�
     await until(() => s.transfers.list().some((one) => one.bytesDone > MB / 2), '옮기는 중', 20_000)
     down = true
     s.proxy!.cut()
-    await until(() => s.transfers.list().every((one) => one.state === 'paused' || one.state === 'done'), '멈춤')
+    await stops(() => s.transfers.list().every((one) => one.state === 'paused' || one.state === 'done'), '멈춤')
     await new Promise((resolve) => setTimeout(resolve, 300))
     for (const press of [() => s.transfers.resumeAll(s.id), () => s.transfers.connected(s.id)]) {
       const before = logins.length

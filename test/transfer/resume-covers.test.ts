@@ -10,6 +10,7 @@ import { tempDir } from '../helpers/temp'
 import { namesUnder } from '../helpers/tree'
 import { boxed } from './setup'
 import { skip, MB, SIZE, options, sha, line, all, cutAt, again, halfDownload, halfUpload, cutOverwrite } from './resume-setup'
+import { stops } from './stuck'
 
 test('비우다 만 파일을 그사이 사용자가 고쳤으면 다시 덮기 전에 묻고, 답하면 덮는다', { skip }, async (t) => {
   const { s, local } = await cutOverwrite(t, 1, 'exit 1;')
@@ -75,7 +76,7 @@ test('멈춘 사이 올리던 폴더가 링크로 바뀌었으면 그 너머에 
     renameSync(dest, `${dest}-old`)
     symlinkSync(other, dest)
     s.transfers.resume(line(s).id)
-    await until(() => line(s).message !== undefined && line(s).state === 'paused', '멈춤')
+    await stops(() => line(s).message !== undefined && line(s).state === 'paused', '멈춤')
     assert.equal(line(s).message, '올릴 폴더가 없어졌거나 바뀌었어요')
     assert.deepEqual(readdirSync(other), [])
   }
