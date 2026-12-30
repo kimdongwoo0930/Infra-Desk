@@ -2,7 +2,7 @@
 import { version } from '../../../../package.json'
 import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { REAL_FEATURES, type Features } from '../../../shared/config/features'
-import type { ConnectionCheck, Server, ServerInfo, ServerStatus, ServerSummary } from '../../../shared/models'
+import type { ConnectionCheck, HomeCard, Server, ServerInfo, ServerStatus, ServerSummary } from '../../../shared/models'
 import { fail } from '../../../shared/rules/serverRules'
 import { realTerminal } from './realTerminal'
 import type { TerminalSupport } from './terminal'
@@ -148,6 +148,19 @@ export const api: InfraDeskApi = {
       })
       void monitoring.summaries().then((known) => cb((all = { ...known, ...all })))
       return stop
+    },
+    cards(cb) {
+      if (!monitoring) {
+        cb({})
+        return () => {}
+      }
+      let all: Record<string, HomeCard> = {}
+      const stop = monitoring.onCard(({ id, card }) => cb((all = { ...all, [id]: card })))
+      void monitoring.watchHome().then((known) => cb((all = { ...known, ...all })))
+      return () => {
+        stop()
+        void monitoring.unwatchHome()
+      }
     },
     portNames: (serverId) => later(async () => window.api.monitoring.portNames(serverId)),
     portUnlock: (serverId, password) => later(async () => window.api.monitoring.portUnlock(serverId, password)),

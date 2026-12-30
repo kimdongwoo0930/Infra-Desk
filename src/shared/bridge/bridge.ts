@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { HistoryRange, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
+import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
 import type { RestoredScreen, ScreenLayout } from '../models/screen'
@@ -77,6 +77,8 @@ export const INVOKE = {
   overviewWatch: 'overview:watch',
   overviewUnwatch: 'overview:unwatch',
   overviewSummaries: 'overview:summaries',
+  homeWatch: 'overview:home-watch',
+  homeUnwatch: 'overview:home-unwatch',
   overviewPortNames: 'overview:port-names',
   overviewPortUnlock: 'overview:port-unlock',
   overviewPortCancel: 'overview:port-cancel',
@@ -152,6 +154,7 @@ export const EVENTS = {
   dataChanged: 'data:changed',
   overviewChanged: 'overview:changed',
   summaryChanged: 'overview:summary-changed',
+  cardChanged: 'overview:card-changed',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -327,6 +330,10 @@ export interface MonitoringBridge {
   watchTab(serverId: string): Promise<void>
   unwatchTab(serverId: string): Promise<void>
   summaries(): Promise<Record<string, ServerSummary>>
+  /** 홈의 카드를 보는 동안 바뀐 것을 받는다. 돌려주는 것은 지금 쥔 것 */
+  watchHome(): Promise<Record<string, HomeCard>>
+  unwatchHome(): Promise<void>
+  onCard(cb: (changed: { id: string; card: HomeCard }) => void): Unsubscribe
   history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
   /** 열린 포트의 [이름 보기]. 묻지 않고 할 수 있으면 하고 'done', 비밀번호를 받아야 하면 'password' */
   portNames(serverId: string): Promise<Result<'done' | 'password'>>

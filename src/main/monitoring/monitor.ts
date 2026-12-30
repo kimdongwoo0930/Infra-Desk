@@ -1,6 +1,6 @@
 // 서버의 값을 언제 읽고 무엇을 기록할지. 연결된 서버는 간격마다 읽고, 연결이 안 된 서버는 간격마다 까닭을 적는다.
 // 간격은 "누가 얼마마다 원하는지"(want) 가운데 가장 짧은 것이고, 아무도 없으면 일반 간격이다. Electron을 가져오지 않는다
-import type { ConnectionAttempt, DiskGrowth, DiskUsage, HistoryRange, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
+import type { ConnectionAttempt, DiskGrowth, DiskUsage, HistoryRange, HomeCard, MetricPoint, MonitoringHistory, ServerOverview, ServerSnapshot, ServerSummary } from '../../shared/models/overview'
 import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
@@ -459,6 +459,20 @@ export function createMonitor({ servers, connection, status, info, reader, setti
       const held = entry?.snapshot
       const snapshot = held ? { ...held, ...(entry.disksAt !== undefined && { disksAt: entry.disksAt }), ...(entry.slowFailed && { disksFailed: true as const }) } : null
       return { snapshot, lastHour: entry?.recent ?? [], attempts: attempts(id), ...(entry?.unread && { unread: entry.unread }) }
+    },
+
+    card(id: string): HomeCard {
+      const entry = entries.get(id)
+      if (!entry) return { lastHour: [] }
+      const { snapshot, unread, connection, recent } = entry
+      const readAt = snapshot?.readAt ?? recent.at(-1)?.at
+      return {
+        ...(readAt !== undefined && { readAt }),
+        ...(snapshot?.facts.bootedAt !== undefined && { bootedAt: snapshot.facts.bootedAt }),
+        ...(unread && { unread }),
+        // 연결이 없으면 그래프를 그리지 않는다
+        lastHour: connection ? recent.map(({ at, cpu, memory, intervalMin }) => ({ at, intervalMin, ...(cpu !== undefined && { cpu }), ...(memory !== undefined && { memory }) })) : []
+      }
     },
 
     summary(id: string): ServerSummary | null {

@@ -1,7 +1,7 @@
 // 모니터링을 화면에 잇는다. 어느 창이 무엇을 보고 있는지 여기서 알고, 가려지거나 접힌 창은 "보고 있다"에서 뺀다.
 // 바뀐 서버의 것만, 보이는 창에만 보낸다. monitor가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { HistoryRange, MonitoringHistory, ServerOverview, ServerSummary } from '../../shared/models/overview'
+import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../../shared/models/overview'
 import { secondMs } from '../../shared/config/time'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { RANGES } from '../monitoring/history/summarize'
@@ -34,6 +34,8 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
   /** 창 → "서버 id 화면" → 구독 수 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
   const watched = (owner: number): Set<string> => new Set([...(watching.get(owner)?.values() ?? [])].map((entry) => entry.id))
+  /** 홈을 카드로 보고 있는 창 → 구독 수. 읽는 간격은 바꾸지 않는다 */
+  const home = new Map<number, number>()
   const known = (id: unknown): id is string => isId(id) && servers().includes(id)
 
   function overview(found: Monitor, id: string): ServerOverview {
@@ -92,10 +94,25 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
     }))
   }
 
+  function watchHome(owner: number): Record<string, HomeCard> {
+    const found = monitor()
+    if (!found) return {}
+    home.set(owner, (home.get(owner) ?? 0) + 1)
+    return Object.fromEntries(servers().map((id) => [id, found.card(id)]))
+  }
+
+  function unwatchHome(owner: number): void {
+    const left = (home.get(owner) ?? 0) - 1
+    if (left > 0) home.set(owner, left)
+    else home.delete(owner)
+  }
+
   const views = {
     watch,
     unwatch,
     summaries,
+    watchHome,
+    unwatchHome,
     now(id: unknown): ServerOverview {
       const found = monitor()
       return found && known(id) ? overview(found, id) : empty()
@@ -111,6 +128,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
     closeOwner(owner: number): void {
       for (const { release } of watching.get(owner)?.values() ?? []) release()
       watching.delete(owner)
+      home.delete(owner)
     },
 
     /** 창을 숨기거나 접었거나 다시 보인다 */
@@ -129,7 +147,11 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
         found.poke(id)
       }
       // 가려진 동안 보내지 않은 것
-      if (shown) for (const id of servers()) send(owner, EVENTS.summaryChanged, { id, summary: summary(found, id) })
+      if (!shown) return
+      for (const id of servers()) {
+        send(owner, EVENTS.summaryChanged, { id, summary: summary(found, id) })
+        if (home.has(owner)) send(owner, EVENTS.cardChanged, { id, card: found.card(id) })
+      }
     },
 
     /** 그 서버의 값이 바뀌었다 */
@@ -139,6 +161,7 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
       for (const owner of windows()) {
         if (!visible(owner)) continue
         send(owner, EVENTS.summaryChanged, { id, summary: summary(found, id) })
+        if (home.has(owner)) send(owner, EVENTS.cardChanged, { id, card: found.card(id) })
         if (watched(owner).has(id)) send(owner, EVENTS.overviewChanged, { id, overview: overview(found, id) })
       }
     }
@@ -170,5 +193,7 @@ export const monitorChannels = (views: MonitorViews, owner: number) =>
     [INVOKE.monitoringWatch]: (id: unknown) => views.watch(owner, id, true),
     [INVOKE.monitoringUnwatch]: (id: unknown) => views.unwatch(owner, id, true),
     [INVOKE.overviewSummaries]: () => views.summaries(),
+    [INVOKE.homeWatch]: () => views.watchHome(owner),
+    [INVOKE.homeUnwatch]: () => views.unwatchHome(owner),
     [INVOKE.monitoringHistory]: (id: unknown, range: unknown) => views.history(id, range)
   }) satisfies Record<string, (...args: never[]) => unknown>

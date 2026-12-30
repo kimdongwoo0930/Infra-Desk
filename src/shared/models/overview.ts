@@ -225,6 +225,16 @@ export interface ServerOverview {
   attempts: ConnectionAttempt[] // 응답 없는 서버의 "연결 기록"
 }
 
+/** 홈의 카드가 요약 말고 더 보는 것. monitor가 쥔 것만이라 더 읽지 않는다 */
+export interface HomeCard {
+  /** 마지막으로 읽은 때. 한 번도 못 읽었으면 없다 */
+  readAt?: number
+  bootedAt?: number
+  unread?: ServerOverview['unread']
+  /** 지난 1시간의 CPU·메모리. 연결이 없으면 비어 있다 */
+  lastHour: Pick<MetricPoint, 'at' | 'cpu' | 'memory' | 'intervalMin'>[]
+}
+
 /** 왼쪽 목록처럼 여러 서버의 값을 한 번에 볼 때 */
 export interface ServerSummary {
   cpuPercent?: number

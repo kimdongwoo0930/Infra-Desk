@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { createHandlers } from '../../src/main/ipc/handlers'
 import { createMonitorViews } from '../../src/main/ipc/monitorHandlers'
 import { EVENTS, INVOKE } from '../../src/shared/bridge/bridge'
+import type { HomeCard } from '../../src/shared/models/overview'
 import { harness } from './fakes'
 
 function make(withMonitor = true) {
@@ -139,4 +140,77 @@ test('설정의 [기록 지우기]와 크기, 지운 서버', async () => {
   broken = true
   assert.equal(((await handlers[INVOKE.dataClearMonitoring]()) as { ok: boolean }).ok, false)
   assert.deepEqual(calls, ['clear', 'removed abc'])
+})
+
+test('홈의 카드: 보는 창에만, 그 서버의 것만. 더 자주 읽지 않고, 가리면 안 보내고, 떠나면 그만둔다', async () => {
+  const h = harness({ ids: ['a', 'b'] })
+  const visible = new Set([1, 2])
+  const sent: [number, string, string, HomeCard][] = []
+  const views = createMonitorViews({
+    monitor: () => h.monitor,
+    servers: () => h.ids,
+    watchingSec: () => 5,
+    windows: () => [1, 2],
+    visible: (owner) => visible.has(owner),
+    send: (owner, channel, payload) => {
+      const { id, card } = payload as { id: string; card: HomeCard }
+      if (channel === EVENTS.cardChanged) sent.push([owner, channel, id, card])
+    }
+  })
+  const to = () => sent.map(([owner, , id]) => `${owner}${id}`)
+  h.connect('a')
+  h.connect('b')
+  h.monitor.sync()
+  await h.run(5000)
+  assert.deepEqual(to(), [])
+
+  const first = views.watchHome(1)
+  views.watchHome(1)
+  assert.deepEqual(Object.keys(first), ['a', 'b'])
+  h.reads.length = 0
+  await h.run(130_000)
+  // 두 서버를 1분마다. 카드를 본다고 간격이 줄지 않는다
+  assert.equal(h.reads.length, 4, String(h.reads))
+  h.changed.splice(0).forEach(views.changed)
+  assert.deepEqual([...new Set(to())].sort(), ['1a', '1b'])
+
+  visible.delete(1)
+  views.visibility(1)
+  sent.length = 0
+  views.changed('a')
+  assert.deepEqual(to(), [])
+  visible.add(1)
+  views.visibility(1)
+  assert.deepEqual(to(), ['1a', '1b'])
+
+  views.unwatchHome(1)
+  sent.length = 0
+  views.changed('a')
+  assert.deepEqual(to(), ['1a'])
+  views.unwatchHome(1)
+  sent.length = 0
+  views.changed('a')
+  assert.deepEqual(to(), [])
+  views.watchHome(2)
+  views.closeOwner(2)
+  views.changed('a')
+  assert.deepEqual(to(), [])
+})
+
+test('홈의 카드의 값은 서버마다 따로이고, 끊긴 서버에는 읽은 때만 남는다', async () => {
+  const h = harness({ ids: ['a', 'b'] })
+  h.connect('a')
+  h.connect('b')
+  h.monitor.sync()
+  await h.run(200_000)
+  const [a, b] = [h.monitor.card('a'), h.monitor.card('b')]
+  assert.ok(a.lastHour.length > 1 && b.lastHour.length > 1)
+  assert.notEqual(a.lastHour, b.lastHour)
+  assert.deepEqual(Object.keys(a.lastHour.at(-1)!).sort(), ['at', 'cpu', 'intervalMin', 'memory'])
+  h.down('b', { kind: 'unreachable', since: 1, detail: '', hints: [], reason: 'timeout' } as never)
+  h.monitor.sync()
+  const off = h.monitor.card('b')
+  assert.deepEqual([off.lastHour, off.readAt], [[], b.readAt])
+  assert.equal(h.monitor.card('a').lastHour.length, a.lastHour.length)
+  assert.deepEqual(h.monitor.card('nobody'), { lastHour: [] })
 })

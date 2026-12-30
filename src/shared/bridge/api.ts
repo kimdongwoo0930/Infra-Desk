@@ -28,6 +28,7 @@ import type {
   HistoryRange,
   MonitoringHistory,
   ServerOverview,
+  HomeCard,
   ServerRemoved,
   ServerStatus,
   ServerSummary,
@@ -107,6 +108,8 @@ export interface InfraDeskApi {
     watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
     /** 연결된 서버의 요약. 개요와 같은 값에서 나온다 */
     summaries(cb: (all: Record<string, ServerSummary>) => void): Unsubscribe
+    /** 홈의 카드를 보는 동안만. 읽어 둔 것을 받은 뒤 바뀔 때마다 */
+    cards(cb: (all: Record<string, HomeCard>) => void): Unsubscribe
     /** 열린 포트의 [이름 보기]. 묻지 않고 할 수 있으면 하고 'done', 비밀번호를 받아야 하면 'password' */
     portNames(serverId: string): Promise<Result<'done' | 'password'>>
     portUnlock(serverId: string, password: string): Promise<Result<true>>

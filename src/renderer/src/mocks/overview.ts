@@ -94,6 +94,21 @@ export const overview: InfraDeskApi['overview'] = {
     }
   },
   summaries: (cb) => summaryChannel.subscribe(cb),
+  cards(cb) {
+    const send = (): void =>
+      cb(
+        Object.fromEntries(
+          Object.keys(state.statuses).map((id) => {
+            const { snapshot, lastHour } = readOverview(id)
+            const bootedAt = snapshot?.facts.bootedAt
+            return [id, { ...(snapshot && { readAt: snapshot.readAt }), ...(bootedAt !== undefined && { bootedAt }), lastHour: structuredClone(lastHour) }]
+          })
+        )
+      )
+    overviewWatchers.add(send)
+    send()
+    return () => void overviewWatchers.delete(send)
+  },
   // 예시의 포트는 이름을 다 안다
   portNames: async () => ({ ok: true, value: 'done' }),
   portUnlock: async () => ({ ok: true, value: true }),
