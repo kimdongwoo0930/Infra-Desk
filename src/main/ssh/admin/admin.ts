@@ -291,7 +291,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     password: Buffer | undefined,
     script: Script,
     { signal, timeoutMs, stop }: RootLimits,
-    { sent = () => {}, launched = () => {}, requester, allowed }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean } = {}
+    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
@@ -304,6 +304,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           sent()
           let exit: number | null = null
           let out = Buffer.from(rest)
+          let size = out.length
           let cut: NodeJS.Timeout | undefined
           const onStop = (): void => {
             channel.end()
@@ -314,7 +315,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
             clearTimeout(cut)
             stop?.removeEventListener('abort', onStop)
             signal.removeEventListener('abort', onAbort)
-            resolve({ ok: true, stdout: out.toString('utf8'), exit: typeof code === 'number' ? code : exit })
+            resolve(maxBytes !== undefined && size > maxBytes ? { ok: false, code: 'too-big' } : { ok: true, stdout: out.toString('utf8'), exit: typeof code === 'number' ? code : exit })
           }
           const onAbort = (): void => {
             finish()
@@ -329,8 +330,12 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
               if (open) channel.end()
             })
             .on('close', finish)
-            // 끝의 표시만 보면 되니 뒤의 것을 남긴다
-            .on('data', (data: Buffer) => (out = Buffer.concat([out, data]).subarray(-noiseMaxBytes)))
+            // 답을 다 받아야 하는 글(maxBytes)은 넘치면 그만둔다. 나머지는 끝의 표시만 보면 되니 뒤의 것을 남긴다
+            .on('data', (data: Buffer) => {
+              size += data.length
+              if (maxBytes !== undefined && size > maxBytes) return onAbort()
+              out = Buffer.concat([out, data]).subarray(-(maxBytes ?? noiseMaxBytes))
+            })
           if (!open) return void channel.end(rootInput(started, script.script))
           channel.write(rootInput(started, script.script, true))
           if (stop?.aborted) onStop()
@@ -472,7 +477,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       connection: VerifiedConnection,
       script: Script,
       limits: RootLimits,
-      { password, wanted = () => true, remembered = true, passive = false }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean } = {}
+      { password, wanted = () => true, remembered = true, passive = false, maxBytes }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number } = {}
     ): Promise<CommandResult> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -486,6 +491,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           sent: () => copy?.fill(0),
           requester: passive ? 'app' : 'user',
           allowed: password && wanted,
+          maxBytes,
           launched: (asked) => void (asked && (proved = Date.now()))
         })
       } catch (error) {

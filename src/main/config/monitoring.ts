@@ -74,5 +74,7 @@ export const portNamesTimeoutMs = 15_000
 export const portsMax = 512
 /** 비밀번호를 묻지 않는 sudo로 저절로 이름을 찾는 간격(ms). 부를 때마다 서버의 sudo 기록에 줄이 남는다 */
 export const sudoNamesEveryMs = 10 * 60_000
+/** sudo를 묻다가 답을 못 받은 서버에 다시 묻기까지(ms). 거듭 끊기는 서버의 sudo 기록이 쌓이지 않게 */
+export const sudoAskAgainMs = 10 * 60_000
 /** 서버가 준 프로그램·유닛·계정 이름의 글자 수 */
 export const programNameMaxChars = 64

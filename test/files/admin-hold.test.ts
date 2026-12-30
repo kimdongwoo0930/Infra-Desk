@@ -104,3 +104,13 @@ test('sudo의 캐시가 있어도 확인할 때 묻게 해서 기억한다. 다�
   assert.equal((await held.run(script, limits())).ok, true)
   held.release()
 })
+
+test('답을 다 받아야 하는 글: 64KB를 넘어도 상한까지는 받고, 넘으면 too-big', { skip: skipSshd }, async (t) => {
+  const s = await practice(t)
+  await s.unlock()
+  const big = { ...script, script: 'i=0; while [ $i -lt 2000 ]; do printf "%099d\\n" $i; i=$((i+1)); done\n' }
+  const got = await s.admin.script(s.server, s.files, big, limits(), { maxBytes: 256 * 1024 })
+  assert.ok(got.ok && got.stdout.startsWith(`${'0'.repeat(99)}\n`), JSON.stringify(got).slice(0, 200))
+  const over = await s.admin.script(s.server, s.files, big, limits(), { maxBytes: 100 * 1024 })
+  assert.deepEqual(over, { ok: false, code: 'too-big' })
+})

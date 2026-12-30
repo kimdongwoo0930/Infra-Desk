@@ -195,8 +195,11 @@ test('sudo를 묻다가 끊기면 다음 연결에서 한 번 더 묻는다', { 
   assert.ok(await s.pass(MINUTE))
   // 같은 연결에서는 다시 묻지 않는다
   assert.deepEqual([s.watch.view('a')!.portNames, s.sudoCalls()], [undefined, 0])
+  // 다시 붙어도 10분 안에는 묻지 않는다
   s.reconnect()
   assert.ok(await s.pass(MINUTE))
+  assert.equal(s.sudoCalls(), 0)
+  assert.ok(await s.pass(10 * MINUTE))
   assert.deepEqual([s.watch.view('a')!.portNames, s.sudoCalls()], ['ask', 1])
 })
 

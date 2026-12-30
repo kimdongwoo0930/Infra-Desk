@@ -9,7 +9,7 @@ import { listScript } from '../../commands/monitoring/linux/ports'
 import { portNamesScript } from '../../commands/monitoring/linux/portNames'
 import { runScript, type CommandResult, type Script } from '../../commands/run'
 import { isMacOs } from '../../commands/server/mac/facts'
-import { portNamesTimeoutMs, portsMinGapMs, portsReadMs, portsTimeoutMs, readMaxBytes, slowRetryAfterTimeoutMs, sudoNamesEveryMs, wakeReadDelayMs } from '../../config/monitoring'
+import { portNamesTimeoutMs, portsMinGapMs, portsReadMs, portsTimeoutMs, readMaxBytes, slowRetryAfterTimeoutMs, sudoAskAgainMs, sudoNamesEveryMs, wakeReadDelayMs } from '../../config/monitoring'
 import type { Recorder } from '../../log/record'
 import type { Admin, Probe } from '../../ssh/admin/admin'
 import { SudoError } from '../../ssh/admin/sudo'
@@ -55,6 +55,8 @@ interface Entry {
   sudo?: Probe['sudo']
   /** sudo를 쓸 수 있는지 물은 연결(서버의 기록에 한 줄이 남는다). 답을 못 받았으면 다음 연결에서 한 번 더 묻는다 */
   askedOn?: VerifiedConnection
+  /** 다시 물어도 되는 때(mono) */
+  askAfter: number
   /** 마지막으로 본 부팅. 다시 켜면 연결이 끊겨 list가 비므로 따로 둔다 */
   bootId?: string
   /** 저절로 root로 찾은 때(mono) */
@@ -112,7 +114,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     }
     if (!server) return undefined
     if (!entry) {
-      entry = { bound: boundTo(server), stop: new AbortController(), reading: false, queue: Promise.resolve(), startedAt: -Infinity, view: {}, programs: new Map(), autoAt: -Infinity, listAfter: -Infinity, namesAfter: -Infinity }
+      entry = { bound: boundTo(server), stop: new AbortController(), reading: false, queue: Promise.resolve(), startedAt: -Infinity, view: {}, programs: new Map(), autoAt: -Infinity, askAfter: -Infinity, listAfter: -Infinity, namesAfter: -Infinity }
       entries.set(id, entry)
     }
     const now = asleep ? undefined : connection(id)
@@ -190,6 +192,8 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
       const names = await run(id, entry, namesScript(fresh), portNamesTimeoutMs)
       if (gone()) return
       if (names === 'timeout') entry.namesAfter = retryAt()
+      // 너무 큰 답은 다시 해도 같다. 잠깐 쉰다
+      if (names !== 'timeout' && !names.ok && names.code === 'too-big') entry.namesAfter = retryAt()
       const text = stdoutOf(names)
       const found = text === undefined ? undefined : parseNames(text)
       if (found) for (const socket of fresh) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: false })
@@ -232,8 +236,9 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const { connection: at, stop } = entry
     if (!server || !at || missing(entry).length === 0) return
     let probe = entry.sudo === undefined ? admin.known(server) : undefined
-    if (entry.sudo === undefined && !probe && entry.askedOn !== at) {
+    if (entry.sudo === undefined && !probe && entry.askedOn !== at && clock.mono() >= entry.askAfter) {
       entry.askedOn = at
+      entry.askAfter = clock.mono() + sudoAskAgainMs
       probe = await admin.probe(server, at).catch(() => undefined)
     }
     if (probe) entry.sudo = probe.uid === 0 ? 'none' : probe.sudo
@@ -248,24 +253,29 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     }
   }
 
-  /** 남은 것을 root로 찾는다. 읽지 못하면 false, 시작하지 못하면 SudoError */
-  async function asRoot(server: Server, entry: Entry, how: Parameters<Admin['script']>[4]): Promise<boolean> {
+  /** 남은 것을 root로 찾는다. 읽지 못하면 그 까닭의 글, 시작하지 못하면 SudoError */
+  async function asRoot(server: Server, entry: Entry, how: Parameters<Admin['script']>[4]): Promise<string | undefined> {
     const { connection: at, stop } = entry
     const left = missing(entry)
-    const result = await admin.script(server, at!, namesScript(left), { signal: stop.signal, timeoutMs: portNamesTimeoutMs }, how)
-    if (entry.stop !== stop) return false
+    const result = await admin.script(server, at!, namesScript(left), { signal: stop.signal, timeoutMs: portNamesTimeoutMs }, { ...how, maxBytes: readMaxBytes })
+    if (entry.stop !== stop) return SLOW
+    if (!result.ok && result.code === 'too-big') {
+      entry.namesAfter = retryAt()
+      return TOO_BIG
+    }
     // 끝을 모르고 끝난 것은 시간을 넘긴 것
     if (result.ok && result.exit === null) entry.namesAfter = retryAt()
     // 도는 동안 그만뒀으면 읽은 이름도 버린다
-    if (how?.wanted && !how.wanted()) return false
+    if (how?.wanted && !how.wanted()) return SLOW
     const found = result.ok && result.exit === 0 ? parseNames(result.stdout) : undefined
-    if (!found) return false
+    if (!found) return SLOW
     for (const socket of left) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: true })
-    return true
+    return undefined
   }
 
   const fail = (message: string): Result<never> => ({ ok: false, code: 'failed', message })
   const SLOW = '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요'
+  const TOO_BIG = '서버의 답이 너무 커서 이름을 읽지 못했어요'
   const messageOf = (error: unknown): string =>
     !(error instanceof SudoError)
       ? SLOW
@@ -345,7 +355,8 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
         if (missing(entry).length === 0) return { ok: true, value: 'done' }
         if (entry.sudo !== 'nopass' && !admin.ready(server, at)) return { ok: true, value: 'password' }
         try {
-          if (!(await asRoot(server, entry, {}))) return fail(SLOW)
+          const failure = await asRoot(server, entry, {})
+          if (failure) return fail(failure)
         } catch (error) {
           // 기억한 것이 더는 맞지 않는다
           if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { ok: true, value: 'password' }
@@ -367,9 +378,9 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
         return await byUser(id, async (server, entry): Promise<Result<true>> => {
           if (!wanted()) return fail('그만뒀어요')
           try {
-            const read = await asRoot(server, entry, { password, wanted })
+            const failure = await asRoot(server, entry, { password, wanted })
             if (!wanted()) return fail('그만뒀어요')
-            if (!read) return fail(SLOW)
+            if (failure) return fail(failure)
           } catch (error) {
             return fail(wanted() ? messageOf(error) : '그만뒀어요')
           }

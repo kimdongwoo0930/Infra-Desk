@@ -1,6 +1,6 @@
 // commands/monitoring/linux의 열린 포트 글을 읽는다
 import { shown } from '../../../shared/rules/text'
-import { programNameMaxChars } from '../../config/monitoring'
+import { portsMax, programNameMaxChars } from '../../config/monitoring'
 import { unitOf } from '../programs/unit'
 import { body, count } from '../sample'
 import { hexAddress } from './address'
@@ -28,6 +28,11 @@ export function parseList(stdout: string): PortList | undefined {
       const uid = count(b)
       const inode = count(c)
       if (!address || !/^[0-9A-Fa-f]{4}$/.test(port) || uid === undefined || inode === undefined) continue
+      // 글이 tcp와 tcp6를 portsMax씩 읽는다. 더 보낸 서버의 것은 받지 않는다
+      if (list.sockets.length >= portsMax * 2) {
+        list.capped = true
+        continue
+      }
       list.sockets.push({ address, port: parseInt(port, 16), uid, inode })
     } else if (kind === 'u') {
       const uid = count(a)

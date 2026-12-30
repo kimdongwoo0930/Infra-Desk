@@ -9,9 +9,10 @@ export function rows(sockets: readonly Listening[], program: (socket: Listening)
   const found = new Map<string, OpenPort>()
   for (const socket of sockets) {
     const by = program(socket)
-    const docker = by?.name === 'docker-proxy'
+    // 이름은 누구나 바꿀 수 있다. uid는 커널이 준 것이라 root의 것만 Docker로 본다
+    const docker = by?.name === 'docker-proxy' && socket.uid === 0
     const user = socket.uid === undefined ? undefined : users.get(socket.uid)
-    const key = JSON.stringify([socket.port, by?.name, by?.unit, by ? undefined : user])
+    const key = JSON.stringify([socket.port, by?.name, by?.unit, user])
     const row = found.get(key)
     if (!row) {
       found.set(key, {

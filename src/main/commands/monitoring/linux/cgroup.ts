@@ -2,4 +2,4 @@
 
 /** 셸의 $pid를 보고 "g pid 줄"을 찍는다. at은 따옴표를 씌운 /proc */
 export const printCgroup = (at: string): string =>
-  `[ -r ${at}/$pid/cgroup ] && while IFS= read -r l; do case $l in 0::*|*:name=systemd:*) printf "g %s %s\\n" "$pid" "$l"; break;; esac; done < ${at}/$pid/cgroup`
+  `[ -r ${at}/$pid/cgroup ] && while IFS= read -r l; do case $l in 0::*|*:name=systemd:*) printf "g %s %.300s\\n" "$pid" "$l"; break;; esac; done < ${at}/$pid/cgroup`

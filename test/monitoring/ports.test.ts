@@ -151,3 +151,15 @@ test('이 Mac의 netstat과 ps: 연 포트가 프로그램 이름, 계정과 함
   const row = rows(got.list.sockets, (s) => got.programs.get(s.pid!), got.list.users).find((r) => r.port === port)!
   assert.deepEqual([row.process, row.addresses, row.user], ['node', ['127.0.0.1'], userInfo().username])
 })
+
+test('보통 계정의 docker-proxy는 Docker가 아니다. 같은 이름이라도 계정이 다르면 다른 줄', () => {
+  const socket = (port: number, uid: number, inode: number) => ({ address: '0.0.0.0', port, uid, inode })
+  const users = new Map([[0, 'root'], [1000, 'me']])
+  const got = rows([socket(80, 1000, 1), socket(443, 0, 2), socket(443, 1000, 3)], (s) => ({ name: s.port === 80 ? 'docker-proxy' : 'nginx' }), users)
+  assert.deepEqual(got.map((r) => [r.port, r.process, r.docker, r.user]), [[80, 'docker-proxy', false, 'me'], [443, 'nginx', false, 'root'], [443, 'nginx', false, 'me']])
+})
+
+test('소켓을 정한 것보다 많이 보낸 서버', () => {
+  const list = parseList(framed(...Array.from({ length: portsMax * 2 + 10 }, (_, i) => `s 00000000:0050 0 ${i + 1}`)))!
+  assert.deepEqual([list.sockets.length, list.capped], [portsMax * 2, true])
+})

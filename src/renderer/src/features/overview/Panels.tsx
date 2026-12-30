@@ -103,7 +103,8 @@ function PortRow({ port }: { port: OpenPort }) {
   // 유닛은 이름만으로 무엇인지 모를 때(python3)를 위한 것. 서로 품으면 말풍선에만
   const beside = unit && !unit.toLowerCase().includes(name.toLowerCase()) && !name.toLowerCase().includes(unit.toLowerCase())
   const account = !port.process && user
-  const full = [name, unit === name ? undefined : (unit ?? (account || undefined))].filter(Boolean).join(' · ')
+  // 말풍선에는 계정을 늘 넣는다. 이름은 프로그램이 정하지만 계정은 서버의 커널이 정한다
+  const full = [name, unit === name ? undefined : unit, user && `계정 ${user}`].filter(Boolean).join(' · ')
   const [first = ''] = port.addresses
   const where = [port.addresses.join(', '), reachOf(first)].filter(Boolean).join(' · ')
   return (
@@ -166,7 +167,7 @@ export function PortsCard({ serverId, snapshot, stale }: { serverId: string; sna
         <Empty>열린 포트가 없어요</Empty>
       ) : (
         <Folded items={ports} label="열린 포트">
-          {(port) => <PortRow key={`${port.port}:${port.process}:${port.user}:${port.addresses[0]}`} port={port} />}
+          {(port) => <PortRow key={`${port.port}:${port.process}:${port.unit}:${port.user}:${port.addresses[0]}`} port={port} />}
         </Folded>
       )}
       {old && snapshot.portsAt !== undefined && <p className="mt-2 text-small text-ink-muted">{clock(snapshot.portsAt)}에 읽은 값이에요</p>}

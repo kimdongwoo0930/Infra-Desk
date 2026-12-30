@@ -24,12 +24,13 @@ export function portNamesScript(inodes: readonly number[], proc = '/proc'): Scri
   return {
     label: '포트의 프로그램 이름 찾기',
     script: scriptOf([
-      // -q: 열어 둔 파일의 이름에 든 줄바꿈이 다른 줄처럼 보이지 않게
-      'q=; ls -dq / >/dev/null 2>&1 && q=-q',
-      `ls -ln $q ${at}/[0-9]*/fd 2>/dev/null | awk -v want=${shQuoted(want)} ${shQuoted(FIND)} | while read -r inode pid; do`,
+      // -q: 열어 둔 파일의 이름에 든 줄바꿈이 다른 줄처럼 보이지 않게. 없는 ls면 남의 이름을 붙일 수 있어서 찾지 않는다.
+      // cgroup은 pid마다 한 번, 긴 줄은 잘라서(답의 크기)
+      'had=; ls -dq / >/dev/null 2>&1 &&',
+      `ls -lnq ${at}/[0-9]*/fd 2>/dev/null | awk -v want=${shQuoted(want)} ${shQuoted(FIND)} | while read -r inode pid; do`,
       `c=; { IFS= read -r c < ${at}/$pid/comm; } 2>/dev/null`,
-      'printf "p %s %s %s\\n" "$inode" "$pid" "$c"',
-      printCgroup(at),
+      'printf "p %s %s %.64s\\n" "$inode" "$pid" "$c"',
+      `case " $had " in *" $pid "*) ;; *) had="$had $pid"; ${printCgroup(at)};; esac`,
       'done'
     ]),
     requester: 'app',
