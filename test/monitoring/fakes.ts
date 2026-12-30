@@ -59,7 +59,7 @@ export function harness(options: { normalMin?: number; watchingSec?: number; ids
     fail: false,
     rtt: 20 as number | undefined,
     cpu: 10,
-    disks: [{ mount: '/', used: 50, total: 100 }] as DiskUsage[] | 'timeout' | undefined,
+    disks: [{ mount: '/', used: 50, total: 100 }] as DiskUsage[] | 'timeout' | 'lost' | undefined,
     /** 빠른 읽기가 시간을 넘긴다 */
     hang: false,
     /** 서버가 쌓은 값을 직접 정할 때 */

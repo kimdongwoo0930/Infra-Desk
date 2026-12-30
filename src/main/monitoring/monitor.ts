@@ -5,7 +5,7 @@ import type { ServerInfo, ServerStatus } from '../../shared/models/status'
 import { hourMs, minuteMs, secondMs } from '../../shared/config/time'
 import { keepLastHour, recordDue } from '../../shared/rules/monitoring'
 import { isMacOs } from '../commands/server/mac/facts'
-import { diskRecordEveryMs, fastBackoffMaxMs, fastTimeoutsBeforeBackoff, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, slowRetryAfterTimeoutMs, wakeReadDelayMs } from '../config/monitoring'
+import { diskRecordEveryMs, fastBackoffMaxMs, fastTimeoutsBeforeBackoff, keptMisses, maxGapSec, pairGapMs, slowReadWatchedMs, slowRestAfterCutMs, slowRetryAfterTimeoutMs, wakeReadDelayMs } from '../config/monitoring'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { createAverage } from './history/average'
 import { toPoint, type Line } from './history/format'
@@ -73,6 +73,9 @@ interface Entry {
   fastTimeouts: number
   slowTimeouts: number
   slowAfter: number
+  /** 빠른 읽기가 마지막으로 안 된 때(mono)와, 그때 하던 빠른 읽기의 결과를 보고 셀 느린 읽기의 시간 넘김 */
+  fastFailedAt: number
+  timeoutHeld: boolean
   /** 마지막 느린 읽기가 안 됐다. disksAt은 쥔 디스크 값을 읽은 때 */
   slowFailed: boolean
   disksAt?: number
@@ -103,7 +106,7 @@ export function createMonitor({ servers, connection, status, info, reader, setti
   const backingOff = (entry: Entry): boolean => entry.fastTimeouts >= fastTimeoutsBeforeBackoff
 
   function create(id: string): Entry {
-    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, slowFailed: false, recent: [], average: createAverage() }
+    const entry: Entry = { stop: new AbortController(), reading: false, slowing: false, startedAt: -Infinity, slowAt: -Infinity, second: false, primed: false, snapshot: null, misses: 0, rttMisses: 0, fastTimeouts: 0, slowTimeouts: 0, slowAfter: -Infinity, fastFailedAt: -Infinity, timeoutHeld: false, slowFailed: false, recent: [], average: createAverage() }
     entries.set(id, entry)
     // 껐다 켜도 작은 그래프가 이어지게
     void history.read(id, clock.now() - hourMs - 2 * normalMs()).then((lines) => {
@@ -118,6 +121,9 @@ export function createMonitor({ servers, connection, status, info, reader, setti
 
   /** 앞의 읽기를 그만두고 connection에 새로 붙을 준비를 한다. 하던 읽기의 표시도 남기지 않는다 */
   function reset(entry: Entry, to: VerifiedConnection | undefined): void {
+    // 읽던 중에 끊겼다. 세지는 않고 다음 연결에서 잠시 쉰다
+    if (entry.slowing) rest(entry, slowRestAfterCutMs)
+    entry.timeoutHeld = false
     entry.stop.abort()
     entry.stop = new AbortController()
     entry.cancel?.()
@@ -127,6 +133,26 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     entry.reading = entry.slowing = entry.second = entry.primed = false
     entry.startedAt = entry.slowAt = -Infinity
     entry.misses = entry.rttMisses = 0
+  }
+
+  /** 느린 읽기를 ms 동안 쉰다. 앞의 디스크 값은 낡은 것이 된다 */
+  function rest(entry: Entry, ms: number): void {
+    entry.slowFailed = true
+    entry.slowAfter = Math.max(entry.slowAfter, clock.mono() + ms)
+  }
+
+  /** 디스크가 매달린 것으로 센다. 두 번이면 앱을 끌 때까지 */
+  function countTimeout(entry: Entry): void {
+    if (++entry.slowTimeouts > 1) entry.slowAfter = Infinity
+  }
+
+  /** 느린 읽기가 시간을 넘겼다. 같은 때의 빠른 읽기도 안 됐으면 네트워크 탓이라 세지 않는다 */
+  function timedOut(entry: Entry, began: number): void {
+    rest(entry, slowRetryAfterTimeoutMs)
+    if (entry.fastFailedAt >= began) return
+    // 하고 있는 빠른 읽기가 있으면 그 결과를 보고
+    if (entry.reading) entry.timeoutHeld = true
+    else countTimeout(entry)
   }
 
   function attach(id: string, entry: Entry): void {
@@ -268,6 +294,9 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     // 그사이 연결이 바뀌었거나 그만뒀다
     if (entry.stop !== stop || stop.signal.aborted || entries.get(id) !== entry) return
     entry.reading = false
+    if (!got?.ok) entry.fastFailedAt = clock.mono()
+    else if (entry.timeoutHeld) countTimeout(entry)
+    entry.timeoutHeld = false
     if (got?.timedOut) entry.fastTimeouts++
     else if (got?.ok) entry.fastTimeouts = 0
     every = interval(id)
@@ -292,17 +321,22 @@ export function createMonitor({ servers, connection, status, info, reader, setti
     const { reader: from, stop } = entry
     entry.slowing = true
     entry.slowAt = clock.mono()
+    const began = entry.slowAt
     void from
       .slow(stop.signal)
       .catch(() => undefined)
       .then((disks) => {
-        // 연결이 바뀌었어도 서버에 남은 것은 센다
-        if (disks === 'timeout') entry.slowAfter = ++entry.slowTimeouts > 1 ? Infinity : clock.mono() + slowRetryAfterTimeoutMs
+        // 연결이 바뀌어 그만둔 것은 reset이 이미 쉬게 했다
         if (entry.stop !== stop || entries.get(id) !== entry) return
         entry.slowing = false
         entry.slowFailed = !Array.isArray(disks)
+        if (disks === 'timeout') timedOut(entry, began)
+        else if (disks === 'lost') rest(entry, slowRestAfterCutMs)
         // 실패하면 앞의 값을 둔다
         if (Array.isArray(disks)) {
+          // 다시 답했으면 매달렸던 것도 풀렸다
+          entry.slowTimeouts = 0
+          entry.timeoutHeld = false
           entry.disksAt = clock.now()
           entry.snapshot = { readAt: clock.now(), facts: {}, ...entry.snapshot, disks }
         }

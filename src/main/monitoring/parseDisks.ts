@@ -19,6 +19,9 @@ function usage(mount: string, total: number, free: number, available: number, in
   }
 }
 
+/** 한 자리에 두 번 붙인 것은 같은 이름으로 두 줄이 온다. 위에 붙은(뒤의) 것 하나만 */
+const unique = (disks: DiskUsage[]): DiskUsage[] => [...new Map(disks.map((disk) => [disk.mount, disk])).values()]
+
 export function parseLinuxDisks(stdout: string): DiskUsage[] | undefined {
   const text = body(stdout)
   if (text === undefined) return undefined
@@ -35,7 +38,7 @@ export function parseLinuxDisks(stdout: string): DiskUsage[] | undefined {
     const disk = usage(mount, blocks * size, free * size, available * size, inodes, inodesFree)
     if (disk && found.length < disksMax) found.push(disk)
   }
-  return found
+  return unique(found)
 }
 
 // mount와 df는 한 줄씩 읽는다. 마운트 이름에 줄바꿈이 있으면 여러 줄에 걸친다.
@@ -118,5 +121,5 @@ export function parseMacDisks(stdout: string): DiskUsage[] | undefined {
     if (readOnly.has(row.device) || seen.has(container(row.device))) continue
     add(row, row.mount)
   }
-  return disks
+  return unique(disks)
 }

@@ -251,3 +251,49 @@ test('빠른 읽기가 이어서 시간을 넘기면 간격을 두 배씩 5분�
   await h.run(20_000)
   assert.deepEqual(gaps(h.reads), [5, 5, 5])
 })
+
+test('디스크 읽기의 시간 넘김: 한 번 되면 다시 세고, 빠른 읽기도 안 되면 네트워크 탓이라 세지 않는다', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  const blackout = async (): Promise<void> => {
+    h.state.fail = true
+    h.state.disks = 'timeout'
+    await h.run(61_000)
+    h.state.fail = false
+    h.state.disks = [{ mount: '/', used: 50, total: 100 }]
+  }
+  await h.run(1000)
+  for (let i = 0; i < 4; i++) {
+    await blackout()
+    await h.run(20 * 60_000)
+  }
+  const before = h.slows.length
+  await h.run(5 * 60_000)
+  assert.ok(h.slows.length >= before + 4, `${before} ${h.slows.length}`)
+  // 빠른 읽기는 되는데 디스크만 매달리면 두 번에서 멈춘다
+  h.state.disks = 'timeout'
+  await h.run(30 * 60_000)
+  const stopped = h.slows.length
+  await h.run(60 * 60_000)
+  assert.equal(h.slows.length, stopped)
+})
+
+test('디스크를 읽던 중에 끊기면 다음 연결에서 3분 쉬고 읽는다. 앞의 값은 낡은 것으로', async () => {
+  const h = harness()
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(1000)
+  h.state.disks = 'lost'
+  await h.run(61_000)
+  const cut = h.slows.at(-1)!
+  h.state.disks = [{ mount: '/', used: 50, total: 100 }]
+  h.connect('a')
+  h.monitor.sync()
+  await h.run(1000)
+  assert.equal(h.monitor.overview('a').snapshot?.disksFailed, true)
+  assert.ok(h.monitor.overview('a').snapshot?.disks)
+  await h.run(5 * 60_000)
+  assert.ok(h.slows.find((at) => at > cut)! - cut >= 180)
+  assert.equal(h.monitor.overview('a').snapshot?.disksFailed, undefined)
+})

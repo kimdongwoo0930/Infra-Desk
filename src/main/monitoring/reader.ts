@@ -13,8 +13,8 @@ import type { Sample } from './sample'
 
 /** sample은 기록의 평균을 내는 데만. 화면에는 보내지 않는다 */
 export type FastRead = MetricsReading & { sample?: Sample; timedOut?: true }
-/** 'timeout'은 서버에 멈춘 프로세스가 남았을 수 있는 것이라 다른 실패와 나눈다 */
-export type SlowRead = DiskUsage[] | 'timeout' | undefined
+/** 'timeout'과 'lost'(답하는 중에 끊김)는 서버에 멈춘 프로세스가 남았을 수 있는 것이라 다른 실패와 나눈다 */
+export type SlowRead = DiskUsage[] | 'timeout' | 'lost' | undefined
 
 export interface ReaderOptions {
   /** log에는 failuresOnly로 감싼 것을 준다 */
@@ -56,8 +56,9 @@ export function createReader({ target, mac, maxGapSec: maxSec = maxGapSec }: Rea
     slow: (signal: AbortSignal): Promise<SlowRead> =>
       (slow ??= run(slowCommand(mac), signal, slowReadTimeoutMs)
         .then((result): SlowRead => {
-          if (result.ok) return (mac ? parseMacDisks : parseLinuxDisks)(result.stdout)
-          return result.code === 'timeout' ? 'timeout' : undefined
+          if (!result.ok) return result.code === 'timeout' || result.code === 'lost' ? result.code : undefined
+          // 종료 코드 없이 닫힌 것은 끊긴 것
+          return (mac ? parseMacDisks : parseLinuxDisks)(result.stdout) ?? (result.exit === null ? 'lost' : undefined)
         })
         .finally(() => (slow = undefined)))
   }

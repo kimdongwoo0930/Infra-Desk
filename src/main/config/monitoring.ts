@@ -46,6 +46,8 @@ export const keptMisses = 1
 export const lineMaxChars = 4096
 /** 느린 읽기가 처음 시간을 넘긴 서버는 이만큼 쉬고(ms), 또 넘기면 앱을 끌 때까지 읽지 않는다. 서버에 멈춘 프로세스가 쌓이지 않게 */
 export const slowRetryAfterTimeoutMs = 10 * 60_000
+/** 느린 읽기를 하던 중에 연결이 끊기면 다음 연결에서 이만큼 쉬고 읽는다(ms). 서버에 멈춘 것이 남았을 수 있다 */
+export const slowRestAfterCutMs = 3 * 60_000
 /** 빠른 읽기가 이어서 이만큼 시간을 넘기면 간격을 두 배씩 늘린다 */
 export const fastTimeoutsBeforeBackoff = 2
 /** 늘린 간격의 상한(ms) */

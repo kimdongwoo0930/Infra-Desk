@@ -149,3 +149,8 @@ test('맥의 디스크: "/"는 Data의 값, 읽기 전용과 /System/Volumes와 
   assert.deepEqual([got[1]!.used, got[1]!.available], [250000 * kb, 750000 * kb])
   assert.equal(got[2]!.inodes, undefined)
 })
+
+test('한 자리에 두 번 붙인 것은 위의 것 하나', () => {
+  const out = ['@@infradesk:begin', 'fs ext4 /data 4096 4096 1000 900 900 0 0', 'fs xfs /data 4096 4096 2000 100 100 0 0', '@@infradesk:end'].join('\n')
+  assert.deepEqual(parseLinuxDisks(out)!.map((d) => [d.mount, d.total]), [['/data', 2000 * 4096]])
+})

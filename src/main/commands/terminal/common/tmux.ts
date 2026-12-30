@@ -36,6 +36,8 @@ export const PROBE: readonly string[] = [
  */
 export const LEFTOVERS: readonly string[] = [
   PATHS,
+  // .bashrc가 줄을 바꾸지 않고 찍는 글 뒤에 표시가 붙지 않게
+  'echo',
   `echo ${BEGIN}`,
   'echo "now=$(date +%s)"',
   `${TMUX.replace('tmux', 'tmux -u')} list-panes -a -F "pane=#{=64:session_name}|#{session_attached}|#{window_activity}|#{pane_pid}|#{=64:@infradesk}|#{=64:pane_current_command}" 2>&1`,
