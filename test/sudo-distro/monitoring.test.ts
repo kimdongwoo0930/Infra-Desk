@@ -249,3 +249,45 @@ test('프로그램 목록 한 번에 걸린 시간과 서버의 CPU 시간', { s
   }
   t.diagnostic(`프로세스 ${number('ls -d /proc/[0-9]* | wc -l')}개, 한 번 평균 ${((performance.now() - began) / 10).toFixed(1)}ms, 마지막 times: ${last.trim().replaceAll('\n', ' / ')}`)
 })
+
+// 이름을 꾸며 표에서 숨지 못한다. perl의 $0은 comm(프로세스 이름)도 바꾼다
+test('프로그램: 빈칸뿐인 이름, 줄바꿈이 든 이름, stat처럼 생긴 이름도 제 계정과 CPU로', { skip: off, timeout: 60_000 }, async (t) => {
+  for (const name of ['   ', 'a\\nb', 'x) S 1 2 3']) start(t, 'idadmin', `exec perl -e '$0 = "${name}"; 1 while 1'`)
+  await sleep(1000)
+  const { target } = await ready(t)
+  const watch = createProgramsWatch({
+    server: () => ({ id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user: 'idplain' }) as Server,
+    connection: () => target.connection,
+    info: () => ({ os: 'Linux', arch: 'x86_64', hostname: 'h' }),
+    log: target.log,
+    changed: () => {},
+    everySec: () => 5
+  })
+  t.after(() => watch.stop())
+  watch.want('a', () => true)
+  const rows = () => watch.view('a')?.programs?.rows ?? []
+  await until(() => rows().some((row) => row.cpu !== undefined), '프로그램', 20_000)
+  // idadmin에게는 띄운 셋뿐이다. 줄이 어긋나면 수나 이름이 달라진다
+  const mine = rows().filter((row) => row.user === 'idadmin')
+  const names = mine.map((row) => row.name.replace(/pid \d+/, 'pid N')).sort()
+  assert.deepEqual(names, ['a b', 'x) S 1 2 3', '이름 없음 (pid N)'], JSON.stringify(rows()))
+  assert.ok(mine.every((row) => row.count === 1 && row.cpu! > 0), JSON.stringify(mine))
+})
+
+// 컨테이너는 프로세스가 몇 개뿐이라 수백 개일 때의 시간을 따로 잰다. 실패시키지 않는다
+test('프로그램 목록: 프로세스가 300개 더 있을 때 걸린 시간', { skip: off, timeout: 60_000 }, async (t) => {
+  t.after(() => void root('for p in $(cat /tmp/idr-sleeps); do kill $p 2>/dev/null; done; rm -f /tmp/idr-sleeps'))
+  execFileSync('docker', ['exec', '-d', '-u', 'idplain', CONTAINER!, 'sh', '-c', 'i=0; while [ $i -lt 300 ]; do sleep 60 & echo $! >> /tmp/idr-sleeps; i=$((i+1)); done; wait'])
+  await sleep(2000)
+  const { target, signal } = await ready(t)
+  const command = processListScript()
+  const timed = { ...command, script: `${command.script}\ntimes` }
+  const began = performance.now()
+  let last = ''
+  for (let i = 0; i < 5; i++) {
+    const result = await runScript({ ...target, server: { id: 'a', name: 'distro' } }, timed, { signal })
+    assert.ok(result.ok)
+    last = result.stdout.split('@@infradesk:end\n')[1]!
+  }
+  t.diagnostic(`프로세스 ${number('ls -d /proc/[0-9]* | wc -l')}개, 한 번 평균 ${((performance.now() - began) / 5).toFixed(1)}ms, 마지막 times: ${last.trim().replaceAll('\n', ' / ')}`)
+})
