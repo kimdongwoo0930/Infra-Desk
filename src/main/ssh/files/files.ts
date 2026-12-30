@@ -176,8 +176,11 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     for (const path of [...paths]) if (await removeTemp(session, path)) paths.delete(path)
   }
 
-  /** 관리자 통로에서 work를 돌린다. 남은 root의 임시 파일이 있으면 먼저 지운다(저절로 sudo를 부르지는 않는다) */
-  const asRoot = <T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>, { passive = false, own }: { passive?: boolean; own?: string } = {}): Promise<T> =>
+  /**
+   * 관리자 통로에서 work를 돌린다. 남은 root의 임시 파일이 있으면 먼저 지운다(저절로 sudo를 부르지는 않는다).
+   * reading: 읽기만 하면 그사이 잠갔을 때 그만두고, 바꾸는 일은 끝까지 한다
+   */
+  const asRoot = <T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>, { reading, passive = false, own }: { reading: boolean; passive?: boolean; own?: string }): Promise<T> =>
     admin.use(
       server,
       connection,
@@ -185,12 +188,12 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
         await sweep(server.id, root.session, rootLeftover, own)
         return work(root)
       },
-      { passive }
+      { passive, reading }
     )
 
   const sudoFailure = (error: SudoError): FileError => new FileError(error.kind === 'unusable' ? 'sudo-unusable' : error.kind === 'failed' ? 'failed' : 'need-admin')
 
-  /** 그냥 해 보고, 권한이 없을 때만 관리자 권한으로. 비밀번호가 필요하면 묻지 않고 need-admin */
+  /** 읽기만 하는 일. 그냥 해 보고, 권한이 없을 때만 관리자 권한으로. 비밀번호가 필요하면 묻지 않고 need-admin */
   async function either<T>(server: Server, session: Session, connection: VerifiedConnection, path: string, work: (session: Session) => Promise<T>): Promise<{ value: T; admin: boolean }> {
     try {
       return { value: await work(session), admin: false }
@@ -199,7 +202,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       const probe = await adminRoute(admin, server, session, connection, path)
       if (probe.sudo !== 'nopass' && !admin.ready(server, connection)) throw new FileError('need-admin')
       try {
-        return { value: await asRoot(server, connection, (root) => work(root.session)), admin: true }
+        return { value: await asRoot(server, connection, (root) => work(root.session), { reading: true }), admin: true }
       } catch (failed) {
         if (failed instanceof SudoError) throw sudoFailure(failed)
         if (failed instanceof FileError && failed.kind === 'permission') throw new FileError(probe.mac ? 'mac-protected' : 'admin-denied')
@@ -384,7 +387,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
             admin.confirm(serverId, known.real)
             return write(root.session, root.run, { uid: probe.uid })
           },
-          { own: key }
+          { reading: false, own: key }
         )
       })
       // 저장하는 동안 탭을 닫았거나 다시 읽었으면 기억할 것이 없다
@@ -448,7 +451,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       // 저절로 하는 것이라 비밀번호를 묻지 않는다
       const target = { connection, server: { id: server.id, name: server.name }, log }
       if (!known.admin && !last.admin) return look(session, { run: (script, limits) => runScript(target, script, limits) })
-      return admin.ready(server, connection) ? asRoot(server, connection, (root) => look(root.session, { run: root.run, root: true }), { passive: true }) : null
+      return admin.ready(server, connection) ? asRoot(server, connection, (root) => look(root.session, { run: root.run, root: true }), { reading: true, passive: true }) : null
     })
     return result.ok ? result.value : null
   }
@@ -470,7 +473,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
       }
       if (!known.admin) return state(session)
       // 관리자 파일은 통로가 열려 있을 때만. 저절로 sudo를 부르지 않는다
-      return admin.isOpen(server, connection) ? admin.use(server, connection, (root) => state(root.session), { passive: true }) : null
+      return admin.isOpen(server, connection) ? admin.use(server, connection, (root) => state(root.session), { reading: true, passive: true }) : null
     })
     // 보는 동안 저장했거나 다시 읽었으면 낡은 답이다
     return result.ok && held.get(key) === known ? result.value : null
@@ -486,8 +489,8 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
     uidMs,
     admin: {
       route: (server, session, connection, path) => adminRoute(admin, server, session, connection, path, true),
-      run: (server, connection, job) =>
-        asRoot(server, connection, job).catch((error: unknown) => {
+      run: (server, connection, job, reading) =>
+        asRoot(server, connection, job, { reading }).catch((error: unknown) => {
           throw error instanceof SudoError ? sudoFailure(error) : error
         }),
       // 파일의 저장을 확인한 것(경로)과 섞이지 않는 이름
@@ -585,7 +588,7 @@ export function createServerFiles({ data, log, sudo = '', adminIdleMs: rememberM
             }
             if (!wanted()) throw new FileError('cancelled')
             // 앞서 끊겨 남은 root의 임시 파일이 있으면 통로가 열린 김에 지운다
-            if (rootLeftover.get(serverId)?.size && admin.isOpen(server, connection)) await asRoot(server, connection, async () => {}).catch(() => {})
+            if (rootLeftover.get(serverId)?.size && admin.isOpen(server, connection)) await asRoot(server, connection, async () => {}, { reading: false }).catch(() => {})
             return true
           },
           // 비밀번호 창에 뜨는 말이라 파일을 읽는 말을 쓰지 않는다

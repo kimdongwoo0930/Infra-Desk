@@ -11,6 +11,7 @@ import { code, filesAt, ok, type FilesOptions } from '../helpers/files'
 import { practiceSshd, skipSshd } from '../helpers/sftp-sshd'
 import { tempDir } from '../helpers/temp'
 import { fakeCommand } from '../helpers/fake-command'
+import type { Result } from '../../src/shared/models/result'
 
 const skip = skipSshd || process.platform !== 'darwin'
 const PASSWORD = 'MARK-7f3a9c-sudo-pass'
@@ -268,6 +269,56 @@ test('sudo가 묻기 전에 잠그면 보내지 않고, 틀렸다고 하지 않�
   rmSync(join(s.sudo.dir, 'hold'))
   assert.equal(code(await asking), 'cancelled')
   assert.deepEqual([s.files.remembersAdmin(s.id), s.sudo.received()], [false, []])
+})
+
+// 읽기만 하는 것은 그만둔다
+for (const what of ['폴더 목록', '파일 열기'] as const) {
+  for (const closed of [true, false]) {
+    test(`관리자 ${what}: ${closed ? '통로를 여는 중에' : '통로가 열린 뒤에'} 잠그면 ${closed ? '비밀번호를 보내지 않고 필요하다고 한다' : '새로 묻는다'}`, { skip }, async (t) => {
+      const s = await practice(t, { held: true, ...(closed && { adminChannelIdleMs: 50 }) })
+      ok(await s.unlock())
+      const run = (): Promise<Result<unknown>> => (what === '폴더 목록' ? s.files.list(s.id, s.vault) : s.files.read(s.id, s.path))
+      if (closed) {
+        await sleep(300)
+        const sent = s.sudo.received().length
+        writeFileSync(join(s.sudo.dir, 'hold'), '')
+        const reading = run()
+        await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
+        s.files.forgetAdmin()
+        rmSync(join(s.sudo.dir, 'hold'))
+        const result = await reading
+        assert.deepEqual([code(result), !result.ok && result.message], ['need-admin', '권한이 필요해요'])
+        assert.equal(s.sudo.received().length, sent)
+      } else {
+        ok(await run())
+        s.files.forgetAdmin()
+        assert.equal(code(await run()), 'need-admin')
+      }
+      // 다시 풀고 누르면 평소처럼 된다
+      ok(await s.unlock())
+      ok(await run())
+    })
+  }
+}
+
+test('저장이 여는 통로를 같이 기다리던 목록은 잠그면 그만두고, 저장은 끝까지 한다', { skip }, async (t) => {
+  for (const first of ['저장', '목록'] as const) {
+    const s = await opened(t, { held: true, adminChannelIdleMs: 50 })
+    await sleep(300)
+    writeFileSync(join(s.sudo.dir, 'hold'), '')
+    const save = () => s.files.save(s.id, s.path, s.file.ticket, 'port=81\n', true)
+    const list = () => s.files.list(s.id, s.vault)
+    const before = first === '저장' ? save() : list()
+    await until(() => existsSync(join(s.sudo.dir, 'at')), 'sudo가 불리지 않았어요')
+    const after = first === '저장' ? list() : save()
+    await sleep(500)
+    s.files.forgetAdmin()
+    rmSync(join(s.sudo.dir, 'hold'))
+    const [saved, listed] = first === '저장' ? [await before, await after] : [await after, await before]
+    assert.equal((ok(saved as Awaited<ReturnType<typeof save>>) as { kind: string }).kind, 'saved', `${first} 먼저: ${JSON.stringify(saved)}`)
+    assert.equal(code(listed), 'need-admin', `${first} 먼저`)
+    assert.equal(s.files.remembersAdmin(s.id), false)
+  }
 })
 
 // 잠그기 전에 시킨 저장은 끝까지 한다. 다만 비밀번호를 기억하지 않는다

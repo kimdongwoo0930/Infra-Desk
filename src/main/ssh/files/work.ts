@@ -37,8 +37,8 @@ export interface FileWorkOptions {
   admin: {
     /** 권한이 없다는 답을 받은 뒤에 관리자 권한으로 할 수 있는지. 안 되면 FileError */
     route(server: Server, session: Session, connection: VerifiedConnection, path: string): Promise<{ uid?: number }>
-    /** 관리자 통로에서. 비밀번호가 필요하면 FileError need-admin */
-    run<T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>): Promise<T>
+    /** 관리자 통로에서. 비밀번호가 필요하면 FileError need-admin. reading(읽기만 함)은 그사이 잠그면 그만둔다 */
+    run<T>(server: Server, connection: VerifiedConnection, work: (root: AdminWork) => Promise<T>, reading: boolean): Promise<T>
     /** 사용자가 이 폴더의 일을 창에서 확인했다 */
     confirm(serverId: string, folder: string): void
   }
@@ -330,9 +330,9 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
 
   /**
    * 로그인한 사용자의 권한으로 해 보고, 권한이 없을 때만 need-admin. asAdmin은 사용자가 창에서 그러라고 한 것이다.
-   * at은 하려던 자리. refuse는 관리자 권한이어도 안 되는 것이면 비밀번호를 묻기 전에 던진다
+   * at은 하려던 자리. refuse는 관리자 권한이어도 안 되는 것이면 비밀번호를 묻기 전에 던진다. reading은 바꾸지 않고 살펴보기만 한다
    */
-  async function elevated<T>(asAdmin: boolean, context: Context, at: string, work: (hands: Hands, uid?: number) => Promise<T>, refuse?: () => Promise<void>): Promise<T> {
+  async function elevated<T>(asAdmin: boolean, context: Context, at: string, work: (hands: Hands, uid?: number) => Promise<T>, refuse?: () => Promise<void>, reading = false): Promise<T> {
     const { server, session, connection } = context
     if (!asAdmin) {
       try {
@@ -345,7 +345,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       }
     }
     const { uid } = await admin.route(server, session, connection, at)
-    return admin.run(server, connection, (root) => work(rootHands(root), uid ?? 0))
+    return admin.run(server, connection, (root) => work(rootHands(root), uid ?? 0), reading)
   }
 
   /** root로 손대기 전에: path가 든 폴더의 진짜 자리를 찾아 그 안의 path를 돌려준다(ssh/admin/resolve.ts) */
@@ -577,7 +577,8 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         context,
         parentOf(all[0]!),
         look,
-        refuse
+        refuse,
+        true
       )
       if (!items.length) throw gone()
       haltLook(stop.signal)
@@ -636,7 +637,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
         if (total.files > removeCountMax) total.over = true
         return total
       }
-      return mine.admin ? admin.run(server, connection, (root) => count(rootHands(root))) : count(userHands({ session, connection, server }))
+      return mine.admin ? admin.run(server, connection, (root) => count(rootHands(root)), true) : count(userHands({ session, connection, server }))
     })
 
   async function removeOne(hands: Hands, login: Session, { path: shown, kind }: RemoveItem, { seen, inode, at: looked }: Looked, root: { home: string } | undefined, uid?: number): Promise<void> {
@@ -720,7 +721,7 @@ export function createFileWork({ use, server: serverOf, log, limits, busy, moved
       }
       if (!mine.admin) return all(userHands({ session, connection, server }))
       const { uid } = await admin.route(server, session, connection, parentOf(mine.items[0]!.path))
-      return admin.run(server, connection, (root) => all(rootHands(root), uid ?? 0))
+      return admin.run(server, connection, (root) => all(rootHands(root), uid ?? 0), false)
     })
 
   // ── 복사 ──

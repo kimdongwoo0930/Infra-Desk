@@ -242,17 +242,25 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     return channel
   }
 
-  /** 열려 있으면 그대로, 아니면 하나만 연다. 여럿이 함께 불러도 sudo는 한 번 */
-  function open(server: Server, grant: Grant, connection: VerifiedConnection, channel: Channel, password: Buffer | undefined): Promise<Session> {
+  /** 열려 있으면 그대로, 아니면 하나만 연다. 여럿이 함께 불러도 sudo는 한 번. allowed는 읽기만 하는 일이 준다: false면 비밀번호를 보내지 않는다 */
+  function open(server: Server, grant: Grant, connection: VerifiedConnection, channel: Channel, password: Buffer | undefined, allowed?: () => boolean): Promise<Session> {
     const held = channel.opening
     if (held) {
-      return held.then((session) => {
-        if (!session.dead) return session
-        if (channel.opening === held) channel.opening = undefined
-        return open(server, grant, connection, channel, password)
-      })
+      return held.then(
+        (session) => {
+          if (!session.dead) return session
+          if (channel.opening === held) channel.opening = undefined
+          return open(server, grant, connection, channel, password, allowed)
+        },
+        (error: unknown) => {
+          // 읽던 일이 열다가 그만둔 것이다. 잠가도 끝까지 하는 일은 자기 비밀번호로 다시 연다
+          if (allowed || !password || !(error instanceof SudoError && error.kind === 'need-password')) throw error
+          if (channel.opening === held) channel.opening = undefined
+          return open(server, grant, connection, channel, password)
+        }
+      )
     }
-    const opening = start(server, connection, password).then((made) => made.session)
+    const opening = start(server, connection, password, allowed).then((made) => made.session)
     channel.opening = opening
     opening.catch((error: unknown) => {
       if (channel.opening === opening) channel.opening = undefined
@@ -370,19 +378,22 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     },
     /**
      * 관리자 통로로 work를 돌린다. passive는 저절로 하는 확인이라 쓴 때를 미루지 않는다. 도는 동안에는 지워져도 통로와 비밀번호(사본)가 남아 끝까지 한다.
-     * 열지 못하면 SudoError
+     * reading(읽기만 하는 일)은 그만둔다: 그사이 지웠으면(잠금) 비밀번호를 보내지 않고 need-password. 열지 못하면 SudoError
      */
-    async use<T>(server: Server, connection: VerifiedConnection, work: (admin: AdminWork) => Promise<T>, { passive = false } = {}): Promise<T> {
+    async use<T>(server: Server, connection: VerifiedConnection, work: (admin: AdminWork) => Promise<T>, { passive = false, reading = false } = {}): Promise<T> {
       const grant = grantOf(server)
       const password = grant.password && Buffer.from(grant.password)
       const channel = channelAt(grant, connection)
+      const allowed = reading ? () => grants.get(server.id) === grant : undefined
       begin(grant, channel)
       try {
-        const session = await open(server, grant, connection, channel, password)
+        const session = await open(server, grant, connection, channel, password, allowed)
+        // 저장이 여는 통로를 같이 기다렸을 수 있다
+        if (allowed && password && !allowed()) throw new SudoError('need-password')
         return await work({
           session,
           run: (script, limits) =>
-            run(server, connection, password, script, limits).catch((error: unknown) => {
+            run(server, connection, password, script, limits, { allowed }).catch((error: unknown) => {
               // 서버에서 비밀번호를 바꿨으면 여기서 처음 안다. 다시 보내지 않게 지운다
               if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
               throw error
