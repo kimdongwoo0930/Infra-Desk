@@ -14,9 +14,11 @@ import { listed, setup, skip } from './setup'
 import { ID, line } from './samples'
 
 test('늘 가리는 것: 이름의 낱말과 주소에 넣은 비밀번호', () => {
-  for (const name of ['API_TOKEN', 'apikey', 'Client_Secret', 'POSTGRES_PASSWORD', 'DATABASE_URL', 'SMTP_PASS', 'DB_PWD', 'AWS_CREDENTIALS', 'SENTRY_DSN', 'BASIC_AUTH', 'PRIVATE_THING', 'MONKEY']) assert.ok(alwaysMasked(name, 'x'), name)
+  for (const name of ['API_TOKEN', 'apikey', 'Client_Secret', 'POSTGRES_PASSWORD', 'DATABASE_URL', 'SMTP_PASS', 'DB_PWD', 'AWS_CREDENTIALS', 'SENTRY_DSN', 'BASIC_AUTH', 'PRIVATE_THING', 'MONKEY', 'PASSWORD_SALT', 'HASH_SALT', 'WALLET_SEED']) assert.ok(alwaysMasked(name, 'x'), name)
   for (const name of ['PATH', 'NODE_ENV', 'TZ', 'LANG', 'PORT']) assert.ok(!alwaysMasked(name, 'x'), name)
   assert.ok(alwaysMasked('A', 'postgres://me:pw@db:5432/app'))
+  assert.ok(alwaysMasked('SPRING_APPLICATION_JSON', '{"spring.datasource.password":"x"}'))
+  assert.ok(alwaysMasked('A', '{"db_password" : "x"}'))
   assert.ok(alwaysMasked('A', 'redis://:pw@cache'))
   assert.ok(alwaysMasked('A', 'amqp://u:p/w@@host'))
   assert.ok(!alwaysMasked('A', 'http://host:8080/path'))

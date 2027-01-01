@@ -333,12 +333,18 @@ const timeOf = (at: string): string => {
   return `${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }
 
+/** 고정폭에서 두 칸쯤 차지하는 글자(한글, 한자, 전각) */
+const WIDE = /[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7af\uf900-\ufaff\uff00-\uff60]/g
+
+/** 한 줄의 폭(칸). 시각과 "…(잘림)"까지 */
+const columns = (row: Row, stamps: boolean): number => row.text.length + (row.text.match(WIDE)?.length ?? 0) + (stamps && row.at ? 10 : 0) + (row.cut ? 8 : 0)
+
 const Line = memo(function Line({ row, stamps, wrap, query, current }: { row: Row; stamps: boolean; wrap: boolean; query: string; current: number | undefined }) {
   if (row.skipped !== undefined) return <div data-seq={row.seq} className="px-5 py-0.5 text-center font-sans text-caption text-warning">{skippedText(row.skipped)}</div>
   return (
-    // 줄을 바꿀 때는 화면 밖의 줄을 배치하지 않는다. 5,000줄이 모두 길고 색칠이 많아도 멎지 않게.
-    // 줄을 안 바꿀 때 하면 가로 스크롤의 폭이 보이는 줄만 따라 흔들린다
-    <div data-seq={row.seq} className={cx('flex gap-3 px-5 leading-5', wrap && '[contain-intrinsic-block-size:auto_20px] [content-visibility:auto]')}>
+    // 화면 밖의 줄은 배치하지 않는다. 5,000줄이 모두 길고 색칠이 많아도 멎지 않게.
+    // 줄을 안 바꿀 때는 글자 수로 폭을 알려 준다: 가로 스크롤의 폭이 보이는 줄만 따라 흔들리지 않게
+    <div data-seq={row.seq} className="flex gap-3 px-5 leading-5 [contain-intrinsic-block-size:auto_20px] [content-visibility:auto]" style={wrap ? undefined : { containIntrinsicInlineSize: `auto ${columns(row, stamps)}ch` }}>
       {stamps && row.at && (
         <span title={row.at} className="flex-none text-ink-muted tabular-nums">
           {timeOf(row.at)}
