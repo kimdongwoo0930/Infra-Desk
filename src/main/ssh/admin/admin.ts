@@ -325,14 +325,14 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     password: Buffer | undefined,
     script: Script,
     { signal, timeoutMs, stop }: RootLimits,
-    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number } = {}
+    { sent = () => {}, launched = () => {}, requester, allowed, quiet, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; quiet?: boolean; maxBytes?: number } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
     const open = Boolean(stop || script.stoppable)
     return launch(
-      { target: targetOf(server, connection, log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
+      { target: targetOf(server, connection, quiet ? { record: () => {} } : log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
@@ -722,7 +722,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       connection: VerifiedConnection,
       script: Script,
       limits: RootLimits,
-      { password, wanted = () => true, remembered = true, passive = false, maxBytes }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number } = {}
+      { password, wanted = () => true, remembered = true, passive = false, quiet = false, maxBytes }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; /** 부른 쪽이 한 줄로 적는다 */ quiet?: boolean; maxBytes?: number } = {}
     ): Promise<CommandResult> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -735,6 +735,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         return await run(server, connection, copy, script, limits, {
           sent: () => copy?.fill(0),
           requester: passive ? 'app' : 'user',
+          quiet,
           // 기억한 것은 그사이 지웠으면(잠금) 보내지 않는다
           allowed: password ? wanted : () => grants.get(server.id) === grant,
           maxBytes,

@@ -1,11 +1,11 @@
 // 시작·정지·재시작과 셸 열기. 버튼과 우클릭 메뉴가 같이 쓴다. 상태는 main이 다시 읽은 목록이 답이라 여기서 미리 바꾸지 않는다
 import { create } from 'zustand'
-import type { Container, ContainerBusy, ContainerChange } from '../../../../shared/models/containers'
+import type { Container, ContainerBusy, ContainerChange, ContainersView } from '../../../../shared/models/containers'
 import { carriesAccess } from '../../../../shared/rules/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { useData } from '../../stores/data'
-import { notify, shortName } from '../../stores/notices'
+import { closeNotices, notify, shortName } from '../../stores/notices'
 import { useUi } from '../../stores/ui'
 import { askContainers } from '../sudo/ask'
 import { openContainer, useContainersUi } from './store'
@@ -34,20 +34,38 @@ function watching(serverId: string): boolean {
   return view.kind === 'server' && view.serverId === serverId && tabs[serverId]?.activeId === 'containers'
 }
 
-export async function perform(serverId: string, container: Pick<Container, 'id' | 'name'>, change: ContainerChange): Promise<void> {
+/** "아직 몰라요"라고 알린 것 */
+const unsure = new Map<string, { serverId: string; containerId: string; change: ContainerChange; startedAt: number | undefined; since: number }>()
+
+/** 새로 읽은 목록에 하려던 결과가 보이면 "아직 몰라요" 알림을 닫는다 */
+export function settle(serverId: string, view: ContainersView): void {
+  for (const [tag, one] of unsure) {
+    if (one.serverId !== serverId || view.problem || view.readAt === undefined || view.readAt <= one.since || view.busy?.[one.containerId]) continue
+    const found = view.containers?.find((c) => c.id === one.containerId)
+    if (!found) continue
+    const done = one.change === 'stop' ? found.state !== 'running' && found.state !== 'restarting' : found.state === 'running' && (one.change === 'start' || (found.startedAt ?? 0) > (one.startedAt ?? 0))
+    if (!done) continue
+    unsure.delete(tag)
+    closeNotices(tag)
+  }
+}
+
+export async function perform(serverId: string, container: Pick<Container, 'id' | 'name' | 'startedAt'>, change: ContainerChange): Promise<void> {
   const name = shortName(revealed(container.name))
   const { label } = CHANGE_TEXT[change]
   const tag = `container-change:${serverId}:${container.id}`
+  unsure.delete(tag)
   let result = await api.containers.change(serverId, container.id, change)
   if (result.state === 'password') {
     // 창을 닫으면 아무것도 하지 않는다
-    if (!(await askContainers(serverId))) return
+    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${name} 컨테이너를 ${label}할까요?`, button: `관리자 권한으로 ${label}` }))) return
     result = await api.containers.change(serverId, container.id, change)
   }
   if (result.state === 'failed' || result.state === 'password') {
-    notify({ tag, tone: 'warning', title: `${name} 컨테이너를 ${label}하지 못했어요`, ...(result.state === 'failed' && result.message && { body: revealed(result.message) }) })
+    notify({ tag, tone: 'warning', title: `${name} 컨테이너를 ${label}하지 못했어요`, ...(result.state === 'failed' && result.message && { body: revealed(result.message), clamp: true }) })
   } else if (result.state === 'unknown') {
-    notify({ tag, tone: 'warning', title: `${name} 컨테이너의 ${label}가 끝났는지 아직 몰라요` })
+    unsure.set(tag, { serverId, containerId: container.id, change, startedAt: container.startedAt, since: Date.now() })
+    notify({ tag, tone: 'warning', title: `${name} 컨테이너를 ${label}했는지 아직 몰라요` })
   } else if (result.state === 'exited') {
     const showLog = (): void => {
       useContainersUi.setState({ tab: 'logs' })

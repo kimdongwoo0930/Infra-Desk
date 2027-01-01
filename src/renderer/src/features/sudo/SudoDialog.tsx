@@ -28,11 +28,13 @@ const WORK: Record<AdminVerb, { title: string; button: string; body: string }> =
 
 const titleOf = (ask: SudoAsk | null): string => {
   if (ask?.transfer?.denied) return '읽을 수 없는 것이 있어요'
+  if (ask?.words) return ask.words.title
   if (ask?.work) return WORK[ask.work].title
   return ask?.save ? '관리자 권한으로 저장할까요?' : '관리자 권한으로 열까요?'
 }
 
-function bodyOf({ work, save, transfer }: SudoAsk): string {
+function bodyOf({ work, save, transfer, words }: SudoAsk): string {
+  if (words) return '일반 권한으로는 Docker를 쓸 수 없어요.'
   if (transfer?.denied) return `고른 것 가운데 ${transfer.denied.toLocaleString('ko-KR')}개는 일반 권한으로 읽을 수 없어요. 관리자 권한으로 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
   if (transfer?.retry && work === 'upload') return '일반 권한으로는 쓸 수 없는 곳이 있어요. 새로 올린 것은 root 소유가 돼요.'
   if (work === 'download') return `일반 권한으로는 읽을 수 없어요. 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
@@ -144,7 +146,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
         <Button ref={confirm} type="submit" variant="primary" disabled={busy || empty}>
           {/* 두 글을 겹쳐 두어 바뀌어도 버튼의 너비가 같다 */}
           <span className="grid justify-items-center">
-            <span className={cx('col-start-1 row-start-1', busy && 'invisible')}>{ask.work ? WORK[ask.work].button : ask.save ? '관리자 권한으로 저장' : '관리자 권한으로 열기'}</span>
+            <span className={cx('col-start-1 row-start-1', busy && 'invisible')}>{ask.words ? ask.words.button : ask.work ? WORK[ask.work].button : ask.save ? '관리자 권한으로 저장' : '관리자 권한으로 열기'}</span>
             <span role="status" className={cx('col-start-1 row-start-1 flex items-center gap-1.5', !busy && 'invisible')}>
               <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
               확인하는 중

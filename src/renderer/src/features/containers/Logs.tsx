@@ -268,7 +268,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
     const notice = state.problem.state === 'gone' ? { title: '지금은 없는 컨테이너예요' } : noticeOf(state.problem, server, mac)
     center = (
       <Note title={notice.title === '컨테이너를 읽지 못했어요' ? '로그를 읽지 못했어요' : notice.title} detail={'detail' in notice ? notice.detail : undefined}>
-        {'action' in notice && notice.action === 'password' && (
+        {'action' in notice && notice.action === 'password' && !denied && (
           <Button size="sm" onClick={() => void askContainers(server.id).then(() => setAttempt((n) => n + 1))}>
             비밀번호 입력
           </Button>
@@ -310,7 +310,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
       {strip && (
         <div role="status" className="flex flex-none items-center gap-2 border-t border-line bg-surface-sunken px-5 py-1 text-small text-ink-muted">
           <span className="min-w-0 flex-1">{strip}</span>
-          {locked && (
+          {locked && !denied && (
             <Button size="sm" onClick={() => void askContainers(server.id).then((ok) => ok && setAttempt((n) => n + 1))}>
               비밀번호 입력
             </Button>

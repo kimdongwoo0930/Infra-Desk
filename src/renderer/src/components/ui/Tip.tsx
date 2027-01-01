@@ -17,7 +17,8 @@ export function Tip({
   const id = useId()
   return (
     <Tooltip.Provider delayDuration={tooltipDelayMs}>
-      <Tooltip.Root>
+      {/* 말풍선은 읽기만 하는 것이라 아래의 버튼을 누를 수 있게 비켜 준다 */}
+      <Tooltip.Root disableHoverableContent>
         <Tooltip.Trigger asChild>{cloneElement(children, { 'aria-describedby': text ? id : undefined })}</Tooltip.Trigger>
         {text && (
           <>
@@ -28,10 +29,11 @@ export function Tip({
               <Tooltip.Content
                 // Radix가 화면 읽기용으로 한 벌 더 넣어 설명에 잇는다. 위의 글이 있어서 비워야 두 번 읽지 않는다
                 aria-label=" "
+                data-tip
                 side={side}
                 sideOffset={4}
                 collisionPadding={8}
-                className="z-50 max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep break-words whitespace-pre-line text-ink shadow-pop"
+                className="pointer-events-none z-50 max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep break-words whitespace-pre-line text-ink shadow-pop"
               >
                 {text}
               </Tooltip.Content>

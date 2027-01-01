@@ -124,3 +124,8 @@
   content: '정규식이 올바르지 않아요';
   font-size: 12px;
 }
+
+/* Radix가 말풍선을 감싸는 상자도 누름을 가로채지 않게 */
+[data-radix-popper-content-wrapper]:has(> [data-tip]) {
+  pointer-events: none !important;
+}

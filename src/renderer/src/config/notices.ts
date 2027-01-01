@@ -19,3 +19,6 @@ export const busyTextDelayMs = 400
 
 /** 서버 편집을 저장한 뒤 이 동안 오는 "다시 연결됐어요"는 띄우지 않는다. 저장했다는 알림이 말한다 */
 export const savedHushMs = 10_000
+
+/** 두 줄로 접는 알림 글이 이보다 길면 [전체 보기]를 둔다 */
+export const toastClampChars = 70

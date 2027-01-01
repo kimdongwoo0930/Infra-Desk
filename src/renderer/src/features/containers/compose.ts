@@ -5,10 +5,13 @@ import type { Container } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { useData } from '../../stores/data'
-import { notify } from '../../stores/notices'
+import { notify, shortName } from '../../stores/notices'
 import { openTab, useUi } from '../../stores/ui'
 import { askContainers } from '../sudo/ask'
 import { composeSummary, redeployRisk } from './rules'
+
+/** 비밀번호 창에 적을, 하려던 일 */
+const redeployAsk = (project: string) => ({ title: `관리자 권한으로 ${shortName(revealed(project))} compose를 재배포할까요?`, button: '관리자 권한으로 재배포' })
 
 export interface ComposeAsking {
   serverId: string
@@ -123,7 +126,7 @@ export async function redeploy(serverId: string, project: string, containers: re
   try {
     let got = await api.containers.composeCheck(serverId, project)
     if (got.state === 'password') {
-      if (!(await askContainers(serverId))) return
+      if (!(await askContainers(serverId, redeployAsk(project)))) return
       got = await api.containers.composeCheck(serverId, project)
     }
     if (got.state === 'refused') return void cannot(REFUSED[got.why], got.why === 'nocompose')
@@ -141,7 +144,7 @@ async function run(serverId: string, project: string): Promise<void> {
   const tag = tagOf(serverId, project)
   let got = await api.containers.composeStart(serverId, project)
   if (got.state === 'password') {
-    if (!(await askContainers(serverId))) return
+    if (!(await askContainers(serverId, redeployAsk(project)))) return
     got = await api.containers.composeStart(serverId, project)
   }
   if (got.state === 'started') return openResult(serverId, project)

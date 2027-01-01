@@ -14,8 +14,9 @@ import { connectedForTick, fontNoticeMs, tmuxInstallSlowMs } from '../../config/
 import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
+import { containerNoShellExit } from '../../../../shared/config/containers'
 import { askContainers } from '../sudo/ask'
-import { closeNotices, notify } from '../../stores/notices'
+import { closeNotices, notify, shortName } from '../../stores/notices'
 import { retryTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
 import { badgeOf } from './badge'
 import { channelOf } from './channels'
@@ -110,7 +111,7 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
   // 컨테이너 셸이 비밀번호를 바라면 터미널에 치게 하지 않고 비밀번호 창을 띄운다
   const needsPassword = phase.kind === 'failed' && phase.result.reason === 'password'
   useEffect(() => {
-    if (needsPassword) void askContainers(server.id).then((ok) => ok && reopen())
+    if (needsPassword) void askContainers(server.id, started?.box && shellAsk(started.box.name)).then((ok) => ok && reopen())
   }, [needsPassword])
   const [dot, dotLabel] = DOT[state]
   const tag = `terminal-paste:${server.id}:${tabId}`
@@ -211,15 +212,21 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             </Button>
           </Card>
         )}
-        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} all={all} box={Boolean(started?.box)} onRetry={reopen} />}
+        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} all={all} box={started?.box?.name} onRetry={reopen} />}
         {phase.kind === 'broken' && <Card icon={<CircleAlert />} title="터미널 화면을 만들지 못했어요" lines={[phase.message]} />}
       </div>
       {phase.kind === 'ended' && phase.end.reason === 'exit' && (
         <div role="status" className="flex flex-none items-center gap-3 border-t border-line py-2 pr-3 pl-4">
-          <span className="text-body">셸이 끝났어요</span>
-          <Button size="sm" onClick={reopen}>
-            다시 열기
-          </Button>
+          {started?.box && phase.end.code === containerNoShellExit ? (
+            <span className="text-body">이 컨테이너에는 셸이 없어요</span>
+          ) : (
+            <>
+              <span className="text-body">셸이 끝났어요</span>
+              <Button size="sm" onClick={reopen}>
+                다시 열기
+              </Button>
+            </>
+          )}
         </div>
       )}
       {support.Debug && channel && <support.Debug channel={channel} />}
@@ -279,13 +286,16 @@ function Opening() {
   )
 }
 
-function Failed({ server, result, tmux, all, box, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; box: boolean; onRetry: () => void }) {
+/** 비밀번호 창에 적을, 하려던 일 */
+const shellAsk = (name: string) => ({ title: `관리자 권한으로 ${shortName(revealed(name))} 컨테이너의 셸을 열까요?`, button: '관리자 권한으로 셸 열기' })
+
+function Failed({ server, result, tmux, all, box, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; box: string | undefined; onRetry: () => void }) {
   const failure = failureOf(server, result, osText, tmux)
   return (
     <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
       {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}
       {all}
-      <Button variant="primary" onClick={() => void (result.reason === 'password' ? askContainers(server.id).then((ok) => ok && onRetry()) : onRetry())}>
+      <Button variant="primary" onClick={() => void (result.reason === 'password' ? askContainers(server.id, box ? shellAsk(box) : undefined).then((ok) => ok && onRetry()) : onRetry())}>
         {result.reason === 'password' ? '비밀번호 입력' : box ? '다시 열기' : '다시 연결'}
       </Button>
     </Card>

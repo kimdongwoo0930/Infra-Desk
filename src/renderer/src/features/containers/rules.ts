@@ -1,6 +1,7 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
+import { minuteMs } from '../../../../shared/config/time'
 import { duration, size } from '../../lib/format'
 import { compareNames } from '../../lib/fileOrder'
 import { portsShownMax } from '../../config/lists'
@@ -66,7 +67,7 @@ export function onlyProblems(stacks: readonly Stack[], keep?: string): Stack[] {
 /** 문제가 있는 것 먼저, 그다음 이름 차례(개요의 카드) */
 export const problemsFirst = (containers: readonly Container[]): Container[] => [...containers].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || byName(a, b))
 
-const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : `${label} · ${duration(now - at)} 전`)
+const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : now - at < minuteMs ? `${label} · 방금` : `${label} · ${duration(now - at)} 전`)
 
 /** 확인 창의 줄. dependents는 이것을 필요로 하고 지금 도는 것의 이름. 이름 뒤에 "컨테이너"를 붙여 조사가 틀리지 않게 한다 */
 export function confirmText(container: Pick<Container, 'restartPolicy'>, dependents: readonly string[], change: 'stop' | 'restart', name: string): string[] {
@@ -91,7 +92,7 @@ export function stateText(c: Container, now: number): string {
   }
   if (verdict.kind === 'running') {
     if (c.health === 'starting') return '헬스체크 중'
-    return c.startedAt === undefined ? '실행' : `${duration(now - c.startedAt)}째 실행`
+    return c.startedAt === undefined ? '실행' : now - c.startedAt < minuteMs ? '방금 시작' : `${duration(now - c.startedAt)}째 실행`
   }
   if (verdict.kind === 'paused') return '일시정지'
   if (verdict.kind === 'unknown') return '상태를 몰라요'

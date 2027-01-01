@@ -30,6 +30,11 @@ export interface TransferTarget {
 /** failed: 창을 띄우지 못했다(알렸다). closed: 사용자가 닫았다 */
 export type TransferChoice = 'admin' | 'without' | 'closed' | 'failed'
 
+export interface ContainerAsk {
+  title: string
+  button: string
+}
+
 export type SudoAsk = {
   serverId: string
   /** 무엇을 여는지. 여럿이 함께 부르면 처음 것 */
@@ -40,6 +45,8 @@ export type SudoAsk = {
   work?: AdminVerb
   /** work가 'upload'나 'download'면 있다 */
   transfer?: TransferTarget
+  /** 컨테이너에서 하려던 일의 말. 없으면 보기 */
+  words?: ContainerAsk
   /** [빼고 다운로드] */
   without?: () => void
   /** 비밀번호를 파일이 아닌 곳에 건넨다(열린 포트의 이름, 컨테이너) */
@@ -158,7 +165,7 @@ export function askPorts(serverId: string): Promise<void> {
 }
 
 /** 컨테이너 탭의 [비밀번호 입력]. 끝나면(닫으면) 돌아온다 */
-export function askContainers(serverId: string): Promise<boolean> {
+export function askContainers(serverId: string, words?: ContainerAsk): Promise<boolean> {
   const mine = line.then(
     () =>
       new Promise<boolean>((resolve) => {
@@ -168,6 +175,7 @@ export function askContainers(serverId: string): Promise<boolean> {
             path: '',
             needsPassword: true,
             work: 'containers',
+            ...(words && { words }),
             unlock: (password) => api.containers.unlock(serverId, password),
             done: (ok) => {
               useSudo.setState({ asking: null })

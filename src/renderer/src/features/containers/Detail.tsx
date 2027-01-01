@@ -57,7 +57,7 @@ export function Detail({ server, container, usage, now, stale, gone, connected, 
         {tab === 'logs' ? (
           <Logs key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} readAt={readAt} mac={mac} toolbar={toolbar} denied={denied} />
         ) : tab === 'env' ? (
-          <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} mac={mac} />
+          <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} mac={mac} denied={denied} />
         ) : (
           <div className="relative min-h-0 flex-1 overflow-auto">
             <Info container={container} usage={usage} now={now} stale={stale} server={server} mac={mac} />

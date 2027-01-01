@@ -86,7 +86,9 @@ export function saidOf(lines: readonly string[], max = containerSaidMaxChars): s
   if (port) return `${port}번 포트를 이미 쓰고 있어요`
   if (/No such container/i.test(text)) return '그사이 없어진 컨테이너예요'
   const shown = lines.slice(0, 2).map((line) => cleanLine(line, max).text.trim()).join('\n')
-  return shown.slice(0, max) || undefined
+  // 잘랐으면 …로 알린다
+  const cut = shown.length > max || lines.slice(2).some((line) => line.trim())
+  return (cut ? `${shown.slice(0, max - 1).trimEnd()}…` : shown) || undefined
 }
 
 export type ComposeProblem = { state: 'password' } | { state: 'failed' }
@@ -546,7 +548,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const began = performance.now()
       /** docker가 한 말은 적지 않는다 */
       const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
-        record.record({ server: target.server, requester: 'user', risk: 'change', label: `컨테이너 ${CHANGES[request.change].label}: ${request.name}`, command: `docker ${CHANGES[request.change].word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+        record.record({ server: target.server, requester: 'user', risk: 'change', label: `${at.sudo ? '관리자 권한으로 ' : ''}컨테이너 ${CHANGES[request.change].label}: ${request.name}`, command: `docker ${CHANGES[request.change].word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
       let ran
       if (at.sudo) {
         // 읽을 때와 같은 문을 지난다(쉬는 중, 보내지 않기로 한 비밀번호, root 로그인)
@@ -557,7 +559,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
           return { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
         }
         try {
-          ran = await admin.script(server, connection, script, limits, { maxBytes: containerOutputMaxBytes })
+          ran = await admin.script(server, connection, script, limits, { quiet: true, maxBytes: containerOutputMaxBytes })
         } catch (error) {
           note('refused')
           // 서버에서 비밀번호를 바꿨거나 그사이 잠갔다
@@ -609,7 +611,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const command = commandOf(request.stack)
       const began = performance.now()
       const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
-        record.record({ server: target.server, requester: 'user', risk: 'danger', label: `compose 재배포: ${request.stack.project}`, command, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+        record.record({ server: target.server, requester: 'user', risk: 'danger', label: `${at.sudo ? '관리자 권한으로 ' : ''}compose 재배포: ${request.stack.project}`, command, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
       let follow: ComposeFollow | undefined
       const attach = (channel: ClientChannel, first: Buffer): ComposeFollow => (follow = followCompose(channel, first, up.mark, output, timeoutMs))
       try {

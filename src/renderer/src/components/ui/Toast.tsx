@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { Button } from './Button'
 import { cx } from './cx'
 import { IconButton } from './IconButton'
-import { toastMaxActions, toastMaxVisible, toastSuccessMs } from '../../config/notices'
+import { toastClampChars, toastMaxActions, toastMaxVisible, toastSuccessMs } from '../../config/notices'
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error' | 'neutral'
 
@@ -15,6 +15,8 @@ export interface ToastData {
   tone: ToastTone
   title: string
   body?: string
+  /** 긴 글(docker가 한 말)은 두 줄까지 보이고 펼친다 */
+  clamp?: boolean
   icon?: ReactNode
   /** 두 개까지 */
   actions?: { label: string; icon?: ReactNode; onClick: () => void }[]
@@ -124,6 +126,7 @@ function Toast({
   const [focused, setFocused] = useState(false)
   const remaining = useRef(toastSuccessMs)
   const paused = hovered || focused
+  const [open, setOpen] = useState(false)
   const { id, tone } = toast
 
   useEffect(() => {
@@ -155,7 +158,12 @@ function Toast({
       </span>
       <div className="min-w-0 flex-1 break-words">
         <p className="pt-1 text-body-strong break-keep">{toast.title}</p>
-        {toast.body && <p className="mt-0.5 text-small break-keep text-ink-secondary">{toast.body}</p>}
+        {toast.body && <p className={cx('mt-0.5 text-small break-keep text-ink-secondary', toast.clamp && 'select-text', toast.clamp && !open && 'line-clamp-2')}>{toast.body}</p>}
+        {toast.clamp && toast.body && toast.body.length > toastClampChars && (
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-0.5 cursor-pointer text-small text-ink-muted underline">
+            {open ? '접기' : '전체 보기'}
+          </button>
+        )}
         {toast.actions && (
           <div className="mt-2 flex gap-2">
             {toast.actions.slice(0, toastMaxActions).map((action) => (

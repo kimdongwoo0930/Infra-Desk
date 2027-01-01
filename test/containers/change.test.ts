@@ -29,7 +29,7 @@ test('답: 끝까지 오지 않은 것은 모름, docker의 말은 두 줄', () 
   assert.equal(saidOf(['Error response from daemon: driver failed programming external connectivity: Bind for 0.0.0.0:80 failed: port is already allocated']), '80번 포트를 이미 쓰고 있어요')
   assert.equal(saidOf(['Error: listen tcp4 0.0.0.0:8080: bind: address already in use']), '8080번 포트를 이미 쓰고 있어요')
   assert.equal(saidOf(['Error response from daemon: No such container: abc']), '그사이 없어진 컨테이너예요')
-  assert.equal(saidOf(['a\x1b[31mred', 'b', 'c']), 'ared\nb')
+  assert.equal(saidOf(['a\x1b[31mred', 'b', 'c']), 'ared\nb…')
   assert.equal(saidOf([]), undefined)
 })
 
@@ -101,7 +101,7 @@ for (const denied of [false, true]) {
     // '하는 중'을 풀기 전에 새 상태가 나간다
     assert.ok(s.views.some((view) => view.busy && view.containers?.[0]?.state === 'exited'))
     assert.match(s.docker.calls().findLast((call) => call.includes(' stop '))!, new RegExp(`^${denied ? '1' : 'user'}\\|`))
-    assert.deepEqual(s.changes().map(({ requester, risk, label, command, result, exit }) => [requester, risk, label, command, result, exit]), [['user', 'change', '컨테이너 정지: app-1', `docker stop ${ID(1).slice(0, 12)}`, 'ok', 0]])
+    assert.deepEqual(s.changes().map(({ requester, risk, label, command, result, exit }) => [requester, risk, label, command, result, exit]), [['user', 'change', `${denied ? '관리자 권한으로 ' : ''}컨테이너 정지: app-1`, `docker stop ${ID(1).slice(0, 12)}`, 'ok', 0]])
   })
 
   test(`${mode}: docker가 안 된다고 하면 그 말을 주고 기록에는 남기지 않는다`, { skip }, async (t) => {

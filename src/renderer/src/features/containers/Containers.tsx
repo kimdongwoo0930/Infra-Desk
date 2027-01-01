@@ -23,7 +23,7 @@ import { recheck } from '../overview/ServerStatusBox'
 import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
 import { Acts, rowEntries, type ActsTarget } from './Acts'
-import { BUSY_TEXT } from './actions'
+import { BUSY_TEXT, settle } from './actions'
 import { CardView } from './CardView'
 import { hideResult, listenCompose, load, openResult, redeploy, runKey, useCompose } from './compose'
 import { ComposeConfirm } from './ComposeConfirm'
@@ -49,6 +49,9 @@ export function Containers({ server }: { server: Server }) {
   const layout = useData((s) => s.settings?.containers.view)
   const [view, setView] = useState<ContainersView>()
   useLayoutEffect(() => api.containers.watch(server.id, 'tab', setView), [server.id])
+  useEffect(() => {
+    if (view) settle(server.id, view)
+  }, [view])
   const [only, setOnly] = useState(false)
   const picked = useContainersUi((s) => s.picked[server.id])
   const [wide, root] = useWide()

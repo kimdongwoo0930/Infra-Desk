@@ -20,7 +20,7 @@ const MASKED = '••••••••••'
 const WHY = '비밀값일 수 있어서 가려요. 터미널에서 볼 수 있어요'
 const COLUMNS = 'grid grid-cols-[170px_minmax(0,1fr)_70px_28px] items-center gap-3 px-5'
 
-export function Env({ server, container, connected, gone: missing, mac }: { server: Server; container: Container; connected: boolean; gone: boolean; mac: boolean }) {
+export function Env({ server, container, connected, gone: missing, mac, denied }: { server: Server; container: Container; connected: boolean; gone: boolean; mac: boolean; /** 머리에 [비밀번호 입력]이 있다 */ denied: boolean }) {
   const mask = useData((s) => s.settings?.containers.maskEnv)
   const [got, setGot] = useState<EnvOpened>()
   const [attempt, setAttempt] = useState(0)
@@ -56,7 +56,7 @@ export function Env({ server, container, connected, gone: missing, mac }: { serv
       <div role="status" className="flex flex-col items-center gap-2 p-8 text-center">
         <p className="text-body font-semibold break-keep">{notice.title === '컨테이너를 읽지 못했어요' ? '환경변수를 읽지 못했어요' : notice.title}</p>
         {'detail' in notice && notice.detail && <p className="text-small break-keep text-ink-muted">{notice.detail}</p>}
-        {'action' in notice && notice.action && (
+        {'action' in notice && notice.action && !(denied && notice.action === 'password') && (
           <Button size="sm" onClick={() => void (notice.action === 'password' ? askContainers(server.id) : Promise.resolve()).then(() => setAttempt((n) => n + 1))}>
             {notice.action === 'password' ? '비밀번호 입력' : '다시 확인'}
           </Button>

@@ -1,6 +1,7 @@
 // 컨테이너 안의 셸. pty가 있는 채널에 이 글을 띄우면 그 채널이 곧 컨테이너의 셸이다(exit하면 채널이 끝난다).
 // 시작 표시 앞의 글(로그인 셸의 말, sudo의 물음)은 화면에 보내지 않는다. tmux를 쓰지 않는다.
 // docker는 exec를 띄운 쪽이 끊겨도 컨테이너 안의 셸을 남긴다. 그래서 곁에 지켜보는 글을 띄워 끊기면 그 셸을 끝낸다
+import { containerNoShellExit } from '../../../../shared/config/containers'
 import { randomBytes } from 'node:crypto'
 import { containerShellEndSec, containerShellWatchSec } from '../../../config/containers'
 import { shQuoted, shSplit } from '../../quote'
@@ -87,6 +88,8 @@ function session(docker: string, host: string, id: string, outer: string): strin
     'trap - HUP',
     `${call} -it ${shQuoted(`--detach-keys=${DETACH_KEYS}`)} -e TERM=${TERM} -e IDR_SHELL=${mark} ${id} sh -c ${shQuoted(INSIDE)}`,
     'idr_rc=$?',
+    // 셸을 못 찾은 것인지는 한 번 더 물어 가린다: 셸에서 친 명령이 없을 때도 127이다. 우리 번호로 끝난 셸은 1로
+    `case $idr_rc in ${containerNoShellExit}) idr_rc=1 ;; 126|127) ${call} ${id} sh -c : </dev/null >/dev/null 2>&1; case $? in 126|127) idr_rc=${containerNoShellExit} ;; esac ;; esac`,
     // 끊겼으면 쓰지 못한다. NUL은 화면에 아무것도 남기지 않는다
     "printf '\\000' 2>/dev/null && kill \"$idr_w\" 2>/dev/null",
     'exit $idr_rc'
