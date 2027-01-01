@@ -493,9 +493,13 @@ export function createContainerReader({ server, connection, places, admin, log, 
         record.record({ server: target.server, requester: 'user', risk: 'change', label: `컨테이너 ${CHANGES[request.change].label}: ${request.name}`, command: `docker ${CHANGES[request.change].word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
       let ran
       if (at.sudo) {
-        const able = await admin.probe(server, connection).catch(() => undefined)
-        if (!able || able.sudo === 'none') return { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
-        if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'password' }
+        // 읽을 때와 같은 문을 지난다(쉬는 중, 보내지 않기로 한 비밀번호, root 로그인)
+        const no = await barred()
+        if (no?.state === 'denied' && no.sudo === 'password') return { state: 'password' }
+        if (no) {
+          note('refused')
+          return { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
+        }
         try {
           ran = await admin.script(server, connection, script, limits, { maxBytes: containerOutputMaxBytes })
         } catch (error) {

@@ -8,7 +8,8 @@ import { shortName } from '../../stores/notices'
 import { CHANGE_TEXT, perform, useAsking } from './actions'
 import { confirmText } from './rules'
 
-export function ConfirmChange() {
+/** partial: 컨테이너가 많아 목록을 다 읽지 않았다 */
+export function ConfirmChange({ partial }: { partial: boolean }) {
   const asking = useAsking((s) => s.asking)
   if (!asking) return null
   const { serverId, container, all, change } = asking
@@ -32,13 +33,14 @@ export function ConfirmChange() {
           {needs.map((line) => (
             <p key={line}>{line}</p>
           ))}
+          {partial && <p>필요로 하는 컨테이너를 다 확인하지 못했어요</p>}
           {access && (
             <p className="mt-2 flex gap-2 rounded-md bg-warning-soft px-3 py-2 text-ink">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
               이 컨테이너로 서버에 접속하고 있으면 연결이 끊겨요
             </p>
           )}
-          {!needs.length && !access && <p>{change === 'stop' ? '다시 시작할 때까지 멈춰 있어요' : '잠깐 끊겨요'}</p>}
+          {!needs.length && !access && !partial && <p>{change === 'stop' ? '다시 시작할 때까지 멈춰 있어요' : '잠깐 끊겨요'}</p>}
         </>
       }
       cancelLabel="취소"

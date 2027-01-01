@@ -239,7 +239,7 @@ export function Containers({ server }: { server: Server }) {
       </header>
       {containers && stale && <StaleLine server={server} view={view!} offline={offline} mac={mac} />}
       {body}
-      <ConfirmChange />
+      <ConfirmChange partial={view?.total !== undefined} />
     </div>
   )
 }
