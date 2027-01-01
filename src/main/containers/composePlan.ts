@@ -87,16 +87,24 @@ export function readInspect(stdout: string, project: string): Inspected {
   }
 }
 
-export type Checked = 'ok' | 'failed' | { refused: ComposeRefusal; at?: number }
+export interface Refusal {
+  refused: ComposeRefusal
+  /** 보낸 목록의 몇 번째 */
+  at?: number
+  /** 그 경로의 윗폴더에서 막혔으면 /에서 몇 번째인지(0은 /) */
+  depth?: number
+}
+
+export type Checked = 'ok' | 'failed' | Refusal
 
 const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted', 'busy']
 
 /** 거절 낱말과, 어느 자리인지의 번호(보낸 목록의 몇 번째) */
-function refusalOf(lines: readonly string[]): { refused: ComposeRefusal; at?: number } | undefined {
+function refusalOf(lines: readonly string[]): Refusal | undefined {
   for (const line of lines) {
-    const [, word, at] = /^([a-z]+)(?: (\d{1,4}))?$/.exec(line) ?? []
+    const [, word, at, depth] = /^([a-z]+)(?: (\d{1,4}))?(?: (\d{1,3}))?$/.exec(line) ?? []
     const refused = REFUSALS.find((one) => one === word)
-    if (refused) return { refused, ...(at !== undefined && { at: Number(at) }) }
+    if (refused) return { refused, ...(at !== undefined && { at: Number(at) }), ...(depth !== undefined && { depth: Number(depth) }) }
   }
   return undefined
 }
@@ -117,8 +125,9 @@ export interface Hashes {
   unset?: string[]
   unsetMore?: true
   refused?: ComposeRefusal
-  /** refused가 가리키는 자리의 번호 */
+  /** refused가 가리키는 자리 */
   at?: number
+  depth?: number
 }
 
 export function readHashes(stdout: string): Hashes | undefined {

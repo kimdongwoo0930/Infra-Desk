@@ -175,8 +175,8 @@ export type ComposeRefusal =
 
 export type ComposeCheck =
   | { state: 'ok'; plan: ComposePlan }
-  /** file은 unsafe·notfile일 때 그 자리. 우리가 보낸 목록의 것 */
-  | { state: 'refused'; why: ComposeRefusal; file?: string }
+  /** file은 unsafe·notfile일 때 그 자리. 우리가 보낸 목록의 것. folder면 폴더다 */
+  | { state: 'refused'; why: ComposeRefusal; file?: string; folder?: true }
   | { state: 'password' }
   | { state: 'busy' }
   | { state: 'failed' }

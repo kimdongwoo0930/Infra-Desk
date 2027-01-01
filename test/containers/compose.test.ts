@@ -1,6 +1,8 @@
 // compose 재배포. 판단은 순수한 함수로, 서버에서 도는 글은 연습용 sshd와 가짜 docker·sudo로 본다
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { composeHashScript, composeInspectScript, composeUpScript, type ComposeStack } from '../../src/main/commands/containers/common/compose'
@@ -314,6 +316,23 @@ test('이미지가 environment_file 라벨을 달고 있으면 받지 않는다'
   assert.deepEqual(got, { refused: 'image-labels' })
 })
 
+/** 이 계정의 기본 그룹이 계정과 같은 이름이고 다른 구성원이 없는지(Ubuntu의 일반 계정). 앱의 글과 따로 본다 */
+function soleGroup(): boolean {
+  const read = (what: 'passwd' | 'group'): string[][] => {
+    let text: string
+    try {
+      text = execFileSync('getent', [what], { encoding: 'utf8' })
+    } catch {
+      text = readFileSync(`/etc/${what}`, 'utf8')
+    }
+    return text.split('\n').map((row) => row.split(':'))
+  }
+  const name = userInfo().username
+  const gid = String(process.getgid!())
+  const group = read('group').find((row) => row[2] === gid)
+  return group?.[0] === name && (group[3] ?? '').split(',').every((member) => !member || member === name) && read('passwd').every((row) => row[3] !== gid || row[0] === name)
+}
+
 test('남이 쓸 수 있는 파일은 docker 그룹의 계정으로도 받지 않고, 나만 있는 그룹의 쓰기는 받는다', { skip }, async (t) => {
   for (const denied of [false, true]) {
     const s = await ready(t, { denied })
@@ -326,10 +345,12 @@ test('남이 쓸 수 있는 파일은 docker 그룹의 계정으로도 받지 �
     chmodSync(s.file, 0o644)
     chmodSync(s.work, 0o777)
     assert.equal(await state(), 'unsafe', `denied ${denied} 폴더`)
+    // 막힌 것이 폴더면 폴더라고 하고 그 경로를 준다
+    assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'unsafe', file: s.work, folder: true })
     chmodSync(s.work, 0o755)
     assert.equal(await state(), 'ok')
     // 이 Mac의 계정은 이름과 같은 그룹이 없다: root는 그룹 쓰기를 받지 않고, 일반 권한은 그룹을 보지 않는다
     chmodSync(s.file, 0o664)
-    assert.equal(await state(), denied ? 'unsafe' : 'ok')
+    assert.equal(await state(), denied && !(statSync(s.file).gid === process.getgid!() && soleGroup()) ? 'unsafe' : 'ok')
   }
 })

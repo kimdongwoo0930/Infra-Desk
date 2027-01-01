@@ -53,7 +53,7 @@ export function StackHead({ stack, user, count, compose }: { stack: Stack; user:
         {path}
       </span>
       {compose?.status && (
-        <Button size="sm" variant="ghost" icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
+        <Button size="sm" variant="ghost" className={compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' ? 'text-warning' : undefined} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
           {compose.status === 'running' ? '재배포하는 중' : '재배포 결과'}
         </Button>
       )}

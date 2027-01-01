@@ -116,14 +116,27 @@ export function Containers({ server }: { server: Server }) {
 
   // 결과를 닫으면 눌렀던 [compose 재배포]로, 없으면 그 스택의 줄로
   const wasResult = useRef<{ serverId: string; project?: string }>({ serverId: server.id })
+  /** 도는 중에 닫았다. 끝나면 버튼이 생긴다 */
+  const closedRunning = useRef<{ serverId: string; project: string; held: Element | null }>(undefined)
+  const redeployButton = (project: string): HTMLButtonElement | undefined => [...(main.current?.querySelectorAll<HTMLButtonElement>('[data-redeploy]') ?? [])].find((one) => one.dataset['redeploy'] === project && !one.disabled)
   useEffect(() => {
     const was = wasResult.current
     wasResult.current = { serverId: server.id, project: result }
     if (was.serverId !== server.id || was.project === undefined || result !== undefined || (document.activeElement && document.activeElement !== document.body)) return
-    const button = [...(main.current?.querySelectorAll<HTMLButtonElement>('[data-redeploy]') ?? [])].find((one) => one.dataset['redeploy'] === was.project && !one.disabled)
+    const button = redeployButton(was.project)
     const first = stacks.find((stack) => stack.project === was.project)?.containers[0]?.id
     ;(chosen ? main.current?.querySelector<HTMLElement>('[data-detail-focus]') : (button ?? main.current?.querySelector<HTMLElement>(`[data-container="${first}"]`) ?? title.current))?.focus()
+    if (!chosen && redeploys?.[was.project] === 'running') closedRunning.current = { serverId: server.id, project: was.project, held: document.activeElement }
   }, [server.id, result])
+  const closedStatus = closedRunning.current && redeploys?.[closedRunning.current.project]
+  useEffect(() => {
+    const closed = closedRunning.current
+    if (!closed || closed.serverId !== server.id || closedStatus === 'running') return
+    closedRunning.current = undefined
+    // 그사이 다른 곳으로 옮겼으면 두고, 잃었거나 우리가 둔 자리면 버튼으로
+    const now = document.activeElement
+    if (!now || now === document.body || now === closed.held) redeployButton(closed.project)?.focus()
+  }, [server.id, closedStatus])
 
   // 누른 것([다시 확인], 비밀번호 입력, [컨테이너 열기])이 사라져 포커스를 잃었으면 탭의 제목으로
   const title = useRef<HTMLHeadingElement>(null)

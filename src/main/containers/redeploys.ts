@@ -77,7 +77,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     const reader = watch()?.compose(id)
     const server = watch()?.serverKey(id)
     if (!reader || server === undefined) return { state: 'failed' }
-    const refused = (why: ComposeRefusal, file?: string): ComposeCheck => ({ state: 'refused', why, ...(file !== undefined && { file }) })
+    const refused = (why: ComposeRefusal, where?: { file: string; folder?: true }): ComposeCheck => ({ state: 'refused', why, ...where })
     const labels = await reader.composeRead(project)
     if (typeof labels !== 'string') return labels
     const inspected = readInspect(labels, project)
@@ -85,16 +85,23 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     if ('problem' in inspected) return { state: 'failed' }
     const { stack, containers } = inspected
     /** 서버의 글이 아니라 우리가 보낸 목록에서 */
-    const fileAt = (at: number | undefined): string | undefined => (at === undefined ? undefined : composeTargets(stack)[at])
+    const whereOf = ({ at, depth }: { at?: number; depth?: number }): { file: string; folder?: true } | undefined => {
+      const targets = composeTargets(stack)
+      const target = at === undefined ? undefined : targets[at]
+      if (target === undefined) return undefined
+      if (depth !== undefined) return { file: `/${target.split('/').filter((part) => part && part !== '.').slice(0, depth).join('/')}`, folder: true }
+      // 끝에서 두 번째가 작업 폴더다
+      return { file: target, ...(at === targets.length - 2 && { folder: true as const }) }
+    }
     const files = await reader.composeFiles(stack)
     if (typeof files !== 'string') return files
     const checked = readChecked(files)
-    if (checked !== 'ok') return checked === 'failed' ? { state: 'failed' } : refused(checked.refused, fileAt(checked.at))
+    if (checked !== 'ok') return checked === 'failed' ? { state: 'failed' } : refused(checked.refused, whereOf(checked))
     const answer = await reader.composeHash(stack)
     if (typeof answer !== 'string') return answer
     const hashed = readHashes(answer)
     if (!hashed) return { state: 'failed' }
-    if (hashed.refused) return refused(hashed.refused, fileAt(hashed.at))
+    if (hashed.refused) return refused(hashed.refused, whereOf(hashed))
     const services = servicesOf(containers, hashed.lines)
     const ticket = randomUUID()
     plans.set(key, { stack, home: hashed.home, services, ticket, server, at: clock.mono(), ...(hashed.lines && { expected: hashed.lines.join('\n') }) })

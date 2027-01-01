@@ -49,7 +49,7 @@ export const REFUSED: Record<ComposeRefusal, string> = {
   gone: '이 스택의 컨테이너를 찾지 못했어요',
   differs: '서비스끼리 compose 파일이나 폴더가 달라요',
   path: 'compose 파일 경로를 쓸 수 없어요',
-  'image-labels': '이미지에 compose 경로 라벨이 들어 있어요',
+  'image-labels': '이미지에 compose 경로가 적혀 있어서 막았어요. 터미널에서 직접 실행해 주세요',
   unsafe: '다른 계정이 고칠 수 있는 파일이라 막았어요. 권한을 확인해 주세요',
   notfile: 'compose 파일을 찾지 못했어요',
   nocompose: '이 서버에는 compose v2가 없어요',
@@ -95,7 +95,8 @@ function receive(serverId: string, run: ComposeRun): void {
   const key = runKey(serverId, run.project)
   const before = useCompose.getState().runs[key]
   useCompose.setState((s) => ({ runs: { ...s.runs, [key]: run } }))
-  if (run.status === 'running' || watching(serverId)) return
+  // 결과를 보고 있을 때만 알리지 않는다. 닫고 탭에 남아 있으면 끝난 것을 알 수 없다
+  if (run.status === 'running' || (watching(serverId) && useCompose.getState().open[serverId] === run.project)) return
   const tag = tagOf(serverId, run.project)
   const server = useData.getState().servers.find((one) => one.id === serverId)
   if (run.exited?.length && !before?.exited?.length) {
@@ -143,7 +144,8 @@ export async function redeploy(serverId: string, project: string, containers: re
     if (got.state === 'refused') {
       const user = useData.getState().servers.find((one) => one.id === serverId)?.user ?? ''
       const where = got.file === undefined ? '' : `: ${revealed(tilde(got.file, user))}`
-      return void cannot(REFUSED[got.why] + where, ['nocompose', 'v1', 'image-labels', 'path'].includes(got.why))
+      const why = got.folder && got.why === 'unsafe' ? '다른 계정이 고칠 수 있는 폴더라 막았어요. 권한을 확인해 주세요' : REFUSED[got.why]
+      return void cannot(why + where, ['nocompose', 'v1', 'image-labels', 'path'].includes(got.why))
     }
     if (got.state !== 'ok') return void cannot(got.state === 'busy' ? '재배포하는 중이에요' : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
     const { ports, access } = redeployRisk(got.plan, containers)
