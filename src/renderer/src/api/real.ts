@@ -17,6 +17,8 @@ const { store } = window.api
 /** 개발 중에 preload를 다시 켜기 전의 앱과 시험의 가짜에는 없다 */
 const monitoring = window.api.monitoring
 const containers = window.api.containers
+/** 로그를 열 때마다 새 번호 */
+let logKey = 0
 
 const unavailable = async (message: string) => fail('unavailable', message)
 
@@ -177,6 +179,30 @@ export const api: InfraDeskApi = {
         void containers.unwatch(serverId, kind)
       }
     },
+    logs(serverId, containerId, options, on) {
+      if (!containers?.openLog) return { opened: Promise.resolve({ state: 'failed', why: 'failed' }), close: () => {} }
+      const key = ++logKey
+      let open = true
+      const stop = containers.onLog((batch) => {
+        if (batch.key !== key) return
+        on(batch)
+        // 받은 만큼만 더 온다
+        void containers.ackLog(key)
+      })
+      return {
+        opened: containers.openLog(serverId, containerId, { key, ...options }),
+        close() {
+          if (!open) return
+          open = false
+          stop()
+          void containers.closeLog(key)
+        }
+      }
+    },
+    saveLog: (serverId, containerId, text) => containers?.saveLog?.(serverId, containerId, text) ?? unavailable('앱을 다시 켜 주세요'),
+    openEnv: async (serverId, containerId) => (await containers?.openEnv?.(serverId, containerId)) ?? { state: 'failed', why: 'failed' },
+    revealEnv: async (serverId, containerId, name) => containers?.revealEnv?.(serverId, containerId, name),
+    closeEnv: async () => containers?.closeEnv?.(),
     refresh: async (serverId) => containers?.refresh(serverId),
     unlock: (serverId, password) => later(async () => window.api.containers.unlock(serverId, password)),
     cancel: async (serverId) => containers?.cancel(serverId)

@@ -1,5 +1,5 @@
 // 컨테이너의 예시. 보통은 discord-bot에 초안과 같은 열 개, 개발 메뉴의 "컨테이너 경우"에는 경우마다 서버 하나씩
-import type { Container, ContainersView, ContainerUsage } from '../../../shared/models/containers'
+import type { Container, ContainersView, ContainerUsage, EnvRow, LogLine } from '../../../shared/models/containers'
 import { DAY, HOUR, MINUTE } from './timing'
 
 const MB = 1024 ** 2
@@ -9,6 +9,8 @@ export const containerId = (n: number): string => n.toString(16).padStart(64, '0
 type Port = Container['ports'][number]
 const published = (container: number, host = container, ip = '0.0.0.0', proto: Port['proto'] = 'tcp'): Port => ({ container, proto, host: { ip, port: host } })
 const inner = (container: number): Port => ({ container, proto: 'tcp' })
+
+const bind = (source: string, target: string, rw = true): Container['mounts'][number] => ({ type: 'bind', source, target, rw })
 
 interface Spec {
   name: string
@@ -59,10 +61,10 @@ const dependsOn = (name: string, project: string, ...services: string[]): Contai
 })
 
 const SHOWCASE: Spec[] = [
-  { name: 'nginx', image: 'nginx:1.27-alpine', project: 'app', cpu: 0.4, mb: 38, over: { ports: [published(80), published(443), published(80, 80, '::')], compose: dependsOn('nginx', 'app', 'api') } },
+  { name: 'nginx', image: 'nginx:1.27-alpine', project: 'app', cpu: 0.4, mb: 38, over: { ports: [published(80), published(443), published(80, 80, '::')], compose: dependsOn('nginx', 'app', 'api'), mounts: [bind('/home/ubuntu/app/docker-compose.yml', '/etc/app/compose.yml', false), bind('/home/ubuntu/app/logs', '/var/log/nginx')] } },
   { name: 'api', image: 'app-api:latest', project: 'app', cpu: 12.8, mb: 212, over: { health: 'unhealthy', ports: [inner(8080)], compose: dependsOn('api', 'app', 'postgres', 'redis') } },
   { name: 'worker', image: 'app-worker:latest', project: 'app', cpu: 3.1, mb: 148 },
-  { name: 'postgres', image: 'postgres:16', project: 'app', days: 14, cpu: 1.9, mb: 96, over: { health: 'healthy', ports: [inner(5432)] } },
+  { name: 'postgres', image: 'postgres:16', project: 'app', days: 14, cpu: 1.9, mb: 96, over: { health: 'healthy', ports: [inner(5432)], mounts: [{ type: 'volume', name: 'app_pgdata', source: '/var/lib/docker/volumes/app_pgdata/_data', target: '/var/lib/postgresql/data', rw: true }, { type: 'tmpfs', source: '', target: '/run/postgresql', rw: true }] } },
   { name: 'redis', image: 'redis:7-alpine', project: 'app', days: 14, cpu: 1.1, mb: 24, over: { ports: [published(6379, 6379, '127.0.0.1')] } },
   { name: 'grafana', image: 'grafana/grafana:11.2', project: 'monitoring', days: 30, cpu: 0.8, mb: 120, over: { ports: [published(3000)] } },
   { name: 'prometheus', image: 'prom/prometheus:v2', project: 'monitoring', days: 30, cpu: 2.2, mb: 310, over: { ports: [inner(9090)] } },
@@ -136,4 +138,45 @@ export function makeContainers(id: string, bornAt: number, readAt: number, unloc
   if (id === 'mac-mini') return build([], bornAt, readAt)
   if (id === 'api-gateway') return { problem: { state: 'denied', sudo: 'none' } }
   return { problem: { state: 'none', searched: ['PATH', '/usr/bin'] } }
+}
+
+const stamp = (at: number, n = 0): string => new Date(at).toISOString().replace('Z', `${String(n % 1_000_000).padStart(6, '0')}Z`)
+
+const SAMPLE = [
+  'GET /api/health 200 4ms',
+  'GET /api/channels 200 18ms',
+  'WARN slow query: SELECT * FROM messages WHERE channel_id = $1 took 812ms',
+  'ERROR connect ECONNREFUSED 172.18.0.4:6379',
+  '    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)',
+  'retrying in 5s (attempt 2 of 10)',
+  'POST /api/messages 201 31ms',
+  'INFO job finished: cleanup (removed 12 rows)',
+  'FATAL worker exited unexpectedly, restarting'
+]
+
+/** 지난 로그. 이틀에 걸친다 */
+export const mockLog = (count: number, now: number): LogLine[] =>
+  Array.from({ length: count }, (_, i): LogLine => ({ at: stamp(now - (count - i) * (i < count / 3 ? 40_000 : 2_000) - (i < count / 3 ? DAY : 0), i), text: SAMPLE[i % SAMPLE.length]! }))
+
+export const mockLine = (n: number, now: number): LogLine => ({ at: stamp(now, n), text: SAMPLE[n % SAMPLE.length]! })
+
+export const MOCK_ENV: EnvRow[] = [
+  { name: 'NODE_ENV', source: 'compose', revealable: true },
+  { name: 'PORT', source: 'compose', revealable: true },
+  { name: 'PATH', source: 'image', revealable: true },
+  { name: 'NODE_VERSION', source: 'image', revealable: true },
+  { name: 'DATABASE_URL', source: 'compose', revealable: false },
+  { name: 'REDIS_HOST', source: 'compose', revealable: true },
+  { name: 'JWT_SECRET', source: 'compose', revealable: false },
+  { name: 'DISCORD_BOT_TOKEN', source: 'compose', revealable: false },
+  { name: 'TZ', source: 'run', revealable: true }
+]
+
+export const MOCK_ENV_VALUES: Record<string, string> = {
+  NODE_ENV: 'production',
+  PORT: '8080',
+  PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+  NODE_VERSION: '22.11.0',
+  REDIS_HOST: 'redis',
+  TZ: 'Asia/Seoul'
 }

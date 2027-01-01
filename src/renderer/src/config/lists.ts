@@ -19,3 +19,5 @@ export const checkMountShownChars = 40
 export const portsShownMax = 3
 /** 컨테이너 탭이 이보다 좁으면 고른 것이 전체를 쓴다(px) */
 export const containersSplitMinPx = 720
+/** 목록에서 ↑↓로 훑을 때 로그가 줄줄이 열리지 않게 이만큼 머물면 연다(ms) */
+export const logDwellMs = 300

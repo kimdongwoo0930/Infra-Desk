@@ -1,9 +1,17 @@
-// 앱이 켜진 동안만 기억하는 것: 서버마다 고른 컨테이너. 저장하지 않는다
+// 앱이 켜진 동안만 기억하는 것: 서버마다 고른 컨테이너, 상세의 탭과 로그 보기. 저장하지 않는다
 import { create } from 'zustand'
 import { openTab } from '../../stores/ui'
 import type { Picked } from './rules'
 
-export const useContainersUi = create<{ picked: Record<string, Picked> }>()(() => ({ picked: {} }))
+export type DetailTab = 'logs' | 'info' | 'env'
+
+export const useContainersUi = create<{ picked: Record<string, Picked>; tab: DetailTab; live: boolean; stamps: boolean; wrap: boolean }>()(() => ({
+  picked: {},
+  tab: 'logs',
+  live: true,
+  stamps: true,
+  wrap: true
+}))
 
 export function pick(serverId: string, picked: Picked | undefined): void {
   useContainersUi.setState((s) => {

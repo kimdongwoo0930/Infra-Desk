@@ -13,10 +13,12 @@ import { containerListScript, containerStatsScript } from '../../src/main/comman
 import { dockerPlaces } from '../../src/main/commands/containers/places'
 import { runScript, type Script } from '../../src/main/commands/run'
 import { createContainerReader } from '../../src/main/containers/reader'
+import { createEnvViews } from '../../src/main/containers/envViews'
+import { createLogStreams } from '../../src/main/containers/logStreams'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
-import type { Container, ContainerList } from '../../src/shared/models/containers'
+import type { Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
 import { linux, SERVER_KEY, SERVER_PORT, skip } from './at'
@@ -42,6 +44,9 @@ before(async () => {
   run('idr-stopped', [], 'sleep', '900')
   docker('stop', '-t', '1', 'idr-stopped')
   composeDir = mkdtempSync(join(tmpdir(), 'infradesk-test-'))
+  // 로그(표준 출력과 오류), 마운트, 환경변수
+  run('idr-talk', ['-e', 'GREETING=hello', '-v', `${composeDir}:/data:ro`, '-v', 'idr-vol:/vol'], 'sh', '-c', 'echo idr-log-one; echo idr-log-two >&2; sleep 900')
+  run('idr-mute', ['--log-driver', 'none'], 'sleep', '900')
   composeFile = join(composeDir, 'compose.yml')
   const service = `    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n`
   writeFileSync(composeFile, `services:\n  redis:\n${service}  bot:\n${service}    depends_on:\n      redis:\n        condition: service_started\n`)
@@ -69,6 +74,7 @@ after(() => {
     if (left.length > 0) docker('rm', '-f', ...left)
   })
   tidy(() => void docker('network', 'rm', 'idrshop_default'))
+  tidy(() => void docker('volume', 'rm', 'idr-vol'))
   tidy(() => rmSync(composeDir, { recursive: true, force: true }))
   assert.deepEqual(failed, [])
 })
@@ -254,3 +260,87 @@ times`
   assert.equal(lines.filter((line) => /^[0-9a-f]{64} \d+ \d+$/.test(line)).length, ids.length, last)
   t.diagnostic(`cgroup 파일 (돌고 있는 ${ids.length}개, 러너에서 바로): 한 번 ${((performance.now() - began) / rounds).toFixed(1)}ms, 셸의 CPU 시간 ${cpuMs(lines.slice(-2).join(' ')).toFixed(0)}ms`)
 })
+
+/** 서버에 남은 docker logs. 러너의 /proc에서 컨테이너 안의 것도 보인다 */
+const following = (): string[] =>
+  readdirSync('/proc')
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((pid) => {
+      try {
+        const words = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+        return words.includes('logs') && words.includes('--timestamps') ? [pid] : []
+      } catch {
+        return []
+      }
+    })
+
+for (const user of ['iddocker', 'idnopass']) {
+  test(`${user}: 로그가 흐르고 닫으면 남지 않는다. 이어 받기, 로그를 남기지 않는 컨테이너, 마운트, 환경변수`, { skip: off }, async (t) => {
+    const { reader, logged } = await ready(t, user)
+    const list = await reader.list()
+    const talk = byName(list, 'idr-talk')
+    assert.deepEqual(
+      talk.mounts.map((m) => [m.type, m.target, m.rw, m.inexact]),
+      [
+        ['bind', '/data', false, undefined],
+        ['volume', '/vol', true, undefined]
+      ]
+    )
+    assert.equal(talk.mounts[0]!.source, composeDir)
+    assert.equal(talk.mounts[1]!.name, 'idr-vol')
+
+    const batches: LogBatch[] = []
+    const streams = createLogStreams({
+      open: (_server, id, request, sink, wanted) => reader.logs({ ...request, id }, sink, wanted),
+      lines: () => 500,
+      send: (owner, batch) => (batches.push(batch), void setImmediate(() => streams.ack(owner, batch.key))),
+      failed: () => {}
+    })
+    t.after(() => streams.stopAll())
+    const lines = (key: number): LogLine[] => batches.filter((b) => b.key === key).flatMap((b) => b.lines)
+    const until = async (ready: () => boolean): Promise<void> => {
+      for (let i = 0; i < 200 && !ready(); i++) await sleep(100)
+      assert.ok(ready(), JSON.stringify(batches))
+    }
+
+    assert.deepEqual(await streams.open(1, 'a', talk.id, { key: 1, follow: true }, () => true, true), { state: 'ok' })
+    await until(() => lines(1).length >= 2)
+    assert.deepEqual(lines(1).map((l) => l.text).sort(), ['idr-log-one', 'idr-log-two'])
+    assert.ok(lines(1).every((l) => l.at))
+    assert.ok(following().length > 0, '따라가는 docker가 보이지 않아요')
+    streams.stop(1)
+    for (let i = 0; i < 50 && following().length > 0; i++) await sleep(100)
+    assert.deepEqual(following(), [])
+
+    // --since는 같은 때의 줄도 준다
+    const last = lines(1).map((l) => l.at!).sort().at(-1)!
+    await streams.open(1, 'a', talk.id, { key: 2, follow: false, since: last }, () => true, true)
+    await until(() => batches.some((b) => b.key === 2 && b.ended))
+    assert.ok(lines(2).some((l) => l.at === last), JSON.stringify(lines(2)))
+
+    // logging driver가 none이면 시각 없는 줄 하나와 실패한 끝
+    await streams.open(1, 'a', byName(list, 'idr-mute').id, { key: 3, follow: true }, () => true, true)
+    await until(() => batches.some((b) => b.key === 3 && b.ended))
+    console.log(JSON.stringify(lines(3)))
+    assert.ok(lines(3).length > 0 && lines(3).every((l) => l.at === undefined))
+    assert.notEqual(batches.find((b) => b.key === 3 && b.ended)!.exit, 0)
+
+    const views = createEnvViews({
+      read: async (_server, id) => {
+        const got = await reader.env(id)
+        return got.state === 'ok' ? { ...got, compose: false } : got
+      },
+      mask: () => true
+    })
+    const env = await views.open(1, 'a', talk.id, true)
+    assert.ok(env.state === 'ok', JSON.stringify(env))
+    const by = Object.fromEntries(env.rows.map((row) => [row.name, row]))
+    assert.equal(by['GREETING']!.source, 'run')
+    assert.equal(by['PATH']!.source, 'image')
+    assert.equal(views.reveal(1, 'a', talk.id, 'GREETING'), 'hello')
+    const secret = await views.open(1, 'a', byName(list, 'idr-run').id, true)
+    assert.ok(secret.state === 'ok' && secret.rows.some((row) => row.name === 'API_TOKEN' && !row.revealable && row.value === undefined))
+    quiet(secret, env, logged)
+    assert.ok(!JSON.stringify(logged).includes('idr-log-one'))
+  })
+}

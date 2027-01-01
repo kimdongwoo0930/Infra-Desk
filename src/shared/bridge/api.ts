@@ -1,4 +1,4 @@
-import type { ContainersView, ContainersWatchKind } from '../models/containers'
+import type { ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -128,6 +128,13 @@ export interface InfraDeskApi {
     refresh(serverId: string): Promise<void>
     unlock(serverId: string, password: string): Promise<Result<ContainersView>>
     cancel(serverId: string): Promise<void>
+    /** 컨테이너의 로그. 창마다 하나라 앞의 것은 닫힌다. follow면 닫거나 끝날 때까지 흐른다 */
+    logs(serverId: string, containerId: string, options: { follow: boolean; since?: string }, on: (batch: LogBatch) => void): { opened: Promise<LogOpened>; close(): void }
+    /** 받는 폴더에 저장하고 파일 이름을 돌려준다 */
+    saveLog(serverId: string, containerId: string, text: string): Promise<Result<string>>
+    openEnv(serverId: string, containerId: string): Promise<EnvOpened>
+    revealEnv(serverId: string, containerId: string, name: string): Promise<string | undefined>
+    closeEnv(): Promise<void>
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge

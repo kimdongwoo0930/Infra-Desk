@@ -3,7 +3,7 @@ import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { keepLastHour, recordDue } from '../../../shared/rules/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
-import { makeContainers } from './containers'
+import { makeContainers, MOCK_ENV, MOCK_ENV_VALUES, mockLine, mockLog } from './containers'
 import { toPoint } from './seed'
 import { delay, overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
 import { retryLater } from './retry'
@@ -85,7 +85,32 @@ export const containers: InfraDeskApi['containers'] = {
     overviewWatchers.forEach((send) => send())
     return { ok: true, value: {} }
   },
-  cancel: async () => {}
+  cancel: async () => {},
+  logs(serverId, _containerId, { follow, since }, on) {
+    const now = Date.now()
+    let n = 0
+    let timer: number | undefined
+    const stopped = state.details[serverId]?.snapshot === undefined
+    const first = window.setTimeout(() => {
+      on({ key: 1, lines: since ? [] : mockLog(240, now), ...(!follow && { ended: 'stopped', exit: 0 }) })
+      if (follow && !stopped) timer = window.setInterval(() => on({ key: 1, lines: [mockLine(++n, Date.now())] }), 1500)
+    }, 100)
+    return {
+      opened: delay().then(() => ({ state: 'ok' as const })),
+      close() {
+        clearTimeout(first)
+        clearInterval(timer)
+      }
+    }
+  },
+  saveLog: async () => ({ ok: true, value: 'api-20270101-101500.log' }),
+  openEnv: async () => {
+    await delay()
+    const mask = getSettings().containers.maskEnv
+    return { state: 'ok', rows: MOCK_ENV.map((row) => (!mask && row.revealable ? { ...row, revealable: false, value: MOCK_ENV_VALUES[row.name] } : row)) }
+  },
+  revealEnv: async (_serverId, _containerId, name) => MOCK_ENV_VALUES[name],
+  closeEnv: async () => {}
 }
 
 export const monitoring: InfraDeskApi['monitoring'] = {

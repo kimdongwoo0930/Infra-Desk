@@ -12,7 +12,7 @@ export const SECTIONS = [
   { id: 'terminal', label: '터미널', description: '글자 크기, tmux와 세션' },
   { id: 'files', label: '파일', description: '트리, 에디터, 전송' },
   { id: 'monitoring', label: '모니터링', description: '읽는 간격, 기록, 확인할 것' },
-  { id: 'containers', label: '컨테이너', description: '갱신' },
+  { id: 'containers', label: '컨테이너', description: '갱신, 로그, 환경변수' },
   { id: 'confirm', label: '확인 창', description: '실행 전에 한 번 더 묻는 창' },
   { id: 'data', label: '데이터 & 보안', description: '보관 기간과 저장한 비밀값' },
   { id: 'about', label: '정보', description: '버전과 라이선스' }
@@ -168,8 +168,8 @@ const ALL_ITEMS: Item[] = [
   item('monitoring', '확인할 것', 'diskCheck', '디스크', '이 이상 차면 개요에 보여줘요', count('monitoring.diskCheckPercent', '%')),
 
   item('containers', '목록', 'refresh', '탭을 보고 있을 때 갱신', (c) => `개요의 요약은 평소 간격(${c.settings.monitoring.normalMin}분)으로 갱신해요`, count('containers.refreshSec', '초')),
-  { ...item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')), unbuilt: true },
-  { ...item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')), unbuilt: true },
+  item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그를 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
+  item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, PASSWORD, URL 같은 이름은 꺼도 항상 가려요', toggle('containers.maskEnv')),
 
   { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', '돌던 명령도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
   { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'editorSave' },

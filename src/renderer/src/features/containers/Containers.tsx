@@ -21,7 +21,7 @@ import { settledStatus } from '../../stores/statusWatch'
 import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
 import { CardView } from './CardView'
-import { Info } from './Info'
+import { Detail } from './Detail'
 import { ListView, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
 import { follow, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
@@ -124,9 +124,7 @@ export function Containers({ server }: { server: Server }) {
             <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />
             <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />
           </div>
-          <div className="relative min-h-0 flex-1 overflow-auto">
-            <Info container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} server={server} />
-          </div>
+          <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} connected={connected} readAt={view?.readAt} mac={mac} />
         </section>
       </div>
     )
@@ -157,9 +155,7 @@ export function Containers({ server }: { server: Server }) {
             ))}
           </nav>
         )}
-        <div className="relative min-h-0 flex-1 overflow-auto">
-          <Info container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} server={server} />
-        </div>
+        <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} connected={connected} readAt={view?.readAt} mac={mac} />
       </div>
     )
   }
