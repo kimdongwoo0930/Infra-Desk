@@ -61,7 +61,7 @@ export function StackHead({ stack, user, count, compose }: { stack: Stack; user:
         <Tip text={compose.off}>
           {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
           <span tabIndex={compose.off ? 0 : undefined} className="flex flex-none">
-            <Button size="sm" disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
+            <Button size="sm" data-redeploy={stack.project} disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
               compose 재배포
             </Button>
           </span>

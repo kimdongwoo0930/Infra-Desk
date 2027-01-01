@@ -5,10 +5,11 @@ import type { Container } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { useData } from '../../stores/data'
-import { notify, shortName } from '../../stores/notices'
+import { closeNotices, notify, shortName } from '../../stores/notices'
 import { openTab, useUi } from '../../stores/ui'
+import { docKey, useDocs } from '../editor/store'
 import { askContainers } from '../sudo/ask'
-import { composeSummary, redeployRisk } from './rules'
+import { composeReads, composeSummary, redeployRisk, tilde } from './rules'
 
 /** 비밀번호 창에 적을, 하려던 일 */
 const redeployAsk = (project: string) => ({ title: `관리자 권한으로 ${shortName(revealed(project))} compose를 재배포할까요?`, button: '관리자 권한으로 재배포' })
@@ -20,6 +21,8 @@ export interface ComposeAsking {
   ports: string[]
   /** 이 스택으로 서버에 접속하고 있을 수 있다 */
   access: boolean
+  /** 편집기에 저장하지 않은 채 열린, 재배포가 읽는 파일의 이름 */
+  unsaved?: string[]
 }
 
 interface State {
@@ -29,11 +32,16 @@ interface State {
   /** 누른 뒤 확인하거나 시작하는 중 */
   working: Record<string, true | undefined>
   asking: ComposeAsking | null
+  /** 방금 연 결과의 제목으로 포커스를 옮긴다 */
+  focus: boolean
 }
 
-export const useCompose = create<State>()(() => ({ open: {}, runs: {}, working: {}, asking: null }))
+export const useCompose = create<State>()(() => ({ open: {}, runs: {}, working: {}, asking: null, focus: false }))
 
 export const runKey = (serverId: string, project: string): string => `${serverId}\n${project}`
+
+/** 제목과 알림에 적는 스택 이름 */
+export const stackName = (project: string): string => shortName(revealed(project))
 
 export const REFUSED: Record<ComposeRefusal, string> = {
   busy: '이 서버에서 아직 재배포하고 있어요',
@@ -42,7 +50,7 @@ export const REFUSED: Record<ComposeRefusal, string> = {
   differs: '서비스끼리 compose 파일이나 폴더가 달라요',
   path: 'compose 파일 경로를 쓸 수 없어요',
   'image-labels': '이미지에 compose 경로 라벨이 들어 있어요',
-  unsafe: 'compose 파일을 남이 바꿀 수 있는 자리예요',
+  unsafe: '다른 계정이 고칠 수 있는 파일이라 막았어요. 권한을 확인해 주세요',
   notfile: 'compose 파일을 찾지 못했어요',
   nocompose: '이 서버에는 compose v2가 없어요',
   untrusted: '이 서버의 docker는 관리자 권한으로 부를 수 없어요',
@@ -58,12 +66,12 @@ function watching(serverId: string): boolean {
 const tagOf = (serverId: string, project: string): string => `compose:${serverId}:${project}`
 
 export function openResult(serverId: string, project: string): void {
-  useCompose.setState((s) => ({ open: { ...s.open, [serverId]: project } }))
+  useCompose.setState((s) => ({ open: { ...s.open, [serverId]: project }, focus: true }))
   void load(serverId, project)
 }
 
 export function hideResult(serverId: string): void {
-  useCompose.setState((s) => (s.open[serverId] === undefined ? s : { open: { ...s.open, [serverId]: undefined } }))
+  useCompose.setState((s) => (s.open[serverId] === undefined ? s : { open: { ...s.open, [serverId]: undefined }, focus: false }))
 }
 
 /** [닫기]. 끝난 것은 지우고, 도는 것은 가리기만 한다 */
@@ -77,6 +85,7 @@ export function closeResult(serverId: string, run: ComposeRun): void {
 const showResult = (serverId: string, project: string) => ({
   label: '결과 보기',
   onClick: () => {
+    closeNotices(tagOf(serverId, project))
     openTab(serverId, 'containers')
     openResult(serverId, project)
   }
@@ -93,9 +102,9 @@ function receive(serverId: string, run: ComposeRun): void {
     notify({ tag, tone: 'warning', title: `${revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요`, actions: [showResult(serverId, run.project)] })
   } else if (before && before.status !== 'running') return
   else if (run.status === 'done') {
-    notify({ tag, tone: 'success', title: 'compose를 재배포했어요', body: [composeSummary(run.services), server?.name].filter(Boolean).join(' · ') })
+    notify({ tag, tone: 'success', title: `${stackName(run.project)} 스택을 재배포했어요`, body: [composeSummary(run.services), server?.name].filter(Boolean).join(' · ') })
   } else {
-    notify({ tag, tone: 'warning', title: run.status === 'failed' ? 'compose를 재배포하지 못했어요' : 'compose 재배포가 끝났는지 아직 몰라요', actions: [showResult(serverId, run.project)] })
+    notify({ tag, tone: 'warning', title: run.status === 'failed' ? `${stackName(run.project)} 스택을 재배포하지 못했어요` : `${stackName(run.project)} 스택 재배포가 끝났는지 아직 몰라요`, actions: [showResult(serverId, run.project)] })
   }
 }
 
@@ -124,18 +133,24 @@ export async function redeploy(serverId: string, project: string, containers: re
   working(key, true)
   const tag = tagOf(serverId, project)
   const cannot = (body: string, terminal = false): void =>
-    notify({ tag, tone: 'warning', title: `${revealed(project)} 스택을 재배포할 수 없어요`, body, ...(terminal && { actions: [{ label: '터미널 열기', onClick: () => openTab(serverId, 'terminal') }] }) })
+    notify({ tag, tone: 'warning', title: `${stackName(project)} 스택을 재배포할 수 없어요`, body, ...(terminal && { actions: [{ label: '터미널 열기', onClick: () => openTab(serverId, 'terminal') }] }) })
   try {
     let got = await api.containers.composeCheck(serverId, project)
     if (got.state === 'password') {
       if (!(await askContainers(serverId, redeployAsk(project)))) return
       got = await api.containers.composeCheck(serverId, project)
     }
-    if (got.state === 'refused') return void cannot(REFUSED[got.why], got.why === 'nocompose' || got.why === 'v1')
+    if (got.state === 'refused') {
+      const user = useData.getState().servers.find((one) => one.id === serverId)?.user ?? ''
+      const where = got.file === undefined ? '' : `: ${revealed(tilde(got.file, user))}`
+      return void cannot(REFUSED[got.why] + where, ['nocompose', 'v1', 'image-labels', 'path'].includes(got.why))
+    }
     if (got.state !== 'ok') return void cannot(got.state === 'busy' ? '재배포하는 중이에요' : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
     const { ports, access } = redeployRisk(got.plan, containers)
-    // 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없으면 설정을 꺼도 묻는다
-    if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access || got.plan.unset || got.plan.blind) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access } })
+    const { docs } = useDocs.getState()
+    const unsaved = [...composeReads(got.plan.command, project, containers)].filter((path) => docs[docKey(serverId, path)]?.dirty).map((path) => path.slice(path.lastIndexOf('/') + 1))
+    // 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없거나, 저장하지 않은 파일이 있으면 설정을 꺼도 묻는다
+    if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access || got.plan.unset || got.plan.blind || unsaved.length) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access, ...(unsaved.length && { unsaved }) } })
     else await run(serverId, project, got.plan.ticket)
   } finally {
     working(key, false)
@@ -150,7 +165,7 @@ async function run(serverId: string, project: string, ticket: string): Promise<v
     got = await api.containers.composeStart(serverId, project, ticket)
   }
   if (got.state === 'started') return openResult(serverId, project)
-  notify({ tag, tone: 'warning', title: 'compose를 재배포하지 못했어요', body: got.state === 'busy' ? '이 스택에 하는 중인 일이 있어요' : '다시 눌러 확인해 주세요' })
+  notify({ tag, tone: 'warning', title: `${stackName(project)} 스택을 재배포하지 못했어요`, body: got.state === 'busy' ? '이 스택에 하는 중인 일이 있어요' : '다시 눌러 확인해 주세요' })
 }
 
 /** 확인 창의 [재배포] */

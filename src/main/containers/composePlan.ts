@@ -3,7 +3,7 @@
 import type { ComposeAction, ComposeRefusal, ComposeService } from '../../shared/models/containers'
 import { BEGIN, END } from '../commands/containers/common/frame'
 import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
-import { containerItemsMax } from '../config/containers'
+import { containerComposeVarsMax, containerItemsMax } from '../config/containers'
 
 export interface ComposeContainer {
   id: string
@@ -87,35 +87,51 @@ export function readInspect(stdout: string, project: string): Inspected {
   }
 }
 
-export type Checked = 'ok' | ComposeRefusal | 'failed'
+export type Checked = 'ok' | 'failed' | { refused: ComposeRefusal; at?: number }
 
 const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted', 'busy']
+
+/** 거절 낱말과, 어느 자리인지의 번호(보낸 목록의 몇 번째) */
+function refusalOf(lines: readonly string[]): { refused: ComposeRefusal; at?: number } | undefined {
+  for (const line of lines) {
+    const [, word, at] = /^([a-z]+)(?: (\d{1,4}))?$/.exec(line) ?? []
+    const refused = REFUSALS.find((one) => one === word)
+    if (refused) return { refused, ...(at !== undefined && { at: Number(at) }) }
+  }
+  return undefined
+}
 
 export function readChecked(stdout: string): Checked {
   const lines = answerLines(stdout)
   if (!lines) return 'failed'
-  return REFUSALS.find((word) => lines.includes(word)) ?? (lines.includes('ok') ? 'ok' : 'failed')
+  return refusalOf(lines) ?? (lines.includes('ok') ? 'ok' : 'failed')
 }
 
 export interface Hashes {
   home: string
   /** "서비스 해시" 줄. 차례대로. 미리 볼 수 없으면 없다 */
   lines?: string[]
+  /** 파일을 읽을 수 없어 구하지 않았다 */
+  unreadable?: true
   /** 서버에 값이 없는 변수의 이름 */
   unset?: string[]
+  unsetMore?: true
   refused?: ComposeRefusal
+  /** refused가 가리키는 자리의 번호 */
+  at?: number
 }
 
 export function readHashes(stdout: string): Hashes | undefined {
   const lines = answerLines(stdout)
   const home = lines?.find((line) => line.startsWith('home '))?.slice(5)
   if (!lines || !home || !isPath(home)) return undefined
-  const refused = REFUSALS.find((word) => lines.includes(word))
-  if (refused) return { home, refused }
+  const refused = refusalOf(lines)
+  if (refused) return { home, ...refused }
   const at = lines.indexOf('hashes')
   const hashes = at < 0 ? [] : lines.slice(at + 1).filter((line) => /^[A-Za-z0-9._-]+ [0-9a-f]{64}$/.test(line))
   const unset = at < 0 ? [] : lines.slice(at + 1).flatMap((line) => /^unset ([A-Za-z_][A-Za-z0-9_]{0,63})$/.exec(line)?.[1] ?? [])
-  return hashes.length ? { home, lines: hashes, ...(unset.length && { unset }) } : { home }
+  if (!hashes.length) return { home, ...(lines.includes('unreadable') && { unreadable: true as const }) }
+  return { home, lines: hashes, ...(unset.length && { unset: unset.slice(0, containerComposeVarsMax) }), ...(unset.length > containerComposeVarsMax && { unsetMore: true as const }) }
 }
 
 const LIVE: readonly string[] = ['running', 'restarting', 'paused']

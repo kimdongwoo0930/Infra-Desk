@@ -114,6 +114,17 @@ export function Containers({ server }: { server: Server }) {
     // 고른 것이 바뀔 때만. 읽을 때마다 포커스를 가져오지 않는다
   }, [chosen?.id, split])
 
+  // 결과를 닫으면 눌렀던 [compose 재배포]로, 없으면 그 스택의 줄로
+  const wasResult = useRef<{ serverId: string; project?: string }>({ serverId: server.id })
+  useEffect(() => {
+    const was = wasResult.current
+    wasResult.current = { serverId: server.id, project: result }
+    if (was.serverId !== server.id || was.project === undefined || result !== undefined || (document.activeElement && document.activeElement !== document.body)) return
+    const button = [...(main.current?.querySelectorAll<HTMLButtonElement>('[data-redeploy]') ?? [])].find((one) => one.dataset['redeploy'] === was.project && !one.disabled)
+    const first = stacks.find((stack) => stack.project === was.project)?.containers[0]?.id
+    ;(chosen ? main.current?.querySelector<HTMLElement>('[data-detail-focus]') : (button ?? main.current?.querySelector<HTMLElement>(`[data-container="${first}"]`) ?? title.current))?.focus()
+  }, [server.id, result])
+
   // 누른 것([다시 확인], 비밀번호 입력, [컨테이너 열기])이 사라져 포커스를 잃었으면 탭의 제목으로
   const title = useRef<HTMLHeadingElement>(null)
   const listed = Boolean(containers)
@@ -166,9 +177,10 @@ export function Containers({ server }: { server: Server }) {
     const status = redeploys && Object.hasOwn(redeploys, project) ? redeploys[project] : undefined
     // 경로를 알 수 없으면 버튼이 없다
     const known = stack.files.length > 0 && !stack.inexact
-    if (!known && !status) return undefined
-    const off = !connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : stack.containers.some((c) => busy?.[c.id]) ? '이 스택에 하는 중인 일이 있어요' : undefined
-    return { status, off, working: Boolean(working[runKey(server.id, project)]), ...(known && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
+    const differs = stack.differs && !stack.inexact
+    if (!known && !status && !differs) return undefined
+    const off = differs ? '서비스끼리 compose 파일이 달라요' : !connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : stack.containers.some((c) => busy?.[c.id]) ? '이 스택에 하는 중인 일이 있어요' : undefined
+    return { status, off, working: Boolean(working[runKey(server.id, project)]), ...((known || differs) && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
   }
   const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu, compose }
 

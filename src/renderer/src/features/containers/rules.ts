@@ -14,6 +14,8 @@ export interface Stack {
   files: string[]
   /** 거르거나 자른 경로가 있다 */
   inexact?: true
+  /** 서비스끼리 경로가 달라 files가 비었다 */
+  differs?: true
   containers: Container[]
 }
 
@@ -40,7 +42,7 @@ export function stacksOf(containers: readonly Container[]): Stack[] {
       const services = filed.filter((c) => !c.compose!.oneoff)
       const lists = (services.length > 0 ? services : filed).map((c) => c.compose!.configFiles)
       const same = new Set(lists.map((files) => JSON.stringify(files))).size === 1
-      return { project, title: project, files: same ? lists[0]! : [], ...(filed.some((c) => c.compose!.inexact) && { inexact: true as const }), containers: sorted }
+      return { project, title: project, files: same ? lists[0]! : [], ...(lists.length > 0 && !same && { differs: true as const }), ...(filed.some((c) => c.compose!.inexact) && { inexact: true as const }), containers: sorted }
     })
   if (alone.length > 0) stacks.push({ title: ALONE, files: [], containers: alone.sort(byName) })
   return stacks
@@ -248,6 +250,18 @@ export function staleWhy(problem: Problem, server: { user: string }, mac: boolea
 
 /** 여러 경로가 든 한 줄에서도 홈 아래는 ~로 */
 export const tildeAll = (command: string, user: string): string => command.replace(/ (\/[^ ']+)/g, (_, path: string) => ` ${tilde(path, user)}`)
+
+/** 재배포가 읽는 파일: 목록이 준 compose 경로, 그 폴더와 작업 폴더의 .env, 명령의 --env-file */
+export function composeReads(command: string, project: string, containers: readonly Container[]): Set<string> {
+  const paths = new Set<string>()
+  for (const { compose } of containers) {
+    if (compose?.project !== project) continue
+    for (const file of compose.configFiles) paths.add(file).add(`${file.slice(0, file.lastIndexOf('/'))}/.env`)
+    if (compose.workingDir) paths.add(`${compose.workingDir}/.env`)
+  }
+  for (const [, quoted, plain] of command.matchAll(/ --env-file (?:'((?:[^']|'\\'')*)'|(\S+))/g)) paths.add(plain ?? quoted!.replaceAll("'\\''", "'"))
+  return paths
+}
 
 const someNames = (names: readonly string[]): string => (names.length > 3 ? `${names.slice(0, 3).join(', ')} 외 ${names.length - 3}개` : names.join(', '))
 

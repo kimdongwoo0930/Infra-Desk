@@ -77,6 +77,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   const busy = new Map<string, Map<string, ContainerChange>>()
   /** 서버 → project → compose 재배포의 상태. 도는 동안 그 스택은 시작·정지하지 않는다 */
   const redeploys = new Map<string, Map<string, ComposeStatus>>()
+  /** 재배포가 다시 만들거나 시작하는 서비스. 없으면 모두. "서버\nproject"마다 */
+  const remaking = new Map<string, ReadonlySet<string>>()
   let asleep = false
   let locked = false
   let stopped = false
@@ -299,8 +301,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     const now = entries.get(id)?.view ?? {}
     const doing = new Map<string, ContainerBusy>(busy.get(id))
     const stacks = redeploys.get(id)
-    // 재배포하는 동안은 그 스택의 컨테이너가 모두 하는 중
-    for (const c of now.containers ?? []) if (c.compose && !c.compose.oneoff && stacks?.get(c.compose.project) === 'running') doing.set(c.id, 'redeploy')
+    // 재배포하는 동안 다시 만들거나 시작하는 서비스가 하는 중. 그대로 두는 것은 평소 상태를 보인다
+    for (const c of now.containers ?? []) if (c.compose && !c.compose.oneoff && stacks?.get(c.compose.project) === 'running' && remaking.get(`${id}\n${c.compose.project}`)?.has(c.compose.service) !== false) doing.set(c.id, 'redeploy')
     return doing.size || stacks?.size ? { ...now, ...(doing.size && { busy: Object.fromEntries(doing) }), ...(stacks?.size && { redeploys: Object.fromEntries(stacks) }) } : now
   }
 
@@ -399,8 +401,10 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return Boolean(doing && entries.get(id)?.view.containers?.some((c) => c.compose?.project === project && doing.has(c.id)))
     },
 
-    /** compose 재배포의 상태. 없으면 지운다 */
-    mark(id: string, project: string, status: ComposeStatus | undefined): void {
+    /** compose 재배포의 상태. 없으면 지운다. services는 도는 동안 바뀌는 서비스(모르면 없다) */
+    mark(id: string, project: string, status: ComposeStatus | undefined, services?: readonly string[]): void {
+      if (services) remaking.set(`${id}\n${project}`, new Set(services))
+      else remaking.delete(`${id}\n${project}`)
       const mine = redeploys.get(id) ?? new Map<string, ComposeStatus>()
       if (status) redeploys.set(id, mine.set(project, status))
       else mine.delete(project)

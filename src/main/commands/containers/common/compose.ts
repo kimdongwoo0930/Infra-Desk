@@ -100,12 +100,17 @@ const OWN_GROUP = [
   'own_group'
 ]
 
+/** 파일 확인이 번호로 가리키는 자리의 차례: compose 파일, env 파일, 작업 폴더, 그 폴더의 .env */
+export const composeTargets = ({ workingDir, files, envFiles }: ComposeStack): string[] => [...files, ...envFiles, workingDir, `${workingDir}/.env`]
+
 /**
  * compose 파일·env 파일·작업 폴더를 지금의 권한으로 확인하는 함수. 안 되면 까닭 낱말을 적고 실패한다.
  * root로 돌 때는 파일과 그 윗폴더가 root나 로그인한 계정의 것이고 남이 쓸 수 없어야 하고, compose 플러그인도 시스템의 믿을 수 있는 것만
  */
-function checks(places: DockerPlaces, { project, workingDir, files, envFiles }: ComposeStack): string[] {
+function checks(places: DockerPlaces, stack: ComposeStack): string[] {
+  const { project, workingDir, files, envFiles } = stack
   const dot = shQuoted(`${workingDir}/.env`)
+  const dirAt = composeTargets(stack).length - 2
   const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
   return [
     'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
@@ -116,16 +121,19 @@ function checks(places: DockerPlaces, { project, workingDir, files, envFiles }: 
     ...trusted(places, { name: 'closed', anyOwner: true, last: ':' }),
     'checked() {',
     `if ${alive(project)}; then echo busy; return 1; fi`,
+    'i=0',
     `for f in ${[...files, ...envFiles].map(shQuoted).join(' ')}; do`,
-    '[ -f "$f" ] || { echo notfile; return 1; }',
-    'if [ -n "$root" ]; then mine "$f"; else closed "$f"; fi || { echo unsafe; return 1; }',
+    '[ -f "$f" ] || { echo "notfile $i"; return 1; }',
+    'if [ -n "$root" ]; then mine "$f"; else closed "$f"; fi || { echo "unsafe $i"; return 1; }',
+    'i=$((i+1))',
     'done',
-    `[ -d ${shQuoted(workingDir)} ] || { echo notfile; return 1; }`,
-    `[ -n "$root" ] || { closed ${shQuoted(workingDir)} && { [ ! -e ${dot} ] || closed ${dot}; }; } || { echo unsafe; return 1; }`,
+    `[ -d ${shQuoted(workingDir)} ] || { echo notfile ${dirAt}; return 1; }`,
+    `[ -n "$root" ] || closed ${shQuoted(workingDir)} || { echo unsafe ${dirAt}; return 1; }`,
+    `[ -n "$root" ] || [ ! -e ${dot} ] || closed ${dot} || { echo unsafe ${dirAt + 1}; return 1; }`,
     'if [ -n "$root" ]; then',
-    `folder ${shQuoted(workingDir)} || { echo unsafe; return 1; }`,
+    `folder ${shQuoted(workingDir)} || { echo unsafe ${dirAt}; return 1; }`,
     // compose가 저절로 읽는 것
-    `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe; return 1; }`,
+    `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe ${dirAt + 1}; return 1; }`,
     'plugin || return 1',
     'fi',
     '}',
@@ -156,7 +164,7 @@ const HASH_LINES = `grep -E '^[A-Za-z0-9._-]+ [0-9a-f]{64}$' | sort`
 const HASHES = `hashes() { limited "$@" config --hash '*' 2>/dev/null </dev/null | ${HASH_LINES}; }`
 
 // 값이 없는 변수는 compose가 빈 값으로 채우고 경고만 한다. 오류 글에서 변수의 이름만 꺼낸다(파이프면 따옴표 앞에 \가 붙는다)
-const UNSET = `grep -oE 'The \\\\?"[A-Za-z_][A-Za-z0-9_]{0,63}\\\\?" variable is not set' | sed 's/^[^"]*"//; s/[\\\\"].*//' | sort -u | head -n ${containerComposeVarsMax}`
+const UNSET = `grep -oE 'The \\\\?"[A-Za-z_][A-Za-z0-9_]{0,63}\\\\?" variable is not set' | sed 's/^[^"]*"//; s/[\\\\"].*//' | sort -u | head -n ${containerComposeVarsMax + 1}`
 
 /**
  * 도는 프로세스의 명령 줄 하나씩. /proc이 있으면 그것: busybox의 ps는 -A를 모르거나 폭에서 잘라 낸다.

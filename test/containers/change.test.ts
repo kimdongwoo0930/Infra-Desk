@@ -161,3 +161,15 @@ test('목록에 없는 번호는 서버에 보내지 않는다', { skip }, async
   assert.deepEqual(await s.watch.change('a', ID(2), 'stop'), { state: 'failed', message: '그사이 없어진 컨테이너예요' })
   assert.deepEqual(s.docker.changes(), [])
 })
+
+test('재배포하는 동안은 다시 만들거나 시작하는 서비스만 하는 중이고, 모르면 모두', { skip }, async (t) => {
+  const s = await watching(t)
+  listed(s.docker, line(1, { project: 'p', service: 'web' }), line(2, { project: 'p', service: 'db' }))
+  await s.watch.refresh('a')
+  s.watch.mark('a', 'p', 'running', ['web'])
+  assert.deepEqual(s.watch.view('a').busy, { [ID(1)]: 'redeploy' })
+  s.watch.mark('a', 'p', 'running')
+  assert.deepEqual(s.watch.view('a').busy, { [ID(1)]: 'redeploy', [ID(2)]: 'redeploy' })
+  s.watch.mark('a', 'p', 'done')
+  assert.equal(s.watch.view('a').busy, undefined)
+})

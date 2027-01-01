@@ -148,10 +148,12 @@ export interface ComposePlan {
   /** 보낼 명령과 같은 뜻의 한 줄. 경로는 서버의 것 그대로 */
   command: string
   services: ComposeService[]
-  /** 파일을 읽지 못해 고친 내용을 미리 볼 수 없다 */
-  blind?: true
+  /** 고친 내용을 미리 볼 수 없다: 파일을 읽을 권한이 없거나, compose가 파일에서 해시를 내지 못했다 */
+  blind?: 'unreadable' | 'failed'
   /** 서버에 값이 없어 빈 값이 되는 변수의 이름. 다시 만들거나 새로 만드는 것이 있을 때만 */
   unset?: string[]
+  /** 이름을 다 받지 않았다 */
+  unsetMore?: true
 }
 
 /** 재배포할 수 없는 까닭 */
@@ -173,7 +175,8 @@ export type ComposeRefusal =
 
 export type ComposeCheck =
   | { state: 'ok'; plan: ComposePlan }
-  | { state: 'refused'; why: ComposeRefusal }
+  /** file은 unsafe·notfile일 때 그 자리. 우리가 보낸 목록의 것 */
+  | { state: 'refused'; why: ComposeRefusal; file?: string }
   | { state: 'password' }
   | { state: 'busy' }
   | { state: 'failed' }

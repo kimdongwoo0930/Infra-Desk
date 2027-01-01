@@ -234,14 +234,14 @@ test('compose v2가 없거나, root가 읽을 파일을 남이 바꿀 수 있으
   assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'nocompose' })
   s.docker.remove('compose-version')
   s.docker.put(`compose-${ID(1)}`, s.inspected({ files: `${s.work}/none.yml` }))
-  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'notfile' })
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'notfile', file: `${s.work}/none.yml` })
   assert.equal(s.ups().length, 0)
 })
 
 test('sudo: 남이 쓸 수 있는 compose 파일은 root로 돌리지 않는다', { skip }, async (t) => {
   const s = await ready(t, { denied: true })
   chmodSync(s.file, 0o666)
-  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'unsafe' })
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'unsafe', file: s.file })
   chmodSync(s.file, 0o644)
   assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
 })
@@ -271,6 +271,10 @@ test('값이 없는 변수는 이름만 알리고, 다시 만드는 것이 없�
   assert.ok(got.state === 'ok', JSON.stringify(got))
   assert.deepEqual(got.plan.unset, ['DB_PASSWORD', 'TAG'])
   assert.doesNotMatch(JSON.stringify([got, s.logged]), /hunter2|SECRET|Defaulting/)
+  // 열한 개부터는 더 있다는 것만
+  s.docker.put('warn', [...'ABCDEFGHIJKL'].map((name) => `WARN[0000] The "V_${name}" variable is not set.\n`).join(''))
+  const many = await s.redeploys.check('a', APP)
+  assert.ok(many.state === 'ok' && many.plan.unset?.length === 10 && many.plan.unsetMore, JSON.stringify(many))
   s.docker.put('hashes', `web ${HASH('a')}\n`)
   const same = await s.redeploys.check('a', APP)
   assert.ok(same.state === 'ok' && same.plan.unset === undefined, JSON.stringify(same))

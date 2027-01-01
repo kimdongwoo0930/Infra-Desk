@@ -2,7 +2,7 @@
 // 때까지 갖는다. project마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다. Electron을 가져오지 않는다
 import type { ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted } from '../../shared/models/containers'
 import { cleanLine } from '../../shared/rules/logs'
-import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
+import { composeTargets, PROJECT, type ComposeStack } from '../commands/containers/common/compose'
 import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePlanMs, containerComposePushMs, containerStartRecheckMs } from '../config/containers'
 import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
@@ -42,6 +42,12 @@ const realClock: NonNullable<RedeploysOptions['clock']> = {
 /** 같은 권한으로 다시 읽으면 확인한 그대로인데 실행할 때만 달랐다: 파일이 아니라 권한에 따라 읽히는 것이 다르다 */
 const ROOT_DIFFERS = '관리자 권한으로 읽으면 내용이 달라서 실행하지 않았어요. 서버에서 직접 실행해 주세요'
 
+/** 낱말 뒤에는 자리의 번호가 올 수 있다 */
+const stopped = (word: string): string => {
+  const [key = ''] = word.split(' ')
+  return Object.hasOwn(STOPPED, key) ? STOPPED[key]! : '실행하지 못했어요'
+}
+
 /** 실행 직전에 글이 멈춘 까닭 */
 const STOPPED: Record<string, string> = {
   busy: '이 서버에서 아직 재배포하고 있어요',
@@ -71,28 +77,30 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     const reader = watch()?.compose(id)
     const server = watch()?.serverKey(id)
     if (!reader || server === undefined) return { state: 'failed' }
-    const refused = (why: ComposeRefusal): ComposeCheck => ({ state: 'refused', why })
+    const refused = (why: ComposeRefusal, file?: string): ComposeCheck => ({ state: 'refused', why, ...(file !== undefined && { file }) })
     const labels = await reader.composeRead(project)
     if (typeof labels !== 'string') return labels
     const inspected = readInspect(labels, project)
     if ('refused' in inspected) return refused(inspected.refused)
     if ('problem' in inspected) return { state: 'failed' }
     const { stack, containers } = inspected
+    /** 서버의 글이 아니라 우리가 보낸 목록에서 */
+    const fileAt = (at: number | undefined): string | undefined => (at === undefined ? undefined : composeTargets(stack)[at])
     const files = await reader.composeFiles(stack)
     if (typeof files !== 'string') return files
     const checked = readChecked(files)
-    if (checked !== 'ok') return checked === 'failed' ? { state: 'failed' } : refused(checked)
+    if (checked !== 'ok') return checked === 'failed' ? { state: 'failed' } : refused(checked.refused, fileAt(checked.at))
     const answer = await reader.composeHash(stack)
     if (typeof answer !== 'string') return answer
     const hashed = readHashes(answer)
     if (!hashed) return { state: 'failed' }
-    if (hashed.refused) return refused(hashed.refused)
+    if (hashed.refused) return refused(hashed.refused, fileAt(hashed.at))
     const services = servicesOf(containers, hashed.lines)
     const ticket = randomUUID()
     plans.set(key, { stack, home: hashed.home, services, ticket, server, at: clock.mono(), ...(hashed.lines && { expected: hashed.lines.join('\n') }) })
     // 다시 만들거나 새로 만드는 것이 없으면 처음에도 비어 있던 것이다
     const empty = hashed.unset && services.some((s) => s.action === 'config' || s.action === 'create') ? hashed.unset : undefined
-    return { state: 'ok', plan: { project, ticket, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }), ...(empty && { unset: empty }) } }
+    return { state: 'ok', plan: { project, ticket, command: commandOf(stack), services, ...(!hashed.lines && { blind: hashed.unreadable ? ('unreadable' as const) : ('failed' as const) }), ...(empty && { unset: empty, ...(hashed.unsetMore && { unsetMore: true as const }) }) } }
   }
 
   /** 출력을 줄로 모아 run에 담고, 가끔 화면에 보낸다 */
@@ -142,7 +150,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
 
   async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, began: number, out: ReturnType<typeof collector>): Promise<void> {
     // 까닭을 먼저 정한다: 끝난 상태가 까닭 없이 보이지 않게
-    if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : Object.hasOwn(STOPPED, end.word) ? STOPPED[end.word] : '실행하지 못했어요'
+    if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : stopped(end.word)
     run.status = !end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
     run.ms = Math.round(clock.mono() - began)
     out.end()
@@ -175,7 +183,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     starting.add(key)
     const before = runs.get(key)
     // 답을 기다리는 사이에 스택의 시작·정지가 끼어들지 않게
-    found.mark(id, project, 'running')
+    found.mark(id, project, 'running', plan.services.some((s) => s.action === 'unknown') ? undefined : plan.services.filter((s) => REMADE.includes(s.action)).map((s) => s.name))
     const run: ComposeRun = { project, status: 'running', startedAt: clock.now(), command: commandOf(plan.stack), services: plan.services, lines: [], dropped: 0 }
     const out = collector(id, run)
     const began = clock.mono()

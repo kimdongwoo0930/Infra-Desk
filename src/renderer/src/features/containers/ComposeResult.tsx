@@ -2,10 +2,11 @@
 import { ArrowLeft, Check, CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposeRun, ComposeStatus } from '../../../../shared/models/containers'
-import { revealed } from '../../../../shared/rules/text'
+import { revealed, revealedLine } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
+import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
 import { closeResult, runKey, useCompose } from './compose'
 import { composeDoing, composeSummary, runTime, tildeAll } from './rules'
@@ -38,6 +39,18 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
     return () => clearInterval(timer)
   }, [running])
   const output = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focus = useCompose((s) => s.focus)
+  // 누른 버튼과 확인 창이 사라져 포커스를 잃는다. 창이 포커스를 돌려줄 곳을 찾은 뒤에 제목으로
+  useEffect(() => {
+    if (!focus) return
+    const timer = setTimeout(() => {
+      if (dialogOpen()) return
+      heading.current?.focus()
+      useCompose.setState({ focus: false })
+    }, 50)
+    return () => clearTimeout(timer)
+  }, [focus])
   /** 바닥을 보고 있으면 따라간다 */
   const bottom = useRef(true)
   useLayoutEffect(() => {
@@ -58,7 +71,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
           {MARKS[run.status]}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 tabIndex={-1} data-result-title className="truncate text-heading">
+          <h2 ref={heading} tabIndex={-1} data-result-title className="truncate text-heading">
             {title}
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
@@ -71,7 +84,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
       {run.message && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-danger">{run.message}</p>}
       {run.exited && <p role="status" className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-warning">{revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요</p>}
       <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small text-ink-muted select-text">
-        <Command text={revealed(tildeAll(run.command, user))} />
+        <Command text={revealedLine(tildeAll(run.command, user))} />
       </p>
       <div
         ref={output}
