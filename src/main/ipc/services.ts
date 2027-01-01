@@ -36,6 +36,9 @@ import { createContainerReader } from '../containers/reader'
 import { createContainerShells, type ContainerShells } from '../containers/shells'
 import { createEnvViews, type EnvViews } from '../containers/envViews'
 import { createRedeploys, type Redeploys } from '../containers/redeploys'
+import { containerRemovedMax } from '../config/containers'
+import { errorCode } from '../store/jsonDoc'
+import { createRemovedContainers, type RemovedContainers } from '../store/removedContainers'
 import { createLogStreams, type LogStreams } from '../containers/logStreams'
 import { saveLog } from '../containers/saveLog'
 import { dockerPlaces } from '../commands/containers/places'
@@ -269,8 +272,10 @@ export function createServices(onSettings: () => void) {
   let logStreams: LogStreams | undefined
   let envViews: EnvViews | undefined
   let redeploys: Redeploys | undefined
+  let removedContainers: RemovedContainers | undefined
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
+    removedContainers = createRemovedContainers({ path: join(app.getPath('userData'), 'removed-containers.json'), max: containerRemovedMax, report })
     containers = createContainersWatch({
       servers: serverIds,
       server: (id) => data.servers.get(id) ?? undefined,
@@ -282,7 +287,9 @@ export function createServices(onSettings: () => void) {
       normalMin: () => data.settings.get().monitoring.normalMin,
       changed: containerViews.changed,
       // 끊겼거나 잠갔으면 그 서버의 환경변수 값을 지운다
-      dropped: (id) => envViews?.clear(id)
+      dropped: (id) => envViews?.clear(id),
+      // 못 적어도 삭제는 된 것이다
+      removed: (id, container) => void removedContainers?.add(id, container).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error)))
     })
     const watch = containers
     redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })
@@ -430,6 +437,7 @@ export function createServices(onSettings: () => void) {
         programs?.sync()
         containers?.sync()
         checkList?.sync()
+        await removedContainers?.forget(id).catch((error: unknown) => console.error('삭제한 컨테이너의 기록을 지우지 못했어요', errorCode(error)))
         await history.removeServer(id)
       }
     },

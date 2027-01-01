@@ -55,7 +55,7 @@ case $1 in
       *'e {{json .Config.Env}}'*) if has env; then cat "$box/env"; exit; else exit 1; fi ;;
     esac
     if has inspect; then cat "$box/inspect"; fi; if has inspect-rc; then exit 1; fi ;;
-  start|stop|restart)
+  start|stop|restart|rm)
     # 얼마나 걸리는지, 무엇이라고 하는지, 끝난 뒤의 목록은 시험이 정한다
     echo $$ >> "$box/change-pid"
     if has change-sleep; then exec_sleep=$(cat "$box/change-sleep"); sleep "$exec_sleep"; fi
@@ -131,7 +131,7 @@ export function fakeDocker() {
     /** logs가 불린 pid들 */
     logPids: (): number[] => (existsSync(join(box, 'logs-pid')) ? readFileSync(join(box, 'logs-pid'), 'utf8').split('\n').filter(Boolean).map(Number) : []),
     /** 바꾸는 명령의 "낱말 번호" */
-    changes: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').flatMap((call) => /\|-H \S+ ((?:start|stop|restart) \S+)$/.exec(call)?.[1] ?? []) : []),
+    changes: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').flatMap((call) => /\|-H \S+ ((?:start|stop|restart|rm)(?: -\S+)* \S+)$/.exec(call)?.[1] ?? []) : []),
     stuck: (): number | undefined => (existsSync(join(box, 'stuck-pid')) ? Number(readFileSync(join(box, 'stuck-pid'), 'utf8')) : undefined),
     calls: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').slice(0, -1) : [])
   }

@@ -16,6 +16,7 @@ import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
 import { containerNoShellExit } from '../../../../shared/config/containers'
 import { askContainers } from '../sudo/ask'
+import { removalKey, useContainersUi } from '../containers/store'
 import { closeNotices, notify, shortName } from '../../stores/notices'
 import { retryTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
 import { badgeOf } from './badge'
@@ -79,6 +80,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
   const tmux = mode ? mode.kind === 'tmux' : Boolean(started?.leftover || started?.tmux)
   const [phase, setPhase] = useState<Phase>({ kind: started?.restored?.waiting ? 'waiting' : 'opening' })
   const [who, setWho] = useState(() => nameOf(server))
+  /** 이 셸의 컨테이너를 삭제했으면 다시 열 것이 없다 */
+  const boxRemoved = useContainersUi((s) => Boolean(started?.box) && s.removals[removalKey(server.id, started!.box!.id)] === 'done')
   const fontSizePx = useData((s) => s.settings?.terminal.fontSizePx ?? DEFAULT_SETTINGS.terminal.fontSizePx)
 
   useEffect(() => {
@@ -207,12 +210,14 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
             note="자동으로 다시 연결하지 않아요"
           >
             {all}
-            <Button variant="primary" onClick={reopen}>
-              {started?.box ? '다시 열기' : '다시 연결'}
-            </Button>
+            {!boxRemoved && (
+              <Button variant="primary" onClick={reopen}>
+                {started?.box ? '다시 열기' : '다시 연결'}
+              </Button>
+            )}
           </Card>
         )}
-        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} all={all} box={started?.box?.name} onRetry={reopen} />}
+        {phase.kind === 'failed' && <Failed server={server} result={phase.result} tmux={tmux} all={all} box={started?.box?.name} removed={boxRemoved} onRetry={reopen} />}
         {phase.kind === 'broken' && <Card icon={<CircleAlert />} title="터미널 화면을 만들지 못했어요" lines={[phase.message]} />}
       </div>
       {phase.kind === 'ended' && phase.end.reason === 'exit' && (
@@ -222,9 +227,11 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
           ) : (
             <>
               <span className="text-body">셸이 끝났어요</span>
-              <Button size="sm" onClick={reopen}>
-                다시 열기
-              </Button>
+              {!boxRemoved && (
+                <Button size="sm" onClick={reopen}>
+                  다시 열기
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -289,15 +296,17 @@ function Opening() {
 /** 비밀번호 창에 적을, 하려던 일 */
 const shellAsk = (name: string) => ({ title: `관리자 권한으로 ${shortName(revealed(name))} 컨테이너의 셸을 열까요?`, button: '관리자 권한으로 셸 열기' })
 
-function Failed({ server, result, tmux, all, box, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; box: string | undefined; onRetry: () => void }) {
+function Failed({ server, result, tmux, all, box, removed, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; box: string | undefined; removed: boolean; onRetry: () => void }) {
   const failure = failureOf(server, result, osText, tmux)
   return (
     <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
       {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}
       {all}
-      <Button variant="primary" onClick={() => void (result.reason === 'password' ? askContainers(server.id, box ? shellAsk(box) : undefined).then((ok) => ok && onRetry()) : onRetry())}>
-        {result.reason === 'password' ? '비밀번호 입력' : box ? '다시 열기' : '다시 연결'}
-      </Button>
+      {!removed && (
+        <Button variant="primary" onClick={() => void (result.reason === 'password' ? askContainers(server.id, box ? shellAsk(box) : undefined).then((ok) => ok && onRetry()) : onRetry())}>
+          {result.reason === 'password' ? '비밀번호 입력' : box ? '다시 열기' : '다시 연결'}
+        </Button>
+      )}
     </Card>
   )
 }

@@ -132,11 +132,24 @@ export const CONTAINER_CASES: readonly ContainerCase[] = [
 
 /** 예시에서 시작·정지한 것. 서버 → 컨테이너 → 바뀐 모양 */
 const changed = new Map<string, Map<string, Partial<Container>>>()
-const busy = new Map<string, Map<string, ContainerChange>>()
+const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
+const gone = new Map<string, Set<string>>()
+
+export async function mockRemove(serverId: string, containerId: string, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
+  const doing = busy.get(serverId) ?? new Map<string, ContainerChange | 'remove'>()
+  if (doing.has(containerId)) return { state: 'busy' }
+  busy.set(serverId, doing.set(containerId, 'remove'))
+  send()
+  await wait()
+  doing.delete(containerId)
+  gone.set(serverId, (gone.get(serverId) ?? new Set()).add(containerId))
+  send()
+  return { state: 'done' }
+}
 
 /** 시작·정지를 흉내 낸다. watchtower의 시작은 포트가 겹쳐서 안 된다 */
 export async function mockChange(serverId: string, containerId: string, change: ContainerChange, view: ContainersView, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
-  const doing = busy.get(serverId) ?? new Map<string, ContainerChange>()
+  const doing = busy.get(serverId) ?? new Map<string, ContainerChange | 'remove'>()
   if (doing.has(containerId)) return { state: 'busy' }
   busy.set(serverId, doing.set(containerId, change))
   send()
@@ -154,7 +167,9 @@ export async function mockChange(serverId: string, containerId: string, change: 
 
 /** 서버의 컨테이너. 예시의 경우가 아니면 서버 이름마다의 것 */
 export function makeContainers(id: string, bornAt: number, readAt: number, unlocked: boolean): ContainersView {
-  const view = read(id, bornAt, readAt, unlocked)
+  const all = read(id, bornAt, readAt, unlocked)
+  const dropped = gone.get(id)
+  const view = dropped && all.containers ? { ...all, containers: all.containers.filter((c) => !dropped.has(c.id)) } : all
   const mine = changed.get(id)
   const doing = busy.get(id)
   return { ...view, ...(mine && view.containers && { containers: view.containers.map((c) => ({ ...c, ...mine.get(c.id) })) }), ...(doing?.size && { busy: Object.fromEntries(doing) }) }

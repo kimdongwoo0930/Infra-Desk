@@ -102,6 +102,7 @@ export const INVOKE = {
   containersSecretsUnlock: 'containers:secrets-unlock',
   containersSecretsCancel: 'containers:secrets-cancel',
   containersChange: 'containers:change',
+  containersRemove: 'containers:remove',
   containersComposeCheck: 'containers:compose-check',
   containersComposeStart: 'containers:compose-start',
   containersComposeRun: 'containers:compose-run',
@@ -406,6 +407,8 @@ export interface ContainersBridge {
   onCompose(cb: (changed: { id: string; run: ComposeRun }) => void): Unsubscribe
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
+  /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */
+  remove(serverId: string, containerId: string): Promise<ChangeResult>
 }
 
 export interface LeftoverBridge {

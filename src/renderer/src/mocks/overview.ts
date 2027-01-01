@@ -3,7 +3,7 @@ import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { keepLastHour, recordDue } from '../../../shared/rules/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
-import { makeContainers, mockChange, MOCK_ENV, MOCK_ENV_VALUES, mockLine, mockLog } from './containers'
+import { makeContainers, mockChange, mockRemove, MOCK_ENV, MOCK_ENV_VALUES, mockLine, mockLog } from './containers'
 import { composeMock, mockRedeploys } from './compose'
 import { toPoint } from './seed'
 import { delay, overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
@@ -95,6 +95,9 @@ export const containers: InfraDeskApi['containers'] = {
     const snapshot = () => state.details[serverId]?.snapshot
     const at = snapshot()?.readAt ?? Date.now()
     return mockChange(serverId, containerId, change, makeContainers(serverId, at, at, true), () => overviewWatchers.forEach((send) => send()), () => delay(2500))
+  },
+  async remove(serverId, containerId) {
+    return mockRemove(serverId, containerId, () => overviewWatchers.forEach((send) => send()), () => delay(1500))
   },
   logs(serverId, _containerId, { follow, since }, on) {
     const now = Date.now()

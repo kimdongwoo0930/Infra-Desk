@@ -5,7 +5,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ChangeResult, ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
 import type { Server } from '../../shared/models/server'
-import { CHANGES, type ChangeRequest } from '../commands/containers/common/change'
+import { changeOf, type ChangeRequest } from '../commands/containers/common/change'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
 import type { ComposeStack, ComposeUpRequest } from '../commands/containers/common/compose'
 import type { PipeLimits, Word } from '../commands/containers/common/session'
@@ -85,6 +85,8 @@ export function saidOf(lines: readonly string[], max = containerSaidMaxChars): s
   const port = /(?:Bind for|listen (?:tcp|udp)[46]?) \S*?:(\d{1,5})(?:\s+failed:|: bind:)[^\n]*(?:already allocated|already in use)/.exec(text)?.[1]
   if (port) return `${port}번 포트를 이미 쓰고 있어요`
   if (/No such container/i.test(text)) return '그사이 없어진 컨테이너예요'
+  // 삭제하려는데 그사이 켜졌다
+  if (/cannot remove (?:a )?(?:running|paused|restarting) container|cannot remove container[^\n]*container is (?:running|paused|restarting)/i.test(text)) return '켜져 있어서 지우지 못했어요'
   const shown = lines.slice(0, 2).map((line) => cleanLine(line, max).text.trim()).join('\n')
   // 잘랐으면 …로 알린다
   const cut = shown.length > max || lines.slice(2).some((line) => line.trim())
@@ -555,7 +557,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     },
 
     /**
-     * 컨테이너 하나를 시작·정지·재시작한다. id는 부른 쪽이 목록에 있는 것인지 본 것.
+     * 컨테이너 하나를 시작·정지·재시작·삭제한다. id는 부른 쪽이 목록에 있는 것인지 본 것.
      * 사용자가 시작시킨 일이라 reader를 버려도(잠금, 탭 이동) 그만두지 않는다
      */
     async change(request: ChangeRequest): Promise<ChangeResult> {
@@ -564,10 +566,11 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const script = tool.change(at.path, at.host, places, request, Math.ceil(wait.changeMs / 1000))
       const own = new AbortController()
       const limits = { signal: own.signal, timeoutMs: wait.changeMs }
+      const { word, label, risk } = changeOf(request.change)
       const began = performance.now()
       /** docker가 한 말은 적지 않는다 */
       const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
-        record.record({ server: target.server, requester: 'user', risk: 'change', label: `${at.sudo ? '관리자 권한으로 ' : ''}컨테이너 ${CHANGES[request.change].label}: ${request.name}`, command: `docker ${CHANGES[request.change].word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+        record.record({ server: target.server, requester: 'user', risk, label: `${at.sudo ? '관리자 권한으로 ' : ''}컨테이너 ${label}: ${request.name}`, command: `docker ${word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
       let ran
       if (at.sudo) {
         // 읽을 때와 같은 문을 지난다(쉬는 중, 보내지 않기로 한 비밀번호, root 로그인)

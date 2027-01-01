@@ -29,11 +29,12 @@ import { hideResult, listenCompose, load, openResult, redeploy, runKey, useCompo
 import { ComposeConfirm } from './ComposeConfirm'
 import { ComposeResult } from './ComposeResult'
 import { ConfirmChange } from './ConfirmChange'
+import { ConfirmRemove } from './ConfirmRemove'
 import { Detail } from './Detail'
 import { ListView, type StackCompose, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
 import { follow, idleText, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
-import { pick, useContainersUi } from './store'
+import { pick, removalKey, useContainersUi } from './store'
 
 const VIEWS = [
   { value: 'list', label: '목록' },
@@ -75,8 +76,9 @@ export function Containers({ server }: { server: Server }) {
   const next = picked && containers && follow(picked, containers)
   const found = next && containers.find((c) => c.id === next.id)
   if (found) lastSeen.set(server.id, found)
-  /** 잠깐 없어진 것. 닫는 것은 사용자가 */
-  const gone = picked && containers && !found && lastSeen.get(server.id)?.id === picked.id ? lastSeen.get(server.id) : undefined
+  const removals = useContainersUi((s) => s.removals)
+  /** 잠깐 없어진 것. 닫는 것은 사용자가. 삭제를 시킨 것은 바로 닫는다 */
+  const gone = picked && containers && !found && !removals[removalKey(server.id, picked.id)] && lastSeen.get(server.id)?.id === picked.id ? lastSeen.get(server.id) : undefined
   const chosen = found || gone
   const result = useCompose((s) => s.open[server.id])
   const working = useCompose((s) => s.working)
@@ -101,6 +103,29 @@ export function Containers({ server }: { server: Server }) {
   const split = Boolean(chosen || result) && layout === 'list' && wide
 
   const main = useRef<HTMLDivElement>(null)
+
+  // 삭제한 것의 줄이 사라지면 다음 줄로(마지막이면 앞의 줄, 없으면 탭의 제목)
+  const order = stacks.flatMap((stack) => stack.containers).filter((c) => containers?.some((one) => one.id === c.id)).map((c) => c.id)
+  const rows = useRef<{ serverId: string; order: string[] }>(undefined)
+  const removedRow = useRef<{ id: string; next: string | undefined }>(undefined)
+  useEffect(() => {
+    const was = rows.current
+    if (!containers) return
+    rows.current = { serverId: server.id, order }
+    if (was?.serverId === server.id) {
+      const at = was.order.findIndex((id) => removals[removalKey(server.id, id)] && !containers.some((c) => c.id === id))
+      if (at >= 0) removedRow.current = { id: was.order[at]!, next: was.order.slice(at + 1).find((id) => order.includes(id)) ?? was.order.slice(0, at).reverse().find((id) => order.includes(id)) }
+    }
+    const lost = removedRow.current
+    // 상세가 닫힌 뒤에 줄이 생긴다
+    if (!lost || chosen?.id === lost.id) return
+    removedRow.current = undefined
+    // 확인 창이 닫히며 포커스를 돌려줄 곳을 찾은 뒤에. 그사이 다른 곳에서 쓰고 있으면 두고
+    setTimeout(() => {
+      if ((document.activeElement && document.activeElement !== document.body) || dialogOpen()) return
+      ;(main.current?.querySelector<HTMLElement>(`[data-container="${lost.next}"]`) ?? title.current)?.focus()
+    }, 100)
+  })
   /** 닫은 뒤에 포커스를 돌려줄 줄 */
   const back = useRef<string>(undefined)
   useEffect(() => {
@@ -292,6 +317,7 @@ export function Containers({ server }: { server: Server }) {
       {containers && stale && <StaleLine server={server} view={view!} offline={offline} mac={mac} />}
       {body}
       <ConfirmChange partial={view?.total !== undefined} />
+      <ConfirmRemove user={server.user} partial={view?.total !== undefined} />
       <ComposeConfirm user={server.user} />
     </div>
   )
@@ -328,7 +354,7 @@ function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Sta
               return (
                 <li key={one.id}>
                   <ContextMenu entries={menu(one)}>
-                  <button type="button" aria-current={on ? 'true' : undefined} tabIndex={on || (!chosen && one === stacks[0]?.containers[0]) ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
+                  <button type="button" data-container={one.id} aria-current={on ? 'true' : undefined} tabIndex={on || (!chosen && one === stacks[0]?.containers[0]) ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
                     <Dot container={one} stale={stale || missing} busy={view.busy?.[one.id]} />
                     <Name container={one} className="flex-1" />
                     <OneOff container={one} />

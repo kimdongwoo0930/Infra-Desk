@@ -1,4 +1,4 @@
-// 컨테이너를 시작·정지·재시작하는 글. 낱말은 아래 표의 셋뿐이고, 번호는 16진수 64자만 받는다.
+// 컨테이너를 시작·정지·재시작·삭제하는 글. 낱말은 아래의 넷뿐이고(삭제는 표 밖에 따로), 번호는 16진수 64자만 받는다.
 // 읽는 통로(session.ts)에는 더하지 않는다: 누를 때마다 글 하나를 보낸다
 import { containerChangeTimeoutMs } from '../../../config/containers'
 import type { ContainerChange } from '../../../../shared/models/containers'
@@ -12,8 +12,18 @@ export const CHANGES: Record<ContainerChange, { word: string; label: string }> =
   restart: { word: 'restart', label: '재시작' }
 }
 
+/** 삭제. -f, -v, --link는 붙이지 않는다: 켜진 것은 docker가 거절하고 볼륨은 남는다 */
+export const REMOVE = { word: 'rm', label: '삭제' } as const
+
+/** 그 일의 docker 낱말, 이름표, 분류 */
+export function changeOf(change: ContainerChange | 'remove'): { word: string; label: string; risk: 'change' | 'danger' } {
+  if (change === 'remove') return { ...REMOVE, risk: 'danger' }
+  if (!Object.hasOwn(CHANGES, change)) throw new TypeError('모르는 일이에요')
+  return { ...CHANGES[change], risk: 'change' }
+}
+
 export interface ChangeRequest {
-  change: ContainerChange
+  change: ContainerChange | 'remove'
   id: string
   /** 기록의 이름표에만. 글에는 넣지 않는다 */
   name: string
@@ -21,9 +31,8 @@ export interface ChangeRequest {
 
 /** limitSec는 서버에서 docker를 끝내는 시간. 이 PC가 기다리기를 그만둔 뒤에 서버에 남지 않게 */
 export function containerChangeScript(docker: string, host: string, places: DockerPlaces, { change, id, name }: ChangeRequest, limitSec = Math.ceil(containerChangeTimeoutMs / 1000)): Script {
-  if (!Object.hasOwn(CHANGES, change)) throw new TypeError('모르는 일이에요')
+  const { word, label, risk } = changeOf(change)
   if (!/^[0-9a-f]{64}$/.test(id)) throw new TypeError('컨테이너 번호가 아니에요')
-  const { word, label } = CHANGES[change]
   return {
     label: `컨테이너 ${label}: ${name}`,
     script:
@@ -43,7 +52,7 @@ export function containerChangeScript(docker: string, host: string, places: Dock
         'exit $idr_rc'
       ].join('\n') + '\n',
     requester: 'user',
-    risk: 'change'
+    risk
   }
 }
 

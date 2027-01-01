@@ -655,3 +655,86 @@ test('root로 돌릴 때: 나만 있는 그룹이 쓸 수 있는 파일은 받�
   t.after(() => root(`gpasswd -d idplain ${group} 2>/dev/null || delgroup idplain ${group} 2>/dev/null || deluser idplain ${group} 2>/dev/null || echo '그룹에서 빼지 못했어요'`))
   assert.equal(await state(), 'unsafe')
 })
+
+test('삭제: 켜진 것과 잠깐 멈춘 것은 docker가 거절하고, 멈춘 것을 지워도 이름 있는 볼륨과 없는 볼륨이 남는다', { skip: off }, async (t) => {
+  for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+    const name = `idr-gone-${user}`
+    const named = `idr-gone-vol-${user}`
+    run(name, ['-v', `${named}:/named`, '-v', '/anon'], 'sleep', '900')
+    const anon = docker('inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/anon"}}{{.Name}}{{end}}{{end}}', name)
+    assert.match(anon, /^[0-9a-f]{64}$/)
+    t.after(() => {
+      try {
+        docker('volume', 'rm', named, anon)
+      } catch {
+        // 시험이 만들기 전에 끝난 것
+      }
+    })
+    const { reader, admin, logged } = await ready(t, user)
+    if (user === 'idadmin') assert.equal((await reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
+    const id = byName(await reader.list(), name).id
+    const remove = () => reader.change({ change: 'remove', id, name })
+    const refused = { state: 'failed', message: '켜져 있어서 지우지 못했어요' }
+    assert.deepEqual(await remove(), refused, user)
+    docker('pause', name)
+    assert.deepEqual(await remove(), refused, user)
+    docker('unpause', name)
+    docker('stop', '-t', '1', name)
+    assert.deepEqual(await remove(), { state: 'done' }, user)
+    assert.equal(docker('ps', '-aq', '--filter', `name=^${name}$`), '')
+    const volumes = docker('volume', 'ls', '-q').split('\n')
+    assert.ok(volumes.includes(named) && volumes.includes(anon), `${user}: 볼륨이 지워졌어요`)
+    assert.ok(docker('image', 'inspect', '--format', '{{.Id}}', IMAGE))
+    assert.ok(!JSON.stringify(logged).includes(SUDO_PASSWORD))
+    admin.forgetAll()
+  }
+})
+
+test('비밀값: docker 그룹이면서 sudo 비밀번호가 있는 계정도 비밀번호를 확인한다. 묻지 않는 sudo는 확인 창', { skip: off }, async (t) => {
+  const gid = root('stat -c %g /var/run/docker.sock').trim()
+  const group = root(`awk -F: -v g=${gid} '$3 == g { print $1; exit }' /etc/group`).trim()
+  run('idr-secret', ['-e', 'API_TOKEN=idr-secret-env'], 'sleep', '900')
+  const view = async (user: string) => {
+    const made = await ready(t, user)
+    const id = byName(await made.reader.list(), 'idr-secret').id
+    const views = createEnvViews({
+      read: async (_server, one, wanted, quiet) => {
+        const got = await made.reader.env(one, wanted, quiet)
+        return got.state === 'ok' ? { ...got, compose: false } : got
+      },
+      mask: () => true,
+      proof: () => ({ name: 'idr-secret', kind: () => made.reader.proofKind(), prove: (password, wanted) => made.reader.prove(password, wanted) }),
+      note: () => {}
+    })
+    t.after(() => views.clear())
+    const opened = await views.open(1, 'a', id)
+    assert.ok(opened.state === 'ok', JSON.stringify(opened))
+    const at = opened.rows.find((row) => row.name === 'API_TOKEN')!.at
+    return {
+      ...made,
+      ask: () => views.ask(1, 'a', id),
+      unlock: (password?: string) => views.unlock(1, 'a', id, password === undefined ? undefined : Buffer.from(password)),
+      value: () => views.reveal(1, 'a', id, at)
+    }
+  }
+
+  const nopass = await view('idnopass')
+  assert.equal(await nopass.ask(), 'confirm')
+  assert.equal(nopass.value(), undefined)
+  assert.equal((await nopass.unlock()).state, 'ok')
+  assert.equal(nopass.value(), 'idr-secret-env')
+
+  root(`adduser idadmin ${group} 2>/dev/null || usermod -aG ${group} idadmin`)
+  t.after(() => root(`gpasswd -d idadmin ${group} 2>/dev/null || delgroup idadmin ${group} 2>/dev/null || echo '그룹에서 빼지 못했어요'`))
+  // 새 연결이라 그룹이 붙는다: sudo 없이 읽는 계정이다
+  const admin = await view('idadmin')
+  assert.equal(await admin.ask(), 'password')
+  assert.equal((await admin.unlock()).state, 'failed')
+  assert.equal((await admin.unlock('wrong-password')).state, 'failed')
+  assert.equal(admin.value(), undefined)
+  assert.equal((await admin.unlock(SUDO_PASSWORD)).state, 'ok')
+  assert.equal(admin.value(), 'idr-secret-env')
+  assert.equal(admin.admin.remembered('a'), false)
+  assert.ok(!JSON.stringify(admin.logged).includes(SUDO_PASSWORD))
+  quiet(admin.logged, nopass.logged)
+})

@@ -125,6 +125,12 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       await containers()?.refresh(id)
     },
 
+    async remove(id: unknown, containerId: unknown): Promise<ChangeResult> {
+      const found = containers()
+      if (!found || !known(id) || !isContainerId(containerId)) return { state: 'failed' }
+      return found.remove(id, containerId)
+    },
+
     /** 창을 닫거나 새로 고쳐도 끝까지 한다 */
     async change(id: unknown, containerId: unknown, change: unknown): Promise<ChangeResult> {
       const found = containers()
@@ -246,6 +252,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersUnlock]: (id: unknown, password: unknown) => views.unlock(owner, id, password),
     [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
     [INVOKE.containersChange]: (id: unknown, containerId: unknown, change: unknown) => views.change(id, containerId, change),
+    [INVOKE.containersRemove]: (id: unknown, containerId: unknown) => views.remove(id, containerId),
     [INVOKE.containersComposeCheck]: (id: unknown, project: unknown) => views.composeCheck(owner, id, project),
     [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown) => views.composeStart(owner, id, project, ticket),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),

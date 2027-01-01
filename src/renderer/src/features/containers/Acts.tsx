@@ -1,8 +1,8 @@
-// 상세 머리의 버튼과 줄의 우클릭 메뉴. 같은 규칙(changesOf)을 쓴다
-import { Ellipsis, Play, RotateCw, ScrollText, Square, SquareTerminal } from 'lucide-react'
+// 상세 머리의 버튼과 줄의 우클릭 메뉴. 같은 규칙(changesOf, removable)을 쓴다
+import { Ellipsis, Play, RotateCw, ScrollText, Square, SquareTerminal, Trash2 } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { Container, ContainerBusy, ContainerChange } from '../../../../shared/models/containers'
-import { changesOf } from '../../../../shared/rules/containers'
+import { changesOf, removable } from '../../../../shared/rules/containers'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
@@ -11,7 +11,7 @@ import type { MenuEntry } from '../../components/ui/menuEntries'
 import { OffReason } from '../../components/ui/OffReason'
 import { dialogOpen } from '../../lib/focus'
 import { openShellTab } from '../../stores/ui'
-import { BUSY_TEXT, CHANGE_TEXT, request } from './actions'
+import { BUSY_TEXT, CHANGE_TEXT, request, useRemoving } from './actions'
 import { pick, useContainersUi } from './store'
 
 const ICONS: Record<ContainerChange, ReactNode> = { start: <Play />, stop: <Square />, restart: <RotateCw /> }
@@ -29,6 +29,13 @@ const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy
 
 /** 도는 것에만 */
 const shellOf = ({ serverId, container }: ActsTarget): (() => void) | undefined => (container.state === 'running' ? () => openShellTab(serverId, { id: container.id, name: container.name }) : undefined)
+
+/** 메뉴의 맨 아래. 머리에서는 잘못 누르지 않게 ⋯ 안에만 둔다 */
+function removeEntry(target: ActsTarget): MenuEntry {
+  const { serverId, container, all } = target
+  const why = reasonOf(target) ?? (removable(container) ? undefined : '먼저 정지해 주세요')
+  return { type: 'item', label: '삭제', icon: <Trash2 />, danger: true, ...(why && { tip: why, disabled: true }), onSelect: () => useRemoving.setState({ asking: { serverId, container, all } }) }
+}
 
 /** 좁으면 하나만 남기고 ⋯ 안으로 */
 export function Acts(target: ActsTarget) {
@@ -74,10 +81,13 @@ export function Acts(target: ActsTarget) {
           <Menu
             align="end"
             trigger={<IconButton label="더 보기" size="sm" icon={<Ellipsis />} />}
-            entries={changes.map((change) => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) }))}
+            entries={[...changes.map((change): MenuEntry => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) })), { type: 'separator' }, removeEntry(target)]}
           />
         </span>
       )}
+      <span className={cx(folded ? 'hidden @[34rem]:flex' : 'flex')}>
+        <Menu align="end" trigger={<IconButton label="더 보기" size="sm" icon={<Ellipsis />} />} entries={[removeEntry(target)]} />
+      </span>
     </div>
   )
 }
@@ -100,6 +110,8 @@ export function rowEntries(target: ActsTarget): MenuEntry[] {
     },
     ...(shell ? [{ type: 'item', label: '셸 열기', icon: <SquareTerminal />, ...(reason && { tip: reason, disabled: true }), onSelect: shell } as const] : []),
     ...(changes.length ? [{ type: 'separator' } as const] : []),
-    ...changes.map((change): MenuEntry => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) }))
+    ...changes.map((change): MenuEntry => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) })),
+    { type: 'separator' },
+    removeEntry(target)
   ]
 }

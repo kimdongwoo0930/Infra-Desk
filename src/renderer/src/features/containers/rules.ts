@@ -1,4 +1,5 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
+import { revealed } from '../../../../shared/rules/text'
 import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { minuteMs } from '../../../../shared/config/time'
@@ -70,6 +71,20 @@ export function onlyProblems(stacks: readonly Stack[], keep?: string): Stack[] {
 export const problemsFirst = (containers: readonly Container[]): Container[] => [...containers].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || byName(a, b))
 
 const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : now - at < minuteMs ? `${label} · 방금` : `${label} · ${duration(now - at)} 전`)
+
+/** 삭제 확인 창의 줄. partial은 목록을 다 읽지 않은 것 */
+export function removeText(container: Container, containers: readonly Container[], user: string, partial: boolean): string[] {
+  const { compose } = container
+  // 이름 없는 볼륨의 이름은 16진수 64자
+  const volumes = [...new Set(container.mounts.flatMap((m) => (m.type === 'volume' && m.name && !/^[0-9a-f]{64}$/.test(m.name) ? [m.name] : [])))]
+  const lines = ['컨테이너 안에만 있던 파일과 로그는 되돌릴 수 없어요.', volumes.length ? `볼륨은 남아요: ${volumes.map((one) => revealed(one)).join(', ')}` : container.manyMounts ? '볼륨과 이미지는 남아요' : '이미지는 남아요']
+  // compose run으로 띄운 것은 재배포해도 생기지 않는다
+  if (!compose || compose.oneoff) return [...lines, '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요']
+  const files = compose.inexact ? [] : compose.configFiles
+  if (containers.some((c) => c.id !== container.id && c.compose?.project === compose.project)) return [...lines, files.length ? 'compose 재배포를 누르면 다시 생겨요' : '다시 켜려면 서버에서 직접 실행해야 해요']
+  if (partial) return [...lines, '같은 스택의 다른 컨테이너를 다 확인하지 못했어요']
+  return [...lines, `이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. 다시 켜려면 서버에서 직접 실행해야 해요${files.length ? `: ${files.map((file) => revealed(tilde(file, user))).join(', ')}` : ''}`]
+}
 
 /** 확인 창의 줄. dependents는 이것을 필요로 하고 지금 도는 것의 이름. 이름 뒤에 "컨테이너"를 붙여 조사가 틀리지 않게 한다 */
 export function confirmText(container: Pick<Container, 'restartPolicy'>, dependents: readonly string[], change: 'stop' | 'restart', name: string): string[] {

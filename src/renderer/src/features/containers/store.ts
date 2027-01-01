@@ -5,8 +5,14 @@ import type { Picked } from './rules'
 
 export type DetailTab = 'logs' | 'info' | 'env'
 
-export const useContainersUi = create<{ picked: Record<string, Picked>; tab: DetailTab; live: boolean; stamps: boolean; wrap: boolean }>()(() => ({
+/** asked: 삭제를 시켰고 결과를 모른다. done: 지워졌다 */
+export type Removal = 'asked' | 'done'
+
+export const removalKey = (serverId: string, containerId: string): string => `${serverId}\n${containerId}`
+
+export const useContainersUi = create<{ picked: Record<string, Picked>; removals: Record<string, Removal>; tab: DetailTab; live: boolean; stamps: boolean; wrap: boolean }>()(() => ({
   picked: {},
+  removals: {},
   tab: 'logs',
   live: true,
   stamps: true,
@@ -17,6 +23,13 @@ export function pick(serverId: string, picked: Picked | undefined): void {
   useContainersUi.setState((s) => {
     const { [serverId]: _, ...rest } = s.picked
     return { picked: picked ? { ...rest, [serverId]: picked } : rest }
+  })
+}
+
+export function markRemoval(serverId: string, containerId: string, removal: Removal | undefined): void {
+  useContainersUi.setState((s) => {
+    const { [removalKey(serverId, containerId)]: _, ...rest } = s.removals
+    return { removals: removal ? { ...rest, [removalKey(serverId, containerId)]: removal } : rest }
   })
 }
 

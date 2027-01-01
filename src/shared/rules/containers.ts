@@ -36,6 +36,9 @@ export function changesOf({ state }: Pick<Container, 'state'>): ContainerChange[
   return []
 }
 
+/** 멈춘 것만 지운다. main도 같은 규칙으로 거절한다 */
+export const removable = ({ state }: Pick<Container, 'state'>): boolean => state === 'exited' || state === 'created' || state === 'dead'
+
 /** 같은 compose에서 이것을 필요로 하고 지금 돌고 있는 것 */
 export function neededBy(container: Container, all: readonly Container[]): Container[] {
   const { compose } = container

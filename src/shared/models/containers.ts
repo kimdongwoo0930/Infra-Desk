@@ -105,7 +105,7 @@ export type ContainerUsages = { state: 'ok'; usage: ContainerUsage[] } | DockerU
 
 export type ContainerChange = 'start' | 'stop' | 'restart'
 /** 컨테이너에 하는 중인 일. redeploy는 그 스택의 compose 재배포 */
-export type ContainerBusy = ContainerChange | 'redeploy'
+export type ContainerBusy = ContainerChange | 'remove' | 'redeploy'
 
 /** 시작·정지·재시작의 결과. 상태는 다시 읽은 목록이 답이다 */
 export type ChangeResult =

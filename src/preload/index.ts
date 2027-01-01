@@ -122,6 +122,7 @@ const containers: ContainersBridge = {
   unlockSecrets: call(INVOKE.containersSecretsUnlock),
   cancelSecrets: call(INVOKE.containersSecretsCancel),
   change: call(INVOKE.containersChange),
+  remove: call(INVOKE.containersRemove),
   composeCheck: call(INVOKE.containersComposeCheck),
   composeStart: call(INVOKE.containersComposeStart),
   composeRun: call(INVOKE.containersComposeRun),

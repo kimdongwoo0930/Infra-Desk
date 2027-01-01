@@ -142,6 +142,8 @@ export interface InfraDeskApi {
     cancelSecrets(): Promise<void>
     /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다. password면 비밀번호를 받은 뒤 다시 */
     change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
+    /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */
+    remove(serverId: string, containerId: string): Promise<ChangeResult>
     composeCheck(serverId: string, project: string): Promise<ComposeCheck>
     composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
     composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>

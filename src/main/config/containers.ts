@@ -106,3 +106,6 @@ export const containerComposePlanMs = 10 * 60_000
 
 /** 확인을 통과한 뒤 잠긴 비밀값을 볼 수 있는 시간 */
 export const containerSecretsMs = 5 * 60_000
+
+/** 삭제한 컨테이너의 기록을 서버마다 몇 개까지 남기는지 */
+export const containerRemovedMax = 100
