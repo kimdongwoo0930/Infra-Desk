@@ -42,49 +42,47 @@ const FIELDS: readonly (readonly [string, string])[] = [
 // 그때는 없는 칸(헬스체크가 없는 컨테이너의 .State.Health)이 오류가 되어 그 컨테이너가 빠진다
 export const INSPECT_FORMAT = `c {${FIELDS.map(([key, value]) => `"${key}":${value}`).join(',')}}`
 
-/** 목록: "ids 개수", 컨테이너마다 "c {JSON}", 끝에 "rc inspect의 종료 코드". ps가 실패하면 "gone" */
+/** list 함수. $d와 $h를 읽는다. 일반 권한의 글과 통로의 글이 같이 쓴다. "ids 개수", 컨테이너마다 "c {JSON}", 끝에 "rc inspect의 종료 코드". ps가 실패하면 "gone" */
+export const LIST_FUNCTION: readonly string[] = [
+  'list() {',
+  'all=$(limited "$d" -H "$h" ps -aq --no-trunc 2>/dev/null </dev/null) || { failed gone; return; }',
+  'n=0; ids=',
+  'for id in $all; do',
+  // 16진수 64자만
+  'case $id in *[!0-9a-f]*) continue ;; esac',
+  '[ ${#id} = 64 ] || continue',
+  'n=$((n+1))',
+  `[ $n -le ${containersMax} ] && ids="$ids $id"`,
+  'done',
+  'echo "ids $n"',
+  '[ $n -gt 0 ] || return',
+  `limited "$d" -H "$h" inspect --type container --format ${shQuoted(INSPECT_FORMAT)} $ids 2>/dev/null </dev/null`,
+  // 그사이 사라진 것이 있으면 0이 아니지만 나머지는 나온다
+  'rc=$?; case $rc in 124|143) echo slow ;; *) echo "rc $rc" ;; esac',
+  '}'
+]
+
+/** stats 함수. "cores 개수", 컨테이너마다 "s 번호 CPU% 메모리 / 상한" */
+export const STATS_FUNCTION: readonly string[] = [
+  'stats() {',
+  'echo "cores $(getconf _NPROCESSORS_ONLN 2>/dev/null)"',
+  `limited "$d" -H "$h" stats --no-stream --no-trunc --format 's {{.ID}} {{.CPUPerc}} {{.MemUsage}}' 2>/dev/null </dev/null || failed gone`,
+  '}'
+]
+
 export function containerListScript(docker: string, host: string, places: DockerPlaces): Script {
   return {
     label: '컨테이너 목록 읽기',
-    script: scriptOf(places, [
-      ...use(docker, host, places),
-      FAILED,
-      'list() {',
-      'all=$($limit "$d" -H "$h" ps -aq --no-trunc 2>/dev/null </dev/null) || { failed gone; return; }',
-      'n=0; ids=',
-      'for id in $all; do',
-      // 16진수 64자만
-      'case $id in *[!0-9a-f]*) continue ;; esac',
-      '[ ${#id} = 64 ] || continue',
-      'n=$((n+1))',
-      `[ $n -le ${containersMax} ] && ids="$ids $id"`,
-      'done',
-      'echo "ids $n"',
-      '[ $n -gt 0 ] || return',
-      `$limit "$d" -H "$h" inspect --type container --format ${shQuoted(INSPECT_FORMAT)} $ids 2>/dev/null </dev/null`,
-      // 그사이 사라진 것이 있으면 0이 아니지만 나머지는 나온다
-      'rc=$?; case $rc in 124|143) echo slow ;; *) echo "rc $rc" ;; esac',
-      '}',
-      '[ -z "$d" ] || list'
-    ]),
+    script: scriptOf(places, [...use(docker, host, places), FAILED, ...LIST_FUNCTION, '[ -z "$d" ] || list']),
     requester: 'app',
     risk: 'read'
   }
 }
 
-/** 사용량: "cores 개수", 컨테이너마다 "s 번호 CPU% 메모리 / 상한" */
 export function containerStatsScript(docker: string, host: string, places: DockerPlaces): Script {
   return {
     label: '컨테이너 사용량 읽기',
-    script: scriptOf(places, [
-      ...use(docker, host, places),
-      FAILED,
-      'stats() {',
-      'echo "cores $(getconf _NPROCESSORS_ONLN 2>/dev/null)"',
-      `$limit "$d" -H "$h" stats --no-stream --no-trunc --format 's {{.ID}} {{.CPUPerc}} {{.MemUsage}}' 2>/dev/null </dev/null || failed gone`,
-      '}',
-      '[ -z "$d" ] || stats'
-    ]),
+    script: scriptOf(places, [...use(docker, host, places), FAILED, ...STATS_FUNCTION, '[ -z "$d" ] || stats']),
     requester: 'app',
     risk: 'read'
   }

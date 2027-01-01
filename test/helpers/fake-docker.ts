@@ -20,7 +20,12 @@ case $1 in
     if has denied && [ -z "\${IDR_FAKE_ROOT:-}" ]; then echo 'SECRET-ERROR permission denied while trying to connect to the docker API' >&2; exit 1; fi
     if has error; then cat "$box/error" >&2; exit 1; fi
     echo 'version 29.1.0 29.0.4' ;;
-  ps) has hang && sleep 3; has gone && exit 1; if has ids; then cat "$box/ids"; fi ;;
+  ps)
+    # 매달린 docker. 끝낼 수 있게 프로세스 하나로
+    has stuck && { echo $$ > "$box/stuck-pid"; exec sleep 30; }
+    # 낱말을 받는 3이 열려 있으면 여기서 낱말을 먹는다
+    has peek && head -c 1 <&3 > /dev/null 2>&1 && echo 'fd3|' >> "$box/calls"
+    has hang && sleep 3; has gone && exit 1; if has ids; then cat "$box/ids"; fi ;;
   inspect) if has inspect; then cat "$box/inspect"; fi; if has inspect-rc; then exit 1; fi ;;
   stats) if has stats; then cat "$box/stats"; fi ;;
 esac
@@ -34,6 +39,8 @@ export function fakeDocker() {
   const put = (name: string, content = ''): void => writeFileSync(join(box, name), content)
   // uid 0인 척: root 표시 파일이 있거나(root로 로그인) 가짜 sudo가 IDR_FAKE_ROOT를 준 뒤
   const id = fakeCommand(at('id'), `[ -f '${join(box, 'root')}' ] || [ -n "\${IDR_FAKE_ROOT:-}" ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n`)
+  // 맥에는 timeout이 없다. 시간이 지나면 끝내고 124
+  const timeout: string = fakeCommand(at('timeout'), `exec /usr/bin/perl -e '$t=shift; $p=fork; unless($p){exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "TERM",$p; exit 124}; alarm $t; waitpid $p,0; exit($?&127 ? 124 : $?>>8)' "$@"\n`)
   const places: DockerPlaces = {
     path: at('path'),
     dirs: [at('system')],
@@ -41,7 +48,8 @@ export function fakeDocker() {
     rootSocket: at('root.sock'),
     owners: [0, process.getuid!()],
     above: top,
-    id
+    id,
+    timeout
   }
   context('unix:///var/run/docker.sock')
   function context(host: string): void {
@@ -59,6 +67,7 @@ export function fakeDocker() {
       mkdirSync(at(dir), { recursive: true })
       return fakeCommand(at(`${dir}/${name}`), DOCKER.replace('__BOX__', `'${box}'`))
     },
+    stuck: (): number | undefined => (existsSync(join(box, 'stuck-pid')) ? Number(readFileSync(join(box, 'stuck-pid'), 'utf8')) : undefined),
     calls: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').slice(0, -1) : [])
   }
 }

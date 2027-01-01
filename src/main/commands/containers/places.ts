@@ -18,6 +18,10 @@ export interface DockerPlaces {
   above?: string
   /** uid를 묻는 명령. 시험만: 가짜 sudo 뒤에서 0이라고 답하는 것 */
   id?: string
+  /** 서버에서 docker 명령 하나를 끝내는 초. 시험만 */
+  limitSec?: number
+  /** 통로의 글이 낱말을 기다릴 때 쓰는 timeout. 없으면 PATH의 것. 맥에는 없어서 시험이 가짜를 준다 */
+  timeout?: string
 }
 
 const ROOT_SOCKET = '/var/run/docker.sock'

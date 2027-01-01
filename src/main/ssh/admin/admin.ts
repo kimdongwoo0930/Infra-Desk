@@ -2,6 +2,8 @@
 // 비밀번호는 main의 메모리에만 Buffer로 있고, 맞는 것이 확인된 것(sudo가 묻고 시작한 것)만 기억한다.
 // 비밀번호는 마지막으로 쓴 뒤 idleMs, 받은 때부터 maxMs가 지나면(시계로 재서 잠자기 시간도 센다) 지운다. 통로는 channelIdleMs만 쉬어도 닫는다.
 // 전송은 통로를 붙든다(hold). 붙든 동안에는 쉬는 시간을 세지 않고, 지워져도 열린 통로는 놓을 때까지 남는다. 비밀번호는 들고 있지 않는다
+// pipe는 정해 둔 것만 읽는 root의 글 하나를 열어 둔 것이다. 쉬어서 잊는 것(15분)으로는 닫지 않고,
+// 화면 잠금·잠자기·끄기, 서버의 삭제·바뀜, 비밀번호를 받은 때부터 maxMs에는 바로 닫는다
 // 저절로 하는 확인(passive)은 쓴 것으로 세지 않는다.
 // 지울 때 쓰는 중이면 통로는 그 일이 끝난 뒤에 닫는다
 import type { ClientChannel } from 'ssh2'
@@ -56,6 +58,18 @@ export interface Received {
   valid: () => boolean
   /** 다 썼다. 비밀번호를 0으로 채운다 */
   done: () => void
+}
+
+/** 열어 둔 root의 글 하나 */
+export interface Pipe<T> {
+  /** attach가 만든 것 */
+  value: T
+  /** 닫혔다(잠금, 서버의 바뀜, 시간, 글이 끝남) */
+  closed(): boolean
+  /** 우리가 닫기 전에 서버 쪽에서 닫혔다 */
+  dropped(): boolean
+  /** reason은 이 PC의 기록에 남는다 */
+  close(reason?: string): void
 }
 
 /** 붙든 통로. 전송이 쓴다 */
@@ -140,6 +154,9 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       received.delete(one)
     }
   }
+
+  /** 열려 있거나 열고 있는 pipe. 비밀번호의 기억(grant)과 따로 둔다: 쉬어서 잊어도 남는다 */
+  const pipes = new Set<{ serverId: string; bound: Bound; close: (reason?: string) => void }>()
 
   /** 서버마다 통로를 붙들고 있는 수. 비밀번호를 새로 받아도 이어 센다 */
   const holding = new Map<string, number>()
@@ -299,14 +316,14 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     password: Buffer | undefined,
     script: Script,
     { signal, timeoutMs, stop }: RootLimits,
-    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes, log: into = log }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number; log?: Recorder } = {}
+    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
     const open = Boolean(stop || script.stoppable)
     return launch(
-      { target: targetOf(server, connection, into), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
+      { target: targetOf(server, connection, log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
@@ -357,6 +374,125 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
 
   return {
     probe,
+    /** 기억한 비밀번호가 있다 */
+    hasPassword: (server: Server): boolean => Boolean(current(server)?.password),
+    /** 사용자가 이 서버에서 관리자 권한이 드는 일을 했다. 기억한 비밀번호의 쉬는 시간을 다시 센다 */
+    touch(server: Server): void {
+      const grant = current(server)
+      if (!grant?.password) return
+      grant.used = Date.now()
+      watch(server.id, grant)
+    },
+    /**
+     * 글을 root로 띄워 열어 둔다. 글은 표준 입력의 끝(3)을 읽으며 기다리는 것이어야 한다. attach는 시작한 그 자리에서 불려서
+     * 채널의 'data'를 붙인다. 비밀번호는 script()와 같다: 주면 맞을 때 기억하고, 없으면 기억한 것을 쓴다(passive면 쓴 때를 미루지 않는다).
+     * 시작하지 못하면 SudoError. 여는 사이에 잠갔거나 서버가 바뀌었으면 'need-password'
+     */
+    async pipe<T>(
+      server: Server,
+      connection: VerifiedConnection,
+      script: Script,
+      attach: (channel: ClientChannel, rest: Buffer) => T,
+      { password, wanted = () => true, passive = false }: { password?: Buffer; wanted?: () => boolean; passive?: boolean } = {}
+    ): Promise<Pipe<T>> {
+      if (password) forget(server.id)
+      const grant = grantOf(server)
+      const held = password ?? grant.password
+      const copy = held && Buffer.from(held)
+      const unlockedAt = password ? undefined : grant.unlocked
+      let channel: ClientChannel | undefined
+      let shut = false
+      /** 우리가 닫기 전에 서버 쪽에서 닫혔다 */
+      let dropped = false
+      /** 열기를 마친 때. 닫는 것을 적는다 */
+      let opened: number | undefined
+      let until = Number.POSITIVE_INFINITY
+      let timer: NodeJS.Timeout | undefined
+      const close = (reason = '다 썼음'): void => {
+        if (shut) return
+        shut = true
+        clearTimeout(timer)
+        pipes.delete(entry)
+        try {
+          channel?.end()
+          channel?.close()
+        } catch {
+          // 이미 끊긴 연결
+        }
+        if (opened === undefined) return
+        const entryOf = { server: { id: server.id, name: server.name }, requester: 'app' as const, risk: 'read' as const }
+        log.record({ ...entryOf, label: '관리자 권한 통로 닫기', command: reason, result: 'ok', exit: 0, ms: Math.round(performance.now() - opened) })
+      }
+      // 열기 전에 넣는다. 여는 사이의 잠금이 닫게
+      const entry = { serverId: server.id, bound: boundTo(server), close }
+      pipes.add(entry)
+      grant.active++
+      let started = ''
+      try {
+        const { value, asked } = await launch(
+          {
+            target: targetOf(server, connection, log),
+            sudo,
+            password: copy,
+            allowed: () => !shut && wanted() && (Boolean(password) || grants.get(server.id) === grant),
+            waitMs,
+            noiseMaxBytes,
+            script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), passive ? 'app' : 'user')
+          },
+          (made, rest) => {
+            copy?.fill(0)
+            channel = made
+            made
+              .on('close', () => {
+                if (!shut) dropped = true
+                close('서버에서 닫힘')
+              })
+              .on('error', () => {})
+            const value = attach(made, rest)
+            // 시작하는 사이에 닫았거나 그만뒀으면 root에게 글을 보내지 않는다
+            if (shut || !wanted()) close('여는 중에 그만둠')
+            if (shut) made.close()
+            else made.write(rootInput(started, script.script, true))
+            return value
+          }
+        )
+        if (shut || !wanted()) throw new SudoError('need-password')
+        // 묻지 않았으면(NOPASSWD) 맞는지 모르는 것이라 기억하지 않고, 시간의 끝도 글이 정한다
+        if (asked) {
+          const now = Date.now()
+          if (password && grants.get(server.id) === grant) {
+            grant.password = Buffer.from(password)
+            grant.unlocked = now
+          }
+          until = (unlockedAt ?? now) + maxMs
+          timer = setTimeout(() => close('비밀번호를 받은 지 오래됨'), Math.max(0, until - now))
+          timer.unref?.()
+        }
+        opened = performance.now()
+        return {
+          value,
+          // 타이머는 잠자기 동안 밀려서 쓸 때도 시계를 본다
+          closed: () => {
+            if (Date.now() >= until) close('비밀번호를 받은 지 오래됨')
+            return shut
+          },
+          dropped: () => dropped,
+          close
+        }
+      } catch (error) {
+        close()
+        if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
+        throw error
+      } finally {
+        copy?.fill(0)
+        grant.active--
+        if (!passive) grant.used = Date.now()
+        if (grants.get(server.id) === grant) {
+          if (expired(grant)) forget(server.id)
+          else watch(server.id, grant)
+        }
+      }
+    },
     /** 비밀번호를 묻지 않고 할 수 있다고 알고 있다. 연결 없이 답한다 */
     silent: (server: Server): boolean => nopass.has(server.id) || Boolean(current(server)?.password),
     isConfirmed,
@@ -481,15 +617,14 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     /**
      * sftp-server 없이 글 하나만 root로. password는 창에서 받은 것이라 맞으면(sudo가 묻고 시작하면) 기억한다. 부른 쪽이 지운다.
      * password가 없으면 기억하는 것을 쓰고, remembered가 false면 그것도 쓰지 않는다(NOPASSWD로 저절로 하는 것).
-     * passive는 저절로 하는 것이라 쓴 때를 미루지 않는다. 시작하지 못하면 SudoError.
-     * log는 주기마다 돌려서 성공까지 적으면 안 되는 것(failuresOnly)만 준다
+     * passive는 저절로 하는 것이라 쓴 때를 미루지 않는다. 시작하지 못하면 SudoError
      */
     async script(
       server: Server,
       connection: VerifiedConnection,
       script: Script,
       limits: RootLimits,
-      { password, wanted = () => true, remembered = true, passive = false, maxBytes, log: into }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number; log?: Recorder } = {}
+      { password, wanted = () => true, remembered = true, passive = false, maxBytes }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number } = {}
     ): Promise<CommandResult> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -505,7 +640,6 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           // 기억한 것은 그사이 지웠으면(잠금) 보내지 않는다
           allowed: password ? wanted : () => grants.get(server.id) === grant,
           maxBytes,
-          log: into,
           launched: (asked) => void (asked && (proved = Date.now()))
         })
       } catch (error) {
@@ -546,6 +680,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     },
     forgetAll(): void {
       revoke(() => true)
+      for (const pipe of [...pipes]) pipe.close('잠금·잠자기·끄기')
       for (const id of [...grants.keys()]) forget(id)
     },
     /** 서버를 지웠거나 주소·사용자·호스트 키가 바뀌었으면 지운다 */
@@ -554,6 +689,10 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         const now = current(serverId)
         return !now || !sameBound(bound, boundTo(now))
       })
+      for (const pipe of [...pipes]) {
+        const now = current(pipe.serverId)
+        if (!now || !sameBound(pipe.bound, boundTo(now))) pipe.close('서버가 지워졌거나 바뀜')
+      }
       for (const [id, grant] of [...grants]) {
         const now = current(id)
         if (!now || !sameBound(grant.bound, boundTo(now))) forget(id)

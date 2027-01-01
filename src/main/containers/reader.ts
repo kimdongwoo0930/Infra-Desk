@@ -1,16 +1,19 @@
 // 연결 하나의 컨테이너를 읽는다. 처음에 docker가 어떤지 알아보고(되면 기억), 목록과 사용량을 따로 읽는다.
-// 일반 권한으로 하고, 권한이 없으면 열린 포트의 이름과 같은 규칙이다: 묻지 않는 sudo면 그것으로,
-// 비밀번호가 필요하면 그렇다고만 알린다(묻지도 보내지도 않는다). 읽는 간격은 부르는 쪽이 정한다. Electron을 가져오지 않는다
+// 일반 권한으로 하고, 권한이 없으면 열린 포트의 이름과 같은 규칙이다: 묻지 않는 sudo나 기억한 비밀번호가 있으면 그것으로,
+// 없으면 비밀번호가 필요하다고만 알린다. 관리자 권한으로는 root의 글 하나를 열어 두고 낱말만 보낸다(서버의 sudo 기록에 한 줄).
+// 읽는 간격은 부르는 쪽(watch.ts)이 정한다. Electron을 가져오지 않는다
 import type { ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
 import type { Server } from '../../shared/models/server'
+import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { runScript, type Script } from '../commands/run'
 import { containerListTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containersMax, containerStatsTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
-import type { Admin } from '../ssh/admin/admin'
+import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { docker } from './docker/tool'
+import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
 import type { ContainerTool, Probe } from './tool'
 
@@ -19,14 +22,15 @@ export interface ContainerReaderOptions {
   connection: VerifiedConnection
   /** 기본값이 없다. 앱은 dockerPlaces(), 시험은 늘 가짜의 자리를 준다 */
   places: DockerPlaces
-  admin: Pick<Admin, 'script' | 'probe' | 'known'>
-  /** failuresOnly로 감싼 것을 준다. 관리자 권한을 처음 쓰는 것은 admin이 따로 적는다 */
+  admin: Pick<Admin, 'pipe' | 'probe' | 'known' | 'hasPassword'>
+  /** failuresOnly로 감싼 것을 준다. 관리자 권한의 통로를 연 것은 admin이 늘 적는다 */
   log: Recorder
   /** 서버마다 하나. 다시 붙을 때 같은 것을 준다 */
   rest?: Rest
   tool?: ContainerTool
   /** 시험만 작은 값 */
   timeouts?: Partial<typeof TIMEOUTS>
+  pipeLimits?: PipeLimits
 }
 
 const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs }
@@ -35,7 +39,7 @@ interface Found {
   state: 'ok'
   path: string
   host: string
-  /** sudo로 돌린다(로그인이 root인 것은 아니다) */
+  /** 관리자 통로로 읽는다(로그인이 root인 것은 아니다) */
   sudo: boolean
   root: boolean
   client: string
@@ -46,7 +50,7 @@ type Problem = DockerUnavailable | ContainersFailure
 
 const failed = (why: ContainersFailure['why'] = 'failed'): ContainersFailure => ({ state: 'failed', why })
 
-export function createContainerReader({ server, connection, places, admin, log, rest = createRest(), tool = docker, timeouts }: ContainerReaderOptions) {
+export function createContainerReader({ server, connection, places, admin, log, rest = createRest(), tool = docker, timeouts, pipeLimits }: ContainerReaderOptions) {
   // 빠뜨리고 켜면 이 컴퓨터의 docker를 찾는 일이 생긴다
   if (!places?.dirs.length || !places.system.length) throw new TypeError('docker를 찾을 곳이 필요해요')
   const stop = new AbortController()
@@ -56,22 +60,32 @@ export function createContainerReader({ server, connection, places, admin, log, 
   let detecting: Promise<Found | Problem> | undefined
   /** 이 연결에서 처음 본 소켓. context가 바뀌어도 여기만 본다 */
   let pinned: string | undefined
+  /** 열어 둔 관리자 통로 */
+  let held: Pipe<WordPipe> | undefined
+  let reopening: Promise<Found | Problem> | undefined
 
-  /** 글 하나를 보낸다. sudo는 관리자 권한으로(비밀번호는 쓰지 않는다). quiet면 성공을 적지 않는다 */
-  async function send(script: Script, timeoutMs: number, sudo: boolean, quiet = true): Promise<string | Problem> {
-    const limits = { signal: stop.signal, timeoutMs }
-    let result
-    try {
-      result = sudo
-        ? await admin.script(server, connection, script, limits, { passive: true, remembered: false, maxBytes: containerOutputMaxBytes, ...(quiet && { log }) })
-        : await runScript(target, script, { ...limits, maxBytes: containerOutputMaxBytes })
-    } catch (error) {
-      if (error instanceof SudoError && (error.kind === 'need-password' || error.kind === 'wrong')) return { state: 'denied', sudo: 'password' }
-      return failed(stop.signal.aborted ? 'lost' : 'failed')
-    }
+  /** 센 통로는 다시 세지 않는다 */
+  const counted = new WeakSet<Pipe<WordPipe>>()
+  /** 서버가 닫은 것이면 센다 */
+  const check = (pipe: Pipe<WordPipe>): void => {
+    if (stop.signal.aborted || !pipe.dropped() || counted.has(pipe)) return
+    counted.add(pipe)
+    rest.dropped()
+  }
+
+  /** 열려 있는 통로 */
+  const opened = (): Pipe<WordPipe> | undefined => (held && !held.closed() ? held : undefined)
+
+  const release = (reason?: string): void => {
+    held?.close(reason)
+    held = undefined
+  }
+
+  /** 글 하나를 일반 권한으로 보낸다(root로 로그인한 것도 여기) */
+  async function send(script: Script, timeoutMs: number): Promise<string | Problem> {
+    const result = await runScript(target, script, { signal: stop.signal, timeoutMs, maxBytes: containerOutputMaxBytes })
     if (stop.signal.aborted) return failed('lost')
-    // 관리자 권한의 것은 끝을 모르고 끝난 것(exit null)이 시간을 넘긴 것이다
-    if ((!result.ok && result.code === 'timeout') || (result.ok && sudo && result.exit === null)) {
+    if (!result.ok && result.code === 'timeout') {
       rest.slow()
       return failed('timeout')
     }
@@ -79,12 +93,15 @@ export function createContainerReader({ server, connection, places, admin, log, 
     return result.exit === 0 ? result.stdout : failed()
   }
 
-  async function ask(sudo: boolean): Promise<Probe | Problem> {
-    // 관리자 권한을 쓴 것은 연결마다 처음 한 번은 적는다
-    const answer = await send(tool.probe(places, pinned), wait.probeMs, sudo, false)
-    if (typeof answer !== 'string') return answer
+  async function ask(): Promise<Probe | Problem> {
+    const answer = await send(tool.probe(places, pinned), wait.probeMs)
+    return typeof answer === 'string' ? read(answer) : answer
+  }
+
+  function read(answer: string): Probe | Problem {
     const probe = tool.readProbe(answer)
     if (!probe) return failed()
+    if (probe.why === 'no-timeout') return failed('no-timeout')
     if (probe.why !== 'slow') return probe
     rest.slow()
     return failed('timeout')
@@ -114,21 +131,51 @@ export function createContainerReader({ server, connection, places, admin, log, 
   /** root는 시스템의 소켓만 읽는다. 다른 소켓에서 거절된 것을 root로 읽으면 다른 데몬을 보게 된다 */
   const systemSocket = (host: string): boolean => [places.rootSocket, '/var/run/docker.sock', '/run/docker.sock'].some((socket) => host === `unix://${socket}`)
 
+  /** 관리자 통로를 열고 첫 답(알아본 것)을 읽는다. 시작하지 못하면 SudoError */
+  async function openPipe(how: Parameters<Admin['pipe']>[4]): Promise<Found | Problem> {
+    release()
+    const opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, wanted: () => !stop.signal.aborted && (how?.wanted?.() ?? true) })
+    const got = await greet(opened.value)
+    // 여는 사이에 이 reader를 닫았으면 남기지 않는다
+    if (got.state === 'ok' && !stop.signal.aborted) held = opened
+    else opened.close('읽을 수 없음')
+    return got
+  }
+
+  async function greet(words: WordPipe): Promise<Found | Problem> {
+    const answer = await words.greeting(wait.probeMs)
+    if (!answer.ok) {
+      if (answer.why === 'timeout') rest.slow()
+      return failed(answer.why)
+    }
+    const probe = read(answer.text)
+    return 'state' in probe ? probe : judge(probe, true)
+  }
+
+  /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
   async function elevate(): Promise<Found | Problem> {
     const able = admin.known(server) ?? (await admin.probe(server, connection).catch(() => undefined))
     if (!able) return failed()
     if (able.uid === 0 || able.sudo === 'none') return { state: 'denied', sudo: 'none' }
-    if (able.sudo === 'password') return { state: 'denied', sudo: 'password' }
-    const probe = await ask(true)
-    return 'state' in probe ? probe : judge(probe, true)
+    if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'denied', sudo: 'password' }
+    if (rest.cut()) return failed('resting')
+    try {
+      return await openPipe({ passive: true })
+    } catch (error) {
+      // 기억한 것이 틀렸거나 이제는 묻는다
+      if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'denied', sudo: 'password' }
+      return failed(stop.signal.aborted ? 'lost' : 'failed')
+    }
   }
 
+  /** 일반 권한에서 거절됐고, root로 읽어도 같은 데몬이다 */
+  const refused = (probe: Probe, judged: Found | Problem): boolean => judged.state === 'denied' && !probe.root && probe.why === 'denied' && systemSocket(probe.host!)
+
   async function look(): Promise<Found | Problem> {
-    const probe = await ask(false)
+    const probe = await ask()
     if ('state' in probe) return probe
     const judged = judge(probe, false)
-    const refused = judged.state === 'denied' && !probe.root && probe.why === 'denied' && systemSocket(probe.host!)
-    return refused ? elevate() : judged
+    return refused(probe, judged) ? elevate() : judged
   }
 
   /** 되는 것만 기억한다. 안 되는 것은 다음에 다시 본다 */
@@ -151,6 +198,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     }
     if (problem === 'failed') return failed()
     found = undefined
+    release('다시 알아봄')
     if (problem === 'untrusted') return { state: 'denied', sudo: 'none' }
     const again = await detect()
     return again.state === 'ok' ? failed() : again
@@ -162,16 +210,44 @@ export function createContainerReader({ server, connection, places, admin, log, 
     return () => (running ??= job().finally(() => (running = undefined)))
   }
 
+  /** 닫힌 통로(잠금, 시간, 끝난 글)는 다시 연다. 같이 부르면 한 번만 */
+  async function pipeOf(): Promise<Pipe<WordPipe> | Problem> {
+    const now = opened()
+    if (now) return now
+    if (held) check(held)
+    held = undefined
+    reopening ??= elevate().finally(() => (reopening = undefined))
+    const got = await reopening
+    const made = opened()
+    if (made) return made
+    found = undefined
+    return got.state === 'ok' ? failed('lost') : got
+  }
+
+  /** 낱말 하나. 통로에 오가는 것은 명령 기록의 보내는 곳을 지나지 않아서, 실패만 여기서 적는다 */
+  async function askPipe(word: Word, timeoutMs: number): Promise<string | Problem> {
+    const pipe = await pipeOf()
+    if ('state' in pipe) return pipe
+    const began = performance.now()
+    const answer = await pipe.value.ask(word, timeoutMs)
+    log.record({ server: target.server, requester: 'app', risk: 'read', label: '관리자 통로로 컨테이너 읽기', command: word, result: answer.ok ? 'ok' : answer.why, ...(answer.ok && { exit: 0 }), ms: Math.round(performance.now() - began) })
+    if (answer.ok) return stop.signal.aborted ? failed('lost') : answer.text
+    if (answer.why === 'lost') check(pipe)
+    release(answer.why === 'timeout' ? '답이 늦음' : answer.why === 'too-big' ? '답이 너무 큼' : '끊김')
+    if (answer.why === 'timeout') rest.slow()
+    return failed(answer.why)
+  }
+
+  const answerOf = (at: Found, word: Word, timeoutMs: number): Promise<string | Problem> =>
+    at.sudo ? askPipe(word, timeoutMs) : send(tool[word](at.path, at.host, places), timeoutMs)
+
   return {
     list: once(async (): Promise<ContainerList> => {
       if (rest.resting()) return failed('resting')
       const at = await detect()
       if (at.state !== 'ok') return at
-      const answer = await send(tool.list(at.path, at.host, places), wait.listMs, at.sudo)
-      if (typeof answer !== 'string') {
-        if (answer.state === 'denied') found = undefined
-        return answer
-      }
+      const answer = await answerOf(at, 'list', wait.listMs)
+      if (typeof answer !== 'string') return answer
       const listed = tool.readList(answer)
       if (!listed) return failed()
       if (listed.problem) return why(listed.problem)
@@ -184,19 +260,36 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (rest.resting()) return failed('resting')
       const at = await detect()
       if (at.state !== 'ok') return at
-      const answer = await send(tool.stats(at.path, at.host, places), wait.statsMs, at.sudo)
-      if (typeof answer !== 'string') {
-        if (answer.state === 'denied') found = undefined
-        return answer
-      }
+      const answer = await answerOf(at, 'stats', wait.statsMs)
+      if (typeof answer !== 'string') return answer
       const used = tool.readStats(answer)
       if (!used) return failed()
       if (used.problem) return why(used.problem)
       return { state: 'ok', usage: used.usage }
     }),
 
+    /**
+     * 창에서 받은 비밀번호로 통로를 연다. 일반 권한으로 되면 비밀번호를 쓰지 않는다. 시작하지 못하면 SudoError.
+     * password는 부른 쪽이 지운다. 되면 state가 'ok'
+     */
+    async unlock(password: Buffer, wanted: () => boolean): Promise<{ state: 'ok' } | Problem> {
+      await detecting?.catch(() => {})
+      const probe = await ask()
+      if ('state' in probe) return probe
+      const judged = judge(probe, false)
+      const got = refused(probe, judged) ? await openPipe({ password, wanted }) : judged
+      if (got.state === 'ok') found = got
+      return got
+    },
+
+    /** 보는 사람이 없다. 통로만 닫는다(다음에 읽을 때 다시 연다) */
+    release,
+
     /** 연결을 버릴 때. 도는 읽기를 그만둔다 */
-    close: (): void => stop.abort()
+    close(reason?: string): void {
+      stop.abort()
+      release(reason)
+    }
   }
 }
 

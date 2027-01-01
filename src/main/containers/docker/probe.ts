@@ -18,6 +18,7 @@ export function readProbe(stdout: string): Probe | undefined {
     else if (key === 'podman') probe.podman = true
     else if (key === 'untrusted') probe.untrusted = true
     else if (key === 'slow') probe.why = 'slow'
+    else if (key === 'notimeout') probe.why = 'no-timeout'
     else if (key === 'docker' && rest.startsWith('/')) probe.path = value(rest)
     else if (key === 'host') probe.host = value(rest)
     else if (key === 'why') probe.why = rest === 'denied' || rest === 'down' ? rest : 'other'

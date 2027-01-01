@@ -24,3 +24,16 @@ export const containerLabelMaxChars = 1000
 export const containerItemsMax = 16
 /** 컨테이너 하나의 포트 줄 수(이어진 번호는 한 줄) */
 export const containerPortsMax = 64
+
+/** 관리자 권한으로 열어 둔 통로에 이만큼 낱말이 없으면 서버의 글이 스스로 끝난다(초). 이 PC가 말없이 사라져도 root의 글이 남지 않게 */
+export const containerPipeIdleSec = 5 * 60
+/** 다음에 읽을 때까지가 위의 시간에서 이만큼 모자란 것보다 길면 통로를 먼저 닫는다(ms) */
+export const containerPipeIdleMarginMs = 10_000
+/** 서버가 통로를 끊은 것을 이만큼 지나면 잊는다(ms). 그 안에 또 끊으면 다시 여는 것을 점점 뜸하게 */
+export const containerPipeDropForgetMs = 30 * 60_000
+/** 아무도 보지 않은 지 이만큼이면 통로를 닫는다(ms). 탭을 오갈 때마다 sudo 기록이 남지 않게 바로 닫지 않는다 */
+export const containersIdleCloseMs = 60_000
+/** 읽을 수 없는 서버(Docker 없음, 꺼짐, 권한 없음)를 보는 동안 다시 알아보는 간격(ms) */
+export const containersRecheckMs = 60_000
+/** 돌아왔을 때 앞의 읽기에서 이만큼은 지나야 다시 읽는다(ms) */
+export const containersMinGapMs = 2_000

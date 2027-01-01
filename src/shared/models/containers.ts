@@ -71,13 +71,34 @@ export type DockerUnavailable =
   | { state: 'remote'; over: 'ssh' | 'tcp' }
 
 /**
- * 읽지 못한 것. resting은 앞에서 시간을 넘겨 쉬는 중이라 보내지 않은 것.
+ * 읽지 못한 것. resting은 앞에서 안 된 뒤 쉬는 중이라 보내지 않은 것. no-timeout은 서버에 timeout 명령이 없어
+ * 관리자 권한의 통로를 열지 않은 것.
  * timeout·failed는 앞의 값을 두면 된다
  */
-export type ContainersFailure = { state: 'failed'; why: 'timeout' | 'resting' | 'lost' | 'too-big' | 'failed' }
+export type ContainersFailure = { state: 'failed'; why: 'timeout' | 'resting' | 'lost' | 'too-big' | 'no-timeout' | 'failed' }
 
 export type ContainerList =
   /** capped: 컨테이너가 상한보다 많아 다 읽지 않았다. root: 관리자 권한으로 읽었다 */
   { state: 'ok'; client: string; server: string; root: boolean; containers: Container[]; capped?: true } | DockerUnavailable | ContainersFailure
 
 export type ContainerUsages = { state: 'ok'; usage: ContainerUsage[] } | DockerUnavailable | ContainersFailure
+
+/** 화면이 보는 서버 하나의 컨테이너. 컨테이너 탭과 개요의 카드가 같이 쓴다 */
+export interface ContainersView {
+  /** 마지막으로 읽은 목록. 지금 못 읽어도(problem) 앞의 것을 둔다 */
+  containers?: Container[]
+  /** containers를 읽은 때(ms) */
+  readAt?: number
+  /** 컨테이너가 상한보다 많아 일부만 */
+  capped?: true
+  /** 컨테이너 번호마다. 목록에 있고 도는 것만 */
+  usage?: Record<string, ContainerUsage>
+  usageAt?: number
+  /** 지금 못 읽는 까닭 */
+  problem?: DockerUnavailable | ContainersFailure
+  /** 관리자 권한으로 읽는다 */
+  root?: boolean
+}
+
+/** 보는 곳. tab은 컨테이너 탭(자주 읽고 사용량도), summary는 개요의 카드(평소 간격으로 목록만) */
+export type ContainersWatchKind = 'tab' | 'summary'

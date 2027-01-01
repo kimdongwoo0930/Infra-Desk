@@ -2,6 +2,7 @@
 // 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
 import type { Container, ContainerUsage } from '../../shared/models/containers'
 import type { DockerPlaces } from '../commands/containers/places'
+import type { PipeLimits } from '../commands/containers/common/session'
 import type { Script } from '../commands/run'
 
 /** 알아본 것 */
@@ -16,8 +17,8 @@ export interface Probe {
   host?: string
   client?: string
   server?: string
-  /** slow는 서버에서 시간을 넘겨 끝낸 것 */
-  why?: 'denied' | 'down' | 'slow' | 'other'
+  /** slow는 서버에서 시간을 넘겨 끝낸 것. no-timeout은 timeout이 없어 통로를 열지 않은 것 */
+  why?: 'denied' | 'down' | 'slow' | 'no-timeout' | 'other'
 }
 
 export interface Listed {
@@ -36,6 +37,8 @@ export interface ContainerTool {
   probe(places: DockerPlaces, host?: string): Script
   list(path: string, host: string, places: DockerPlaces): Script
   stats(path: string, host: string, places: DockerPlaces): Script
+  /** root로 열어 두는 통로의 글. 첫 답은 probe의 것이고, 그 뒤는 낱말마다 list·stats의 것 */
+  pipe(places: DockerPlaces, limits?: PipeLimits): Script
   /** 답이 끝까지 오지 않았으면 undefined */
   readProbe(stdout: string): Probe | undefined
   readList(stdout: string): Listed | undefined

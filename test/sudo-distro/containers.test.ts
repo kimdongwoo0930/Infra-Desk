@@ -2,7 +2,7 @@
 // 견본 컨테이너는 러너에서 띄우고 끝나면 지운다. 리눅스의 GitHub에서만: 다른 곳에서는 docker를 부르지 않는다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from 'node:net'
 import { join } from 'node:path'
@@ -86,7 +86,7 @@ async function ready(t: TestContext, user: string) {
   const server = { id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user } as Server
   const reader = createContainerReader({ server, connection: opened.connection, places: dockerPlaces(false), admin, log })
   t.after(() => reader.close())
-  return { reader, logged, connection: opened.connection }
+  return { reader, logged, admin, connection: opened.connection }
 }
 
 const byName = (list: ContainerList, name: string): Container => {
@@ -151,6 +151,32 @@ test('묻지 않는 sudo: root로 읽는다', { skip: off }, async (t) => {
   const used = await reader.usage()
   assert.ok(used.state === 'ok', JSON.stringify(used))
   quiet(got, used, logged)
+})
+
+/** 통로의 글이 남긴 프로세스: 낱말을 기다리는 것(timeout과 읽는 셸)과 root의 셸 */
+const piped = (): string[] =>
+  readdirSync('/proc')
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((pid) => {
+      try {
+        const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+        return /IFS= read -r l|idr_s=/.test(line) ? [`${pid} ${line.slice(0, 80)}`] : []
+      } catch {
+        return []
+      }
+    })
+
+// dash, bash, busybox(alpine의 sh와 timeout)에서 같은 글이 돈다
+test('통로: 목록 세 번과 사용량 한 번에 sudo 한 번, 닫으면 남는 것이 없다', { skip: off }, async (t) => {
+  const { reader, logged, admin } = await ready(t, 'idnopass')
+  for (let i = 0; i < 3; i++) same(await reader.list(), true)
+  const used = await reader.usage()
+  assert.ok(used.state === 'ok' && used.usage.length > 0, JSON.stringify(used))
+  assert.equal(logged.filter((entry) => entry.label === '관리자 권한으로 컨테이너 읽는 통로 열기').length, 1, JSON.stringify(logged.map((e) => e.label)))
+  assert.ok(piped().length >= 2, '기다리는 통로가 보이지 않아요')
+  admin.forgetAll()
+  for (let i = 0; i < 50 && piped().length > 0; i++) await sleep(100)
+  assert.deepEqual(piped(), [])
 })
 
 test('docker 그룹의 계정: 그대로 읽고 사용량도', { skip: off }, async (t) => {
