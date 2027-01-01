@@ -9,7 +9,7 @@ import { createContainerViews } from '../../src/main/ipc/containerHandlers'
 import { createContainersWatch } from '../../src/main/containers/watch'
 import { alwaysMasked } from '../../src/shared/rules/env'
 import { cleanLine } from '../../src/shared/rules/logs'
-import { tempDir } from '../helpers/temp'
+import { tempDir, unixModes } from '../helpers/temp'
 import { listed, setup, skip } from './setup'
 import { ID, line } from './samples'
 
@@ -148,7 +148,8 @@ test('저장: <이름>-<날짜>-<시각>.log, 같은 이름이면 번호, 있는
   // Windows의 경로는 \\라 조각으로 견준다
   assert.equal(basename(dirname(first)), 'down')
   assert.equal(basename(first), 'web_.._x-20270102-030405.log')
-  assert.equal(statSync(first).mode & 0o777, 0o600)
+  // Windows는 권한이 0666으로 보인다
+  if (unixModes) assert.equal(statSync(first).mode & 0o777, 0o600)
   const second = await saveLog(folder, 'web/../x', 'two\n', 'linux', now)
   assert.match(second, /030405 \(1\)\.log$/)
   assert.equal(readFileSync(first, 'utf8'), 'one\n')

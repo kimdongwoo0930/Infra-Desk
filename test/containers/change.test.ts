@@ -10,12 +10,12 @@ import type { CommandEntry } from '../../src/main/log/record'
 import { createContainerViews } from '../../src/main/ipc/containerHandlers'
 import type { ContainerChange, ContainersView } from '../../src/shared/models/containers'
 import { carriesAccess, changesOf, neededBy } from '../../src/shared/rules/containers'
-import { fakeDocker } from '../helpers/fake-docker'
 import { listed, setup, skip } from './setup'
 import { ID, line } from './samples'
 
 test('글은 세 낱말과 16진수 64자로만 만들어진다. 읽는 통로의 낱말은 그대로', () => {
-  const { places } = fakeDocker()
+  // 글만 본다. 가짜 docker는 Windows에서 만들지 못한다
+  const places = { dirs: ['/usr/bin'], system: ['/usr/bin'], rootSocket: '/var/run/docker.sock', owners: [0] }
   const make = (change: string, id: string): string => containerChangeScript('/x/docker', 'unix:///s', places, { change: change as ContainerChange, id, name: 'web' }).script
   for (const change of ['start', 'stop', 'restart']) assert.match(make(change, ID(1)), new RegExp(`"\\$d" -H "\\$h" ${change} ${ID(1)} `))
   for (const change of ['rm', 'kill', 'pause', 'stop; rm -rf /', 'toString', '__proto__']) assert.throws(() => make(change, ID(1)), change)
