@@ -63,7 +63,7 @@ export function Containers({ server }: { server: Server }) {
     const next = follow(picked, containers)
     if (!next) {
       pick(server.id, undefined)
-      notify({ tag: `container-gone:${server.id}`, tone: 'warning', title: `${shortName(revealed(picked.name))}이 없어졌어요` })
+      notify({ tag: `container-gone:${server.id}`, tone: 'warning', title: `${shortName(revealed(picked.name))} 컨테이너가 없어졌어요` })
     } else if (next.id !== picked.id || next.name !== picked.name) pick(server.id, next)
   }, [containers, picked, server.id])
 
@@ -110,7 +110,7 @@ export function Containers({ server }: { server: Server }) {
   } else if (containers.length === 0) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
   } else if (!chosen) {
-    body = <div className="@container min-h-0 flex-1 overflow-auto">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
+    body = <div className="@container relative min-h-0 flex-1 overflow-auto">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
   } else if (split) {
     body = (
       <div className="flex min-h-0 flex-1">
@@ -124,7 +124,7 @@ export function Containers({ server }: { server: Server }) {
             <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />
             <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="relative min-h-0 flex-1 overflow-auto">
             <Info container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} server={server} />
           </div>
         </section>
@@ -145,7 +145,7 @@ export function Containers({ server }: { server: Server }) {
           <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />
         </div>
         {siblings && siblings.containers.length > 1 && (
-          <nav aria-label="같은 스택" className="flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
+          <nav aria-label="같은 스택" className="relative flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
             <span title={revealed(siblings.title)} className="mr-1 max-w-40 truncate text-small text-ink-muted">
               {revealed(siblings.title)}
             </span>
@@ -157,7 +157,7 @@ export function Containers({ server }: { server: Server }) {
             ))}
           </nav>
         )}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="relative min-h-0 flex-1 overflow-auto">
           <Info container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} server={server} />
         </div>
       </div>
@@ -176,7 +176,7 @@ export function Containers({ server }: { server: Server }) {
             실행 {runningCount(containers)} / {containers.length}
           </span>
         )}
-        {view?.root && containers && (
+        {view?.root && containers && !stale && (
           <Tip text="관리자 권한으로 읽고 있어요">
             <span tabIndex={0} role="img" aria-label="관리자 권한으로 읽고 있어요" className="flex text-ink-muted">
               <ShieldCheck aria-hidden="true" className="size-3.5" />
@@ -220,7 +220,7 @@ function useWide(): [boolean, (element: HTMLElement | null) => void] {
 
 function Side({ stacks, view, chosen, stale, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; stale: boolean; onPick: (c: Container) => void }) {
   return (
-    <nav data-side aria-label="컨테이너 목록" className="w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
+    <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
       {stacks.map((stack) => (
         <section key={stack.project ?? ''}>
           <h2 title={revealed(stack.title)} className="mx-2 mt-2.5 mb-1 truncate text-caption font-semibold text-ink-muted">

@@ -35,6 +35,8 @@ const None = () => <span className="text-ink-muted">없음</span>
 export function Info({ container, usage, now, stale, server }: { container: Container; usage: ContainerUsage | undefined; now: number; stale: boolean; server: Server }) {
   const { compose } = container
   const ports = portItems(container.ports)
+  // 도는 컨테이너의 끝난 때는 앞의 실행의 것이라 꺼진 것만
+  const finished = container.state === 'exited' || container.state === 'dead' ? container.finishedAt : undefined
   // 거르거나 자른 경로는 서버의 파일과 다를 수 있어 열지 않는다
   const openable = features.editor && !container.cut
   return (
@@ -44,6 +46,7 @@ export function Info({ container, usage, now, stale, server }: { container: Cont
           <span className={cx(lookOf(container) === 'problem' && !stale && 'text-warning')}>{stateText(container, now)}</span>
         </Row>
         <Row label="시작한 때">{container.startedAt === undefined ? <None /> : clock(container.startedAt)}</Row>
+        {finished !== undefined && <Row label="꺼진 때">{`${clock(finished)} · 종료 코드 ${container.exitCode}`}</Row>}
         <Row label="재시작 정책">
           {POLICIES[container.restartPolicy] ?? '모름'}
           <span className="text-small text-ink-muted"> · 지금까지 {container.restarts}번</span>
@@ -77,7 +80,7 @@ export function Info({ container, usage, now, stale, server }: { container: Cont
               </ul>
             )}
           </Row>
-          <Row label="기대는 것">{compose.dependsOn.length === 0 ? <None /> : revealed(compose.dependsOn.map((d) => d.service).join(', '))}</Row>
+          <Row label="필요한 서비스">{compose.dependsOn.length === 0 ? <None /> : revealed(compose.dependsOn.map((d) => d.service).join(', '))}</Row>
         </Block>
       )}
       <Block title="포트와 네트워크">
