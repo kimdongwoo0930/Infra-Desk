@@ -13,6 +13,8 @@ import { containerListScript, containerStatsScript } from '../../src/main/comman
 import { dockerPlaces } from '../../src/main/commands/containers/places'
 import { runScript, type Script } from '../../src/main/commands/run'
 import { createContainerReader } from '../../src/main/containers/reader'
+import { createContainerShells } from '../../src/main/containers/shells'
+import type { ContainersWatch } from '../../src/main/containers/watch'
 import { createEnvViews } from '../../src/main/containers/envViews'
 import { createLogStreams } from '../../src/main/containers/logStreams'
 import type { CommandEntry } from '../../src/main/log/record'
@@ -21,7 +23,7 @@ import { openVerified } from '../../src/main/ssh/connection/client'
 import type { Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
-import { linux, SERVER_KEY, SERVER_PORT, skip } from './at'
+import { linux, SERVER_KEY, SERVER_PORT, skip, SUDO_PASSWORD } from './at'
 
 const off = skip || !linux
 const IMAGE = 'alpine:3'
@@ -344,3 +346,93 @@ for (const user of ['iddocker', 'idnopass']) {
     assert.ok(!JSON.stringify(logged).includes('idr-log-one'))
   })
 }
+
+/** 컨테이너 안에서 처음의 것 말고 도는 프로세스. 러너에서 본다 */
+const inside = (name: string): string[] => docker('top', name, '-eo', 'pid,args').split('\n').slice(1).filter((line) => !/sleep 900|sleep 901/.test(line))
+/** 서버에 남은 docker 클라이언트 */
+const clients = (): string[] =>
+  readdirSync('/proc')
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((pid) => {
+      try {
+        const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+        return / exec (-it )?/.test(line) && line.includes('docker.sock') ? [`${pid} ${line.slice(0, 120)}`] : []
+      } catch {
+        return []
+      }
+    })
+
+const untilTrue = async (check: () => boolean, ms = 10_000): Promise<boolean> => {
+  for (let i = 0; i < ms / 100 && !check(); i++) await sleep(100)
+  return check()
+}
+
+test('시작·정지·재시작: docker 그룹의 계정과 비밀번호를 묻는 sudo', { skip: off }, async (t) => {
+  run('idr-change', [], 'sh', '-c', 'trap "exit 0" TERM; sleep 900 & wait')
+  const state = (): string => docker('inspect', '--format', '{{.State.Status}}', 'idr-change')
+  for (const user of ['iddocker', 'idadmin']) {
+    const { reader, admin } = await ready(t, user)
+    if (user === 'idadmin') assert.equal((await reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
+    const id = byName(await reader.list(), 'idr-change').id
+    const change = (kind: 'start' | 'stop' | 'restart') => reader.change({ change: kind, id, name: 'idr-change' })
+    assert.deepEqual(await change('stop'), { state: 'done' })
+    assert.equal(state(), 'exited')
+    assert.deepEqual(await change('start'), { state: 'done' })
+    assert.equal(state(), 'running')
+    assert.deepEqual(await change('restart'), { state: 'done' })
+    assert.equal(state(), 'running')
+    admin.forgetAll()
+  }
+})
+
+test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안과 서버에 남는 것이 없다', { skip: off }, async (t) => {
+  docker('pull', '-q', 'bash:5')
+  docker('run', '-d', '--name', 'idr-bash', '--label', LABEL, 'bash:5', 'sleep', '901')
+  run('idr-noshell', [], 'sh', '-c', 'rm /bin/sh; exec sleep 900')
+  await sleep(1000)
+  for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+    const { reader, admin, connection, logged } = await ready(t, user)
+    if (user === 'idadmin') assert.equal((await reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
+    const list = await reader.list()
+    const watch = { view: () => (list.state === 'ok' ? list : {}), shell: () => reader.shell() } as unknown as ContainersWatch
+    const shells = createContainerShells({ watch: () => watch, admin })
+    const server = { id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user } as Server
+    for (const name of ['idr-bash', 'idr-run', 'idr-noshell']) {
+      const got = await shells.open(server, connection, byName(list, name).id, { cols: 80, rows: 24 }, () => true)
+      assert.ok('channel' in got, `${user} ${name}: ${'problem' in got ? got.problem : 'refused'}`)
+      let text = ''
+      let closed = false
+      got.channel.on('data', (data: Buffer) => (text += data.toString()))
+      got.channel.on('close', () => (closed = true))
+      got.channel.resume()
+      if (name === 'idr-noshell') {
+        assert.ok(await untilTrue(() => closed), `${user} ${name}: 끝나지 않아요 ${JSON.stringify(text)}`)
+        console.log(user, name, JSON.stringify(text))
+        assert.match(text, /executable file|no such file|not found/i)
+        continue
+      }
+      got.channel.write('echo idr-$((40+2)) ${BASH_VERSION:+bash}; sleep 500 &\n')
+      assert.ok(await untilTrue(() => /idr-42/.test(text)), `${user} ${name}: ${JSON.stringify(text)}`)
+      assert.equal(/idr-42 bash/.test(text), name === 'idr-bash', JSON.stringify(text))
+      // 비밀번호와 sudo의 물음은 화면에 없다
+      assert.ok(!text.includes(SUDO_PASSWORD) && !text.includes('infradesk'), JSON.stringify(text))
+      assert.ok(inside(name).length >= 1, inside(name).join('\n'))
+      // 탭을 닫은 것
+      got.channel.close()
+      const gone = await untilTrue(() => inside(name).length === 0 && clients().length === 0)
+      console.log(user, name, '닫은 뒤 컨테이너 안:', JSON.stringify(inside(name)), '서버:', JSON.stringify(clients()))
+      assert.ok(gone, `${user} ${name}: 남았어요 ${inside(name).join(' | ')} ${clients().join(' | ')}`)
+    }
+    // exit하면 채널이 끝난다(서버의 셸로 떨어지지 않는다)
+    const got = await shells.open(server, connection, byName(list, 'idr-run').id, { cols: 80, rows: 24 }, () => true)
+    assert.ok('channel' in got)
+    let closed = false
+    got.channel.on('data', () => {})
+    got.channel.on('close', () => (closed = true))
+    got.channel.resume()
+    got.channel.write('exit\n')
+    assert.ok(await untilTrue(() => closed))
+    assert.ok(!JSON.stringify(logged).includes(SUDO_PASSWORD))
+    admin.forgetAll()
+  }
+})

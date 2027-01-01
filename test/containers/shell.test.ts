@@ -64,7 +64,9 @@ test('일반 권한: tty가 있는 docker exec이고, exit하면 채널이 끝�
   await heard.closed
   assert.equal(heard.code(), 3)
   const call = docker.calls().find((line) => line.includes(' exec '))!
-  assert.match(call, new RegExp(`^user\\|.*exec -it -e TERM=xterm-256color ${ID(1)} sh -c `))
+  assert.match(call, new RegExp(`^user\\|.*exec -it -e TERM=xterm-256color -e IDR_SHELL=[0-9a-f]{32} ${ID(1)} sh -c `))
+  // exit으로 끝난 것은 더 하지 않는다
+  assert.equal(docker.calls().filter((line) => line.includes(' exec ')).length, 1)
 })
 
 test('sudo: 기억한 비밀번호를 물음 뒤에 보내고, 비밀번호와 물음은 화면에 가지 않는다', { skip }, async (t) => {
@@ -99,3 +101,19 @@ test('NOPASSWD sudo는 묻지 않고 연다', { skip }, async (t) => {
   assert.equal(sudo.received().length, 0)
   got.channel.close()
 })
+
+for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
+  test(`${name}: 셸이 도는 채로 닫으면 컨테이너 안에 남은 셸을 끝낸다`, { skip }, async (t) => {
+    const { open, docker } = await ready(t, { mode: 'nopasswd' }, denied)
+    const got = await open()
+    assert.ok('channel' in got)
+    const heard = listen(got.channel)
+    await heard.until('box tty')
+    got.channel.close()
+    const calls = () => docker.calls().filter((line) => line.includes(' exec '))
+    for (let i = 0; i < 500 && calls().length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    const mark = /IDR_SHELL=([0-9a-f]{32})/.exec(calls()[0]!)![1]!
+    assert.equal(calls().length, 2, calls().join('\n'))
+    assert.match(calls()[1]!, new RegExp(`exec ${ID(1)} sh -c for p in /proc/.*IDR_SHELL=${mark}`))
+  })
+}

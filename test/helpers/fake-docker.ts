@@ -41,6 +41,8 @@ case $1 in
     echo "$2" ;;
   exec)
     # 컨테이너 셸인 척: 줄을 받아 되돌려주고 exit이면 3으로 끝난다
+    # -it가 아니면 끊긴 뒤에 남은 셸을 끝내는 것
+    [ "$2" = -it ] || exit 0
     echo $$ >> "$box/exec-pid"
     if [ -t 0 ]; then echo "box tty $4"; else echo 'box no-tty'; fi
     while IFS= read -r line; do case $line in exit) exit 3 ;; esac; echo "got $line"; done ;;

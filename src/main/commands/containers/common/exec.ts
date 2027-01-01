@@ -1,5 +1,7 @@
 // 컨테이너 안의 셸. pty가 있는 채널에 이 글을 띄우면 그 채널이 곧 컨테이너의 셸이다(exit하면 채널이 끝난다).
-// 시작 표시 앞의 글(로그인 셸의 말, sudo의 물음)은 화면에 보내지 않는다. tmux를 쓰지 않아 탭을 닫으면 남는 셸이 없다
+// 시작 표시 앞의 글(로그인 셸의 말, sudo의 물음)은 화면에 보내지 않는다. tmux를 쓰지 않는다.
+// docker는 exec를 띄운 쪽이 끊겨도 컨테이너 안의 셸을 남긴다. 그래서 터미널이 끊긴 것(HUP)을 받으면 그 셸을 끝낸다
+import { randomBytes } from 'node:crypto'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import { asRoot, type Marks } from '../../files/common/admin'
@@ -16,7 +18,27 @@ const check = (id: string): void => {
   if (!ID.test(id)) throw new TypeError('셸을 열 수 없는 값이에요')
 }
 
-const exec = (docker: string, host: string, id: string): string => `exec ${docker} -H ${host} exec -it -e TERM=${TERM} ${id} sh -c ${shQuoted(INSIDE)}`
+/** 컨테이너 안에서: 표시를 가진 프로세스(그 셸과 거기서 띄운 것)에 HUP. 터미널을 닫은 것과 같아 nohup한 것은 남는다 */
+const ending = (mark: string): string => `for p in /proc/[0-9]*; do tr '\\0' '\\n' < "$p/environ" 2>/dev/null | grep -qx ${shQuoted(`IDR_SHELL=${mark}`)} && kill -HUP "\${p#/proc/}" 2>/dev/null; done`
+
+/**
+ * 컨테이너의 셸을 띄우고 기다린다. 끊겨서 끝났으면 남은 셸을 끝낸다. sudo가 이 프로세스 묶음을 마저 죽여도 돌게
+ * setsid가 있으면 따로 띄운다
+ */
+function session(docker: string, host: string, id: string): string[] {
+  const mark = randomBytes(16).toString('hex')
+  const call = `${docker} -H ${host} exec`
+  return [
+    'idr_hup=',
+    "trap 'idr_hup=1' HUP TERM",
+    `${call} -it -e TERM=${TERM} -e IDR_SHELL=${mark} ${id} sh -c ${shQuoted(INSIDE)}`,
+    'idr_rc=$?',
+    'idr_s=',
+    'command -v setsid >/dev/null 2>&1 && idr_s=setsid',
+    `if [ -n "$idr_hup" ]; then ( trap '' HUP TERM INT; exec $idr_s ${call} ${id} sh -c ${shQuoted(ending(mark))} ) </dev/null >/dev/null 2>&1 & fi`,
+    'exit $idr_rc'
+  ]
+}
 
 /** docker가 비었으면(믿을 수 없는 것) 까닭을 적고 끝낸다 */
 const refuse = (marker: string): string => `if [ -z "$d" ]; then printf '%s' ${shQuoted(marker)}; echo ${shQuoted(UNTRUSTED_TEXT)}; exit 1; fi`
@@ -26,7 +48,7 @@ const meta = { label: '컨테이너 셸 열기', requester: 'user', risk: 'chang
 /** 일반 권한(root로 로그인한 것도) */
 export function containerShellScript(docker: string, host: string, places: DockerPlaces, id: string, marker: string): Script {
   check(id)
-  return { ...meta, script: [...setup(places), ...use(docker, host, places), refuse(marker), `printf '%s' ${shQuoted(marker)}`, exec('"$d"', '"$h"', id)].join('\n') + '\n' }
+  return { ...meta, script: [...setup(places), ...use(docker, host, places), refuse(marker), `printf '%s' ${shQuoted(marker)}`, ...session('"$d"', '"$h"', id)].join('\n') + '\n' }
 }
 
 /**
@@ -40,7 +62,7 @@ export function containerShellAsRoot(sudo: string, docker: string, places: Docke
     'unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION',
     'DOCKER_CONFIG=/var/empty/infradesk-none',
     'export DOCKER_CONFIG',
-    exec(shQuoted(docker), shQuoted(`unix://${places.rootSocket}`), id)
+    ...session(shQuoted(docker), shQuoted(`unix://${places.rootSocket}`), id)
   ].join('; ')
   return {
     ...meta,
