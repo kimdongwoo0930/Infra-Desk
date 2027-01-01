@@ -11,6 +11,6 @@ import type { TerminalSupport } from './terminal'
 export const features: Features = ALL_FEATURES
 export const api: InfraDeskApi = createMockApi()
 const leftovers = mockLeftovers()
-export const terminalSupport: TerminalSupport | null = { open: (serverId, from) => mockShell(serverId, from.key, leftovers), forget: () => {}, leftovers, Debug: SentLog }
+export const terminalSupport: TerminalSupport | null = { open: (serverId, from) => mockShell(serverId, from.key, leftovers, Boolean(from.container)), forget: () => {}, leftovers, Debug: SentLog }
 
 window.dev?.onScenario(applyScenario)

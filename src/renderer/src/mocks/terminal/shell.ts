@@ -36,7 +36,7 @@ const LOG = [
 ]
 
 /** left, left2를 치면 그 서버의 알림이 뜬다. 진짜에서는 main이 서버를 보고 정한다 */
-export function mockShell(serverId = '', key?: string, leftovers?: MockLeftovers): MockShell {
+export function mockShell(serverId = '', key?: string, leftovers?: MockLeftovers, box = false): MockShell {
   let sink: TerminalSink | undefined
   /** 끊겨도 남는 화면. tmux처럼 */
   let kept = ''
@@ -120,7 +120,7 @@ export function mockShell(serverId = '', key?: string, leftovers?: MockLeftovers
     async open(_size, listener) {
       const fresh = !sink
       sink = listener
-      const mode = { kind: 'tmux', resumed: resumable } as const
+      const mode = box ? ({ kind: 'box' } as const) : ({ kind: 'tmux', resumed: resumable } as const)
       if (!fresh) return { ok: true, mode }
       sink.mode?.(mode)
       if (resumable) {
