@@ -14,6 +14,7 @@ export function createRest(now: () => number = () => performance.now()) {
   let fails = 0
   let rootUntil = 0
   let rootProblem: DockerUnavailable | ContainersFailure | undefined
+  let heldBack = false
   return {
     resting: (): boolean => now() < until,
     slow(): void {
@@ -37,7 +38,13 @@ export function createRest(now: () => number = () => performance.now()) {
       rootProblem = problem
       rootUntil = now() + Math.min(containerRootRetryMaxMs, containerRootRetryMs * 2 ** fails++)
     },
+    /** 기억한 비밀번호를 보냈는데 끝이 안 좋았다. 저절로 다시 보내지 않는다(휴대폰 승인 알림이 되풀이될 수 있다) */
+    passwordFailed(): void {
+      heldBack = true
+    },
+    passwordHeldBack: (): boolean => heldBack,
     rootWorked(): void {
+      heldBack = false
       fails = 0
       rootUntil = 0
     },
@@ -45,6 +52,7 @@ export function createRest(now: () => number = () => performance.now()) {
     rootBlocked: () => (now() < rootUntil ? rootProblem : undefined),
     /** 사용자가 [다시 확인]을 눌렀다. 쉬는 것을 모두 풀고 바로 한 번 해 본다. 또 안 되면 다시 쉬고, 앞보다 짧아지지 않는다 */
     retry(): void {
+      heldBack = false
       until = 0
       cutUntil = 0
       rootUntil = 0

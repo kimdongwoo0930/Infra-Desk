@@ -16,9 +16,12 @@ export type SudoFailure =
 
 export class SudoError extends Error {
   readonly kind: SudoFailure
-  constructor(kind: SudoFailure) {
+  /** 비밀번호를 보낸 뒤에 안 됐다 */
+  readonly sent: boolean
+  constructor(kind: SudoFailure, sent = false) {
     super(kind)
     this.kind = kind
+    this.sent = sent
   }
 }
 
@@ -77,7 +80,7 @@ export async function launch<T>(
       } catch {
         // 이미 끊긴 연결
       }
-      reject(new SudoError(kind))
+      reject(new SudoError(kind, sent))
     }
     const onErr = (data: Buffer): void => {
       if (done) return
@@ -103,7 +106,7 @@ export async function launch<T>(
         resolve({ value: started(channel, out.subarray(at + marks.started.length)), asked: sent })
       } catch {
         channel.close()
-        reject(new SudoError('failed'))
+        reject(new SudoError('failed', sent))
       }
     }
     // 종료 코드 없이 닫힌 것은 연결이 끊긴 것

@@ -7,6 +7,7 @@ import {
   ipcMain,
   nativeTheme,
   session,
+  webContents,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type WebContents
@@ -78,7 +79,7 @@ app.on('second-instance', () => {
 })
 
 // 창을 만들기 전에 읽는다
-const services = createServices(() => applyTheme(savedTheme()))
+const services = createServices(() => applyTheme(savedTheme()), (owner) => justPressed(owner))
 const savedTheme = (): ThemeName => services.data.settings.get().general.theme ?? 'dark'
 
 const RENDERER_DIR = join(__dirname, '../renderer')
@@ -121,6 +122,16 @@ function handleZoom(): void {
 }
 
 const pasteGates = new WeakMap<WebContents, ReturnType<typeof createPasteGate>>()
+// 붙여넣기와 같은 문지기를 따로 둔다. 여기서 본 것이 붙여넣기의 한 번을 쓰지 않게
+const pressGates = new WeakMap<WebContents, ReturnType<typeof createPasteGate>>()
+
+/** 그 창에 포커스가 있고 사용자가 방금 눌렀다 */
+function justPressed(owner: number): boolean {
+  const contents = webContents.fromId(owner)
+  if (!contents) return false
+  const focused = BrowserWindow.fromWebContents(contents)?.isFocused() === true
+  return pressGates.get(contents)?.take(focused) === true
+}
 
 function handleEdit(): void {
   ipcMain.on(IPC.edit, (event, command: unknown) => {
@@ -258,7 +269,12 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault())
   const gate = createPasteGate()
   pasteGates.set(contents, gate)
-  contents.on('input-event', (_input, { type }) => gate.saw(type))
+  const pressGate = createPasteGate()
+  pressGates.set(contents, pressGate)
+  contents.on('input-event', (_input, { type }) => {
+    gate.saw(type)
+    pressGate.saw(type)
+  })
   // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인과 키 추가는 볼 사람이 없다
   const { id } = contents
   const cancelChecks = (): void => {
@@ -267,6 +283,7 @@ app.on('web-contents-created', (_event, contents) => {
     services.terminals.closeOwner(id)
     services.monitorViews.closeOwner(id)
     services.containerViews.closeOwner(id)
+    services.portAsks.closeOwner(id)
     services.transfers.lookCancelAll()
   }
   contents.on('did-start-navigation', (details) => {

@@ -269,8 +269,13 @@ test('잠금이 풀린 소식을 놓쳐도 [다시 확인]이나 비밀번호가
     want('summary')
     await pass(60_000)
     assert.deepEqual(reads(took()), [])
+    // main이 방금 누른 것을 보지 못했으면 아무것도 하지 않는다
     if (act === 'refresh') await watch.refresh('a')
-    else assert.ok((await watch.unlock('a', Buffer.from('x'))).ok)
+    else assert.ok(!(await watch.unlock('a', Buffer.from('x'))).ok)
+    await pass(5000)
+    assert.deepEqual(reads(took()), [])
+    if (act === 'refresh') await watch.refresh('a', true)
+    else assert.ok((await watch.unlock('a', Buffer.from('x'), true)).ok)
     await pass(5000)
     assert.ok(reads(took()).length >= 2)
   }

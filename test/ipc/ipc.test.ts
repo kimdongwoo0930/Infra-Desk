@@ -15,6 +15,7 @@ import { INVOKE } from '../../src/shared/bridge/bridge'
 import { quitChannels } from '../../src/main/quit/channels'
 import { monitorChannels, portChannels } from '../../src/main/ipc/monitorHandlers'
 import { containerChannels } from '../../src/main/ipc/containerHandlers'
+import { createAsks } from '../../src/main/ipc/asks'
 import { transferChannels } from '../../src/main/ipc/transferHandlers'
 import { tempDir } from '../helpers/temp'
 
@@ -150,4 +151,16 @@ test('열린 포트의 비밀번호: 모르는 서버, 빈 것, 긴 것, 줄바�
   assert.deepEqual(got, [])
   unlock('a', 'pw')
   assert.deepEqual(got, ['pw'])
+})
+
+test('비밀번호를 확인하는 중에 그 창이 새로 읽히면 그만둔다. 다른 창의 것과 끝난 것은 두고', async () => {
+  const cancelled: string[] = []
+  const asks = createAsks((id) => cancelled.push(id))
+  let finish: () => void = () => {}
+  await asks.track(1, 'done', () => 'x')
+  const waiting = [asks.track(1, 'a', () => new Promise<void>((resolve) => (finish = resolve))), asks.track(2, 'b', () => new Promise<void>(() => {}))]
+  asks.closeOwner(1)
+  assert.deepEqual(cancelled, ['a'])
+  finish()
+  await waiting[0]
 })

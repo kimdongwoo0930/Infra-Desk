@@ -65,6 +65,9 @@ export function createContainerReader({ server, connection, places, admin, log, 
   let reopening: Promise<Found | Problem> | undefined
   /** 이 연결에서 마지막으로 안 된 관리자 권한의 결과. 있으면 여는 것을 적지 않고, 다른 결과일 때만 적는다 */
   let failedAs: string | undefined
+  /** 연결이 끊겼다. 그래서 안 된 것은 서버의 sudo 탓이 아니다 */
+  let gone = false
+  connection.onClose(() => (gone = true))
 
   /** 센 통로는 다시 세지 않는다 */
   const counted = new WeakSet<Pipe<WordPipe>>()
@@ -142,7 +145,19 @@ export function createContainerReader({ server, connection, places, admin, log, 
     release()
     const quiet = failedAs !== undefined
     const began = performance.now()
-    const opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, quiet, wanted: () => !stop.signal.aborted && (how?.wanted?.() ?? true) })
+    const wanted = (): boolean => !stop.signal.aborted && (how?.wanted?.() ?? true)
+    /** 조용히 연 것이 안 되면 이 PC에 남는 것이 없다. 결과가 달라질 때 한 줄 */
+    const note = (outcome: string): void => {
+      if (quiet && outcome !== failedAs) log.record({ server: target.server, requester: 'app', risk: 'read', label: '관리자 권한으로 컨테이너 읽기', command: outcome, result: 'refused', ms: Math.round(performance.now() - began) })
+      failedAs = outcome
+    }
+    let opened: Pipe<WordPipe>
+    try {
+      opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, quiet, wanted })
+    } catch (error) {
+      if (wanted() && !gone) note(error instanceof SudoError ? error.kind : 'failed')
+      throw error
+    }
     const got = await greet(opened.value)
     // 여는 사이에 이 reader를 닫았으면 남기지 않는다
     if (stop.signal.aborted) {
@@ -156,9 +171,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       rest.rootWorked()
       return got
     }
-    const outcome = got.state === 'failed' ? got.why : got.state
-    if (quiet && outcome !== failedAs) log.record({ server: target.server, requester: 'app', risk: 'read', label: '관리자 권한으로 컨테이너 읽기', command: outcome, result: 'refused', ms: Math.round(performance.now() - began) })
-    failedAs = outcome
+    note(got.state === 'failed' ? got.why : got.state)
     rest.rootFailed(got)
     opened.close('읽을 수 없음')
     return got
@@ -174,24 +187,45 @@ export function createContainerReader({ server, connection, places, admin, log, 
     return 'state' in probe ? probe : judge(probe, true)
   }
 
+  const needsPassword = (): DockerUnavailable => ({ state: 'denied', sudo: 'password' })
+
+  /** 쉬게 하고 그 결과를 돌려준다 */
+  const restAfter = <T extends Problem>(problem: T): T => (rest.rootFailed(problem), problem)
+
+  /** 통로를 띄우지 못했다. 우리가 그만둔 것(잠금, 닫기)과 연결이 끊긴 것은 쉬지 않는다 */
+  async function broke(error: unknown): Promise<Problem> {
+    // 채널이 닫힌 것이 연결이 끊긴 알림보다 먼저 올 수 있다
+    await new Promise((resolve) => setImmediate(resolve))
+    if (stop.signal.aborted || gone) return failed('lost')
+    const how = error instanceof SudoError ? error : undefined
+    // 그사이 잠갔거나, sudo가 이제는 묻는 것이다(admin이 알아 둬서 다시 띄우지 않는다)
+    if (how?.kind === 'need-password') return needsPassword()
+    // 틀린 비밀번호. 또는 알아볼 때와 달리 띄우는 것은 거절하는 sudo
+    if (how?.kind === 'wrong') return restAfter(needsPassword())
+    // 비밀번호는 지우지 않는다(파일 저장은 됐던 것일 수 있다). 컨테이너만 사용자가 누를 때까지 보내지 않는다
+    if (how?.sent) {
+      rest.passwordFailed()
+      return needsPassword()
+    }
+    return restAfter(failed())
+  }
+
   /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
   async function elevate(): Promise<Found | Problem> {
+    if (rest.passwordHeldBack()) return needsPassword()
+    const blocked = rest.rootBlocked()
+    if (blocked) return blocked
     // 연결마다 한 번 본다. 앞의 연결에서 본 것으로 시작하지 않는다
     const able = await admin.probe(server, connection).catch(() => undefined)
     if (stop.signal.aborted) return failed('lost')
-    if (!able) return failed()
+    if (!able) return broke(undefined)
     if (able.uid === 0 || able.sudo === 'none') return { state: 'denied', sudo: 'none' }
     if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'denied', sudo: 'password' }
     if (rest.cut()) return failed('resting')
-    const blocked = rest.rootBlocked()
-    if (blocked) return blocked
     try {
       return await openPipe({ passive: true })
     } catch (error) {
-      if (stop.signal.aborted) return failed('lost')
-      // 기억한 것이 틀렸거나 이제는 묻는다
-      if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'denied', sudo: 'password' }
-      return failed()
+      return broke(error)
     }
   }
 

@@ -1,5 +1,6 @@
 // 모니터링을 화면에 잇는다. 어느 창이 무엇을 보고 있는지 여기서 알고, 가려지거나 접힌 창은 "보고 있다"에서 뺀다.
 // 바뀐 서버의 것만, 보이는 창에만 보낸다. monitor가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
+import { createAsks, type Asks } from './asks'
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../../shared/models/overview'
 import { secondMs } from '../../shared/config/time'
@@ -172,14 +173,14 @@ export function createMonitorViews({ monitor, ports = () => undefined, programs 
 export type MonitorViews = ReturnType<typeof createMonitorViews>
 
 /** [이름 보기]. 비밀번호의 모양은 파일 쪽(fileHandlers)과 같이 본다 */
-export const portChannels = (ports: () => PortsWatch | undefined, known: (id: unknown) => id is string) => {
+export const portChannels = (ports: () => PortsWatch | undefined, known: (id: unknown) => id is string, owner = 0, asks: Asks = createAsks((id) => ports()?.cancel(id))) => {
   const no = { ok: false as const, code: 'failed', message: '할 수 없어요' }
   return {
     [INVOKE.overviewPortNames]: (id: unknown) => (known(id) ? (ports()?.names(id) ?? no) : no),
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     [INVOKE.overviewPortUnlock]: (id: unknown, password: unknown) =>
       known(id) && typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password)
-        ? (ports()?.unlock(id, Buffer.from(password, 'utf8')) ?? no)
+        ? asks.track(owner, id, () => ports()?.unlock(id, Buffer.from(password, 'utf8')) ?? no)
         : no,
     [INVOKE.overviewPortCancel]: (id: unknown) => void (known(id) && ports()?.cancel(id))
   } satisfies Record<string, (...args: never[]) => unknown>

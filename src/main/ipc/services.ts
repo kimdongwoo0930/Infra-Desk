@@ -29,6 +29,7 @@ import { createMonitor, type Monitor } from '../monitoring/monitor'
 import { createReader } from '../monitoring/reader'
 import { createMonitorViews, monitorChannels, portChannels } from './monitorHandlers'
 import { createPortsWatch, type PortsWatch } from '../monitoring/ports/watch'
+import { createAsks } from './asks'
 import { createContainerViews, containerChannels } from './containerHandlers'
 import { createContainersWatch, type ContainersWatch } from '../containers/watch'
 import { createContainerReader } from '../containers/reader'
@@ -48,7 +49,8 @@ import { defaultAgentSocket } from '../ssh/connection/agent'
 import { createData, type DataService } from '../store/dataService'
 import { testCipher } from '../store/testCipher'
 
-export function createServices(onSettings: () => void) {
+/** pressed: 그 창에 포커스가 있고 사용자가 방금 눌렀는지(main이 본 입력) */
+export function createServices(onSettings: () => void, pressed: (owner: number) => boolean) {
   /** 화면이 아직 안 가져간 것 */
   let problems: Problem[] = []
   if (useTestCipher()) console.warn('시험용 암호화를 써요. 키체인은 쓰지 않아요')
@@ -243,7 +245,8 @@ export function createServices(onSettings: () => void) {
       const window = contents && BrowserWindow.fromWebContents(contents)
       return Boolean(window && window.isVisible() && !window.isMinimized())
     },
-    send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload)
+    send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload),
+    pressed
   })
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
@@ -396,9 +399,11 @@ export function createServices(onSettings: () => void) {
     }
   })
 
+  const portAsks = createAsks((id) => ports?.cancel(id))
+
   /** more: 창과 켜고 끄는 일처럼 index.ts가 갖고 있는 채널 */
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean, more: Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>>): void {
-    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner), ...containerChannels(containerViews, owner), ...portChannels(() => ports, (id): id is string => isId(id) && serverIds().includes(id)) })
+    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner), ...containerChannels(containerViews, owner), ...portChannels(() => ports, (id): id is string => isId(id) && serverIds().includes(id), owner, portAsks) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -434,5 +439,5 @@ export function createServices(onSettings: () => void) {
     }
   }
 
-  return { data, checks, pool, terminals, files, transfers, commandLog, history, monitorViews, containerViews, monitorPower, listen }
+  return { data, checks, pool, terminals, files, transfers, commandLog, history, monitorViews, containerViews, portAsks, monitorPower, listen }
 }

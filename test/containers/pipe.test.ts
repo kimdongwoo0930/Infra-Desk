@@ -1,6 +1,6 @@
 // 관리자 권한으로 열어 두는 통로: sudo는 한 번, 낱말 둘만, 닫으면 남는 것이 없다. 가짜 sudo·docker·id를 쓴다
 import assert from 'node:assert/strict'
-import { chmodSync } from 'node:fs'
+import { chmodSync, writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { containerPipeScript } from '../../src/main/commands/containers/common/session'
@@ -293,6 +293,70 @@ test('sudo가 여는 동안 닫으면 root에게 글을 보내지 않는다', { 
   assert.equal((await got).state, 'failed')
   await sleep(1500)
   assert.deepEqual(asRoot(docker.calls()), [])
+})
+
+/** 가짜 sudo의 글을 바꾼다: 알아보는 것(-n)은 되고, 띄우는 것은 body */
+const brokenSudo = (path: string, body: string, probe = 'exit 0'): void =>
+  writeFileSync(path, `#!/bin/sh\ndir=\${0%/*}\np=; n=\nwhile [ $# -gt 0 ]; do case $1 in -n) n=1 ;; -p) p=$2; shift ;; --) shift; break ;; -*) ;; *) break ;; esac; shift; done\n[ -n "$n" ] && { ${probe}; }\n${body}\n`, { mode: 0o755 })
+
+const failures: [string, string, object][] = [
+  ['띄우는 것만 거절(종료 코드 1)', 'exit 1', { state: 'denied', sudo: 'password' }],
+  ['신호로 죽음', 'kill -9 $$', { state: 'failed', why: 'failed' }],
+  ['답이 없음', 'exec sleep 2', { state: 'failed', why: 'failed' }]
+]
+for (const [name, body, expected] of failures) {
+  test(`통로를 띄우지 못해도 쉰다: ${name}`, { skip }, async (t) => {
+    let time = 0
+    const { sudo, reader, logged, launched } = await refused(t, { mode: 'nopasswd', now: () => time, admin: { waitMs: 800 } })
+    brokenSudo(sudo.path, body)
+    for (let i = 0; i < 5; i++) assert.deepEqual(await reader.list(), expected)
+    assert.equal(launched().length, 1)
+    const lines = logged.length
+    time += 2 * MINUTE
+    await reader.list()
+    assert.deepEqual([launched().length, logged.length], [2, lines])
+  })
+}
+
+test('조용히 연 것이 다르게 안 되면 한 줄 적는다', { skip }, async (t) => {
+  let time = 0
+  const { sudo, reader, logged } = await refused(t, { mode: 'nopasswd', now: () => time })
+  brokenSudo(sudo.path, 'exit 1')
+  await reader.list()
+  const lines = logged.length
+  brokenSudo(sudo.path, 'kill -9 $$')
+  time += 2 * MINUTE
+  await reader.list()
+  // 띄운 것의 줄은 조용해서 없고, 결과의 한 줄만
+  assert.deepEqual(logged.slice(lines).map((entry) => [entry.command, entry.result]), [['failed', 'refused']])
+})
+
+test('기억한 비밀번호를 보낸 뒤에 안 되면 저절로 다시 보내지 않는다. 기억은 남고, 누르면 한 번 더', { skip }, async (t) => {
+  let time = 0
+  const rest = createRest(() => time)
+  const { sudo, reader, admin, server, connection } = await refused(t, { mode: 'password', rest })
+  await admin.unlock(server, connection, password(sudo))
+  const before = sudo.received().length
+  brokenSudo(sudo.path, `printf '%s' "$p" >&2; IFS= read -r got || exit 1; printf '%s\\n' "$got" >> "$dir/received"; kill -9 $$`, `exit 1`)
+  for (let i = 0; i < 5; i++) {
+    assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'password' })
+    time += 60 * MINUTE
+  }
+  assert.equal(sudo.received().length, before + 1)
+  assert.ok(admin.hasPassword(server))
+  rest.retry()
+  await reader.list()
+  assert.equal(sudo.received().length, before + 2)
+})
+
+test('연결이 끊겨서 못 띄운 것은 쉬지 않는다', { skip }, async (t) => {
+  const rest = createRest(() => 0)
+  const { reader, connection, launched } = await refused(t, { mode: 'nopasswd', sudoDelay: 0.5, rest })
+  const got = reader.list()
+  await until(() => launched().length === 1, 'sudo', 5000)
+  connection.close()
+  assert.deepEqual(await got, { state: 'failed', why: 'lost' })
+  assert.equal(rest.rootBlocked(), undefined)
 })
 
 test('sudo가 root가 아니면 실패로', { skip }, async (t) => {
