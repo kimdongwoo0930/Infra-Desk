@@ -1,0 +1,64 @@
+// 시험용 가짜 docker, podman, id. 이 컴퓨터의 docker는 부르지 않는다: 앱이 찾는 곳을 여기의 임시 폴더로만 준다.
+// 답은 폴더의 파일에서 읽는다. 불릴 때의 인자와 환경은 calls에 남는다
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DockerPlaces } from '../../src/main/commands/containers/places'
+import { fakeCommand } from './fake-command'
+import { tempDir } from './temp'
+
+const DOCKER = `box=__BOX__
+printf '%s|%s|%s\\n' "\${IDR_FAKE_ROOT:-user}" "\${DOCKER_CONFIG:-}" "$*" >> "$box/calls"
+has() { [ -f "$box/$1" ]; }
+case $1 in
+  --version) if has flag; then cat "$box/flag"; else echo 'Docker version 29.0.0, build abc'; fi; exit ;;
+  context) if has context; then cat "$box/context"; exit; else echo 'SECRET-ERROR context' >&2; exit 1; fi ;;
+  -H) shift 2 ;;
+  *) exit 2 ;;
+esac
+case $1 in
+  version)
+    if has denied && [ -z "\${IDR_FAKE_ROOT:-}" ]; then echo 'SECRET-ERROR permission denied while trying to connect to the docker API' >&2; exit 1; fi
+    if has error; then cat "$box/error" >&2; exit 1; fi
+    echo 'version 29.1.0 29.0.4' ;;
+  ps) has hang && sleep 3; has gone && exit 1; if has ids; then cat "$box/ids"; fi ;;
+  inspect) if has inspect; then cat "$box/inspect"; fi; if has inspect-rc; then exit 1; fi ;;
+  stats) if has stats; then cat "$box/stats"; fi ;;
+esac
+`
+
+export function fakeDocker() {
+  const top = realpathSync(tempDir())
+  const at = (name: string): string => join(top, name)
+  const box = at('box')
+  for (const dir of ['box', 'path', 'system', 'home-less']) mkdirSync(at(dir), { mode: 0o755 })
+  const put = (name: string, content = ''): void => writeFileSync(join(box, name), content)
+  // uid 0인 척: root 표시 파일이 있거나(root로 로그인) 가짜 sudo가 IDR_FAKE_ROOT를 준 뒤
+  const id = fakeCommand(at('id'), `[ -f '${join(box, 'root')}' ] || [ -n "\${IDR_FAKE_ROOT:-}" ] && { echo 0; exit; }\nexec /usr/bin/id "$@"\n`)
+  const places: DockerPlaces = {
+    path: at('path'),
+    dirs: [at('system')],
+    system: [at('system')],
+    rootSocket: at('root.sock'),
+    owners: [0, process.getuid!()],
+    above: top,
+    id
+  }
+  context('unix:///var/run/docker.sock')
+  function context(host: string): void {
+    put('context', `${host}\n`)
+  }
+  return {
+    top,
+    at,
+    places,
+    context,
+    put,
+    remove: (name: string): void => rmSync(join(box, name), { force: true }),
+    /** dir은 top 아래. 'path'는 PATH, 'system'은 정한 자리 */
+    install(dir: 'path' | 'system' | (string & {}) = 'system', name = 'docker'): string {
+      mkdirSync(at(dir), { recursive: true })
+      return fakeCommand(at(`${dir}/${name}`), DOCKER.replace('__BOX__', `'${box}'`))
+    },
+    calls: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').slice(0, -1) : [])
+  }
+}

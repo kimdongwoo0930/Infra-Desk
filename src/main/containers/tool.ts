@@ -1,0 +1,43 @@
+// 컨테이너 도구 하나가 할 일. 지금은 docker뿐이고 Podman은 나중에 이 모양으로 더한다.
+// 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
+import type { Container, ContainerUsage } from '../../shared/models/containers'
+import type { DockerPlaces } from '../commands/containers/places'
+import type { Script } from '../commands/run'
+
+/** 알아본 것 */
+export interface Probe {
+  /** 관리자 권한(uid 0)으로 돌았다 */
+  root: boolean
+  /** 실행할 것의 경로. 없으면 못 찾았다 */
+  path?: string
+  podman: boolean
+  /** root라서 쓰지 않은 것이 있다(남이 바꿀 수 있는 자리) */
+  untrusted: boolean
+  host?: string
+  client?: string
+  server?: string
+  /** slow는 서버에서 시간을 넘겨 끝낸 것 */
+  why?: 'denied' | 'down' | 'slow' | 'other'
+}
+
+export interface Listed {
+  /** 서버에 있는 수. 상한보다 많으면 containers는 일부다 */
+  count: number
+  containers: Container[]
+  problem?: 'gone' | 'slow' | 'untrusted' | 'failed'
+}
+
+export interface Used {
+  usage: ContainerUsage[]
+  problem?: 'gone' | 'slow' | 'untrusted' | 'failed'
+}
+
+export interface ContainerTool {
+  probe(places: DockerPlaces, host?: string): Script
+  list(path: string, host: string, places: DockerPlaces): Script
+  stats(path: string, host: string, places: DockerPlaces): Script
+  /** 답이 끝까지 오지 않았으면 undefined */
+  readProbe(stdout: string): Probe | undefined
+  readList(stdout: string): Listed | undefined
+  readStats(stdout: string): Used | undefined
+}

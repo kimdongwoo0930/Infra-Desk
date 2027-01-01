@@ -299,14 +299,14 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     password: Buffer | undefined,
     script: Script,
     { signal, timeoutMs, stop }: RootLimits,
-    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number } = {}
+    { sent = () => {}, launched = () => {}, requester, allowed, maxBytes, log: into = log }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; maxBytes?: number; log?: Recorder } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
     let started = ''
     /** 입력을 열어 둔다. 닫는 것으로 그만두라고 한다 */
     const open = Boolean(stop || script.stoppable)
     return launch(
-      { target: targetOf(server, connection, log), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
+      { target: targetOf(server, connection, into), sudo, password, allowed, waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), requester) },
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
@@ -481,14 +481,15 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     /**
      * sftp-server 없이 글 하나만 root로. password는 창에서 받은 것이라 맞으면(sudo가 묻고 시작하면) 기억한다. 부른 쪽이 지운다.
      * password가 없으면 기억하는 것을 쓰고, remembered가 false면 그것도 쓰지 않는다(NOPASSWD로 저절로 하는 것).
-     * passive는 저절로 하는 것이라 쓴 때를 미루지 않는다. 시작하지 못하면 SudoError
+     * passive는 저절로 하는 것이라 쓴 때를 미루지 않는다. 시작하지 못하면 SudoError.
+     * log는 주기마다 돌려서 성공까지 적으면 안 되는 것(failuresOnly)만 준다
      */
     async script(
       server: Server,
       connection: VerifiedConnection,
       script: Script,
       limits: RootLimits,
-      { password, wanted = () => true, remembered = true, passive = false, maxBytes }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number } = {}
+      { password, wanted = () => true, remembered = true, passive = false, maxBytes, log: into }: { password?: Buffer; wanted?: () => boolean; remembered?: boolean; passive?: boolean; maxBytes?: number; log?: Recorder } = {}
     ): Promise<CommandResult> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -504,6 +505,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           // 기억한 것은 그사이 지웠으면(잠금) 보내지 않는다
           allowed: password ? wanted : () => grants.get(server.id) === grant,
           maxBytes,
+          log: into,
           launched: (asked) => void (asked && (proved = Date.now()))
         })
       } catch (error) {
