@@ -1,0 +1,209 @@
+// 컨테이너 읽기를 배포판마다 진짜 docker 클라이언트로. 데몬은 러너의 것이다(이 suite의 서버 컨테이너에만 소켓을 붙인다).
+// 견본 컨테이너는 러너에서 띄우고 끝나면 지운다. 리눅스의 GitHub에서만: 다른 곳에서는 docker를 부르지 않는다
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
+import { join } from 'node:path'
+import { after, before, test, type TestContext } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import ssh2 from 'ssh2'
+import { containerListScript, containerStatsScript } from '../../src/main/commands/containers/common/list'
+import { dockerPlaces } from '../../src/main/commands/containers/places'
+import { runScript, type Script } from '../../src/main/commands/run'
+import { createContainerReader } from '../../src/main/containers/reader'
+import type { CommandEntry } from '../../src/main/log/record'
+import { createAdmin } from '../../src/main/ssh/admin/admin'
+import { openVerified } from '../../src/main/ssh/connection/client'
+import type { Container, ContainerList } from '../../src/shared/models/containers'
+import type { Server } from '../../src/shared/models/server'
+import { judgeContainer } from '../../src/shared/rules/containers'
+import { tempDir } from '../helpers/temp'
+import { linux, SERVER_KEY, SERVER_PORT, skip } from './at'
+
+const off = skip || !linux
+const IMAGE = 'alpine:3'
+const LABEL = 'idr-containers-test'
+/** 목록과 기록 어디에도 나오면 안 되는 것 */
+const SECRETS = ['idr-secret-env', 'idr-secret-arg', 'idr-secret-health']
+
+const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim()
+const run = (name: string, options: string[], ...command: string[]): string => docker('run', '-d', '--name', name, '--label', LABEL, ...options, IMAGE, ...command)
+let composeFile = ''
+
+before(async () => {
+  if (off) return
+  docker('pull', '-q', IMAGE)
+  run('idr-run', ['-e', 'API_TOKEN=idr-secret-env', '--restart', 'unless-stopped', '-p', '127.0.0.1:18080:80', '-p', '18081:81/udp', '--expose', '82'], 'sh', '-c', 'sleep 900', 'idr-secret-arg')
+  run('idr-sick', ['--health-cmd', 'echo idr-secret-health; exit 1', '--health-interval', '1s', '--health-retries', '1'], 'sleep', '900')
+  run('idr-failed', [], 'sh', '-c', 'exit 3')
+  run('idr-stopped', [], 'sleep', '900')
+  docker('stop', '-t', '1', 'idr-stopped')
+  composeFile = join(tempDir(), 'compose.yml')
+  const service = `    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n`
+  writeFileSync(composeFile, `services:\n  redis:\n${service}  bot:\n${service}    depends_on:\n      redis:\n        condition: service_started\n`)
+  docker('compose', '-p', 'idrshop', '-f', composeFile, 'up', '-d')
+  // 사용량을 잴 때 열 개쯤 돌게
+  for (let i = 0; i < 6; i++) run(`idr-idle-${i}`, [], 'sleep', '900')
+  await sleep(5000)
+})
+
+after(() => {
+  if (off) return
+  docker('compose', '-p', 'idrshop', '-f', composeFile, 'down', '-t', '1')
+  const left = docker('ps', '-aq', '--filter', `label=${LABEL}`).split('\n').filter(Boolean)
+  if (left.length > 0) docker('rm', '-f', ...left)
+})
+
+async function ready(t: TestContext, user: string) {
+  const socket = connect(Number(SERVER_PORT), '127.0.0.1')
+  await new Promise((resolve) => socket.once('connect', resolve))
+  const opened = await openVerified({ socket, username: user, algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(10_000) })
+  assert.ok(opened.ok)
+  t.after(() => opened.connection.close())
+  const key = ssh2.utils.parseKey(readFileSync(SERVER_KEY!)) as ssh2.ParsedKey
+  assert.ok((await opened.connection.login({ want: 'publickey', provide: async () => ({ type: 'publickey', key }), signal: AbortSignal.timeout(10_000) })).ok)
+  const logged: CommandEntry[] = []
+  const log = { record: (entry: CommandEntry) => void logged.push(entry) }
+  const admin = createAdmin({ sudo: 'sudo', log })
+  t.after(() => admin.forgetAll())
+  const server = { id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user } as Server
+  const reader = createContainerReader({ server, connection: opened.connection, places: dockerPlaces(false), admin, log })
+  t.after(() => reader.close())
+  return { reader, logged, connection: opened.connection }
+}
+
+const byName = (list: ContainerList, name: string): Container => {
+  assert.ok(list.state === 'ok', JSON.stringify(list))
+  const found = list.containers.find((c) => c.name === name)
+  assert.ok(found, `${name}이 없어요: ${list.containers.map((c) => c.name).join(' ')}`)
+  return found
+}
+
+/** 러너에서 직접 본 것과 견준다 */
+function same(list: ContainerList, root: boolean): void {
+  assert.ok(list.state === 'ok', JSON.stringify(list))
+  assert.equal(list.root, root)
+  assert.equal(list.server, docker('version', '--format', '{{.Server.Version}}'))
+  assert.deepEqual(list.containers.map((c) => c.id).sort(), docker('ps', '-aq', '--no-trunc').split('\n').sort())
+
+  const running = byName(list, 'idr-run')
+  assert.deepEqual([running.state, running.health, running.restartPolicy, running.image, running.hostNetwork, running.networks], ['running', undefined, 'unless-stopped', IMAGE, false, ['bridge']])
+  assert.ok(running.startedAt! > Date.now() - 600_000 && running.createdAt! <= running.startedAt! && running.finishedAt === undefined, JSON.stringify(running))
+  const ports = running.ports.map((p) => `${p.container}/${p.proto}${p.host ? ` ${p.host.ip}:${p.host.port}` : ''}`)
+  assert.ok(ports.includes('80/tcp 127.0.0.1:18080') && ports.includes('81/udp 0.0.0.0:18081') && ports.includes('82/tcp'), String(ports))
+
+  const sick = byName(list, 'idr-sick')
+  assert.equal(sick.health, 'unhealthy')
+  assert.deepEqual(judgeContainer(sick), { kind: 'problem', why: 'unhealthy' })
+  const failed = byName(list, 'idr-failed')
+  assert.deepEqual([failed.state, failed.exitCode], ['exited', 3])
+  assert.deepEqual(judgeContainer(failed), { kind: 'problem', why: 'exit-code' })
+  const stopped = byName(list, 'idr-stopped')
+  assert.deepEqual(judgeContainer(stopped), { kind: 'stopped' }, JSON.stringify(stopped))
+  assert.ok(stopped.finishedAt)
+
+  const bot = byName(list, 'idrshop-bot-1').compose!
+  assert.deepEqual([bot.project, bot.service, bot.configFiles, bot.oneoff], ['idrshop', 'bot', [composeFile], false])
+  assert.deepEqual(bot.dependsOn, [{ service: 'redis', condition: 'service_started' }])
+  assert.ok(bot.configHash && bot.version && !bot.version.startsWith('1.') && bot.workingDir, JSON.stringify(bot))
+}
+
+const quiet = (...things: unknown[]): void => {
+  const all = JSON.stringify(things)
+  for (const secret of SECRETS) assert.ok(!all.includes(secret), `${secret}이 새어 나왔어요`)
+}
+
+test('compose가 붙인 라벨의 모양', { skip: off }, () => {
+  // 기억으로 적은 모양을 진짜 출력으로 확인한다
+  console.log(docker('inspect', '--format', '{{json .Config.Labels}}', 'idrshop-bot-1'))
+})
+
+test('권한 없는 계정은 읽지 못하고 비밀번호를 보내지 않는다', { skip: off }, async (t) => {
+  for (const user of ['idplain', 'idadmin']) {
+    const { reader, logged } = await ready(t, user)
+    const got = await reader.list()
+    assert.deepEqual(got, { state: 'denied', sudo: 'password' })
+    assert.ok(!logged.some((entry) => entry.label.startsWith('관리자 권한으로')), JSON.stringify(logged.map((e) => e.label)))
+  }
+})
+
+test('묻지 않는 sudo: root로 읽는다', { skip: off }, async (t) => {
+  const { reader, logged } = await ready(t, 'idnopass')
+  const got = await reader.list()
+  same(got, true)
+  const used = await reader.usage()
+  assert.ok(used.state === 'ok', JSON.stringify(used))
+  quiet(got, used, logged)
+})
+
+test('docker 그룹의 계정: 그대로 읽고 사용량도', { skip: off }, async (t) => {
+  const { reader, logged } = await ready(t, 'iddocker')
+  const got = await reader.list()
+  same(got, false)
+  const used = await reader.usage()
+  assert.ok(used.state === 'ok', JSON.stringify(used))
+  const id = byName(got, 'idr-run').id
+  const mine = used.usage.find((u) => u.id === id)
+  assert.ok(mine && mine.cpuPercent! >= 0 && mine.cpuPercent! < 50 && mine.memoryBytes! > 0 && mine.memoryBytes! < mine.memoryLimitBytes!, JSON.stringify(mine))
+  assert.ok(!used.usage.some((u) => u.id === byName(got, 'idr-failed').id && u.memoryBytes), '끝난 컨테이너의 메모리')
+  quiet(got, used, logged)
+})
+
+// 5초마다 불러도 되는지 보는 값. 실패시키지 않는다
+const ticks = (pid: string): number => {
+  const fields = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')
+  return Number(fields[11]) + Number(fields[12])
+}
+const pidsOf = (name: string): string[] => execFileSync('sh', ['-c', `pidof ${name} || true`], { encoding: 'utf8' }).trim().split(' ').filter(Boolean)
+const total = (name: string): number => pidsOf(name).reduce((sum, pid) => sum + ticks(pid), 0)
+/** sh의 times 두 줄("0m0.01s 0m0.02s")의 합(ms). 둘째 줄이 자식(docker) */
+const cpuMs = (times: string): number => [...times.matchAll(/(\d+)m([\d.]+)s/g)].reduce((sum, [, m, s]) => sum + (Number(m) * 60 + Number(s)) * 1000, 0)
+
+test('목록과 사용량 한 번에 걸리는 시간과 서버의 CPU', { skip: off }, async (t) => {
+  const { connection } = await ready(t, 'iddocker')
+  const target = { connection, server: { name: 'distro' }, log: { record: () => {} } }
+  const host = 'unix:///var/run/docker.sock'
+  const places = dockerPlaces(false)
+  const count = docker('ps', '-q').split('\n').length
+  const rounds = 10
+  const idle = { dockerd: total('dockerd'), containerd: total('containerd') }
+  await sleep(5000)
+  const background = { dockerd: (total('dockerd') - idle.dockerd) * 2, containerd: (total('containerd') - idle.containerd) * 2 }
+
+  const measure = async (what: string, script: Script): Promise<void> => {
+    const before = { dockerd: total('dockerd'), containerd: total('containerd') }
+    let client = 0
+    const began = performance.now()
+    for (let i = 0; i < rounds; i++) {
+      const result = await runScript(target, { ...script, script: `${script.script}times\n` }, { signal: AbortSignal.timeout(30_000), maxBytes: 4 * 1024 * 1024 })
+      assert.ok(result.ok)
+      client += cpuMs(result.stdout.split('@@infradesk:end\n')[1]!)
+    }
+    const wall = (performance.now() - began) / rounds
+    // 틱 하나는 10ms
+    const daemon = ((total('dockerd') - before.dockerd) * 10) / rounds
+    const shim = ((total('containerd') - before.containerd) * 10) / rounds
+    t.diagnostic(`${what} (돌고 있는 ${count}개): 한 번 ${wall.toFixed(0)}ms, CPU 시간 docker 명령 ${(client / rounds).toFixed(0)}ms + dockerd ${daemon.toFixed(0)}ms + containerd ${shim.toFixed(0)}ms`)
+  }
+  await measure('목록', containerListScript('/usr/bin/docker', host, places))
+  await measure('사용량', containerStatsScript('/usr/bin/docker', host, places))
+  t.diagnostic(`아무것도 안 할 때 10초에 dockerd ${background.dockerd * 10}ms, containerd ${background.containerd * 10}ms`)
+
+  // cgroup 파일을 바로 읽는 길. 러너에서 잰다(서버 컨테이너에서는 자기 cgroup만 보인다). 값만 본다
+  const ids = docker('ps', '-q', '--no-trunc').split('\n')
+  const read = `for id in ${ids.join(' ')}; do
+d=/sys/fs/cgroup/system.slice/docker-$id.scope; [ -d $d ] || d=/sys/fs/cgroup/docker/$id
+while read -r k v; do [ "$k" = usage_usec ] && cpu=$v; done < $d/cpu.stat
+read -r mem < $d/memory.current
+while read -r k v; do [ "$k" = inactive_file ] && idle=$v; done < $d/memory.stat
+echo "$id $cpu $((mem - idle))"
+done
+times`
+  const began = performance.now()
+  let last = ''
+  for (let i = 0; i < rounds; i++) last = execFileSync('sh', ['-c', read], { encoding: 'utf8' })
+  const lines = last.trim().split('\n')
+  assert.equal(lines.filter((line) => /^[0-9a-f]{64} \d+ \d+$/.test(line)).length, ids.length, last)
+  t.diagnostic(`cgroup 파일 (돌고 있는 ${ids.length}개, 러너에서 바로): 한 번 ${((performance.now() - began) / rounds).toFixed(1)}ms, 셸의 CPU 시간 ${cpuMs(lines.slice(-2).join(' ')).toFixed(0)}ms`)
+})

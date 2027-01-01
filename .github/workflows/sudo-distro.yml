@@ -16,7 +16,7 @@ jobs:
       matrix:
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'rockylinux:9', 'fedora:latest', 'alpine:latest']
         # 시험 파일마다 job과 컨테이너를 따로. 나란히 돌아서 빨리 끝난다
-        suite: [fifo, real, files, files-admin, uploads, transfers-admin, held-save, typed, monitoring]
+        suite: [fifo, real, files, files-admin, uploads, transfers-admin, held-save, typed, monitoring, containers]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -32,16 +32,30 @@ jobs:
       - name: 서버 띄우기
         env:
           IMAGE: ${{ matrix.image }}
+          SUITE: ${{ matrix.suite }}
         run: |
           password=$(openssl rand -hex 16)
           echo "::add-mask::$password"
           echo "SUDO_PASSWORD=$password" >> "$GITHUB_ENV"
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
           # 파일 번호의 상한이 아주 크면 sshd와 sudo가 닫느라 느리다
-          docker run -d --name server --ulimit nofile=1024:4096 -p 127.0.0.1:2222:22 --tmpfs /small:size=2m --tmpfs /srv/outer/mnt:size=1m -v idrbind:/srv/bind-a -v idrbind:/srv/bind-b "$IMAGE" sleep infinity
+          # 러너의 docker 소켓은 containers에만 붙인다(root와 같은 힘이다)
+          # 러너의 데몬이 새 판이면 옛 배포판의 클라이언트(debian:12는 20.10)를 받지 않는다. 옛 데몬은 이 환경변수를 모르고 지나간다
+          if [ "$SUITE" = containers ]; then
+            sudo mkdir -p /etc/systemd/system/docker.service.d
+            printf '[Service]\nEnvironment=DOCKER_MIN_API_VERSION=1.24\n' | sudo tee /etc/systemd/system/docker.service.d/api.conf >/dev/null
+            sudo systemctl daemon-reload && sudo systemctl restart docker
+          fi
+          sock=
+          [ "$SUITE" != containers ] || sock='-v /var/run/docker.sock:/var/run/docker.sock'
+          docker run -d --name server $sock --ulimit nofile=1024:4096 -p 127.0.0.1:2222:22 --tmpfs /small:size=2m --tmpfs /srv/outer/mnt:size=1m -v idrbind:/srv/bind-a -v idrbind:/srv/bind-b "$IMAGE" sleep infinity
           docker cp test/sudo-distro/server.sh server:/root/server.sh
           docker cp "$RUNNER_TEMP/key.pub" server:/root/key.pub
           docker exec -e SUDO_PASSWORD="$password" server sh /root/server.sh /root/key.pub
+          if [ "$SUITE" = containers ]; then
+            docker cp test/sudo-distro/docker-client.sh server:/root/docker-client.sh
+            docker exec server sh /root/docker-client.sh /root/key.pub
+          fi
           docker exec -d server /usr/sbin/sshd -D -E /var/log/sshd.log
           echo "SERVER_HOSTKEY=$(docker exec server cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" >> "$GITHUB_ENV"
           for i in $(seq 50); do nc -z 127.0.0.1 2222 && break; sleep 0.2; done
