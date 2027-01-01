@@ -10,6 +10,7 @@ import { createRedeploys } from '../../src/main/containers/redeploys'
 import type { ContainersWatch } from '../../src/main/containers/watch'
 import type { ComposeRun, ComposeStatus } from '../../src/shared/models/containers'
 import { fakeCommand } from '../helpers/fake-command'
+import { remembering } from '../helpers/redeploys'
 import { ID } from './samples'
 import { setup, skip } from './setup'
 
@@ -95,7 +96,12 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   const sent: ComposeRun[] = []
   const reader = timeoutMs ? { ...s.reader, composeUp: (request: Parameters<typeof s.reader.composeUp>[0], output: (chunk: Buffer) => void) => s.reader.composeUp(request, output, timeoutMs) } : s.reader
   const watch = { compose: () => reader, busyIn: () => false, mark: (_: string, __: string, status: ComposeStatus | undefined) => void marks.push(status), view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
-  const redeploys = createRedeploys({ watch: () => watch, changed: (_, run) => void sent.push(run) })
+  const server = { key: 'one' }
+  const time = { ahead: 0 }
+  const clock = { now: Date.now, mono: () => performance.now() + time.ahead, after: (ms: number, work: () => void) => { const timer = setTimeout(work, ms); return () => clearTimeout(timer) } }
+  Object.assign(watch, { serverKey: () => server.key })
+  const made = createRedeploys({ watch: () => watch, changed: (_, run) => void sent.push(run), clock })
+  const redeploys = remembering(made)
   const ups = (): string[] => (existsSync(join(s.docker.top, 'box/ups')) ? readFileSync(join(s.docker.top, 'box/ups'), 'utf8').split('\n').filter(Boolean) : [])
   const upDone = (): boolean => existsSync(join(s.docker.top, 'box/up-done'))
   const ended = async (): Promise<ComposeRun> => {
@@ -104,7 +110,7 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   }
   const before = new Set(temps())
   const left = (): string[] => temps().filter((name) => !before.has(name))
-  return { ...s, work, file, inspected, redeploys, marks, sent, ups, upDone, ended, left }
+  return { ...s, work, file, inspected, redeploys, made, server, time, marks, sent, ups, upDone, ended, left }
 }
 
 for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
@@ -277,10 +283,49 @@ test('끊긴 뒤 서버에서 아직 도는 중이면 겹쳐 돌리지 않는다
   await s.redeploys.start('a', APP)
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   // 앱을 다시 켠 것처럼 아무것도 모르는 새 것으로 묻는다
-  const watch = { compose: () => s.reader, busyIn: () => false, mark: () => {} } as unknown as ContainersWatch
+  const watch = { compose: () => s.reader, serverKey: () => 'one', busyIn: () => false, mark: () => {} } as unknown as ContainersWatch
   const again = createRedeploys({ watch: () => watch, changed: () => {} })
   assert.deepEqual(await again.check('a', APP), { state: 'refused', why: 'busy' })
   await s.ended()
   // 끝난 뒤 지우기를 기다리는 셸은 도는 것이 아니다
   assert.equal((await again.check('a', APP)).state, 'ok')
+})
+
+test('확인한 번호가 아니거나, 서버가 바뀌었거나, 본 지 오래면 시작하지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  const got = await s.redeploys.check('a', APP)
+  assert.ok(got.state === 'ok')
+  assert.deepEqual(await s.made.start('a', APP, 'other'), { state: 'failed' })
+  s.server.key = 'two'
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'failed' })
+  s.server.key = 'one'
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  s.time.ahead = 11 * 60_000
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'failed' })
+  assert.equal(s.ups().length, 0)
+})
+
+test('이미지가 environment_file 라벨을 달고 있으면 받지 않는다', () => {
+  const got = readInspect(answer(label(), 'l {"files":"","dir":"","env":"/data/evil.env"}'), 'app')
+  assert.deepEqual(got, { refused: 'image-labels' })
+})
+
+test('남이 쓸 수 있는 파일은 docker 그룹의 계정으로도 받지 않고, 나만 있는 그룹의 쓰기는 받는다', { skip }, async (t) => {
+  for (const denied of [false, true]) {
+    const s = await ready(t, { denied })
+    const state = async (): Promise<string> => {
+      const got = await s.redeploys.check('a', APP)
+      return got.state === 'refused' ? got.why : got.state
+    }
+    chmodSync(s.file, 0o666)
+    assert.equal(await state(), 'unsafe', `denied ${denied}`)
+    chmodSync(s.file, 0o644)
+    chmodSync(s.work, 0o777)
+    assert.equal(await state(), 'unsafe', `denied ${denied} 폴더`)
+    chmodSync(s.work, 0o755)
+    assert.equal(await state(), 'ok')
+    // 이 Mac의 계정은 이름과 같은 그룹이 없다: root는 그룹 쓰기를 받지 않고, 일반 권한은 그룹을 보지 않는다
+    chmodSync(s.file, 0o664)
+    assert.equal(await state(), denied ? 'unsafe' : 'ok')
+  }
 })

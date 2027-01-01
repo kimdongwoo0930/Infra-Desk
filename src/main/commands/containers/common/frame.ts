@@ -51,7 +51,7 @@ export const scriptOf = (places: DockerPlaces, lines: readonly string[]): string
  * 맥의 ACL은 보지 않는다: ACL을 줄 수 있는 것은 주인이나 root라 우리가 믿는 계정이 일부러 연 경우뿐이다.
  * 마지막이 실행할 수 있는 파일이어야 한다. '..'은 바로 가기를 풀고 난 자리에서 올라간다
  */
-export function trusted({ owners, above }: DockerPlaces, { name = 'trusted', also = '', last = '[ -f "$cur" ] && [ -x "$cur" ]' } = {}): string[] {
+export function trusted({ owners, above }: DockerPlaces, { name = 'trusted', also = '', group = '', anyOwner = false, last = '[ -f "$cur" ] && [ -x "$cur" ]' } = {}): string[] {
   // also: 글에서 정한 계정(로그인한 계정)의 것도 되게. 셸의 말 그대로 넣는다
   const mine = [...owners.filter((uid) => Number.isSafeInteger(uid) && uid >= 0), ...(also ? [also] : [])].join('|')
   const own = `${name}_own`
@@ -60,9 +60,15 @@ export function trusted({ owners, above }: DockerPlaces, { name = 'trusted', als
     above === undefined ? '' : `case ${shQuoted(`${above}/`)} in "\${1%/}/"*) return 0 ;; esac`,
     'set -- $(ls -ldn "$1" 2>/dev/null)',
     '[ $# -ge 3 ] || return 1',
-    `case $3 in ${mine}) ;; *) return 1 ;; esac`,
+    anyOwner ? '' : `case $3 in ${mine}) ;; *) return 1 ;; esac`,
     // 여섯째 글자는 group, 아홉째는 남이 쓰기
-    'case $1 in ?????w*|????????w*) return 1 ;; esac',
+    ...(anyOwner
+      ? // 남이 쓸 수 있는 것만 본다. sticky 폴더(/tmp)는 남의 파일을 바꿀 수 없다
+        ['case $1 in d???????w[tT]*) ;; ????????w*) return 1 ;; esac']
+      : group
+        ? // 혼자인 그룹의 쓰기는 받는다. ACL(+)이 있으면 그 자리는 다른 사람일 수 있다
+          ['case $1 in ????????w*) return 1 ;; esac', `case $1 in ?????w*+) return 1 ;; ?????w*) [ -n ${group} ] && [ "$4" = ${group} ] || return 1 ;; esac`]
+        : ['case $1 in ?????w*|????????w*) return 1 ;; esac']),
     '}',
     `${name}() {`,
     'rest=${1#/}; cur=; hops=0',

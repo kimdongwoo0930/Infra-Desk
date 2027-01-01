@@ -24,7 +24,7 @@ export function composeMock(refresh: () => void, wait: () => Promise<unknown>): 
   return {
     async composeCheck(_serverId, project) {
       await wait()
-      return { state: 'ok', plan: { project, command: command(project), services: servicesOf(project) } }
+      return { state: 'ok', plan: { project, ticket: 'mock', command: command(project), services: servicesOf(project) } }
     },
     async composeStart(serverId, project) {
       const key = `${serverId}\n${project}`

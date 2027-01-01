@@ -24,7 +24,7 @@ export function ComposeConfirm({ user }: { user: string }) {
             <Command text={revealed(tildeAll(plan.command, user))} />
           </p>
           {plan.blind && <p className="mt-2">고친 내용을 미리 볼 수 없어요</p>}
-          {unchanged && <p className="mt-2">바뀐 것이 없어요</p>}
+          {unchanged && <p className="mt-2">설정이 바뀐 서비스가 없어요</p>}
           <dl className="mt-2 grid max-h-40 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-y-auto">
             {groups.map((group) => (
               <div key={`${group.label} ${group.why}`} className="contents">

@@ -162,7 +162,8 @@ export function Containers({ server }: { server: Server }) {
   const compose = (stack: Stack): StackCompose | undefined => {
     const { project } = stack
     if (project === undefined) return undefined
-    const status = redeploys?.[project]
+    // project는 서버의 라벨이 준 낱말이라 constructor 같은 것도 온다
+    const status = redeploys && Object.hasOwn(redeploys, project) ? redeploys[project] : undefined
     // 경로를 알 수 없으면 버튼이 없다
     const known = stack.files.length > 0 && !stack.inexact
     if (!known && !status) return undefined

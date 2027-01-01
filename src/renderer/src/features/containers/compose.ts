@@ -136,18 +136,18 @@ export async function redeploy(serverId: string, project: string, containers: re
     const { ports, access } = redeployRisk(got.plan, containers)
     // 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없으면 설정을 꺼도 묻는다
     if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access || got.plan.unset || got.plan.blind) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access } })
-    else await run(serverId, project)
+    else await run(serverId, project, got.plan.ticket)
   } finally {
     working(key, false)
   }
 }
 
-async function run(serverId: string, project: string): Promise<void> {
+async function run(serverId: string, project: string, ticket: string): Promise<void> {
   const tag = tagOf(serverId, project)
-  let got = await api.containers.composeStart(serverId, project)
+  let got = await api.containers.composeStart(serverId, project, ticket)
   if (got.state === 'password') {
     if (!(await askContainers(serverId, redeployAsk(project)))) return
-    got = await api.containers.composeStart(serverId, project)
+    got = await api.containers.composeStart(serverId, project, ticket)
   }
   if (got.state === 'started') return openResult(serverId, project)
   notify({ tag, tone: 'warning', title: 'compose를 재배포하지 못했어요', body: got.state === 'busy' ? '이 스택에 하는 중인 일이 있어요' : '다시 눌러 확인해 주세요' })
@@ -159,7 +159,7 @@ export async function confirmRedeploy({ serverId, plan }: ComposeAsking): Promis
   useCompose.setState({ asking: null })
   working(key, true)
   try {
-    await run(serverId, plan.project)
+    await run(serverId, plan.project, plan.ticket)
   } finally {
     working(key, false)
   }

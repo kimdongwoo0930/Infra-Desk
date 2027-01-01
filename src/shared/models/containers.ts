@@ -143,6 +143,8 @@ export interface ComposeService {
 
 export interface ComposePlan {
   project: string
+  /** 확인한 계획의 번호. 시작할 때 돌려준다 */
+  ticket: string
   /** 보낼 명령과 같은 뜻의 한 줄. 경로는 서버의 것 그대로 */
   command: string
   services: ComposeService[]

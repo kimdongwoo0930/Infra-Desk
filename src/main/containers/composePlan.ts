@@ -63,7 +63,7 @@ export function readInspect(stdout: string, project: string): Inspected {
     } else if (line.startsWith('l ')) {
       const labels = record(line.slice(2))
       if (!labels) broken = true
-      else if (labels['files'] || labels['dir']) imageLabeled = true
+      else if (labels['files'] || labels['dir'] || labels['env']) imageLabeled = true
     }
   }
   if (broken) return { problem: 'failed' }

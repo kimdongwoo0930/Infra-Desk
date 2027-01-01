@@ -208,7 +208,7 @@ export const api: InfraDeskApi = {
     cancel: async (serverId) => containers?.cancel(serverId),
     change: async (serverId, containerId, change) => (await containers?.change?.(serverId, containerId, change)) ?? { state: 'failed' },
     composeCheck: async (serverId, project) => (await containers?.composeCheck?.(serverId, project)) ?? { state: 'failed' },
-    composeStart: async (serverId, project) => (await containers?.composeStart?.(serverId, project)) ?? { state: 'failed' },
+    composeStart: async (serverId, project, ticket) => (await containers?.composeStart?.(serverId, project, ticket)) ?? { state: 'failed' },
     composeRun: async (serverId, project) => containers?.composeRun?.(serverId, project),
     composeDismiss: async (serverId, project) => containers?.composeDismiss?.(serverId, project),
     onCompose: (cb) => containers?.onCompose?.(({ id, run }) => cb(id, run)) ?? (() => {})

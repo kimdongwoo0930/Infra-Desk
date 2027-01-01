@@ -3,7 +3,8 @@
 import type { ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted } from '../../shared/models/containers'
 import { cleanLine } from '../../shared/rules/logs'
 import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
-import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePushMs, containerStartRecheckMs } from '../config/containers'
+import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePlanMs, containerComposePushMs, containerStartRecheckMs } from '../config/containers'
+import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import type { Clock } from '../monitoring/monitor'
 import type { ComposeEnd } from './composeFollow'
@@ -11,7 +12,7 @@ import { commandOf, readChecked, readHashes, readInspect, servicesOf } from './c
 import type { ContainersWatch } from './watch'
 
 export interface RedeploysOptions {
-  watch: () => Pick<ContainersWatch, 'compose' | 'busyIn' | 'mark' | 'view' | 'reread'> | undefined
+  watch: () => Pick<ContainersWatch, 'compose' | 'serverKey' | 'busyIn' | 'mark' | 'view' | 'reread'> | undefined
   changed: (serverId: string, run: ComposeRun) => void
   clock?: Pick<Clock, 'now' | 'mono' | 'after'>
 }
@@ -21,6 +22,11 @@ interface Planned {
   home: string
   expected?: string
   services: ComposeService[]
+  /** 확인한 그 계획의 번호. 시작할 때 같아야 한다 */
+  ticket: string
+  /** 확인한 때의 서버(주소, 계정, 호스트 키)와 때 */
+  server: string
+  at: number
 }
 
 const realClock: NonNullable<RedeploysOptions['clock']> = {
@@ -63,7 +69,8 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     if (running(key) || starting.has(key)) return { state: 'busy' }
     plans.delete(key)
     const reader = watch()?.compose(id)
-    if (!reader) return { state: 'failed' }
+    const server = watch()?.serverKey(id)
+    if (!reader || server === undefined) return { state: 'failed' }
     const refused = (why: ComposeRefusal): ComposeCheck => ({ state: 'refused', why })
     const labels = await reader.composeRead(project)
     if (typeof labels !== 'string') return labels
@@ -81,10 +88,11 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     if (!hashed) return { state: 'failed' }
     if (hashed.refused) return refused(hashed.refused)
     const services = servicesOf(containers, hashed.lines)
-    plans.set(key, { stack, home: hashed.home, services, ...(hashed.lines && { expected: hashed.lines.join('\n') }) })
+    const ticket = randomUUID()
+    plans.set(key, { stack, home: hashed.home, services, ticket, server, at: clock.mono(), ...(hashed.lines && { expected: hashed.lines.join('\n') }) })
     // 다시 만들거나 새로 만드는 것이 없으면 처음에도 비어 있던 것이다
     const empty = hashed.unset && services.some((s) => s.action === 'config' || s.action === 'create') ? hashed.unset : undefined
-    return { state: 'ok', plan: { project, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }), ...(empty && { unset: empty }) } }
+    return { state: 'ok', plan: { project, ticket, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }), ...(empty && { unset: empty }) } }
   }
 
   /** 출력을 줄로 모아 run에 담고, 가끔 화면에 보낸다 */
@@ -134,7 +142,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
 
   async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, began: number, out: ReturnType<typeof collector>): Promise<void> {
     // 까닭을 먼저 정한다: 끝난 상태가 까닭 없이 보이지 않게
-    if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : (STOPPED[end.word] ?? '실행하지 못했어요')
+    if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : Object.hasOwn(STOPPED, end.word) ? STOPPED[end.word] : '실행하지 못했어요'
     run.status = !end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
     run.ms = Math.round(clock.mono() - began)
     out.end()
@@ -152,13 +160,18 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     out.push()
   }
 
-  async function start(id: string, project: string): Promise<ComposeStarted> {
+  async function start(id: string, project: string, ticket: string): Promise<ComposeStarted> {
     const key = keyOf(id, project)
     const plan = plans.get(key)
     const found = watch()
     if (running(key) || starting.has(key) || found?.busyIn(id, project)) return { state: 'busy' }
     const reader = found?.compose(id)
-    if (!plan || !found || !reader) return { state: 'failed' }
+    if (!plan || !found || !reader || plan.ticket !== ticket) return { state: 'failed' }
+    // 그사이 서버가 바뀌었거나 본 지 오래면 다시 확인하게
+    if (found.serverKey(id) !== plan.server || clock.mono() - plan.at > containerComposePlanMs) {
+      plans.delete(key)
+      return { state: 'failed' }
+    }
     starting.add(key)
     const before = runs.get(key)
     // 답을 기다리는 사이에 스택의 시작·정지가 끼어들지 않게

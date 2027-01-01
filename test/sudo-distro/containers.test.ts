@@ -24,6 +24,7 @@ import { openVerified } from '../../src/main/ssh/connection/client'
 import type { ComposeRun, Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
+import { remembering } from '../helpers/redeploys'
 import { linux, put, root, SERVER_KEY, SERVER_PORT, skip, SUDO_PASSWORD } from './at'
 
 const off = skip || !linux
@@ -499,8 +500,8 @@ function freshStack(options?: StackOptions): void {
 async function redeploying(t: TestContext, user: string) {
   const made = await ready(t, user)
   if (user === 'idadmin') assert.equal((await made.reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
-  const watch = { compose: () => made.reader, busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
-  const redeploys = createRedeploys({ watch: () => watch, changed: () => {} })
+  const watch = { compose: () => made.reader, serverKey: () => 'one', busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  const redeploys = remembering(createRedeploys({ watch: () => watch, changed: () => {} }))
   const actions = async (): Promise<Record<string, string>> => {
     const got = await redeploys.check('a', 'idrstack')
     assert.ok(got.state === 'ok' && !got.plan.blind, `${user}: ${JSON.stringify(got)}`)
@@ -603,6 +604,9 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
     await sleep(1000)
     connection.close()
     assert.equal((await ended()).status, 'unknown')
+    // 다시 붙어 바로 누르면 아직 도는 중이라고 한다
+    const again = await redeploying(t, user)
+    assert.deepEqual(await again.redeploys.check('a', 'idrstack'), { state: 'refused', why: 'busy' })
     const recreated = (): boolean => {
       try {
         return inspected('idrstack-web-1', '{{.State.Status}} {{json .Config.Env}}').startsWith('running') && inspected('idrstack-web-1', '{{json .Config.Env}}').includes('GREETING=late')
@@ -627,4 +631,24 @@ test('셸의 변수로 띄운 스택은 그 이름을 알리고 값은 어디에
     assert.equal(got.plan.services.find((s) => s.name === 'web')?.action, 'config')
     assert.ok(!JSON.stringify([got, logged]).includes('idr-secret-shell'))
   }
+})
+
+// Ubuntu의 일반 계정은 umask 002라 파일이 664, 폴더가 775다. 그 그룹에 나 말고 아무도 없을 때만 받는다
+test('root로 돌릴 때: 나만 있는 그룹이 쓸 수 있는 파일은 받고, 다른 구성원이 있으면 받지 않는다', { skip: off }, async (t) => {
+  if (!composeV2()) return t.skip('compose v2가 없어요')
+  freshStack()
+  const own = (group: string): void => void root(`chown -R idadmin:${group} ${STACK} && chmod 775 ${STACK} && chmod 664 ${STACK}/compose.yml ${STACK}/.env`)
+  t.after(() => root(`chown -R root:root ${STACK} && chmod 755 ${STACK} && chmod 644 ${STACK}/compose.yml ${STACK}/.env`))
+  const group = root('id -gn idadmin').trim()
+  const state = async (): Promise<string> => {
+    const got = await (await redeploying(t, 'idadmin')).redeploys.check('a', 'idrstack')
+    return got.state === 'refused' ? got.why : got.state
+  }
+  own(group)
+  // 계정과 같은 이름의 그룹을 만드는 배포판에서만 받는다
+  assert.equal(await state(), group === 'idadmin' ? 'ok' : 'unsafe')
+  if (group !== 'idadmin') return
+  root(`adduser idplain ${group} 2>/dev/null || usermod -aG ${group} idplain`)
+  t.after(() => root(`deluser idplain ${group} 2>/dev/null || gpasswd -d idplain ${group}`))
+  assert.equal(await state(), 'unsafe')
 })

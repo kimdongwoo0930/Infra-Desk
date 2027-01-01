@@ -387,6 +387,12 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return readerOf(id, entry)
     },
 
+    /** 지금 그 서버의 주소·계정·호스트 키. 확인한 것이 그대로인지 견준다 */
+    serverKey(id: string): string | undefined {
+      const server = serverOf(id)
+      return server && JSON.stringify(boundTo(server))
+    },
+
     /** 그 스택의 컨테이너를 시작·정지하는 중이다 */
     busyIn(id: string, project: string): boolean {
       const doing = busy.get(id)

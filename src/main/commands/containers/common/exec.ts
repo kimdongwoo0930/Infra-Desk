@@ -79,6 +79,9 @@ function session(docker: string, host: string, id: string, outer: string): strin
   const mark = randomBytes(16).toString('hex')
   const call = `${docker} -H ${host} exec`
   return [
+    // 지켜볼 셸을 거두기 전에도 본다(아래)
+    `o=${outer}`,
+    ...aliveFunction(),
     'idr_s=',
     // sudo가 프로세스 묶음을 죽여도 남게 setsid가 있으면 따로 띄운다
     'command -v setsid >/dev/null 2>&1 && idr_s=setsid',
@@ -90,8 +93,9 @@ function session(docker: string, host: string, id: string, outer: string): strin
     'idr_rc=$?',
     // 셸을 못 찾은 것인지는 한 번 더 물어 가린다: 셸에서 친 명령이 없을 때도 127이다. 우리 번호로 끝난 셸은 1로
     `case $idr_rc in ${containerNoShellExit}) idr_rc=1 ;; 126|127) ${call} ${id} sh -c : </dev/null >/dev/null 2>&1; case $? in 126|127) idr_rc=${containerNoShellExit} ;; esac ;; esac`,
-    // 끊겼으면 쓰지 못한다. NUL은 화면에 아무것도 남기지 않는다
-    "printf '\\000' 2>/dev/null && kill \"$idr_w\" 2>/dev/null",
+    // 끊겼으면 쓰지 못한다. NUL은 화면에 아무것도 남기지 않는다. sudo가 사이에 pty를 두면 끊긴 뒤에도 써져서,
+    // 터미널을 쥔 셸이 그대로인지도 본다
+    "printf '\\000' 2>/dev/null && alive && kill \"$idr_w\" 2>/dev/null",
     'exit $idr_rc'
   ]
 }

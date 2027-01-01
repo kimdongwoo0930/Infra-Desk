@@ -101,3 +101,5 @@ export const containerShellEndSec = 20
 
 /** 미리 보기에서 알리는 '값이 없는 변수'의 이름 수 */
 export const containerComposeVarsMax = 10
+/** 확인한 계획으로 재배포를 시작할 수 있는 시간 */
+export const containerComposePlanMs = 10 * 60_000

@@ -391,7 +391,7 @@ export interface ContainersBridge {
   /** compose 재배포: 라벨을 다시 읽고 무엇이 바뀌는지 본다 */
   composeCheck(serverId: string, project: string): Promise<ComposeCheck>
   /** 방금 확인한 것을 돌린다 */
-  composeStart(serverId: string, project: string): Promise<ComposeStarted>
+  composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
   composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
   /** 끝난 결과를 닫는다 */
   composeDismiss(serverId: string, project: string): Promise<void>

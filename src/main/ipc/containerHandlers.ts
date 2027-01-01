@@ -139,11 +139,11 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return found.check(id, project)
     },
 
-    async composeStart(owner: number, id: unknown, project: unknown): Promise<ComposeStarted> {
+    async composeStart(owner: number, id: unknown, project: unknown, ticket: unknown): Promise<ComposeStarted> {
       const found = redeploys?.()
-      if (!found || !known(id) || !isProject(project)) return { state: 'failed' }
+      if (!found || !known(id) || !isProject(project) || typeof ticket !== 'string') return { state: 'failed' }
       redeploying.add(owner)
-      return found.start(id, project)
+      return found.start(id, project, ticket)
     },
 
     composeRun(owner: number, id: unknown, project: unknown): ComposeRun | undefined {
@@ -225,7 +225,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
     [INVOKE.containersChange]: (id: unknown, containerId: unknown, change: unknown) => views.change(id, containerId, change),
     [INVOKE.containersComposeCheck]: (id: unknown, project: unknown) => views.composeCheck(owner, id, project),
-    [INVOKE.containersComposeStart]: (id: unknown, project: unknown) => views.composeStart(owner, id, project),
+    [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown) => views.composeStart(owner, id, project, ticket),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),

@@ -25,7 +25,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ['env', label('project.environment_file')]
 ]
 const FORMAT = `c {${FIELDS.map(([key, value]) => `"${key}":${value}`).join(',')}}`
-const IMAGE_LABELS = `l {"files":${label('project.config_files')},"dir":${label('project.working_dir')}}`
+const IMAGE_LABELS = `l {"files":${label('project.config_files')},"dir":${label('project.working_dir')},"env":${label('project.environment_file')}}`
 
 /** 명령에 넣어도 되는 project 이름 */
 export const PROJECT = /^[a-z0-9][a-z0-9_-]*$/
@@ -78,6 +78,29 @@ export function composeInspectScript(docker: string, host: string, places: Docke
 }
 
 /**
+ * $gid: 로그인한 계정($me)만 있는 그 계정의 기본 그룹의 번호. Ubuntu의 일반 계정은 umask 002라 파일이 664다.
+ * 그룹의 이름이 계정과 같고, 다른 구성원(기본 그룹으로 든 것까지)이 없을 때만. 알 수 없으면 빈 글(받지 않는다)
+ */
+const OWN_GROUP = [
+  'own_group() {',
+  'gid=',
+  'pw=$(getent passwd "$me" 2>/dev/null) || pw=$(awk -F: -v u="$me" \'$3 == u\' /etc/passwd 2>/dev/null)',
+  'pw=$(printf \'%s\\n\' "$pw" | head -n 1)',
+  'un=${pw%%:*}; pg=$(printf \'%s\\n\' "$pw" | cut -d: -f4)',
+  'case $pg in ""|*[!0-9]*) return ;; esac',
+  'g=$(getent group "$pg" 2>/dev/null) || g=$(awk -F: -v g="$pg" \'$3 == g\' /etc/group 2>/dev/null)',
+  '[ -n "$un" ] && [ "${g%%:*}" = "$un" ] || return 0',
+  'members=$(printf \'%s\\n\' "$g" | cut -d: -f4)',
+  '[ -z "$members" ] || [ "$members" = "$un" ] || return 0',
+  'all=$(getent passwd 2>/dev/null) || all=$(cat /etc/passwd 2>/dev/null)',
+  '[ -n "$all" ] || return 0',
+  '[ -z "$(printf \'%s\\n\' "$all" | awk -F: -v g="$pg" -v u="$me" \'$4 == g && $3 != u\')" ] || return 0',
+  'gid=$pg',
+  '}',
+  'own_group'
+]
+
+/**
  * compose 파일·env 파일·작업 폴더를 지금의 권한으로 확인하는 함수. 안 되면 까닭 낱말을 적고 실패한다.
  * root로 돌 때는 파일과 그 윗폴더가 root나 로그인한 계정의 것이고 남이 쓸 수 없어야 하고, compose 플러그인도 시스템의 믿을 수 있는 것만
  */
@@ -86,15 +109,19 @@ function checks(places: DockerPlaces, { project, workingDir, files, envFiles }: 
   const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
   return [
     'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
-    ...trusted(places, { name: 'mine', also: '"$me"', last: '[ -f "$cur" ]' }),
-    ...trusted(places, { name: 'folder', also: '"$me"', last: '[ -d "$cur" ]' }),
+    ...OWN_GROUP,
+    ...trusted(places, { name: 'mine', also: '"$me"', group: '"$gid"', last: '[ -f "$cur" ]' }),
+    ...trusted(places, { name: 'folder', also: '"$me"', group: '"$gid"', last: '[ -d "$cur" ]' }),
+    // docker 그룹은 root와 같은 힘이라, 일반 권한으로도 아무나 쓸 수 있는 것은 받지 않는다
+    ...trusted(places, { name: 'closed', anyOwner: true, last: ':' }),
     'checked() {',
     `if ${alive(project)}; then echo busy; return 1; fi`,
     `for f in ${[...files, ...envFiles].map(shQuoted).join(' ')}; do`,
     '[ -f "$f" ] || { echo notfile; return 1; }',
-    '[ -z "$root" ] || mine "$f" || { echo unsafe; return 1; }',
+    'if [ -n "$root" ]; then mine "$f"; else closed "$f"; fi || { echo unsafe; return 1; }',
     'done',
     `[ -d ${shQuoted(workingDir)} ] || { echo notfile; return 1; }`,
+    `[ -n "$root" ] || { closed ${shQuoted(workingDir)} && { [ ! -e ${dot} ] || closed ${dot}; }; } || { echo unsafe; return 1; }`,
     'if [ -n "$root" ]; then',
     `folder ${shQuoted(workingDir)} || { echo unsafe; return 1; }`,
     // compose가 저절로 읽는 것
@@ -131,9 +158,15 @@ const HASHES = `hashes() { limited "$@" config --hash '*' 2>/dev/null </dev/null
 // 값이 없는 변수는 compose가 빈 값으로 채우고 경고만 한다. 오류 글에서 변수의 이름만 꺼낸다(파이프면 따옴표 앞에 \가 붙는다)
 const UNSET = `grep -oE 'The \\\\?"[A-Za-z_][A-Za-z0-9_]{0,63}\\\\?" variable is not set' | sed 's/^[^"]*"//; s/[\\\\"].*//' | sort -u | head -n ${containerComposeVarsMax}`
 
+/**
+ * 도는 프로세스의 명령 줄 하나씩. /proc이 있으면 그것: busybox의 ps는 -A를 모르거나 폭에서 잘라 낸다.
+ * 없으면(맥) ps
+ */
+const COMMANDS = `if [ -d /proc/self ]; then ( set +f; for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < "$f"; echo; done ); else ps -A -ww -o args=; fi`
+
 /** 우리 project의 compose가 서버에서 아직 도는지. 끝난 뒤 지우기를 기다리는 셸(infradesk-compose.)은 아니다 */
 const alive = (project: string): string =>
-  `ps -A -ww -o args= 2>/dev/null | grep -F -e ${shQuoted(`compose --ansi never --progress plain -p ${project} `)} | grep -F -e ' up -d' | grep -v -F -e infradesk-compose. >/dev/null`
+  `{ ${COMMANDS}; } 2>/dev/null | grep -F -e ${shQuoted(`compose --ansi never --progress plain -p ${project} `)} | grep -F -e ' up -d' | grep -v -F -e infradesk-compose. >/dev/null`
 
 /** 파일 검사와 compose v2가 있는지. 실행할 권한으로 */
 export function composeFilesScript(docker: string, host: string, places: DockerPlaces, stack: ComposeStack): Script {
@@ -204,20 +237,23 @@ export interface ComposeUp {
  */
 const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; "$@" >"$d/out" 2>&1 </dev/null; echo $? >"$d/rc.tmp"; mv "$d/rc.tmp" "$d/rc"; sleep "$k"; rm -f "$d/out" "$d/rc"; rmdir "$d" 2>/dev/null`
 
+const FOLLOW_CHUNK = 256 * 1024
+
 /** 출력 파일의 늘어난 것을 보내고, 끝났으면 종료 코드를 알리고 지운다 */
 const follow = (mark: string): string[] => [
-  'n=0',
+  'n=0; done_=; rc=',
   'while :; do',
-  'done_=; [ -f "$dir/rc" ] && done_=1',
+  // 종료 코드는 본 그때 읽어 둔다. 보낼 것이 밀리면 그사이 지워질 수 있다
+  '[ -n "$done_" ] || { [ -f "$dir/rc" ] && { done_=1; rc=$(cat "$dir/rc" 2>/dev/null); }; }',
   'size=$(wc -c 2>/dev/null <"$dir/out") || size=$n',
   'size=$((size+0))',
-  'if [ "$size" -gt "$n" ]; then tail -c +$((n+1)) "$dir/out" | head -c $((size-n)) || exit 1; n=$size; fi',
+  // 한 번에 조금씩 보내고 사이에 끝났는지 본다
+  `if [ "$size" -gt "$n" ]; then len=$((size-n)); more=; [ "$len" -le ${FOLLOW_CHUNK} ] || { len=${FOLLOW_CHUNK}; more=1; }; tail -c +$((n+1)) "$dir/out" | head -c "$len" || break; n=$((n+len)); [ -z "$more" ] || continue; fi`,
   '[ -z "$done_" ] || break',
   // 종료 코드를 남기지 못하고 죽었으면 기다리지 않는다
   '[ -n "$done_" ] || kill -0 "$job" 2>/dev/null || [ -f "$dir/rc" ] || break',
   'sleep 1',
   'done',
-  'rc=$(cat "$dir/rc" 2>/dev/null)',
   'rm -f "$dir/out" "$dir/rc"; rmdir "$dir" 2>/dev/null',
   `printf '\\n%s done %s\\n' ${shQuoted(mark)} "$rc"`
 ]
