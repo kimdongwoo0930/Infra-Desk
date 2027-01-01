@@ -43,8 +43,9 @@ export function createRest(now: () => number = () => performance.now()) {
     },
     /** 아직 다시 알아보지 않을 때의 앞의 결과 */
     rootBlocked: () => (now() < rootUntil ? rootProblem : undefined),
-    /** 사용자가 [다시 확인]을 눌렀다. 관리자 권한으로 바로 다시 해 본다(시간을 넘긴 쉬기는 그대로) */
+    /** 사용자가 [다시 확인]을 눌렀다. 쉬는 것을 모두 풀고 바로 한 번 해 본다. 또 안 되면 다시 쉬고, 앞보다 짧아지지 않는다 */
     retry(): void {
+      until = 0
       cutUntil = 0
       rootUntil = 0
     }

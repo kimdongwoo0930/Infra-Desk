@@ -272,6 +272,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     }
   }
 
+  /** 사용자가 누른 것이 왔다. 화면을 쓰고 있으니 잠금이 풀린 소식을 놓쳤어도 푼다. 저절로 오는 것으로는 풀지 않는다 */
+  function used(): void {
+    if (!locked) return
+    locked = false
+    resume(0)
+  }
+
   return {
     view: (id: string): ContainersView => entries.get(id)?.view ?? {},
 
@@ -309,16 +316,20 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
 
     /** [다시 확인]. 사용자가 한 일이라 기억한 비밀번호의 시간을 다시 센다 */
     async refresh(id: string): Promise<void> {
+      used()
       const server = serverOf(id)
       const entry = ready(id)
       if (!server || !entry || paused()) return
       admin.touch(server)
+      // 도는 것이 있으면 그 답이 곧 온다. 겹쳐 세우지 않는다
+      if (entry.reading > 0) return
       entry.rest.retry()
       await cycle(id, entry)
     },
 
     /** 창에서 받은 비밀번호로 통로를 열고 바로 목록을 읽어 돌려준다. password는 여기서 지운다 */
     async unlock(id: string, password: Buffer): Promise<Result<ContainersView>> {
+      used()
       const mine = Symbol()
       asking.set(id, mine)
       const server = serverOf(id)
@@ -393,11 +404,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       pause()
     },
 
-    unlockScreen(): void {
-      if (!locked) return
-      locked = false
-      resume(0)
-    },
+    unlockScreen: used,
 
     stop(): void {
       stopped = true
