@@ -73,7 +73,6 @@ test('라벨에서 온 값은 따옴표로 감싸 넣고, 이상한 것은 글�
 
 // 서버의 프로세스를 이름으로 찾는 일이 있어, 이 Mac에서 나란히 도는 같은 시험과 겹치지 않는 project를 쓴다
 const APP = `app${process.pid}`
-const temps = (): string[] => readdirSync('/tmp').filter((name) => name.startsWith('infradesk-compose.'))
 const sleep = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
 async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
   for (let i = 0; i < ms / 20 && !check(); i++) await sleep(20)
@@ -110,8 +109,9 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
     await until(() => redeploys.run('a', APP)?.status !== 'running', '끝나지 않았어요')
     return redeploys.run('a', APP)!
   }
-  const before = new Set(temps())
-  const left = (): string[] => temps().filter((name) => !before.has(name))
+  // 이 시험의 up이 쓴 폴더 중 남은 것. /tmp를 통째로 세면 나란히 도는 시험의 것이 섞인다
+  const parents = join(s.docker.top, 'box/up-parent')
+  const left = (): string[] => [...new Set((existsSync(parents) ? readFileSync(parents, 'utf8') : '').match(/infradesk-compose\.[A-Za-z0-9]+/g))].filter((name) => existsSync(join('/tmp', name)))
   return { ...s, work, file, inspected, redeploys, made, server, time, marks, sent, ups, upDone, ended, left }
 }
 

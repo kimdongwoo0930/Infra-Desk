@@ -20,11 +20,14 @@ export class SudoError extends Error {
   readonly sent: boolean
   /** 비밀번호는 통과했는데 이 계정에 그 명령의 권한이 없다고 sudo가 말했다 */
   readonly unauthorized: boolean
-  constructor(kind: SudoFailure, sent = false, unauthorized = false) {
+  /** 한 번도 묻지 않고 권한이 없다며 끝났다(sudo-rs). 확인할 비밀번호가 없는 계정이다 */
+  readonly refused: boolean
+  constructor(kind: SudoFailure, sent = false, unauthorized = false, refused = false) {
     super(kind)
     this.kind = kind
     this.sent = sent
     this.unauthorized = unauthorized
+    this.refused = refused
   }
 }
 
@@ -36,6 +39,9 @@ const UNAUTHORIZED = /not in the sudoers|is not allowed to (execute|run)|may not
 
 /** 한 번만 묻는 서버는 '틀렸어요' 글 없이 이 말을 남기고 끝난다. 이것이 있으면 비밀번호가 틀린 것이다 */
 const INCORRECT = /incorrect (password|authentication) attempt/
+
+/** 비밀번호를 묻겠다는 말. 이것이 있으면 권한이 없다는 말이 같이 있어도 확인 창으로 내려가지 않는다 */
+const ASKS = /a password is required|interactive authentication is required|a terminal is required/
 
 export interface Launch {
   target: Target
@@ -94,6 +100,10 @@ export async function launch<T>(
       const after = said.subarray(sentAt).toString('utf8')
       return UNAUTHORIZED.test(after) && !INCORRECT.test(after)
     }
+    const refused = (): boolean => {
+      const said = (open ? out : err).toString('utf8')
+      return !sent && !said.includes(marks.prompt) && UNAUTHORIZED.test(said) && !ASKS.test(said)
+    }
     /** ended: sudo가 종료 코드를 남기고 끝났다 */
     const fail = (kind: SudoFailure, ended = false): void => {
       if (done) return
@@ -104,7 +114,7 @@ export async function launch<T>(
       } catch {
         // 이미 끊긴 연결
       }
-      reject(new SudoError(kind, sent, ended && unauthorized()))
+      reject(new SudoError(kind, sent, ended && unauthorized(), ended && refused()))
     }
     const onErr = (data: Buffer): void => {
       if (done) return

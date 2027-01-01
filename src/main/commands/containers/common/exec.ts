@@ -80,7 +80,7 @@ function session(docker: string, host: string, id: string, outer: string): strin
   const call = `${docker} -H ${host} exec`
   return [
     // 앱 밖에서 지운 것이면 docker의 말이 화면에 남기 전에 끝낸다. 다른 까닭으로 못 물었으면 그대로 간다
-    `case $(${docker} -H ${host} inspect --type container --format x ${id} 2>&1) in *'o such '*) exit ${containerGoneExit} ;; esac`,
+    `case $(${docker} -H ${host} inspect --type container --format x ${id} 2>&1) in *'o such container'*|*'o such object'*) exit ${containerGoneExit} ;; esac`,
     // 지켜볼 셸을 거두기 전에도 본다(아래)
     `o=${outer}`,
     ...aliveFunction(),

@@ -146,3 +146,28 @@ for (const [name, before, wrong, right] of [
     assert.equal(s.value(), 'SECRETVALUE-1')
   })
 }
+
+test('묻지 않고 권한이 없다는 sudo(sudo-rs)는 확인 창이다. 컨테이너 읽기의 판단은 그대로다', { skip }, async (t) => {
+  const s = await viewing(t, { mode: 'refuses' })
+  assert.equal(await s.ask(), 'confirm')
+  assert.equal((await s.unlock()).state, 'ok')
+  assert.equal(s.value(), 'SECRETVALUE-1')
+  assert.deepEqual(s.sudo.received(), [])
+  // 미리 알아보지 못했어도 비밀번호 창에서 확인 창으로 간다
+  assert.equal(await s.reader.prove(Buffer.from('whatever'), () => true), 'noask')
+  assert.deepEqual(s.sudo.received(), [])
+  const fresh = await setup(t, { mode: 'refuses' })
+  fresh.docker.install()
+  fresh.docker.put('denied')
+  assert.deepEqual(await fresh.reader.list(), { state: 'denied', sudo: 'password' })
+})
+
+test('묻지 않고 다른 까닭으로 끝난 sudo는 확인 창이 아니고 통과도 아니다', { skip }, async (t) => {
+  // warns: 권한이 없다는 말이 있어도 비밀번호를 묻겠다는 말이 같이 있다
+  for (const mode of ['broken', 'requiretty', 'warns'] as const) {
+    const s = await viewing(t, { mode })
+    assert.equal(await s.ask(), 'password', mode)
+    assert.equal((await s.unlock('sudo-pass')).state, 'failed', mode)
+    assert.equal(s.value(), undefined)
+  }
+})

@@ -28,6 +28,8 @@ case $1 in
         if has warn; then cat "$box/warn" >&2; fi
         if has hashes; then cat "$box/hashes"; else exit 1; fi ;;
       *' up -d '*)
+        # 이 up을 돌리는 글. 시험이 자기가 만든 임시 폴더만 세는 데 쓴다
+        ps -ww -o args= -p "$PPID" >> "$box/up-parent"
         echo "up $*" >> "$box/ups"
         echo ' Container app-web-1  Recreate'
         if has up-many; then /usr/bin/perl -e 'print "line $_\n" for 1..3000'; fi
@@ -49,7 +51,7 @@ case $1 in
   inspect)
     eval "last=\\\${$#}"
     case "$*" in
-      *'--format x '*) has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
+      *'--format x '*) has no-socket && { echo 'Cannot connect to the Docker daemon at unix:///x: connect: no such file or directory' >&2; exit 1; }; has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;
       *'{{.Image}}'*) if has image-id; then cat "$box/image-id"; exit; else exit 1; fi ;;

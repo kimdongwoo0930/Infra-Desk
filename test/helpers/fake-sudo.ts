@@ -26,6 +26,12 @@ export type SudoMode =
   | 'noisy'
   /** 묻는 도중에 죽는다 */
   | 'dies'
+  /** 권한이 없는 계정에는 묻지 않고 거절한다(sudo-rs) */
+  | 'refuses'
+  /** 권한이 없다는 말과 비밀번호를 묻겠다는 말을 같이 한다 */
+  | 'warns'
+  /** 묻지 않고 다른 까닭으로 끝난다(sudoers 파일이 깨짐) */
+  | 'broken'
   /** 묻지 않고, 터미널이 끊긴 것(HUP)을 안에 전하지 않는다(sudo-rs) */
   | 'deaf'
 
@@ -48,6 +54,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 case $mode in
+  refuses) echo "sudo: I'm sorry practice. I'm afraid I can't do that" >&2; exit 1 ;;
+  warns) echo 'Anyone who is not allowed to run sudo here is reported.' >&2; echo 'sudo: interactive authentication is required' >&2; exit 1 ;;
+  broken) echo 'sudo: syntax error in /etc/sudoers' >&2; exit 1 ;;
   requiretty) echo 'sudo: sorry, you must have a tty to run sudo' >&2; exit 1 ;;
   nopasswd) exec "$@" ;;
   deaf) { [ -n "$n" ] || [ ! -t 0 ]; } && exec "$@"; trap '' HUP; sleep 8 | "$@"; exit ;;

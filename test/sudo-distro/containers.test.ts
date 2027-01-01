@@ -665,8 +665,15 @@ for (const user of ['idnopass', 'idadmin']) {
 
 test('권한 없는 계정: 맞는 비밀번호만 통과한다 (진짜 sudo의 글)', { skip: off }, async (t) => {
   const { reader, admin } = await ready(t, 'idplain')
-  await assert.rejects(reader.prove(Buffer.from('idr-wrong-password'), () => true))
-  assert.equal(await reader.prove(Buffer.from(SUDO_PASSWORD), () => true), 'ok')
+  if (/sudo-rs/i.test(root('sudo --version 2>&1 | head -n 1'))) {
+    // sudo-rs는 묻지 않고 거절한다. 확인할 비밀번호가 없어 확인 창이고, 비밀번호는 보내지 않는다
+    assert.equal(await reader.proofKind(), 'confirm')
+    assert.equal(await reader.prove(Buffer.from(SUDO_PASSWORD), () => true), 'noask')
+  } else {
+    assert.equal(await reader.proofKind(), 'password')
+    await assert.rejects(reader.prove(Buffer.from('idr-wrong-password'), () => true))
+    assert.equal(await reader.prove(Buffer.from(SUDO_PASSWORD), () => true), 'ok')
+  }
   assert.equal(admin.remembered('a'), false)
 })
 

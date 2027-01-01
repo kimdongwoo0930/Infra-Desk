@@ -542,11 +542,11 @@ export function createContainerReader({ server, connection, places, admin, log, 
 
     /**
      * 비밀값을 보여 주기 전에 무엇을 확인할지. sudo가 비밀번호를 묻는 계정이면 그 비밀번호,
-     * root 로그인·NOPASSWD·sudo 없음이면 물을 것이 없어 확인 창만
+     * root 로그인·NOPASSWD·sudo 없음·묻지 않고 거절하는 sudo면 물을 것이 없어 확인 창만
      */
     async proofKind(): Promise<'password' | 'confirm'> {
       const able = await admin.probe(server, connection)
-      return able.uid !== 0 && able.sudo === 'password' && !silentSudo ? 'password' : 'confirm'
+      return able.uid !== 0 && able.sudo === 'password' && !able.refused && !silentSudo ? 'password' : 'confirm'
     },
 
     /** 창에서 받은 비밀번호가 맞는지. 기억하지 않는다. 틀리면 SudoError */

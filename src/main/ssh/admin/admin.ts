@@ -21,6 +21,8 @@ export interface Probe {
   uid?: number
   mac: boolean
   sudo: 'none' | 'nopass' | 'password'
+  /** 묻지도 않고 권한이 없다고 하는 sudo(sudo-rs). 비밀값 보기의 확인에만 쓴다 */
+  refused?: true
   /** 이 서버의 sftp-server */
   sftpServer?: string
 }
@@ -127,6 +129,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       ...(uid && /^\d+$/.test(uid) && { uid: Number(uid) }),
       mac: said('os') === 'Darwin',
       sudo: kind === 'nopass' || kind === 'password' ? kind : 'none',
+      ...(said('refused') === 'yes' && { refused: true as const }),
       ...(index && /^\d+$/.test(index) && { sftpServer: SFTP_SERVERS[Number(index)] })
     }
   }
@@ -634,7 +637,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     /**
      * 받은 비밀번호가 맞는지만 sudo로 해 본다(비밀값 보기). 기억한 비밀번호를 쓰지도 바꾸지도 않고, 받은 것을 기억하지 않는다.
      * sudo의 서버 쪽 기억도 쓰지 않는다(-k). 'noask'는 sudo가 묻지 않아서 확인한 것이 없다. 틀리면 SudoError.
-     * 권한이 없는 계정도 비밀번호가 맞으면 'ok'. password는 부른 쪽이 지운다
+     * 권한이 없는 계정도 비밀번호가 맞으면 'ok'. 묻지도 않고 권한이 없다며 끝나면(sudo-rs) 'noask'. password는 부른 쪽이 지운다
      */
     async verify(server: Server, connection: VerifiedConnection, password: Buffer, wanted: () => boolean = () => true): Promise<'ok' | 'noask'> {
       const copy = Buffer.from(password)
@@ -659,6 +662,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         return asked ? 'ok' : 'noask'
       } catch (error) {
         if (error instanceof SudoError && error.unauthorized) return 'ok'
+        if (error instanceof SudoError && error.refused) return 'noask'
         throw error
       } finally {
         copy.fill(0)

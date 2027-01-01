@@ -19,7 +19,10 @@ const sudoOf = (sudo: string): { find: string[]; program: string } =>
     ? { find: ['s=sudo', `for f in ${SUDO_PLACES.join(' ')}; do`, '[ -x "$f" ] && { s=$f; break; }', 'done'], program: '"$s"' }
     : { find: [], program: shQuoted(sudo) }
 
-/** 무엇을 할 수 있는 계정인지 본다. 한 줄에 하나씩: uid N, os 이름, sudo none|nopass|password, server 번호 */
+/**
+ * 무엇을 할 수 있는 계정인지 본다. 한 줄에 하나씩: uid N, os 이름, sudo none|nopass|password, server 번호.
+ * 묻지도 않고 권한이 없다고 하면(sudo-rs) refused yes도. sudo는 password 그대로 둔다
+ */
 export function probeScript(sudo: string): Script {
   const { find, program } = sudoOf(sudo)
   return {
@@ -29,8 +32,12 @@ export function probeScript(sudo: string): Script {
       `printf 'os %s\\n' "$(uname -s)"`,
       ...find,
       `if ! command -v ${program} >/dev/null 2>&1; then echo 'sudo none'`,
-      `elif ${program} -k -n true </dev/null >/dev/null 2>&1; then echo 'sudo nopass'`,
-      `else echo 'sudo password'; fi`,
+      `elif e=$(LC_ALL=C; export LC_ALL; ${program} -k -n true </dev/null 2>&1 >/dev/null); then echo 'sudo nopass'`,
+      `else echo 'sudo password'`,
+      // 비밀번호를 묻겠다는 말이 같이 있으면 내려가지 않는다
+      `case $e in *'a password is required'*|*'interactive authentication is required'*|*'a terminal is required'*) ;;`,
+      `*'not in the sudoers'*|*'is not allowed to execute'*|*'is not allowed to run'*|*'may not run sudo'*|*"afraid I can't do that"*) echo 'refused yes' ;; esac`,
+      'fi',
       'n=0',
       `for f in ${SFTP_SERVERS.map(shQuoted).join(' ')}; do`,
       `[ -x "$f" ] && { printf 'server %s\\n' "$n"; break; }`,

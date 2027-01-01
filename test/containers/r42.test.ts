@@ -110,3 +110,21 @@ for (const denied of [false, true])
     assert.doesNotMatch(got.text, /No such|Error/)
     assert.ok(!got.docker.calls().some((call) => call.includes(' exec ')))
   })
+
+test('셸: docker 소켓이 없는 것은 없는 컨테이너가 아니다', { skip }, async (t) => {
+  const s = await setup(t, { mode: 'nopasswd' })
+  s.docker.install()
+  const watch = { view: () => ({ containers: [{ id: ID(1), name: 'web' }] }), shell: () => s.reader.shell() } as unknown as ContainersWatch
+  s.docker.put('no-socket')
+  const got = await createContainerShells({ watch: () => watch, admin: s.admin }).open(s.server, s.connection, ID(1), { cols: 80, rows: 24 }, () => true)
+  assert.ok('channel' in got)
+  let code: number | undefined
+  got.channel.on('data', () => {})
+  got.channel.on('exit', (exit: number) => (code = exit))
+  got.channel.resume()
+  // 없는 것으로 끝내지 않고 셸을 여는 데까지 간다
+  const opened = (): boolean => s.docker.calls().some((call) => call.includes(' exec '))
+  for (let i = 0; i < 500 && !opened() && code === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  got.channel.close()
+  assert.ok(opened(), `열지 않았어요 ${code}`)
+})
