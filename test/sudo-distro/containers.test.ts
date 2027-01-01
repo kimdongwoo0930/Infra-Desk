@@ -478,7 +478,7 @@ function writeStack({ extra, volumeLabel, stubborn, shellVar }: StackOptions = {
   const web = stubborn ? `    command: ['sh', '-c', 'trap "" TERM; sleep 900']\n    stop_grace_period: 5s\n` : '    command: sleep 900\n'
   put(
     `${STACK}/compose.yml`,
-    `services:\n  web:\n    image: idr-compose-img:latest\n${web}${common}    environment:\n      GREETING: \${GREETING:-none}\n${shellVar ? '      FROM_SHELL: ${IDR_FROM_SHELL}\\n' : ''}    volumes: ['data:/data']\n` +
+    `services:\n  web:\n    image: idr-compose-img:latest\n${web}${common}    environment:\n      GREETING: \${GREETING:-none}\n${shellVar ? '      FROM_SHELL: ${IDR_FROM_SHELL}\n' : ''}    volumes: ['data:/data']\n` +
       `  db:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` +
       (extra ? `  extra:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` : '') +
       `volumes:\n  data:${volumeLabel ? `\n    labels: ['${volumeLabel}']` : ' {}'}\n`
