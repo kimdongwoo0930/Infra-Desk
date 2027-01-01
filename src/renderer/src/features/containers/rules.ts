@@ -76,8 +76,15 @@ const ago = (label: string, at: number | undefined, now: number): string => (at 
 export function removeText(container: Container, containers: readonly Container[], user: string, partial: boolean): string[] {
   const { compose } = container
   // 이름 없는 볼륨의 이름은 16진수 64자
-  const volumes = [...new Set(container.mounts.flatMap((m) => (m.type === 'volume' && m.name && !/^[0-9a-f]{64}$/.test(m.name) ? [m.name] : [])))]
-  const lines = ['컨테이너 안에만 있던 파일과 로그는 되돌릴 수 없어요.', volumes.length ? `볼륨은 남아요: ${volumes.map((one) => revealed(one)).join(', ')}` : container.manyMounts ? '볼륨과 이미지는 남아요' : '이미지는 남아요']
+  const volumes = [...new Set(container.mounts.flatMap((m) => (m.type === 'volume' ? [m.name ?? m.source] : [])))]
+  const named = volumes.filter((name) => !/^[0-9a-f]{64}$/.test(name) && !name.startsWith('/'))
+  const others = volumes.length - named.length
+  const left = named.length
+    ? `볼륨은 남아요: ${named.map((one) => revealed(one)).join(', ')}${others ? ` 외 ${others}개` : ''}`
+    : others || container.manyMounts
+      ? '볼륨과 이미지는 남아요'
+      : '이미지는 남아요'
+  const lines = ['컨테이너 안에만 있던 파일과 로그는 되돌릴 수 없어요.', left]
   // compose run으로 띄운 것은 재배포해도 생기지 않는다
   if (!compose || compose.oneoff) return [...lines, '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요']
   const files = compose.inexact ? [] : compose.configFiles

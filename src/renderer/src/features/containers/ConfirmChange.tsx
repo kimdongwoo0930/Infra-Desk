@@ -1,10 +1,9 @@
 // 정지·재시작의 확인 창
 import { TriangleAlert } from 'lucide-react'
 import { carriesAccess, neededBy } from '../../../../shared/rules/containers'
-import { revealed } from '../../../../shared/rules/text'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { changeSettings } from '../../stores/data'
-import { shortName } from '../../stores/notices'
+import { dialogName } from '../../lib/midName'
 import { CHANGE_TEXT, perform, useAsking } from './actions'
 import { confirmText } from './rules'
 
@@ -13,11 +12,11 @@ export function ConfirmChange({ partial }: { partial: boolean }) {
   const asking = useAsking((s) => s.asking)
   if (!asking) return null
   const { serverId, container, all, change } = asking
-  const name = shortName(revealed(container.name))
+  const name = dialogName(container.name)
   const { label } = CHANGE_TEXT[change]
   const needs = confirmText(
     container,
-    neededBy(container, all).map((one) => shortName(revealed(one.name))),
+    neededBy(container, all).map((one) => dialogName(one.name)),
     change,
     name
   )

@@ -1,4 +1,5 @@
 // 상세 자리의 재배포 결과. 닫기 전까지 남고, 도는 중에 닫아도 계속 간다
+import { Mid } from '../../components/ui/Mid'
 import { ArrowLeft, Check, CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposeRun, ComposeStatus } from '../../../../shared/models/containers'
@@ -71,8 +72,9 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
           {MARKS[run.status]}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 ref={heading} tabIndex={-1} data-result-title className="truncate text-heading">
-            {title}
+          <h2 ref={heading} tabIndex={-1} data-result-title title={title} className="flex min-w-0 text-heading">
+            <Mid text={revealed(run.project)} />
+            <span className="flex-none whitespace-pre"> 재배포</span>
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
             <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{STATUS[run.status]}</span>

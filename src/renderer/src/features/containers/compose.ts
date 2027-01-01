@@ -5,14 +5,15 @@ import type { Container } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { useData } from '../../stores/data'
-import { closeNotices, notify, shortName } from '../../stores/notices'
+import { closeNotices, notify } from '../../stores/notices'
 import { openTab, useUi } from '../../stores/ui'
 import { docKey, useDocs } from '../editor/store'
 import { askContainers } from '../sudo/ask'
+import { dialogName, noticeName } from '../../lib/midName'
 import { composeReads, composeSummary, redeployRisk, tilde } from './rules'
 
 /** 비밀번호 창에 적을, 하려던 일 */
-const redeployAsk = (project: string) => ({ title: `관리자 권한으로 ${shortName(revealed(project))} compose를 재배포할까요?`, button: '관리자 권한으로 재배포' })
+const redeployAsk = (project: string) => ({ title: `관리자 권한으로 ${dialogName(project)} compose를 재배포할까요?`, button: '관리자 권한으로 재배포' })
 
 export interface ComposeAsking {
   serverId: string
@@ -40,8 +41,8 @@ export const useCompose = create<State>()(() => ({ open: {}, runs: {}, working: 
 
 export const runKey = (serverId: string, project: string): string => `${serverId}\n${project}`
 
-/** 제목과 알림에 적는 스택 이름 */
-export const stackName = (project: string): string => shortName(revealed(project))
+/** 알림에 적는 스택 이름 */
+export const stackName = noticeName
 
 export const REFUSED: Record<ComposeRefusal, string> = {
   busy: '이 서버에서 아직 재배포하고 있어요',

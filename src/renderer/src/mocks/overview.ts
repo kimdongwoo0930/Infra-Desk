@@ -96,6 +96,7 @@ export const containers: InfraDeskApi['containers'] = {
     const at = snapshot()?.readAt ?? Date.now()
     return mockChange(serverId, containerId, change, makeContainers(serverId, at, at, true), () => overviewWatchers.forEach((send) => send()), () => delay(2500))
   },
+  onEnvCleared: () => () => {},
   async remove(serverId, containerId) {
     return mockRemove(serverId, containerId, () => overviewWatchers.forEach((send) => send()), () => delay(1500))
   },

@@ -3,8 +3,9 @@ import { TriangleAlert } from 'lucide-react'
 import { revealed, revealedLine } from '../../../../shared/rules/text'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { changeSettings } from '../../stores/data'
+import { dialogName } from '../../lib/midName'
 import { Command } from './Command'
-import { confirmRedeploy, stackName, useCompose } from './compose'
+import { confirmRedeploy, useCompose } from './compose'
 import { composeGroups, tildeAll } from './rules'
 
 export function ComposeConfirm({ user }: { user: string }) {
@@ -17,7 +18,7 @@ export function ComposeConfirm({ user }: { user: string }) {
     <ConfirmDialog
       open
       onCancel={() => useCompose.setState({ asking: null })}
-      title={`${stackName(plan.project)} 스택을 재배포할까요?`}
+      title={`${dialogName(plan.project)} 스택을 재배포할까요?`}
       description={
         <>
           <p className="max-h-24 overflow-y-auto rounded-md bg-surface-sunken px-3 py-2 font-mono text-small text-ink select-text">

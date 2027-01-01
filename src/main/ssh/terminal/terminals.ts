@@ -487,7 +487,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
         }
         const problem = opened.reason === 'refused' ? box?.problem : undefined
         if (problem === 'password') return { ok: false, reason: 'password' }
-        return problem ? { ok: false, reason: 'box', message: BOX_PROBLEMS[problem] } : opened
+        return problem ? { ok: false, reason: 'box', message: BOX_PROBLEMS[problem], ...(problem === 'gone' && { gone: true as const }) } : opened
       }
       if (terminals.get(id) !== terminal) {
         // 여는 동안 닫았다. 새로 만든 세션은 끝낸다

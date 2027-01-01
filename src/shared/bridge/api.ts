@@ -1,4 +1,4 @@
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -132,6 +132,8 @@ export interface InfraDeskApi {
     logs(serverId: string, containerId: string, options: { follow: boolean; since?: string }, on: (batch: LogBatch) => void): { opened: Promise<LogOpened>; close(): void }
     /** 받는 폴더에 저장하고 파일 이름을 돌려준다 */
     saveLog(serverId: string, containerId: string, text: string): Promise<Result<string>>
+    /** main이 환경변수의 값을 지웠다 */
+    onEnvCleared(cb: (cleared: EnvCleared) => void): Unsubscribe
     openEnv(serverId: string, containerId: string): Promise<EnvOpened>
     revealEnv(serverId: string, containerId: string, at: number): Promise<string | undefined>
     closeEnv(): Promise<void>

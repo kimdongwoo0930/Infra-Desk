@@ -1,10 +1,11 @@
 // 환경변수. 값은 main에서 가린 뒤 화면으로 보낸다. 눈 단추로 볼 수 있는 값만 그 창의 탭이 열려 있는 동안 메모리에 두고,
-// 닫기·잠금·잠자기·끊김에 지운다. 늘 가리는 것(잠긴 줄)의 값은 확인을 통과한 뒤에야 다시 읽어 정한 시간만 둔다.
+// 닫기·잠금·잠자기·끊김에 지운다. 화면이 닫은 것이 아니면 그 창에 알린다. 늘 가리는 것(잠긴 줄)의 값은 확인을 통과한 뒤에야 다시 읽어 정한 시간만 둔다.
 // 통과했는지는 여기만 안다. 어떤 기록에도 이름과 값을 남기지 않는다. Electron을 가져오지 않는다
-import type { EnvOpened, EnvRow, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import { containerSecretsMs } from '../../shared/config/containers'
+import type { EnvCleared, EnvOpened, EnvRow, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import { alwaysMasked } from '../../shared/rules/env'
 import { printable } from '../../shared/rules/text'
-import { containerEnvMax, containerEnvValueMaxChars, containerNameMaxChars, containerSecretsMs } from '../config/containers'
+import { containerEnvMax, containerEnvValueMaxChars, containerNameMaxChars } from '../config/containers'
 import { sudoMessage } from '../ssh/admin/say'
 import type { ContainersWatch } from './watch'
 
@@ -15,6 +16,8 @@ export interface EnvViewDeps {
   proof: ContainersWatch['proof']
   /** 명령 기록에 한 줄. name은 컨테이너의 이름 */
   note: (serverId: string, name: string, passed: boolean) => void
+  /** main이 지웠다. 화면이 들고 있는 값도 없애게 그 창에 알린다 */
+  cleared?: (owner: number, what: EnvCleared) => void
   now?: () => number
   ms?: number
 }
@@ -35,6 +38,7 @@ interface Held {
 type Read = Extract<Awaited<ReturnType<EnvViewDeps['read']>>, { state: 'ok' }>
 
 const FAILED: SecretsOpened = { state: 'failed', message: '확인하지 못했어요. 다시 해 주세요' }
+const LOST = '연결이 끊겼어요'
 
 /** 화면에 보낼 줄과, 눈 단추로 볼 값(values)·잠긴 값(secrets) */
 function rowsOf(got: Read, masked: boolean) {
@@ -61,13 +65,27 @@ function rowsOf(got: Read, masked: boolean) {
   return { rows, values, secrets, capped: own.length > containerEnvMax }
 }
 
-export function createEnvViews({ read, mask, proof, note, now = Date.now, ms = containerSecretsMs }: EnvViewDeps) {
+export function createEnvViews({ read, mask, proof, note, cleared, now = Date.now, ms = containerSecretsMs }: EnvViewDeps) {
   const held = new Map<number, Held>()
 
   function relock(one: Held): void {
     clearTimeout(one.timer)
     one.secrets.clear()
     one.until = 0
+  }
+
+  const tell = (owner: number, { serverId, containerId }: Held, all: boolean): void => cleared?.(owner, { serverId, containerId, all })
+
+  /** 정한 시간이 지났다 */
+  function expire(owner: number, one: Held): void {
+    if (!one.until) return
+    relock(one)
+    tell(owner, one, false)
+  }
+
+  function cut(serverId: string, containerId: string): boolean {
+    const found = proof(serverId, containerId)
+    return 'state' in found && found.state === 'failed' && found.why === 'lost'
   }
 
   function close(owner: number): void {
@@ -116,13 +134,16 @@ export function createEnvViews({ read, mask, proof, note, now = Date.now, ms = c
      */
     async unlock(owner: number, serverId: string, containerId: string, password?: Buffer): Promise<SecretsOpened> {
       const mine = of(owner, serverId, containerId)
-      if (!mine) return FAILED
+      const lost: SecretsOpened = { state: 'failed', message: LOST }
+      if (!mine) return cut(serverId, containerId) ? lost : FAILED
       const found = proof(serverId, containerId)
-      if ('state' in found) return FAILED
+      if ('state' in found) return cut(serverId, containerId) ? lost : FAILED
       const attempt = (mine.proving = Symbol())
       const wanted = (): boolean => held.get(owner) === mine && mine.proving === attempt
       const refuse = (message?: string): SecretsOpened => {
         note(serverId, found.name, false)
+        // 끊겼으면 다시 넣어도 안 된다
+        if (cut(serverId, containerId)) return lost
         return message === undefined ? FAILED : { state: 'failed', message }
       }
       try {
@@ -142,7 +163,7 @@ export function createEnvViews({ read, mask, proof, note, now = Date.now, ms = c
       mine.values = values
       mine.secrets = secrets
       mine.until = now() + ms
-      mine.timer = setTimeout(() => relock(mine), ms)
+      mine.timer = setTimeout(() => expire(owner, mine), ms)
       mine.timer.unref?.()
       note(serverId, found.name, true)
       return { state: 'ok', rows: rows.map((row) => (row.locked ? { ...row, revealable: true } : row)), ms }
@@ -158,7 +179,7 @@ export function createEnvViews({ read, mask, proof, note, now = Date.now, ms = c
       const mine = of(owner, serverId, containerId)
       if (!mine) return undefined
       // 타이머는 잠자기 동안 밀려서 시계도 본다
-      if (mine.until && now() >= mine.until) relock(mine)
+      if (mine.until && now() >= mine.until) expire(owner, mine)
       return mine.values.get(at) ?? mine.secrets.get(at)
     },
 
@@ -166,7 +187,11 @@ export function createEnvViews({ read, mask, proof, note, now = Date.now, ms = c
 
     /** 그 서버의 것(끊김), 안 주면 모두(잠금·잠자기) */
     clear(serverId?: string): void {
-      for (const [owner, one] of [...held]) if (serverId === undefined || one.serverId === serverId) close(owner)
+      for (const [owner, one] of [...held]) {
+        if (serverId !== undefined && one.serverId !== serverId) continue
+        close(owner)
+        tell(owner, one, true)
+      }
     }
   }
 }

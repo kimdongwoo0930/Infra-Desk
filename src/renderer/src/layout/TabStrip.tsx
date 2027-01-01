@@ -11,6 +11,7 @@ import { statusOf, terminalOffReason } from '../lib/status'
 import { useData } from '../stores/data'
 import { closeAddServer, closeTab, openTab, selectServer, tabsOf, useUi } from '../stores/ui'
 import { fileNames, tabLook } from './tabLook'
+import { Mid } from '../components/ui/Mid'
 
 /** 고른 서버의 탭 묶음 */
 export function ServerTabStrip({ serverId }: { serverId: string }) {
@@ -57,6 +58,7 @@ export function AddServerTabStrip() {
 interface StripTab {
   key: string
   title: string
+  mid?: string
   /** 말풍선. 없으면 title */
   tip?: string
   icon: ReactNode
@@ -127,9 +129,13 @@ function Strip({ tabs, activeId, after }: { tabs: StripTab[]; activeId: string; 
                 className="flex h-control-sm cursor-pointer items-center gap-2 rounded-sm px-2.5 -outline-offset-2"
               >
                 <span className="flex flex-none [&_svg]:size-3.5">{tab.icon}</span>
-                <span title={tab.tip ?? tab.title} className="max-w-40 overflow-hidden text-ellipsis whitespace-pre">
-                  {tab.title}
-                </span>
+                {tab.mid ? (
+                  <Mid title={tab.mid} text={tab.mid} className="max-w-40" />
+                ) : (
+                  <span title={tab.tip ?? tab.title} className="max-w-40 overflow-hidden text-ellipsis whitespace-pre">
+                    {tab.title}
+                  </span>
+                )}
                 {tab.note && <span className="flex-none text-small text-ink-muted">{tab.note}</span>}
               </button>
               {tab.onClose && (

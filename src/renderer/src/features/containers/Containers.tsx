@@ -10,6 +10,7 @@ import { ContextMenu } from '../../components/ui/ContextMenu'
 import type { MenuEntry } from '../../components/ui/menuEntries'
 import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
+import { Mid } from '../../components/ui/Mid'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { Tip } from '../../components/ui/Tip'
@@ -260,9 +261,7 @@ export function Containers({ server }: { server: Server }) {
           {gone && <GoneLine />}
           {!split && siblings && siblings.containers.length > 1 && (
             <nav aria-label="같은 스택" className="relative flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
-              <span title={revealed(siblings.title)} className="mr-1 max-w-40 truncate text-small text-ink-muted">
-                {revealed(siblings.title)}
-              </span>
+              <Mid title={revealed(siblings.title)} text={revealed(siblings.title)} className="mr-1 max-w-40 text-small text-ink-muted" />
               {siblings.containers.map((one) => (
                 <button key={one.id} type="button" aria-current={one.id === chosen.id ? 'true' : undefined} onClick={() => onPick(one)} className={cx('flex h-control-sm max-w-52 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-body', one.id === chosen.id ? 'bg-surface-selected font-semibold' : 'text-ink-secondary hover:bg-surface-hover')}>
                   <Dot container={one} stale={stale || one.id === gone?.id} busy={busy?.[one.id]} />
@@ -343,8 +342,8 @@ function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Sta
     <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2 pb-[calc(var(--notice-space,0px)+8px)]">
       {stacks.map((stack) => (
         <section key={stack.project ?? ''}>
-          <h2 title={revealed(stack.title)} className="mx-2 mt-2.5 mb-1 truncate text-caption font-semibold text-ink-muted">
-            {revealed(stack.title)}
+          <h2 className="mx-2 mt-2.5 mb-1 flex min-w-0 text-caption font-semibold text-ink-muted">
+            <Mid title={revealed(stack.title)} text={revealed(stack.title)} />
           </h2>
           <ul>
             {stack.containers.map((one) => {

@@ -32,7 +32,7 @@ test('컨테이너 셸은 tmux를 쓰지 않고 탭을 적지 않는다', async 
 
   for (const [problem, want] of [
     ['password', { ok: false, reason: 'password' }],
-    ['gone', { ok: false, reason: 'box', message: '지금은 없는 컨테이너예요' }],
+    ['gone', { ok: false, reason: 'box', message: '지금은 없는 컨테이너예요', gone: true }],
     ['stopped', { ok: false, reason: 'box', message: '꺼져 있는 컨테이너예요' }]
   ] as const) {
     next = { problem }

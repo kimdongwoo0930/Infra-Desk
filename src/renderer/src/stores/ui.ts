@@ -1,10 +1,10 @@
 // 화면에만 있는 상태. 왼쪽 목록과 가운데 탭 줄이 같은 tabs를 읽는다
 import { create } from 'zustand'
+import { noticeName } from '../lib/midName'
 import type { HistoryRange, LeftoverNotice, RestoredScreen, ScreenLayout, ServerTab, ServerTabs, TerminalState, View } from '../../../shared/models'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { screenTabKind, type ScreenTabKind } from '../../../shared/rules/screenTab'
-import { revealed } from '../../../shared/rules/text'
 import type { ProgramSort } from '../lib/programOrder'
 import { api, features, terminalSupport } from '../api'
 import { confirmCloseFile } from '../features/editor/save'
@@ -141,7 +141,7 @@ export function openShellTab(serverId: string, box: { id: string; name: string }
   if (!canOpenTerminal(serverId)) return
   const current = tabsOf(useUi.getState().tabs, serverId)
   const used = new Set(current.tabs.flatMap((t) => (t.kind === 'terminal' ? [t.title] : [])))
-  const base = `${revealed(box.name)} 셸`
+  const base = `${noticeName(box.name)} 셸`
   let title = base
   for (let n = 2; used.has(title); n++) title = `${base} ${n}`
   const id = `terminal-${freeTabNo(current.tabs)}`

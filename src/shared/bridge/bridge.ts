@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, LogRequest, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -180,6 +180,7 @@ export const EVENTS = {
   containersChanged: 'containers:changed',
   containersLog: 'containers:log',
   containersCompose: 'containers:compose',
+  containersEnvCleared: 'containers:env-cleared',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -381,6 +382,8 @@ export interface ContainersBridge {
   cancel(serverId: string): Promise<void>
   onChanged(cb: (changed: { id: string; view: ContainersView }) => void): Unsubscribe
   /** 로그를 연다. 창마다 하나라 앞의 것은 닫힌다. 글은 onLog로 온다 */
+  /** main이 환경변수의 값을 지웠다(끊김, 잠금, 잠자기, 정한 시간, 서버의 바뀜) */
+  onEnvCleared(cb: (cleared: EnvCleared) => void): Unsubscribe
   openLog(serverId: string, containerId: string, request: LogRequest): Promise<LogOpened>
   /** 묶음 하나를 받았다 */
   ackLog(key: number): Promise<void>

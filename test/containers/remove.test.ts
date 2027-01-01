@@ -203,7 +203,7 @@ test('지운 것의 기록: 못 읽는 파일은 덮어쓰지 않고 옮겨 둔�
 test('확인 창의 글: 남는 볼륨, compose의 마지막인지, compose가 아닌 것', () => {
   const head = '컨테이너 안에만 있던 파일과 로그는 되돌릴 수 없어요.'
   const alone = box()
-  assert.deepEqual(removeText(alone, [alone], 'me', false), [head, '볼륨은 남아요: redis-data', '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요'])
+  assert.deepEqual(removeText(alone, [alone], 'me', false), [head, '볼륨은 남아요: redis-data 외 1개', '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요'])
   const last = box({ mounts: [], compose: composed() })
   assert.deepEqual(removeText(last, [last, box({ id: ID(2), compose: composed('other') })], 'me', false), [head, '이미지는 남아요', '이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. 다시 켜려면 서버에서 직접 실행해야 해요: ~/app/docker-compose.yml'])
   assert.equal(removeText(last, [last, box({ id: ID(2), compose: composed() })], 'me', false)[2], 'compose 재배포를 누르면 다시 생겨요')

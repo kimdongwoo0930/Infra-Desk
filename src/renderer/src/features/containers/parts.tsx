@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react'
 import type { Container, ContainerBusy } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { cx } from '../../components/ui/cx'
+import { Mid } from '../../components/ui/Mid'
 import { Tip } from '../../components/ui/Tip'
 import { BUSY_TEXT } from './actions'
 import { lookOf, portsText, stateText } from './rules'
@@ -26,9 +27,7 @@ export function State({ container, now, stale, busy, className }: { container: C
 
 /** 컨테이너의 이름은 만든 사람이 정하는 것이라 안 보이는 글자를 드러낸다 */
 export const Name = ({ container, className }: { container: Container; className?: string }) => (
-  <span title={revealed(container.name)} className={cx('min-w-0 truncate', className)}>
-    {revealed(container.name)}
-  </span>
+  <Mid title={revealed(container.name)} text={revealed(container.name)} className={className} />
 )
 
 export const OneOff = ({ container }: { container: Container }) =>

@@ -307,6 +307,7 @@ export function createServices(onSettings: () => void) {
       read: watch.env,
       mask: () => data.settings.get().containers.maskEnv,
       proof: watch.proof,
+      cleared: (owner, what) => sendTo(webContents.fromId(owner), EVENTS.containersEnvCleared, what),
       note: (serverId, name, passed) => {
         const server = data.servers.get(serverId)
         // 변수의 이름과 값은 적지 않는다

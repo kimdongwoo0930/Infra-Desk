@@ -290,6 +290,13 @@ export type EnvOpened = { state: 'ok'; rows: EnvRow[]; capped?: true } | Contain
 /** 잠긴 값을 보기 전에 물을 것 */
 export type SecretsAsk = 'password' | 'confirm' | 'failed'
 
+/** main이 환경변수의 값을 지웠다. all이 아니면 잠긴 값만(정한 시간이 지남) */
+export interface EnvCleared {
+  serverId: string
+  containerId: string
+  all: boolean
+}
+
 export type SecretsOpened =
   /** ms 뒤에 다시 잠긴다 */
   | { state: 'ok'; rows: EnvRow[]; ms: number }

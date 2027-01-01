@@ -1,4 +1,5 @@
 // 왼쪽 목록과 탭 줄이 같은 이름과 아이콘을 쓴다
+import { noticeName } from '../lib/midName'
 import { Box, File, LayoutGrid, PenLine, Terminal, TrendingUp } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ServerTab, TerminalState } from '../../../shared/models'
@@ -12,12 +13,15 @@ export function fileNames(tabs: readonly ServerTab[]): Map<string, string> {
   return tabNames(tabs.flatMap((tab) => (tab.kind === 'file' ? [tab.path] : [])))
 }
 
-export function tabLook(tab: ServerTab, names?: Map<string, string>): { tip?: string; title: string; icon: ReactNode; note?: ReactNode } {
+/** 셸 탭의 이름은 알림에 쓰려고 이미 줄인 것이라, 눈에 보이는 곳에는 온 이름에서 줄인다. 뒤의 ' 셸 2'는 그대로 */
+const boxTitle = (title: string, name: string): string => revealed(name) + title.slice(noticeName(name).length)
+
+export function tabLook(tab: ServerTab, names?: Map<string, string>): { tip?: string; title: string; /** 좁으면 가운데를 줄일 글(컨테이너의 온 이름) */ mid?: string; icon: ReactNode; note?: ReactNode } {
   switch (tab.kind) {
     case 'overview':
       return { title: '개요', icon: <LayoutGrid /> }
     case 'terminal':
-      return { title: tab.title, icon: tab.box ? <Box /> : <Terminal />, note: TERMINAL_NOTES[tab.state] }
+      return { title: tab.title, ...(tab.box && { mid: boxTitle(tab.title, tab.box.name) }), icon: tab.box ? <Box /> : <Terminal />, note: TERMINAL_NOTES[tab.state] }
     case 'monitoring':
       return { title: '모니터링', icon: <TrendingUp /> }
     case 'containers':

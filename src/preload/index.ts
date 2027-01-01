@@ -110,6 +110,7 @@ const containers: ContainersBridge = {
   unlock: call(INVOKE.containersUnlock),
   cancel: call(INVOKE.containersCancel),
   onChanged: (cb) => listen(EVENTS.containersChanged, cb),
+  onEnvCleared: (cb) => listen(EVENTS.containersEnvCleared, cb),
   openLog: call(INVOKE.containersLogOpen),
   ackLog: call(INVOKE.containersLogAck),
   closeLog: call(INVOKE.containersLogClose),

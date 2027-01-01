@@ -44,6 +44,7 @@ import {
   useUi
 } from '../stores/ui'
 import { GroupNameInput } from './GroupNameInput'
+import { Mid } from '../components/ui/Mid'
 import { fileNames, tabLook } from './tabLook'
 import { useServerDrag, type Drag } from './useServerDrag'
 
@@ -407,9 +408,13 @@ function ServerRow({
                   className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-2 text-left -outline-offset-2"
                 >
                   <span className={cx('flex flex-none [&_svg]:size-3.5', current && 'text-accent')}>{look.icon}</span>
-                  <span title={look.tip ?? look.title} className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre">
-                    {look.title}
-                  </span>
+                  {look.mid ? (
+                    <Mid title={look.mid} text={look.mid} className="flex-1" />
+                  ) : (
+                    <span title={look.tip ?? look.title} className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre">
+                      {look.title}
+                    </span>
+                  )}
                   {look.note && <span className="flex-none text-small font-normal text-ink-muted">{look.note}</span>}
                 </button>
                 <button

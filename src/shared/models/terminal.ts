@@ -39,7 +39,8 @@ export type TerminalStart =
   /** 컨테이너 셸: 관리자 비밀번호가 필요하다 */
   | { ok: false; reason: 'password' }
   /** 컨테이너 셸을 열지 못한 까닭 */
-  | { ok: false; reason: 'box'; message: string }
+  /** gone: 그 컨테이너가 없어서 다시 열 것이 없다 */
+  | { ok: false; reason: 'box'; message: string; gone?: true }
 
 /** exit는 셸이 끝남(code는 서버가 알려줄 때만), lost는 연결이 끊김, removed는 서버를 목록에서 지움 */
 export interface TerminalEnd {

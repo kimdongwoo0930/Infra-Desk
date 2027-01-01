@@ -210,6 +210,7 @@ export const api: InfraDeskApi = {
     unlock: (serverId, password) => later(async () => window.api.containers.unlock(serverId, password)),
     cancel: async (serverId) => containers?.cancel(serverId),
     change: async (serverId, containerId, change) => (await containers?.change?.(serverId, containerId, change)) ?? { state: 'failed' },
+    onEnvCleared: (cb) => containers?.onEnvCleared?.(cb) ?? (() => {}),
     remove: async (serverId, containerId) => (await containers?.remove?.(serverId, containerId)) ?? { state: 'failed' },
     composeCheck: async (serverId, project) => (await containers?.composeCheck?.(serverId, project)) ?? { state: 'failed' },
     composeStart: async (serverId, project, ticket) => (await containers?.composeStart?.(serverId, project, ticket)) ?? { state: 'failed' },

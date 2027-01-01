@@ -49,6 +49,7 @@ case $1 in
   inspect)
     eval "last=\\\${$#}"
     case "$*" in
+      *'--format x '*) has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;
       *'{{.Image}}'*) if has image-id; then cat "$box/image-id"; exit; else exit 1; fi ;;

@@ -5,8 +5,9 @@ import { carriesAccess } from '../../../../shared/rules/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { useData } from '../../stores/data'
-import { closeNotices, notify, shortName } from '../../stores/notices'
+import { closeNotices, notify } from '../../stores/notices'
 import { useUi } from '../../stores/ui'
+import { dialogName, noticeName } from '../../lib/midName'
 import { askContainers } from '../sudo/ask'
 import { markRemoval, openContainer, pick, useContainersUi } from './store'
 
@@ -62,14 +63,14 @@ export function settle(serverId: string, view: ContainersView): void {
 }
 
 export async function perform(serverId: string, container: Pick<Container, 'id' | 'name' | 'startedAt'>, change: ContainerChange): Promise<void> {
-  const name = shortName(revealed(container.name))
+  const name = noticeName(container.name)
   const { label } = CHANGE_TEXT[change]
   const tag = `container-change:${serverId}:${container.id}`
   unsure.delete(tag)
   let result = await api.containers.change(serverId, container.id, change)
   if (result.state === 'password') {
     // 창을 닫으면 아무것도 하지 않는다
-    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${name} 컨테이너를 ${label}할까요?`, button: `관리자 권한으로 ${label}` }))) return
+    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${dialogName(container.name)} 컨테이너를 ${label}할까요?`, button: `관리자 권한으로 ${label}` }))) return
     result = await api.containers.change(serverId, container.id, change)
   }
   if (result.state === 'failed' || result.state === 'password') {
@@ -97,14 +98,14 @@ export function request(serverId: string, container: Container, all: readonly Co
 }
 
 export async function remove(serverId: string, container: Pick<Container, 'id' | 'name'>): Promise<void> {
-  const name = shortName(revealed(container.name))
+  const name = noticeName(container.name)
   const tag = `container-change:${serverId}:${container.id}`
   unsure.delete(tag)
   markRemoval(serverId, container.id, 'asked')
   let result = await api.containers.remove(serverId, container.id)
   if (result.state === 'password') {
     markRemoval(serverId, container.id, undefined)
-    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${name} 컨테이너를 삭제할까요?`, button: '관리자 권한으로 삭제' }))) return
+    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${dialogName(container.name)} 컨테이너를 삭제할까요?`, button: '관리자 권한으로 삭제' }))) return
     markRemoval(serverId, container.id, 'asked')
     result = await api.containers.remove(serverId, container.id)
   }

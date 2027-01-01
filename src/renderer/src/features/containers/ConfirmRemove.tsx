@@ -1,7 +1,6 @@
 // 삭제의 확인 창. 되돌릴 수 없어서 늘 묻는다
-import { revealed } from '../../../../shared/rules/text'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { shortName } from '../../stores/notices'
+import { dialogName } from '../../lib/midName'
 import { remove, useRemoving } from './actions'
 import { removeText } from './rules'
 
@@ -16,7 +15,7 @@ export function ConfirmRemove({ user, partial }: { user: string; partial: boolea
       open
       tone="danger"
       onCancel={close}
-      title={`${shortName(revealed(container.name))} 컨테이너를 삭제할까요?`}
+      title={`${dialogName(container.name)} 컨테이너를 삭제할까요?`}
       description={removeText(container, all, user, partial).map((line) => (
         <p key={line}>{line}</p>
       ))}

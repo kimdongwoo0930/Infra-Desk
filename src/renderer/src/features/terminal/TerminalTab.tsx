@@ -14,10 +14,13 @@ import { connectedForTick, fontNoticeMs, tmuxInstallSlowMs } from '../../config/
 import { clock, duration } from '../../lib/format'
 import { keyText, osText } from '../../lib/osText'
 import { useData } from '../../stores/data'
-import { containerNoShellExit } from '../../../../shared/config/containers'
+import { containerGoneExit, containerNoShellExit } from '../../../../shared/config/containers'
+import { cx } from '../../components/ui/cx'
+import { Mid } from '../../components/ui/Mid'
+import { dialogName } from '../../lib/midName'
 import { askContainers } from '../sudo/ask'
 import { removalKey, useContainersUi } from '../containers/store'
-import { closeNotices, notify, shortName } from '../../stores/notices'
+import { closeNotices, notify } from '../../stores/notices'
 import { retryTabs, selectServer, setTerminalState, tabNoOf, useUi } from '../../stores/ui'
 import { badgeOf } from './badge'
 import { channelOf } from './channels'
@@ -124,9 +127,16 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
     <div className="flex h-full flex-col bg-bg">
       <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-3 pl-4">
         <StatusDot status={dot} label={dotLabel} />
-        <span title={who.host} className="truncate font-mono text-small">
+        <span title={who.host} className={cx('min-w-0 font-mono text-small', started?.box ? 'flex' : 'truncate')}>
           {/* 컨테이너 셸은 어느 컨테이너 안인지가 먼저다 */}
-          {started?.box ? `${revealed(started.box.name)} · ${server.name}` : who.text}
+          {started?.box ? (
+            <>
+              <Mid text={revealed(started.box.name)} />
+              <span className="flex-none whitespace-pre"> · {server.name}</span>
+            </>
+          ) : (
+            who.text
+          )}
         </span>
         {/* 말풍선은 오른쪽: 위의 탭 이름과 아래의 터미널 첫 줄을 가리지 않는다 */}
         {badge && (
@@ -222,7 +232,9 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
       </div>
       {phase.kind === 'ended' && phase.end.reason === 'exit' && (
         <div role="status" className="flex flex-none items-center gap-3 border-t border-line py-2 pr-3 pl-4">
-          {started?.box && phase.end.code === containerNoShellExit ? (
+          {started?.box && phase.end.code === containerGoneExit ? (
+            <span className="text-body">지금은 없는 컨테이너예요</span>
+          ) : started?.box && phase.end.code === containerNoShellExit ? (
             <span className="text-body">이 컨테이너에는 셸이 없어요</span>
           ) : (
             <>
@@ -294,7 +306,7 @@ function Opening() {
 }
 
 /** 비밀번호 창에 적을, 하려던 일 */
-const shellAsk = (name: string) => ({ title: `관리자 권한으로 ${shortName(revealed(name))} 컨테이너의 셸을 열까요?`, button: '관리자 권한으로 셸 열기' })
+const shellAsk = (name: string) => ({ title: `관리자 권한으로 ${dialogName(name)} 컨테이너의 셸을 열까요?`, button: '관리자 권한으로 셸 열기' })
 
 function Failed({ server, result, tmux, all, box, removed, onRetry }: { server: Server; result: Extract<TerminalStart, { ok: false }>; tmux: boolean; all: ReactNode; box: string | undefined; removed: boolean; onRetry: () => void }) {
   const failure = failureOf(server, result, osText, tmux)
@@ -302,7 +314,7 @@ function Failed({ server, result, tmux, all, box, removed, onRetry }: { server: 
     <Card icon={<CircleAlert />} title={failure.title} lines={failure.detail ? [failure.detail] : []}>
       {failure.overview && <Button onClick={() => selectServer(server.id, 'overview')}>개요 보기</Button>}
       {all}
-      {!removed && (
+      {!removed && !(result.reason === 'box' && result.gone) && (
         <Button variant="primary" onClick={() => void (result.reason === 'password' ? askContainers(server.id, box ? shellAsk(box) : undefined).then((ok) => ok && onRetry()) : onRetry())}>
           {result.reason === 'password' ? '비밀번호 입력' : box ? '다시 열기' : '다시 연결'}
         </Button>

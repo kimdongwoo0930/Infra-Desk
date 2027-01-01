@@ -9,6 +9,7 @@ import type { ComposeStatus, Container, ContainersView } from '../../../../share
 import { revealed } from '../../../../shared/rules/text'
 import { Ellipsis, LoaderCircle } from 'lucide-react'
 import { Dot, Name, OneOff, Ports, State } from './parts'
+import { Mid } from '../../components/ui/Mid'
 import { cpuText, memoryText, tilde, type Stack } from './rules'
 
 /** 좁으면 포트, 메모리 차례로 뺀다 */
@@ -45,8 +46,8 @@ export function StackHead({ stack, user, count, compose }: { stack: Stack; user:
   const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
   return (
     <>
-      <h2 title={revealed(stack.title)} className="min-w-0 max-w-[60%] flex-none truncate text-body font-bold">
-        {revealed(stack.title)}
+      <h2 className="flex min-w-0 max-w-[60%] flex-none text-body font-bold">
+        <Mid title={revealed(stack.title)} text={revealed(stack.title)} />
       </h2>
       {count && <span className="flex-none text-small text-ink-muted tabular-nums">{stack.containers.length}개</span>}
       <span title={stack.files.map(revealed).join('\n') || undefined} className="min-w-0 flex-1 truncate font-mono text-small text-ink-muted">
