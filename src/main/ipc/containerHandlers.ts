@@ -1,8 +1,9 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
+import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
+import { CHANGES } from '../commands/containers/common/change'
 import { containerNameMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import type { EnvViews } from '../containers/envViews'
@@ -115,6 +116,13 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       if (known(id)) await containers()?.refresh(id)
     },
 
+    /** 창을 닫거나 새로 고쳐도 끝까지 한다 */
+    async change(id: unknown, containerId: unknown, change: unknown): Promise<ChangeResult> {
+      const found = containers()
+      if (!found || !known(id) || !isContainerId(containerId) || typeof change !== 'string' || !Object.hasOwn(CHANGES, change)) return { state: 'failed' }
+      return found.change(id, containerId, change as ContainerChange)
+    },
+
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock(owner: number, id: unknown, password: unknown) {
       const found = containers()
@@ -178,6 +186,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersRefresh]: (id: unknown) => views.refresh(id),
     [INVOKE.containersUnlock]: (id: unknown, password: unknown) => views.unlock(owner, id, password),
     [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
+    [INVOKE.containersChange]: (id: unknown, containerId: unknown, change: unknown) => views.change(id, containerId, change),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),
     [INVOKE.containersLogClose]: (key: unknown) => views.closeLog(owner, key),

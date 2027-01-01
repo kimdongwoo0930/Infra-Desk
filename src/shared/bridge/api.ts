@@ -1,4 +1,4 @@
-import type { ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
+import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -135,6 +135,8 @@ export interface InfraDeskApi {
     openEnv(serverId: string, containerId: string): Promise<EnvOpened>
     revealEnv(serverId: string, containerId: string, name: string): Promise<string | undefined>
     closeEnv(): Promise<void>
+    /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다. password면 비밀번호를 받은 뒤 다시 */
+    change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge

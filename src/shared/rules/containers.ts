@@ -1,5 +1,6 @@
 // 컨테이너에 문제가 있는지. 화면과 개요가 같이 쓴다. 까닭은 종류로 내고 글은 화면이 정한다
-import type { Container } from '../models/containers'
+import { accessImages } from '../config/containers'
+import type { Container, ContainerChange } from '../models/containers'
 
 export type ContainerProblem = 'dead' | 'oom' | 'restarting' | 'unhealthy' | 'exit-code'
 
@@ -26,3 +27,23 @@ export function judgeContainer({ state, health, exitCode, oomKilled }: Pick<Cont
   if (state === 'created' || state === 'removing') return { kind: 'stopped' }
   return { kind: 'unknown' }
 }
+
+/** 그 상태에서 할 수 있는 것. 버튼과 메뉴가 같이 쓴다 */
+export function changesOf({ state }: Pick<Container, 'state'>): ContainerChange[] {
+  if (state === 'running' || state === 'paused') return ['restart', 'stop']
+  if (state === 'restarting') return ['stop']
+  if (state === 'exited' || state === 'created' || state === 'dead') return ['start']
+  return []
+}
+
+/** 같은 compose에서 이것을 필요로 하고 지금 돌고 있는 것 */
+export function neededBy(container: Container, all: readonly Container[]): Container[] {
+  const { compose } = container
+  if (!compose) return []
+  return all.filter(
+    (other) => other.id !== container.id && other.state === 'running' && other.compose?.project === compose.project && other.compose.service !== compose.service && other.compose.dependsOn.some((on) => on.service === compose.service)
+  )
+}
+
+/** 이 컨테이너로 서버에 접속하고 있을 수 있다 */
+export const carriesAccess = ({ image }: Pick<Container, 'image'>): boolean => accessImages.some((word) => image.toLowerCase().includes(word))

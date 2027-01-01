@@ -46,7 +46,8 @@ function setup() {
         usage: async () => (calls.push(`usage@${time}`), state.usage),
         unlock: (password: Buffer, wanted: () => boolean) => state.unlock(password, wanted),
         logs: async () => ({ state: 'gone' as const }) as never,
-        env: async () => ({ state: 'gone' as const }),
+        change: async () => ({ state: 'done' as const }),
+    env: async () => ({ state: 'gone' as const }),
         release: (why?: string) => void calls.push(`release:${why}`),
         close: (why?: string) => void calls.push(`close:${why}`)
       } satisfies ContainerReader

@@ -62,6 +62,17 @@ export const problemsFirst = (containers: readonly Container[]): Container[] => 
 
 const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : `${label} · ${duration(now - at)} 전`)
 
+/** 확인 창의 줄. dependents는 이것을 필요로 하고 지금 도는 것의 이름. 이름 뒤에 "컨테이너"를 붙여 조사가 틀리지 않게 한다 */
+export function confirmText(container: Pick<Container, 'restartPolicy'>, dependents: readonly string[], change: 'stop' | 'restart', name: string): string[] {
+  const lines: string[] = []
+  if (dependents.length > 0) {
+    const who = dependents.length > 3 ? `${dependents[0]} 외 ${dependents.length - 1}개가` : `${dependents.join(', ')} 컨테이너가`
+    lines.push(`${who} ${name} 컨테이너를 필요로 해요. ${change === 'stop' ? '정지하면 제대로 동작하지 않을 수 있어요' : '재시작하면 잠깐 끊길 수 있어요'}`)
+  }
+  if (change === 'stop' && container.restartPolicy === 'always') lines.push('서버를 다시 켜면 저절로 시작돼요')
+  return lines
+}
+
 /** 상태 한 줄. now는 값을 읽은 때 */
 export function stateText(c: Container, now: number): string {
   const verdict = judgeContainer(c)

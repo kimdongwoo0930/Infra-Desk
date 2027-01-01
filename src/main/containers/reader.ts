@@ -3,18 +3,20 @@
 // 없으면 비밀번호가 필요하다고만 알린다. 관리자 권한으로는 root의 글 하나를 열어 두고 낱말만 보낸다(서버의 sudo 기록에 한 줄).
 // 읽는 간격은 부르는 쪽(watch.ts)이 정한다. Electron을 가져오지 않는다
 import { setTimeout as delay } from 'node:timers/promises'
-import type { ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
+import type { ChangeResult, ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
 import type { Server } from '../../shared/models/server'
+import { CHANGES, type ChangeRequest } from '../commands/containers/common/change'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containersMax, containerStatsTimeoutMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import type { ClientChannel } from 'ssh2'
+import { cleanLine } from '../../shared/rules/logs'
 import { docker } from './docker/tool'
 import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
@@ -40,7 +42,7 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs }
 
 /** 흐르는 로그를 받는 곳 */
 export interface LogSink {
@@ -70,6 +72,16 @@ interface Found {
 type Problem = DockerUnavailable | ContainersFailure
 
 const failed = (why: ContainersFailure['why'] = 'failed'): ContainersFailure => ({ state: 'failed', why })
+
+/** docker가 한 말을 화면의 두 줄로. 흔한 것은 우리 말로 */
+export function saidOf(lines: readonly string[], max = containerSaidMaxChars): string | undefined {
+  const text = lines.join('\n')
+  const port = /(?:Bind for|listen (?:tcp|udp)[46]?) \S*?:(\d{1,5})(?:\s+failed:|: bind:)[^\n]*(?:already allocated|already in use)/.exec(text)?.[1]
+  if (port) return `${port}번 포트를 이미 쓰고 있어요`
+  if (/No such container/i.test(text)) return '그사이 없어진 컨테이너예요'
+  const shown = lines.slice(0, 2).map((line) => cleanLine(line, max).text.trim()).join('\n')
+  return shown.slice(0, max) || undefined
+}
 
 export function createContainerReader({ server, connection, places, admin, log, record = log, logLimits, rest = createRest(), tool = docker, timeouts, pipeLimits }: ContainerReaderOptions) {
   // 빠뜨리고 켜면 이 컴퓨터의 docker를 찾는 일이 생긴다
@@ -453,6 +465,53 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (read.problem === 'gone') return { state: 'gone' }
       if (read.problem) return why(read.problem)
       return { state: 'ok', env: read.env, image: read.image }
+    },
+
+    /**
+     * 컨테이너 하나를 시작·정지·재시작한다. id는 부른 쪽이 목록에 있는 것인지 본 것.
+     * 사용자가 시작시킨 일이라 reader를 버려도(잠금, 탭 이동) 그만두지 않는다
+     */
+    async change(request: ChangeRequest): Promise<ChangeResult> {
+      const at = await detect()
+      if (at.state !== 'ok') return at.state === 'denied' && at.sudo === 'password' ? { state: 'password' } : { state: 'failed' }
+      const script = tool.change(at.path, at.host, places, request, Math.ceil(wait.changeMs / 1000))
+      const own = new AbortController()
+      const limits = { signal: own.signal, timeoutMs: wait.changeMs }
+      const began = performance.now()
+      /** docker가 한 말은 적지 않는다 */
+      const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
+        record.record({ server: target.server, requester: 'user', risk: 'change', label: `컨테이너 ${CHANGES[request.change].label}: ${request.name}`, command: `docker ${CHANGES[request.change].word} ${request.id.slice(0, 12)}`, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+      let ran
+      if (at.sudo) {
+        const able = await admin.probe(server, connection).catch(() => undefined)
+        if (!able || able.sudo === 'none') return { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
+        if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'password' }
+        try {
+          ran = await admin.script(server, connection, script, limits, { maxBytes: containerOutputMaxBytes })
+        } catch (error) {
+          note('refused')
+          // 서버에서 비밀번호를 바꿨거나 그사이 잠갔다
+          if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'password' }
+          return gone ? { state: 'unknown' } : { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
+        }
+      } else ran = await runScript({ ...target, log: { record: () => {} } }, script, { ...limits, maxBytes: containerOutputMaxBytes })
+      if (!ran.ok) {
+        // 'refused'만 서버에서 돌지 않은 것이 확실하다
+        note(ran.code === 'refused' ? 'refused' : ran.code === 'timeout' ? 'timeout' : 'lost')
+        return ran.code === 'refused' ? { state: 'failed' } : { state: 'unknown' }
+      }
+      const got = tool.readChange(ran.stdout)
+      // 124·143은 서버에서 시간을 넘겨 끝낸 것
+      if (!got || got.code === 124 || got.code === 143) {
+        note(gone ? 'lost' : 'timeout')
+        return { state: 'unknown' }
+      }
+      if (got.untrusted) {
+        note('refused')
+        return { state: 'failed', message: '이 서버의 docker는 관리자 권한으로 부를 수 없어요' }
+      }
+      note('ok', got.code)
+      return got.code === 0 ? { state: 'done' } : { state: 'failed', message: saidOf(got.said) }
     },
 
     /**

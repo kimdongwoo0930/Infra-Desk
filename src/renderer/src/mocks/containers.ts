@@ -1,5 +1,5 @@
 // 컨테이너의 예시. 보통은 discord-bot에 초안과 같은 열 개, 개발 메뉴의 "컨테이너 경우"에는 경우마다 서버 하나씩
-import type { Container, ContainersView, ContainerUsage, EnvRow, LogLine } from '../../../shared/models/containers'
+import type { ChangeResult, ContainerChange, Container, ContainersView, ContainerUsage, EnvRow, LogLine } from '../../../shared/models/containers'
 import { DAY, HOUR, MINUTE } from './timing'
 
 const MB = 1024 ** 2
@@ -130,8 +130,37 @@ export const CONTAINER_CASES: readonly ContainerCase[] = [
   { id: 'ct-expired', name: '비밀번호-다시', make: (born, at, unlocked) => build(SHOWCASE, born, unlocked ? at : at - HOUR, { root: true, ...(!unlocked && { problem: denied }) }) }
 ]
 
+/** 예시에서 시작·정지한 것. 서버 → 컨테이너 → 바뀐 모양 */
+const changed = new Map<string, Map<string, Partial<Container>>>()
+const busy = new Map<string, Map<string, ContainerChange>>()
+
+/** 시작·정지를 흉내 낸다. watchtower의 시작은 포트가 겹쳐서 안 된다 */
+export async function mockChange(serverId: string, containerId: string, change: ContainerChange, view: ContainersView, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
+  const doing = busy.get(serverId) ?? new Map<string, ContainerChange>()
+  if (doing.has(containerId)) return { state: 'busy' }
+  busy.set(serverId, doing.set(containerId, change))
+  send()
+  await wait()
+  doing.delete(containerId)
+  const failed = change === 'start' && view.containers?.find((c) => c.id === containerId)?.name === 'watchtower'
+  if (!failed) {
+    const mine = changed.get(serverId) ?? new Map<string, Partial<Container>>()
+    const at = Date.now()
+    changed.set(serverId, mine.set(containerId, change === 'stop' ? { state: 'exited', exitCode: 0, finishedAt: at, health: undefined } : { state: 'running', startedAt: at, health: undefined }))
+  }
+  send()
+  return failed ? { state: 'failed', message: '80번 포트를 이미 쓰고 있어요' } : { state: 'done' }
+}
+
 /** 서버의 컨테이너. 예시의 경우가 아니면 서버 이름마다의 것 */
 export function makeContainers(id: string, bornAt: number, readAt: number, unlocked: boolean): ContainersView {
+  const view = read(id, bornAt, readAt, unlocked)
+  const mine = changed.get(id)
+  const doing = busy.get(id)
+  return { ...view, ...(mine && view.containers && { containers: view.containers.map((c) => ({ ...c, ...mine.get(c.id) })) }), ...(doing?.size && { busy: Object.fromEntries(doing) }) }
+}
+
+function read(id: string, bornAt: number, readAt: number, unlocked: boolean): ContainersView {
   const special = CONTAINER_CASES.find((one) => one.id === id)
   if (special) return special.make(bornAt, readAt, unlocked)
   if (id === 'discord-bot' || id === 'batch-worker') return build(SHOWCASE, bornAt, readAt)

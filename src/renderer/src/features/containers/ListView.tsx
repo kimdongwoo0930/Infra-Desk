@@ -1,11 +1,16 @@
 // 넓은 목록(초안 1): 스택마다 묶고, 한 줄을 누르면 고른다
+import { ContextMenu } from '../../components/ui/ContextMenu'
+import { IconButton } from '../../components/ui/IconButton'
+import { Menu } from '../../components/ui/Menu'
+import type { MenuEntry } from '../../components/ui/menuEntries'
 import type { Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
+import { Ellipsis } from 'lucide-react'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { cpuText, memoryText, tilde, type Stack } from './rules'
 
 /** 좁으면 포트, 메모리 차례로 뺀다 */
-const GRID = 'grid grid-cols-[8px_minmax(0,1fr)_minmax(0,160px)_56px] items-center gap-3.5 px-4 @[36rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px] @[46rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px_minmax(0,170px)]'
+const GRID = 'grid grid-cols-[8px_minmax(0,1fr)_minmax(0,160px)_56px_28px] items-center gap-3.5 px-4 @[36rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px_28px] @[46rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px_minmax(0,170px)_28px]'
 const MEMORY = 'hidden @[36rem]:block'
 const PORTS = 'hidden min-w-0 @[46rem]:block'
 
@@ -16,6 +21,8 @@ export interface ViewProps {
   stale: boolean
   user: string
   onPick: (container: Container) => void
+  /** 줄의 우클릭 메뉴 */
+  menu: (container: Container) => MenuEntry[]
 }
 
 export function StackHead({ stack, user, count }: { stack: Stack; user: string; count?: boolean }) {
@@ -34,7 +41,7 @@ export function StackHead({ stack, user, count }: { stack: Stack; user: string; 
   )
 }
 
-export function ListView({ stacks, view, now, stale, user, onPick }: ViewProps) {
+export function ListView({ stacks, view, now, stale, user, onPick, menu }: ViewProps) {
   return (
     <div className="flex flex-col gap-4 px-5 py-4">
       <div aria-hidden="true" className={`${GRID} -mb-2 text-small text-ink-muted`}>
@@ -44,6 +51,7 @@ export function ListView({ stacks, view, now, stale, user, onPick }: ViewProps) 
         <span className="text-right">CPU</span>
         <span className={`${MEMORY} text-right`}>메모리</span>
         <span className={PORTS}>포트</span>
+        <span />
       </div>
       {stacks.map((stack) => (
         <section key={stack.project ?? ''} className="flex-none overflow-hidden rounded-lg border border-line bg-surface">
@@ -52,32 +60,39 @@ export function ListView({ stacks, view, now, stale, user, onPick }: ViewProps) 
           </div>
           <ul>
             {stack.containers.map((container) => (
-              <li key={container.id}>
+              <li key={container.id} className="group relative">
                 {/* 줄 전체를 누른다. 말풍선이 있는 칸이 버튼 안에 있다 */}
-                <button type="button" data-container={container.id} onClick={() => onPick(container)} className={`${GRID} h-14 w-full cursor-pointer border-t border-line text-left text-body -outline-offset-2 hover:bg-surface-hover`}>
-                  <Dot container={container} stale={stale} />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <Name container={container} className="font-semibold" />
-                      <OneOff container={container} />
+                <ContextMenu entries={menu(container)}>
+                  <button type="button" data-container={container.id} onClick={() => onPick(container)} className={`${GRID} h-14 w-full cursor-pointer border-t border-line text-left text-body -outline-offset-2 group-hover:bg-surface-hover`}>
+                    <Dot container={container} stale={stale} busy={view.busy?.[container.id]} />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Name container={container} className="font-semibold" />
+                        <OneOff container={container} />
+                      </span>
+                      <span title={revealed(container.image)} className="truncate font-mono text-small text-ink-muted">
+                        {revealed(container.image)}
+                      </span>
                     </span>
-                    <span title={revealed(container.image)} className="truncate font-mono text-small text-ink-muted">
-                      {revealed(container.image)}
+                    <State container={container} now={now} stale={stale} busy={view.busy?.[container.id]} />
+                    <span className="relative text-right tabular-nums">
+                      <span className="sr-only">CPU </span>
+                      {cpuText(view.usage?.[container.id])}
                     </span>
-                  </span>
-                  <State container={container} now={now} stale={stale} />
-                  <span className="relative text-right tabular-nums">
-                    <span className="sr-only">CPU </span>
-                    {cpuText(view.usage?.[container.id])}
-                  </span>
-                  <span className={`${MEMORY} relative text-right whitespace-nowrap tabular-nums`}>
-                    <span className="sr-only">메모리 </span>
-                    {memoryText(view.usage?.[container.id])}
-                  </span>
-                  <span className={PORTS}>
-                    <Ports container={container} />
-                  </span>
-                </button>
+                    <span className={`${MEMORY} relative text-right whitespace-nowrap tabular-nums`}>
+                      <span className="sr-only">메모리 </span>
+                      {memoryText(view.usage?.[container.id])}
+                    </span>
+                    <span className={PORTS}>
+                      <Ports container={container} />
+                    </span>
+                    <span />
+                  </button>
+                </ContextMenu>
+                {/* 가만히 있을 때는 조용하게. 올렸거나 포커스가 왔을 때만 */}
+                <span className="absolute top-1/2 right-3 flex -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-data-[state=open]:opacity-100">
+                  <Menu align="end" trigger={<IconButton label={`${revealed(container.name)} 더 보기`} size="sm" icon={<Ellipsis />} />} entries={menu(container)} />
+                </span>
               </li>
             ))}
           </ul>

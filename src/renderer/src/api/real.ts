@@ -205,7 +205,8 @@ export const api: InfraDeskApi = {
     closeEnv: async () => containers?.closeEnv?.(),
     refresh: async (serverId) => containers?.refresh(serverId),
     unlock: (serverId, password) => later(async () => window.api.containers.unlock(serverId, password)),
-    cancel: async (serverId) => containers?.cancel(serverId)
+    cancel: async (serverId) => containers?.cancel(serverId),
+    change: async (serverId, containerId, change) => (await containers?.change?.(serverId, containerId, change)) ?? { state: 'failed' }
   },
   monitoring: {
     watch(serverId, cb) {

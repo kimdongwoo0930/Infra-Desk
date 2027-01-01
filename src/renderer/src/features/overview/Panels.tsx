@@ -213,9 +213,9 @@ export function ContainersCard({ server, view, stale: offline }: { server: Serve
           {(container) => (
             <li key={container.id}>
               <button type="button" onClick={() => openContainer(server.id, { id: container.id, name: container.name })} className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-sm text-left -outline-offset-2 hover:bg-surface-hover">
-                <Dot container={container} stale={stale} />
+                <Dot container={container} stale={stale} busy={view?.busy?.[container.id]} />
                 <Name container={container} className={cx('flex-1 text-body', stale && 'text-ink-secondary')} />
-                <State container={container} now={readAt} stale={stale} className="max-w-[60%] text-small tabular-nums" />
+                <State container={container} now={readAt} stale={stale} busy={view?.busy?.[container.id]} className="max-w-[60%] text-small tabular-nums" />
               </button>
             </li>
           )}

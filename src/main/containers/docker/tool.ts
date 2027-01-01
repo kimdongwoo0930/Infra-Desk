@@ -1,3 +1,4 @@
+import { containerChangeScript, readChange } from '../../commands/containers/common/change'
 import { containerEnvScript } from '../../commands/containers/common/env'
 import { containerLogScript } from '../../commands/containers/common/logs'
 import { containerListScript, containerStatsScript } from '../../commands/containers/common/list'
@@ -16,6 +17,8 @@ export const docker: ContainerTool = {
   pipe: containerPipeScript,
   logs: containerLogScript,
   env: containerEnvScript,
+  change: containerChangeScript,
+  readChange,
   readEnv,
   readProbe,
   readList,

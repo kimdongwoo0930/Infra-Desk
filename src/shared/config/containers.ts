@@ -1,3 +1,6 @@
 // 화면과 main이 같이 아는 컨테이너의 수
 /** 화면이 갖는 로그 줄 수. 설정의 줄 수(100~5000)보다 작지 않아야 한다 */
 export const logKeepLines = 5000
+
+/** 이미지 이름에 이것이 들어간 컨테이너는 서버에 접속하는 길일 수 있다. 정지하면 다시 켤 길이 없어질 수 있어 늘 묻는다 */
+export const accessImages: readonly string[] = ['tailscale', 'cloudflared', 'wireguard', 'zerotier']

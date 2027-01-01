@@ -1,5 +1,6 @@
 // 컨테이너 도구 하나가 할 일. 지금은 docker뿐이고 Podman은 나중에 이 모양으로 더한다.
 // 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
+import type { ChangeRequest, Changed } from '../commands/containers/common/change'
 import type { Container, ContainerUsage } from '../../shared/models/containers'
 import type { DockerPlaces } from '../commands/containers/places'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
@@ -50,6 +51,9 @@ export interface ContainerTool {
   /** root에 따라 글의 모양이 조금 다르다(stoppable) */
   logs(path: string, host: string, places: DockerPlaces, request: LogScriptRequest, limits?: LogLimits): (root: boolean) => Script
   env(path: string, host: string, places: DockerPlaces, id: string): Script
+  change(path: string, host: string, places: DockerPlaces, request: ChangeRequest, limitSec?: number): Script
+  /** 답이 끝까지 오지 않았으면 undefined */
+  readChange(stdout: string): Changed | undefined
   readEnv(stdout: string): Env | undefined
   /** 답이 끝까지 오지 않았으면 undefined */
   readProbe(stdout: string): Probe | undefined

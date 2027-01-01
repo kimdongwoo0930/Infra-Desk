@@ -117,7 +117,8 @@ const containers: ContainersBridge = {
   saveLog: call(INVOKE.containersLogSave),
   openEnv: call(INVOKE.containersEnvOpen),
   revealEnv: call(INVOKE.containersEnvReveal),
-  closeEnv: call(INVOKE.containersEnvClose)
+  closeEnv: call(INVOKE.containersEnvClose),
+  change: call(INVOKE.containersChange)
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다

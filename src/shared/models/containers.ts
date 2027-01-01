@@ -101,6 +101,21 @@ export type ContainerList =
 
 export type ContainerUsages = { state: 'ok'; usage: ContainerUsage[] } | DockerUnavailable | ContainersFailure
 
+export type ContainerChange = 'start' | 'stop' | 'restart'
+
+/** 시작·정지·재시작의 결과. 상태는 다시 읽은 목록이 답이다 */
+export type ChangeResult =
+  | { state: 'done' }
+  /** 시작·재시작했는데 다시 읽으니 꺼져 있다 */
+  | { state: 'exited' }
+  | { state: 'failed'; message?: string }
+  /** 시간을 넘겼거나 끊겨서 끝났는지 모른다 */
+  | { state: 'unknown' }
+  /** 관리자 비밀번호를 받은 뒤 다시 */
+  | { state: 'password' }
+  /** 하는 중이라 아무것도 하지 않았다 */
+  | { state: 'busy' }
+
 /** 화면이 보는 서버 하나의 컨테이너. 컨테이너 탭과 개요의 카드가 같이 쓴다 */
 export interface ContainersView {
   /** 마지막으로 읽은 목록. 지금 못 읽어도(problem) 앞의 것을 둔다 */
@@ -116,6 +131,8 @@ export interface ContainersView {
   problem?: DockerUnavailable | ContainersFailure
   /** 관리자 권한으로 읽는다 */
   root?: boolean
+  /** 시작·정지·재시작을 하는 중인 컨테이너 */
+  busy?: Record<string, ContainerChange>
 }
 
 /** 보는 곳. tab은 컨테이너 탭(자주 읽고 사용량도), summary는 개요의 카드(평소 간격으로 목록만) */

@@ -46,6 +46,13 @@ export const containerEnvValueMaxChars = 4000
 export const containerMountsMax = 12
 export const containerMountPathMaxChars = 400
 
+/** 시작·정지·재시작을 기다리는 시간(ms). docker stop은 컨테이너가 정한 시간(compose에서 몇 분으로 늘리기도 한다)을 기다린다 */
+export const containerChangeTimeoutMs = 5 * 60_000
+/** 시작·재시작한 뒤 바로 꺼졌는지 한 번 더 읽는 때(ms) */
+export const containerStartRecheckMs = 3_000
+/** docker가 한 말에서 화면에 보이는 글자 수 */
+export const containerSaidMaxChars = 300
+
 /** 읽는 컨테이너의 수 */
 export const containersMax = 200
 /** 목록과 사용량 하나의 출력 상한(byte). 포트를 수천 개 연 컨테이너가 있어도 들어간다 */

@@ -158,10 +158,10 @@ export function askPorts(serverId: string): Promise<void> {
 }
 
 /** 컨테이너 탭의 [비밀번호 입력]. 끝나면(닫으면) 돌아온다 */
-export function askContainers(serverId: string): Promise<void> {
+export function askContainers(serverId: string): Promise<boolean> {
   const mine = line.then(
     () =>
-      new Promise<void>((resolve) => {
+      new Promise<boolean>((resolve) => {
         useSudo.setState({
           asking: {
             serverId,
@@ -172,12 +172,12 @@ export function askContainers(serverId: string): Promise<void> {
             done: (ok) => {
               useSudo.setState({ asking: null })
               if (!ok) void api.containers.cancel(serverId).catch(() => {})
-              resolve()
+              resolve(ok)
             }
           }
         })
       })
   )
   line = mine.catch(() => {})
-  return line as Promise<void>
+  return mine.catch(() => false)
 }

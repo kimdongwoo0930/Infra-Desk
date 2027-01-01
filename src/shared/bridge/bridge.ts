@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
+import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -98,6 +98,7 @@ export const INVOKE = {
   containersEnvOpen: 'containers:env-open',
   containersEnvReveal: 'containers:env-reveal',
   containersEnvClose: 'containers:env-close',
+  containersChange: 'containers:change',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -380,6 +381,8 @@ export interface ContainersBridge {
   /** 눈 단추를 누르고 있는 동안만 */
   revealEnv(serverId: string, containerId: string, name: string): Promise<string | undefined>
   closeEnv(): Promise<void>
+  /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
+  change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
 }
 
 export interface LeftoverBridge {

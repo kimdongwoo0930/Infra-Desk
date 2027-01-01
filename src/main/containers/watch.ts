@@ -1,13 +1,13 @@
 // 컨테이너를 언제 읽을지. 보고 있는 서버만: 탭이 보이면 refreshSec마다 목록과 사용량을, 개요의 카드만 보이면
 // 평소 간격으로 목록만. 창을 가리거나 화면을 잠그면 멈추고, 아무도 안 본 지 오래면 관리자 통로를 닫는다.
 // 읽는 것은 reader.ts가 한다. Electron을 가져오지 않는다
-import type { ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
+import type { ChangeResult, ContainerChange, ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import type { Server } from '../../shared/models/server'
 import type { ServerInfo } from '../../shared/models/status'
 import { minuteMs, secondMs } from '../../shared/config/time'
 import { isMacOs } from '../commands/server/mac/facts'
-import { containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs } from '../config/containers'
+import { containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs, containerStartRecheckMs } from '../config/containers'
 import { wakeReadDelayMs } from '../config/monitoring'
 import type { Clock } from '../monitoring/monitor'
 import type { Admin } from '../ssh/admin/admin'
@@ -73,6 +73,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   const wants = new Map<string, Set<{ kind: ContainersWatchKind; visible: () => boolean }>>()
   /** 비밀번호를 확인하는 중. 창을 닫으면 지운다 */
   const asking = new Map<string, symbol>()
+  /** 서버 → 컨테이너 → 하는 중인 것. reader를 버려도 남는다 */
+  const busy = new Map<string, Map<string, ContainerChange>>()
   let asleep = false
   let locked = false
   let stopped = false
@@ -291,7 +293,53 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     return found ? { reader: readerOf(id, entry), compose: found.compose !== undefined } : { state: 'gone' }
   }
 
+  const view = (id: string): ContainersView => {
+    const now = entries.get(id)?.view ?? {}
+    const doing = busy.get(id)
+    return doing?.size ? { ...now, busy: Object.fromEntries(doing) } : now
+  }
+
+  /** 지금 다시 읽는다. 읽을 수 없는 때(잠금, 끊김)면 아무것도 하지 않고 false */
+  async function reread(id: string): Promise<boolean> {
+    const entry = ready(id)
+    if (!entry || paused() || stopped) return false
+    await cycle(id, entry)
+    return !entry.view.problem
+  }
+
   return {
+    /**
+     * 목록에 있는 컨테이너를 시작·정지·재시작한다. 컨테이너 하나에 한 번에 하나. 끝나면 다시 읽고,
+     * 시작·재시작은 조금 뒤 한 번 더 읽어 바로 꺼졌는지 본다
+     */
+    async change(id: string, containerId: string, change: ContainerChange): Promise<ChangeResult> {
+      const mine = busy.get(id) ?? new Map<string, ContainerChange>()
+      if (mine.has(containerId)) return { state: 'busy' }
+      const at = holding(id, containerId)
+      if ('state' in at) return { state: 'failed', message: at.state === 'gone' ? '그사이 없어진 컨테이너예요' : DISCONNECTED }
+      const name = entries.get(id)!.view.containers!.find((c) => c.id === containerId)!.name
+      const server = serverOf(id)
+      if (server) admin.touch(server)
+      busy.set(id, mine.set(containerId, change))
+      changed(id)
+      let result: ChangeResult
+      try {
+        result = await at.reader.change({ change, id: containerId, name })
+        // 상태는 끝난 뒤에 읽은 것. 읽기 전에 '하는 중'을 풀면 앞의 상태가 잠깐 보인다
+        if (result.state !== 'password') await reread(id)
+      } catch {
+        result = { state: 'unknown' }
+      } finally {
+        mine.delete(containerId)
+        changed(id)
+      }
+      if (result.state !== 'done' || change === 'stop') return result
+      await new Promise<void>((resolve) => void clock.after(containerStartRecheckMs, resolve))
+      if (!(await reread(id))) return result
+      const state = entries.get(id)?.view.containers?.find((c) => c.id === containerId)?.state
+      return state === 'exited' || state === 'dead' || state === 'restarting' ? { state: 'exited' } : result
+    },
+
     /** 목록에 있는 컨테이너의 로그를 연다 */
     async logs(id: string, containerId: string, request: LogScriptRequest, sink: LogSink, wanted: () => boolean): Promise<LogChannel | ContainerReadProblem> {
       const at = holding(id, containerId)
@@ -309,7 +357,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return got.state === 'ok' ? { ...got, compose: at.compose } : got
     },
 
-    view: (id: string): ContainersView => entries.get(id)?.view ?? {},
+    view,
 
     /** 보기 시작. visible은 그 창이 지금 보이는지. 돌려준 함수를 부르면 그만 본다 */
     want(id: string, kind: ContainersWatchKind, visible: () => boolean): () => void {
@@ -339,6 +387,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
           entries.delete(id)
           wants.delete(id)
           asking.delete(id)
+          busy.delete(id)
         } else if (entryOf(id)) plan(id)
       }
     },

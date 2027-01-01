@@ -6,6 +6,8 @@ import type { Container, ContainersView } from '../../../../shared/models/contai
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
+import { ContextMenu } from '../../components/ui/ContextMenu'
+import type { MenuEntry } from '../../components/ui/menuEntries'
 import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
 import { SegmentedControl } from '../../components/ui/SegmentedControl'
@@ -20,7 +22,10 @@ import { settledStatus } from '../../stores/statusWatch'
 import { recheck } from '../overview/ServerStatusBox'
 import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
+import { Acts, rowEntries, type ActsTarget } from './Acts'
+import { CHANGE_TEXT } from './actions'
 import { CardView } from './CardView'
+import { ConfirmChange } from './ConfirmChange'
 import { Detail } from './Detail'
 import { ListView, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
@@ -122,8 +127,14 @@ export function Containers({ server }: { server: Server }) {
     }
   }
 
+  const busy = view?.busy
+  /** 시작·정지할 수 없는 까닭 */
+  const offOf = (container: Container): string | undefined => (!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : container.id === gone?.id ? '지금은 없는 컨테이너예요' : undefined)
+  const actsOf = (container: Container): ActsTarget => ({ serverId: server.id, container, all: containers ?? [], busy: busy?.[container.id], off: offOf(container) })
+  const menu = (container: Container): MenuEntry[] => rowEntries(actsOf(container))
+
   const offline = !connected ? (boxOf(server, shown, osText)?.title ?? (shown.kind === 'tailscale-off' ? 'Tailscale이 꺼져 있어요' : '연결돼 있지 않아요')) : undefined
-  const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick }
+  const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu }
 
   let body: ReactNode
   if (!containers) {
@@ -135,14 +146,15 @@ export function Containers({ server }: { server: Server }) {
   } else if (split) {
     body = (
       <div className="flex min-h-0 flex-1">
-        <Side stacks={stacks} view={view!} chosen={chosen!} gone={gone?.id} stale={stale} onPick={onPick} />
+        <Side stacks={stacks} view={view!} chosen={chosen!} gone={gone?.id} stale={stale} menu={menu} onPick={onPick} />
         <section aria-label={revealed(chosen.name)} className="flex min-w-0 flex-1 flex-col bg-surface">
-          <div className="flex h-13 flex-none items-center gap-2 border-b border-line pr-3 pl-5">
-            <Dot container={chosen} stale={faded} />
+          <div className="@container flex h-13 flex-none items-center gap-2 border-b border-line pr-3 pl-5">
+            <Dot container={chosen} stale={faded} busy={busy?.[chosen.id]} />
             <h2 className="flex min-w-0 text-heading">
               <Name container={chosen} />
             </h2>
-            {gone ? <span className="flex-1" /> : <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />}
+            {gone ? <span className="flex-1" /> : <State container={chosen} now={now} stale={stale} busy={busy?.[chosen.id]} className="flex-1 text-small" />}
+            {!gone && <Acts {...actsOf(chosen)} />}
             <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />
           </div>
           {gone && <GoneLine />}
@@ -154,15 +166,20 @@ export function Containers({ server }: { server: Server }) {
     const siblings = all.find((stack) => stack.project === chosen.compose?.project)
     body = (
       <div className="flex min-h-0 flex-1 flex-col bg-surface">
-        <div className="flex h-13 flex-none items-center gap-2 border-b border-line px-3">
+        <div className="@container flex h-13 flex-none items-center gap-2 border-b border-line px-3">
           <Button size="sm" variant="ghost" icon={<ArrowLeft />} data-detail-focus onClick={close}>
             컨테이너
           </Button>
-          <Dot container={chosen} stale={faded} />
+          <Dot container={chosen} stale={faded} busy={busy?.[chosen.id]} />
           <h2 className="flex min-w-0 text-heading">
             <Name container={chosen} />
           </h2>
-          {!gone && <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />}
+          {!gone && (
+            <>
+              <State container={chosen} now={now} stale={stale} busy={busy?.[chosen.id]} className="flex-1 text-small" />
+              <Acts {...actsOf(chosen)} />
+            </>
+          )}
         </div>
         {gone && <GoneLine />}
         {siblings && siblings.containers.length > 1 && (
@@ -172,7 +189,7 @@ export function Containers({ server }: { server: Server }) {
             </span>
             {siblings.containers.map((one) => (
               <button key={one.id} type="button" aria-current={one.id === chosen.id ? 'true' : undefined} onClick={() => onPick(one)} className={cx('flex h-control-sm max-w-52 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-body', one.id === chosen.id ? 'bg-surface-selected font-semibold' : 'text-ink-secondary hover:bg-surface-hover')}>
-                <Dot container={one} stale={stale || one.id === gone?.id} />
+                <Dot container={one} stale={stale || one.id === gone?.id} busy={busy?.[one.id]} />
                 <Name container={one} />
               </button>
             ))}
@@ -222,6 +239,7 @@ export function Containers({ server }: { server: Server }) {
       </header>
       {containers && stale && <StaleLine server={server} view={view!} offline={offline} mac={mac} />}
       {body}
+      <ConfirmChange />
     </div>
   )
 }
@@ -241,7 +259,7 @@ function useWide(): [boolean, (element: HTMLElement | null) => void] {
   return [wide, setElement]
 }
 
-function Side({ stacks, view, chosen, gone, stale, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; gone: string | undefined; stale: boolean; onPick: (c: Container) => void }) {
+function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; gone: string | undefined; stale: boolean; menu: (c: Container) => MenuEntry[]; onPick: (c: Container) => void }) {
   return (
     <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
       {stacks.map((stack) => (
@@ -256,15 +274,17 @@ function Side({ stacks, view, chosen, gone, stale, onPick }: { stacks: Stack[]; 
               const why = missing ? undefined : shortWhy(one)
               return (
                 <li key={one.id}>
+                  <ContextMenu entries={menu(one)}>
                   <button type="button" aria-current={on ? 'true' : undefined} tabIndex={on ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
-                    <Dot container={one} stale={stale || missing} />
+                    <Dot container={one} stale={stale || missing} busy={view.busy?.[one.id]} />
                     <Name container={one} className="flex-1" />
                     <OneOff container={one} />
                     <span className={cx('relative flex-none text-small font-normal tabular-nums', why && !stale ? 'text-warning' : 'text-ink-muted')}>
                       {why === undefined && !missing && one.state === 'running' && <span className="sr-only">CPU </span>}
-                      {missing ? '없음' : (why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : idleText(one)))}
+                      {missing ? '없음' : view.busy?.[one.id] ? CHANGE_TEXT[view.busy[one.id]!].doing : (why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : idleText(one)))}
                     </span>
                   </button>
+                  </ContextMenu>
                 </li>
               )
             })}
