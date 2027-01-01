@@ -92,7 +92,7 @@ export function Env({ server, container, gone: missing, readAt, mac, denied }: {
     pressed.current = at
     const kind = await api.containers.askSecrets(server.id, container.id)
     if (kind === 'confirm') return setConfirming(true)
-    if (kind !== 'password') return cannot('확인하지 못했어요. 다시 해 주세요')
+    if (kind !== 'password') return cannot(kind === 'lost' ? '연결이 끊겼어요' : '확인하지 못했어요. 다시 해 주세요')
     await askContainers(
       server.id,
       { title, button: '비밀값 보기', body: '본인인지 확인해요.', hint: `${HOW}. 비밀번호는 기억하지 않아요` },

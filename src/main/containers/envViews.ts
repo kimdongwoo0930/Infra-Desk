@@ -122,9 +122,10 @@ export function createEnvViews({ read, mask, proof, note, cleared, now = Date.no
 
     /** 잠긴 값을 보려면 무엇을 물을지 */
     async ask(owner: number, serverId: string, containerId: string): Promise<SecretsAsk> {
-      if (!of(owner, serverId, containerId)) return 'failed'
+      const no = (): SecretsAsk => (cut(serverId, containerId) ? 'lost' : 'failed')
+      if (!of(owner, serverId, containerId)) return no()
       const found = proof(serverId, containerId)
-      if ('state' in found) return 'failed'
+      if ('state' in found) return no()
       return found.kind().catch((): SecretsAsk => 'failed')
     },
 

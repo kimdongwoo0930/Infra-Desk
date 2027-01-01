@@ -1,6 +1,6 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import { revealed } from '../../../../shared/rules/text'
-import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { minuteMs } from '../../../../shared/config/time'
 import { duration, size } from '../../lib/format'
@@ -344,4 +344,12 @@ export function redeployRisk(plan: ComposePlan, containers: readonly Container[]
   // 미리 볼 수 없으면 포트가 끊긴다고 말하지 않는다
   const ports = plan.blind ? [] : [...new Set(hit.flatMap((c) => portItems(c.ports).filter((p) => p.reach === 'public').map((p) => p.text)))]
   return { ports, access: hit.some(carriesAccess) }
+}
+
+/** 재배포의 끝을 못 본 까닭. next는 이제 할 일 */
+export function composeUnseen({ unseen }: Pick<ComposeRun, 'unseen'>): { title: string; next: string } {
+  const goes = '서버에서는 끝까지 해요. 목록에서 확인해 주세요'
+  if (unseen === 'late') return { title: '오래 걸려 끝을 보지 못했어요', next: goes }
+  if (unseen === 'noend') return { title: '끝을 보지 못했어요', next: '목록에서 확인해 주세요' }
+  return { title: '연결이 끊겨 끝을 보지 못했어요', next: goes }
 }

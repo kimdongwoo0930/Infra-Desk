@@ -6,7 +6,7 @@ import { createEnvViews } from '../../src/main/containers/envViews'
 import { createContainerShells } from '../../src/main/containers/shells'
 import type { ContainersWatch } from '../../src/main/containers/watch'
 import { dialogName, midName, noticeName } from '../../src/renderer/src/lib/midName'
-import { removeText } from '../../src/renderer/src/features/containers/rules'
+import { composeUnseen, removeText } from '../../src/renderer/src/features/containers/rules'
 import { containerGoneExit } from '../../src/shared/config/containers'
 import type { Container, EnvCleared } from '../../src/shared/models/containers'
 import { ID } from './samples'
@@ -83,7 +83,9 @@ test('끊긴 채 확인하면 연결이 끊겼다고 한다', async () => {
   const { views, lost } = await windows()
   lost.add('a')
   assert.deepEqual(await views.unlock(1, 'a', ID(1), Buffer.from('x')), { state: 'failed', message: '연결이 끊겼어요' })
+  assert.equal(await views.ask(1, 'a', ID(1)), 'lost')
   views.clear('a')
+  assert.equal(await views.ask(1, 'a', ID(1)), 'lost')
   assert.deepEqual(await views.unlock(1, 'a', ID(1), Buffer.from('x')), { state: 'failed', message: '연결이 끊겼어요' })
 })
 
@@ -127,4 +129,10 @@ test('셸: docker 소켓이 없는 것은 없는 컨테이너가 아니다', { s
   for (let i = 0; i < 500 && !opened() && code === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 20))
   got.channel.close()
   assert.ok(opened(), `열지 않았어요 ${code}`)
+})
+
+test('재배포의 끝을 못 본 까닭마다 말이 다르다', () => {
+  assert.equal(composeUnseen({}).title, '연결이 끊겨 끝을 보지 못했어요')
+  assert.deepEqual(composeUnseen({ unseen: 'late' }), { title: '오래 걸려 끝을 보지 못했어요', next: '서버에서는 끝까지 해요. 목록에서 확인해 주세요' })
+  assert.deepEqual(composeUnseen({ unseen: 'noend' }), { title: '끝을 보지 못했어요', next: '목록에서 확인해 주세요' })
 })

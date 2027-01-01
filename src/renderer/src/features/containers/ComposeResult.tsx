@@ -10,9 +10,9 @@ import { IconButton } from '../../components/ui/IconButton'
 import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
 import { closeResult, runKey, useCompose } from './compose'
-import { composeDoing, composeSummary, runTime, tildeAll } from './rules'
+import { composeDoing, composeSummary, composeUnseen, runTime, tildeAll } from './rules'
 
-const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '끝났는지 아직 몰라요' }
+const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '' }
 
 const MARKS: Record<ComposeStatus, ReactNode> = {
   running: <LoaderCircle className="text-ink-muted motion-safe:animate-spin" />,
@@ -77,12 +77,13 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
             <span className="flex-none whitespace-pre"> 재배포</span>
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
-            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{STATUS[run.status]}</span>
+            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : STATUS[run.status]}</span>
             {summary && ` · ${revealed(summary)}`} · <span className="tabular-nums">{took}</span>
           </p>
         </div>
         {split && <IconButton label="닫기" size="sm" icon={<X />} onClick={() => closeResult(serverId, run)} />}
       </div>
+      {run.status === 'unknown' && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-ink-secondary">{composeUnseen(run).next}</p>}
       {run.message && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-danger">{run.message}</p>}
       {run.exited && <p role="status" className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-warning">{revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요</p>}
       <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small text-ink-muted select-text">

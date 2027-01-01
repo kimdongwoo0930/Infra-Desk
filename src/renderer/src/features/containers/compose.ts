@@ -10,7 +10,7 @@ import { openTab, useUi } from '../../stores/ui'
 import { docKey, useDocs } from '../editor/store'
 import { askContainers } from '../sudo/ask'
 import { dialogName, noticeName } from '../../lib/midName'
-import { composeReads, composeSummary, redeployRisk, tilde } from './rules'
+import { composeReads, composeSummary, redeployRisk, tilde, composeUnseen } from './rules'
 
 /** 비밀번호 창에 적을, 하려던 일 */
 const redeployAsk = (project: string) => ({ title: `관리자 권한으로 ${dialogName(project)} compose를 재배포할까요?`, button: '관리자 권한으로 재배포' })
@@ -105,8 +105,10 @@ function receive(serverId: string, run: ComposeRun): void {
   } else if (before && before.status !== 'running') return
   else if (run.status === 'done') {
     notify({ tag, tone: 'success', title: `${stackName(run.project)} 스택을 재배포했어요`, body: [composeSummary(run.services), server?.name].filter(Boolean).join(' · ') })
+  } else if (run.status === 'failed') {
+    notify({ tag, tone: 'warning', title: `${stackName(run.project)} 스택을 재배포하지 못했어요`, actions: [showResult(serverId, run.project)] })
   } else {
-    notify({ tag, tone: 'warning', title: run.status === 'failed' ? `${stackName(run.project)} 스택을 재배포하지 못했어요` : `${stackName(run.project)} 스택 재배포가 끝났는지 아직 몰라요`, actions: [showResult(serverId, run.project)] })
+    notify({ tag, tone: 'warning', title: `${stackName(run.project)} 스택 재배포`, body: composeUnseen(run).title, actions: [showResult(serverId, run.project)] })
   }
 }
 

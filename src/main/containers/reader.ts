@@ -656,7 +656,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
         return { state: 'failed' }
       }
       const done = follow!.done.then((end) => {
-        if (!end) note(gone ? 'lost' : 'timeout')
+        if (!end) note('lost')
+        else if ('unseen' in end) note(end.unseen === 'late' ? 'timeout' : 'lost')
         else if ('word' in end) note('refused')
         else note('ok', end.code)
         return end

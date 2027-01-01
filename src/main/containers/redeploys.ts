@@ -158,7 +158,8 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
   async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, began: number, out: ReturnType<typeof collector>): Promise<void> {
     // 까닭을 먼저 정한다: 끝난 상태가 까닭 없이 보이지 않게
     if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : stopped(end.word)
-    run.status = !end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
+    if (end && 'unseen' in end) run.unseen = end.unseen
+    run.status = !end || 'unseen' in end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
     run.ms = Math.round(clock.mono() - began)
     out.end()
     const found = watch()

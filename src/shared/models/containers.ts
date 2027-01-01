@@ -203,6 +203,8 @@ export interface ComposeRun {
   lines: string[]
   /** 앞에서 버린 줄 수 */
   dropped: number
+  /** status가 unknown인데 연결이 끊긴 것이 아니면 그 까닭: 오래 걸려 그만 봄, 종료 코드 없이 끝남 */
+  unseen?: 'late' | 'noend'
   /** 안 된 까닭(우리 말) */
   message?: string
   /** 끝난 뒤 바로 꺼진 서비스 */
@@ -288,7 +290,7 @@ export interface EnvRow {
 export type EnvOpened = { state: 'ok'; rows: EnvRow[]; capped?: true } | ContainerReadProblem
 
 /** 잠긴 값을 보기 전에 물을 것 */
-export type SecretsAsk = 'password' | 'confirm' | 'failed'
+export type SecretsAsk = 'password' | 'confirm' | 'failed' | 'lost'
 
 /** main이 환경변수의 값을 지웠다. all이 아니면 잠긴 값만(정한 시간이 지남) */
 export interface EnvCleared {
