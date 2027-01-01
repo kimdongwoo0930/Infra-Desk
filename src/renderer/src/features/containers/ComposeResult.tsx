@@ -23,7 +23,7 @@ export function ComposeResult({ serverId, project, user, split }: { serverId: st
   const run = useCompose((s) => s.runs[runKey(serverId, project)])
   const title = `${revealed(project)} 재배포`
   return (
-    <section aria-label={title} className="flex min-w-0 flex-1 flex-col bg-surface">
+    <section aria-label={title} className="flex min-w-0 flex-1 flex-col bg-surface pb-[var(--notice-space,0px)]">
       {run && <Shown run={run} title={title} serverId={serverId} user={user} split={split} />}
     </section>
   )

@@ -59,7 +59,7 @@ export function Detail({ server, container, usage, now, stale, gone, connected, 
         ) : tab === 'env' ? (
           <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} mac={mac} denied={denied} />
         ) : (
-          <div className="relative min-h-0 flex-1 overflow-auto">
+          <div className="relative min-h-0 flex-1 overflow-auto pb-[var(--notice-space,0px)]">
             <Info container={container} usage={usage} now={now} stale={stale} server={server} mac={mac} />
           </div>
         )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import type { Server } from '../../../shared/models'
 import type { MenuCommand } from '../../../shared/bridge/menu'
 import { api, features, terminalSupport } from '../api'
@@ -262,8 +262,9 @@ export function AppShell() {
           {server && <ServerTabStrip serverId={server.id} />}
           <main
             className="relative min-h-0 flex-1 overflow-auto"
-            // 알림이 떠 있는 동안은 그만큼 더 내려 볼 수 있어서 버튼이 가려지지 않는다
-            style={{ paddingBottom: toastSpace > 0 ? toastSpace + 16 : undefined }}
+            // 알림이 떠 있는 동안은 그만큼 더 내려 볼 수 있어서 버튼이 가려지지 않는다.
+            // 컨테이너 탭은 안에서 스크롤해서 높이를 줄이지 않고, 여백을 그 스크롤의 끝에 둔다(--notice-space)
+            style={toastSpace > 0 ? (server && tabsOf(tabs, server.id).activeId === 'containers' ? ({ '--notice-space': `${toastSpace + 16}px` } as CSSProperties) : { paddingBottom: toastSpace + 16 }) : undefined}
           >
             {view.kind === 'home' && <Home />}
             {view.kind === 'add-server' && <AddServer />}

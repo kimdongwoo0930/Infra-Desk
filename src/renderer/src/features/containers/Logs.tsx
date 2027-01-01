@@ -143,6 +143,8 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
       if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight
     })
     watch.observe(linesBox)
+    // 알림이 떠서 보이는 높이가 줄어도
+    if (box.current) watch.observe(box.current)
     return () => watch.disconnect()
   }, [linesBox])
 
@@ -289,7 +291,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
   const strip = (state.kind === 'stopped' || missing) && live && !refused && rows.length > 0 ? '여기서 멈췄어요' : locked ? '관리자 권한이 필요해서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
 
   return (
-    <div ref={setRoot} className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={setRoot} className="relative flex min-h-0 flex-1 flex-col pb-[var(--notice-space,0px)]">
       {toolbar && createPortal(tools, toolbar)}
       {center ?? (
         <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={`${revealed(container.name)}의 로그`} className={cx('relative min-h-0 flex-1 overflow-auto py-2 font-mono text-small select-text', !wrap && 'overflow-x-auto')}>
@@ -318,7 +320,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
         </div>
       )}
       {fresh > 0 && (
-        <Button size="sm" icon={<ArrowDown />} onClick={toBottom} className="absolute bottom-9 left-1/2 -translate-x-1/2 bg-surface shadow-pop">
+        <Button size="sm" icon={<ArrowDown />} onClick={toBottom} className="absolute bottom-[calc(var(--notice-space,0px)+36px)] left-1/2 -translate-x-1/2 bg-surface shadow-pop">
           새 줄 {fresh.toLocaleString('ko-KR')}개
         </Button>
       )}

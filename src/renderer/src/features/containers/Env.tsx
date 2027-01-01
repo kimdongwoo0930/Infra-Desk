@@ -84,7 +84,7 @@ export function Env({ server, container, connected, gone: missing, mac, denied }
     )
   }
   return (
-    <div ref={setRoot} className="relative min-h-0 flex-1 overflow-auto">
+    <div ref={setRoot} className="relative min-h-0 flex-1 overflow-auto pb-[var(--notice-space,0px)]">
       {body}
     </div>
   )

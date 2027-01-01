@@ -185,7 +185,7 @@ export function Containers({ server }: { server: Server }) {
   } else if (containers.length === 0 && !chosen) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
   } else if (!chosen) {
-    body = <div className="@container relative min-h-0 flex-1 overflow-auto">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
+    body = <div className="@container relative min-h-0 flex-1 overflow-auto pb-[var(--notice-space,0px)]">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
   } else {
     // 폭이 바뀌어 배치가 달라져도 상세를 새로 만들지 않는다(찾는 글과 읽던 자리). 자식의 차례를 같게 둔다
     const siblings = all.find((stack) => stack.project === chosen.compose?.project)
@@ -289,7 +289,7 @@ function useWide(): [boolean, (element: HTMLElement | null) => void] {
 
 function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container | undefined; gone: string | undefined; stale: boolean; menu: (c: Container) => MenuEntry[]; onPick: (c: Container) => void }) {
   return (
-    <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
+    <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2 pb-[calc(var(--notice-space,0px)+8px)]">
       {stacks.map((stack) => (
         <section key={stack.project ?? ''}>
           <h2 title={revealed(stack.title)} className="mx-2 mt-2.5 mb-1 truncate text-caption font-semibold text-ink-muted">
@@ -362,7 +362,7 @@ function Act({ server, action, lost = false }: { server: Server; action: Notice[
 
 function Center({ server, notice, lost }: { server: Server; notice: Notice; lost?: boolean }) {
   return (
-    <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto p-8 text-center">
+    <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto p-8 pb-[calc(var(--notice-space,0px)+32px)] text-center">
       <Tip text={notice.tip}>
         <p tabIndex={notice.tip ? 0 : undefined} className={`text-body font-semibold break-keep ${notice.tip ? 'cursor-help' : ''}`}>
           {notice.title}
