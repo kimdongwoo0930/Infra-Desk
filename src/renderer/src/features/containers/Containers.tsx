@@ -23,11 +23,14 @@ import { recheck } from '../overview/ServerStatusBox'
 import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
 import { Acts, rowEntries, type ActsTarget } from './Acts'
-import { CHANGE_TEXT } from './actions'
+import { BUSY_TEXT } from './actions'
 import { CardView } from './CardView'
+import { hideResult, listenCompose, load, openResult, redeploy, runKey, useCompose } from './compose'
+import { ComposeConfirm } from './ComposeConfirm'
+import { ComposeResult } from './ComposeResult'
 import { ConfirmChange } from './ConfirmChange'
 import { Detail } from './Detail'
-import { ListView, type ViewProps } from './ListView'
+import { ListView, type StackCompose, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
 import { follow, idleText, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
 import { pick, useContainersUi } from './store'
@@ -72,6 +75,15 @@ export function Containers({ server }: { server: Server }) {
   /** 잠깐 없어진 것. 닫는 것은 사용자가 */
   const gone = picked && containers && !found && lastSeen.get(server.id)?.id === picked.id ? lastSeen.get(server.id) : undefined
   const chosen = found || gone
+  const result = useCompose((s) => s.open[server.id])
+  const working = useCompose((s) => s.working)
+  const redeploys = view?.redeploys
+  // 재배포가 돌고 있으면(창을 새로 고친 뒤에도) 결과를 받는다
+  const deploying = Object.entries(redeploys ?? {}).flatMap(([project, status]) => (status === 'running' ? [project] : []))
+  useEffect(() => {
+    listenCompose()
+    for (const project of deploying) void load(server.id, project)
+  }, [server.id, deploying.join(' ')])
   useEffect(() => {
     if (!containers || !picked) return
     // 한 번도 못 본 것(개요에서 누른 사이에 없어짐)은 고른 것에서 뺀다
@@ -83,7 +95,7 @@ export function Containers({ server }: { server: Server }) {
   const all = stacksOf(gone ? [...containers!, gone] : (containers ?? []))
   const stacks = only && problems > 0 ? onlyProblems(all, chosen?.id) : all
   const faded = stale || Boolean(gone)
-  const split = Boolean(chosen) && layout === 'list' && wide
+  const split = Boolean(chosen || result) && layout === 'list' && wide
 
   const main = useRef<HTMLDivElement>(null)
   /** 닫은 뒤에 포커스를 돌려줄 줄 */
@@ -117,11 +129,17 @@ export function Containers({ server }: { server: Server }) {
     back.current = chosen?.id
     pick(server.id, undefined)
   }
-  const onPick = (container: Container): void => pick(server.id, { id: container.id, name: container.name })
+  const onPick = (container: Container): void => {
+    hideResult(server.id)
+    pick(server.id, { id: container.id, name: container.name })
+  }
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!chosen || dialogOpen()) return
-    if (event.key === 'Escape') {
+    if (result && event.key === 'Escape' && !dialogOpen()) {
+      event.preventDefault()
+      hideResult(server.id)
+    } else if (!chosen || dialogOpen()) return
+    else if (event.key === 'Escape') {
       event.preventDefault()
       close()
     } else if (split && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && (event.target as HTMLElement).closest('[data-side]')) {
@@ -133,16 +151,33 @@ export function Containers({ server }: { server: Server }) {
 
   const busy = view?.busy
   /** 시작·정지할 수 없는 까닭 */
-  const offOf = (container: Container): string | undefined => (!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : container.id === gone?.id ? '지금은 없는 컨테이너예요' : undefined)
+  const offOf = (container: Container): string | undefined => (!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : container.id === gone?.id ? '지금은 없는 컨테이너예요' : container.compose && redeploys?.[container.compose.project] === 'running' ? 'compose를 재배포하는 중이에요' : undefined)
   const actsOf = (container: Container): ActsTarget => ({ serverId: server.id, container, all: containers ?? [], busy: busy?.[container.id], off: offOf(container) })
   const menu = (container: Container): MenuEntry[] => rowEntries(actsOf(container))
 
   const offline = !connected ? (boxOf(server, shown, osText)?.title ?? (shown.kind === 'tailscale-off' ? 'Tailscale이 꺼져 있어요' : '연결돼 있지 않아요')) : undefined
-  const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu }
+  const compose = (stack: Stack): StackCompose | undefined => {
+    const { project } = stack
+    if (project === undefined) return undefined
+    const status = redeploys?.[project]
+    // 경로를 알 수 없으면 버튼이 없다
+    const known = stack.files.length > 0 && !stack.inexact
+    if (!known && !status) return undefined
+    const off = !connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : stack.containers.some((c) => busy?.[c.id]) ? '이 스택에 하는 중인 일이 있어요' : undefined
+    return { status, off, working: Boolean(working[runKey(server.id, project)]), ...(known && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
+  }
+  const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu, compose }
 
   let body: ReactNode
   if (!containers) {
     body = problem && connected ? <Center server={server} notice={noticeOf(problem, server, mac)} lost={problem.state === 'failed' && problem.why === 'lost'} /> : offline ? <Center server={server} notice={{ title: offline }} /> : <Ghost />
+  } else if (result) {
+    body = (
+      <div className="flex min-h-0 flex-1">
+        {split && <Side stacks={stacks} view={view!} chosen={chosen} gone={gone?.id} stale={stale} menu={menu} onPick={onPick} />}
+        <ComposeResult serverId={server.id} project={result} user={server.user} split={split} />
+      </div>
+    )
   } else if (containers.length === 0 && !chosen) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
   } else if (!chosen) {
@@ -228,6 +263,7 @@ export function Containers({ server }: { server: Server }) {
       {containers && stale && <StaleLine server={server} view={view!} offline={offline} mac={mac} />}
       {body}
       <ConfirmChange partial={view?.total !== undefined} />
+      <ComposeConfirm user={server.user} />
     </div>
   )
 }
@@ -247,7 +283,7 @@ function useWide(): [boolean, (element: HTMLElement | null) => void] {
   return [wide, setElement]
 }
 
-function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; gone: string | undefined; stale: boolean; menu: (c: Container) => MenuEntry[]; onPick: (c: Container) => void }) {
+function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container | undefined; gone: string | undefined; stale: boolean; menu: (c: Container) => MenuEntry[]; onPick: (c: Container) => void }) {
   return (
     <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
       {stacks.map((stack) => (
@@ -257,19 +293,19 @@ function Side({ stacks, view, chosen, gone, stale, menu, onPick }: { stacks: Sta
           </h2>
           <ul>
             {stack.containers.map((one) => {
-              const on = one.id === chosen.id
+              const on = one.id === chosen?.id
               const missing = one.id === gone
               const why = missing ? undefined : shortWhy(one)
               return (
                 <li key={one.id}>
                   <ContextMenu entries={menu(one)}>
-                  <button type="button" aria-current={on ? 'true' : undefined} tabIndex={on ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
+                  <button type="button" aria-current={on ? 'true' : undefined} tabIndex={on || (!chosen && one === stacks[0]?.containers[0]) ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
                     <Dot container={one} stale={stale || missing} busy={view.busy?.[one.id]} />
                     <Name container={one} className="flex-1" />
                     <OneOff container={one} />
                     <span className={cx('relative flex-none text-small font-normal tabular-nums', why && !stale ? 'text-warning' : 'text-ink-muted')}>
                       {why === undefined && !missing && one.state === 'running' && <span className="sr-only">CPU </span>}
-                      {missing ? '없음' : view.busy?.[one.id] ? CHANGE_TEXT[view.busy[one.id]!].doing : (why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : idleText(one)))}
+                      {missing ? '없음' : view.busy?.[one.id] ? BUSY_TEXT(view.busy[one.id]!) : (why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : idleText(one)))}
                     </span>
                   </button>
                   </ContextMenu>

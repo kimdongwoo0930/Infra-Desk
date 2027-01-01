@@ -10,6 +10,12 @@ export interface DockerPlaces {
   path?: string
   /** root로 돌릴 수 있는 곳. PATH나 홈 아래의 것은 넣지 않는다 */
   system: readonly string[]
+  /** docker가 compose 플러그인을 찾는 시스템의 자리(docker가 보는 차례). root는 여기의 믿을 수 있는 것만 */
+  plugins?: readonly string[]
+  /** compose를 돌릴 때 비운 환경에 남길 변수. 시험만: 가짜 docker가 보는 것 */
+  keep?: readonly string[]
+  /** 따라 읽는 쪽이 없을 때 compose의 출력 파일을 지우기까지(초). 시험만 */
+  keepSec?: number
   /** root가 붙는 소켓 */
   rootSocket: string
   /** root로 돌릴 docker와 그 위의 폴더를 가져도 되는 uid. 시험만 0 말고 더 준다 */
@@ -25,8 +31,9 @@ export interface DockerPlaces {
 }
 
 const ROOT_SOCKET = '/var/run/docker.sock'
+const PLUGIN_DIRS = ['/usr/local/lib/docker/cli-plugins', '/usr/local/libexec/docker/cli-plugins', '/usr/lib/docker/cli-plugins', '/usr/libexec/docker/cli-plugins']
 
 export const dockerPlaces = (mac: boolean): DockerPlaces => {
   const dirs = mac ? MAC_DOCKER_DIRS : LINUX_DOCKER_DIRS
-  return { dirs, system: dirs.filter((dir) => dir.startsWith('/')), rootSocket: ROOT_SOCKET, owners: [0] }
+  return { dirs, system: dirs.filter((dir) => dir.startsWith('/')), plugins: PLUGIN_DIRS, rootSocket: ROOT_SOCKET, owners: [0] }
 }

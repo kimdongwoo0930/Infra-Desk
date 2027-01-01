@@ -104,6 +104,8 @@ export type ContainerList =
 export type ContainerUsages = { state: 'ok'; usage: ContainerUsage[] } | DockerUnavailable | ContainersFailure
 
 export type ContainerChange = 'start' | 'stop' | 'restart'
+/** 컨테이너에 하는 중인 일. redeploy는 그 스택의 compose 재배포 */
+export type ContainerBusy = ContainerChange | 'redeploy'
 
 /** 시작·정지·재시작의 결과. 상태는 다시 읽은 목록이 답이다 */
 export type ChangeResult =
@@ -117,6 +119,84 @@ export type ChangeResult =
   | { state: 'password' }
   /** 하는 중이라 아무것도 하지 않았다 */
   | { state: 'busy' }
+
+/** compose 재배포를 하면 서비스가 어떻게 되는지 */
+export type ComposeAction =
+  /** 설정이 바뀌어 다시 만듦 */
+  | 'config'
+  /** 이미지가 바뀌어 다시 만듦 */
+  | 'image'
+  /** 꺼져 있어 시작함 */
+  | 'start'
+  /** 파일에만 있어 새로 만듦 */
+  | 'create'
+  /** 파일에 없어 그대로 둠 */
+  | 'orphan'
+  | 'same'
+  /** 미리 볼 수 없음 */
+  | 'unknown'
+
+export interface ComposeService {
+  name: string
+  action: ComposeAction
+}
+
+export interface ComposePlan {
+  project: string
+  /** 보낼 명령과 같은 뜻의 한 줄. 경로는 서버의 것 그대로 */
+  command: string
+  services: ComposeService[]
+  /** 파일을 읽지 못해 고친 내용을 미리 볼 수 없다 */
+  blind?: true
+}
+
+/** 재배포할 수 없는 까닭 */
+export type ComposeRefusal =
+  /** 컨테이너가 없어졌거나 라벨이 서비스끼리 다르다 */
+  | 'gone'
+  | 'differs'
+  | 'path'
+  | 'image-labels'
+  | 'unsafe'
+  | 'notfile'
+  | 'nocompose'
+  | 'untrusted'
+  | 'many'
+
+export type ComposeCheck =
+  | { state: 'ok'; plan: ComposePlan }
+  | { state: 'refused'; why: ComposeRefusal }
+  | { state: 'password' }
+  | { state: 'busy' }
+  | { state: 'failed' }
+
+export type ComposeStarted =
+  | { state: 'started' }
+  | { state: 'password' }
+  | { state: 'busy' }
+  | { state: 'failed' }
+
+export type ComposeStatus = 'running' | 'done' | 'failed' | 'unknown'
+
+/** 재배포 하나. 결과를 닫을 때까지 main이 갖는다 */
+export interface ComposeRun {
+  project: string
+  status: ComposeStatus
+  /** ms */
+  startedAt: number
+  /** 끝났으면 걸린 ms */
+  ms?: number
+  command: string
+  services: ComposeService[]
+  /** 거른 출력의 뒤쪽 */
+  lines: string[]
+  /** 앞에서 버린 줄 수 */
+  dropped: number
+  /** 안 된 까닭(우리 말) */
+  message?: string
+  /** 끝난 뒤 바로 꺼진 서비스 */
+  exited?: string[]
+}
 
 /** 화면이 보는 서버 하나의 컨테이너. 컨테이너 탭과 개요의 카드가 같이 쓴다 */
 export interface ContainersView {
@@ -134,7 +214,9 @@ export interface ContainersView {
   /** 관리자 권한으로 읽는다 */
   root?: boolean
   /** 시작·정지·재시작을 하는 중인 컨테이너 */
-  busy?: Record<string, ContainerChange>
+  busy?: Record<string, ContainerBusy>
+  /** 결과를 닫지 않은 compose 재배포. project마다 */
+  redeploys?: Record<string, ComposeStatus>
 }
 
 /** 보는 곳. tab은 컨테이너 탭(자주 읽고 사용량도), summary는 개요의 카드(평소 간격으로 목록만) */

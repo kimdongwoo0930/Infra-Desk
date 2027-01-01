@@ -1,4 +1,5 @@
 import { containerChangeScript, readChange } from '../../commands/containers/common/change'
+import { composeFilesScript, composeHashScript, composeInspectScript, composeUpScript } from '../../commands/containers/common/compose'
 import { containerEnvScript } from '../../commands/containers/common/env'
 import { containerLogScript } from '../../commands/containers/common/logs'
 import { containerListScript, containerStatsScript } from '../../commands/containers/common/list'
@@ -18,6 +19,10 @@ export const docker: ContainerTool = {
   logs: containerLogScript,
   env: containerEnvScript,
   change: containerChangeScript,
+  composeInspect: composeInspectScript,
+  composeFiles: composeFilesScript,
+  composeHash: composeHashScript,
+  composeUp: composeUpScript,
   readChange,
   readEnv,
   readProbe,

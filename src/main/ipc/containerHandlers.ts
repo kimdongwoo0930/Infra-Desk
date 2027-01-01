@@ -1,8 +1,10 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
+import { PROJECT } from '../commands/containers/common/compose'
+import type { Redeploys } from '../containers/redeploys'
 import { CHANGES } from '../commands/containers/common/change'
 import { containerNameMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
@@ -20,6 +22,7 @@ export interface ContainerViewDeps {
   send: (owner: number, channel: string, payload: unknown) => void
   logs?: () => LogStreams | undefined
   env?: () => EnvViews | undefined
+  redeploys?: () => Redeploys | undefined
   /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
   save?: (container: string, text: string) => Promise<string>
 }
@@ -35,9 +38,13 @@ function logRequest(value: unknown): LogRequest | undefined {
   return typeof since === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/.test(since) ? { key, follow, since } : undefined
 }
 
+const isProject = (value: unknown): value is string => typeof value === 'string' && value.length <= containerNameMaxChars && PROJECT.test(value)
+
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
 
-export function createContainerViews({ containers, servers, visible, send, logs, env, save }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, save }: ContainerViewDeps) {
+  /** 재배포를 물은 창. 다른 화면에 있어도 끝난 것을 알려야 해서 보기와 따로 둔다 */
+  const redeploying = new Set<number>()
   const asks = createAsks((id) => containers()?.cancel(id))
   /** 창 → "서버 id 종류" → 구독 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
@@ -93,6 +100,7 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       for (const { release } of watching.get(owner)?.values() ?? []) release()
       watching.delete(owner)
       sent.delete(owner)
+      redeploying.delete(owner)
       logs?.()?.stop(owner)
       env?.()?.close(owner)
       asks.closeOwner(owner)
@@ -122,6 +130,34 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       const found = containers()
       if (!found || !known(id) || !isContainerId(containerId) || typeof change !== 'string' || !Object.hasOwn(CHANGES, change)) return { state: 'failed' }
       return found.change(id, containerId, change as ContainerChange)
+    },
+
+    async composeCheck(owner: number, id: unknown, project: unknown): Promise<ComposeCheck> {
+      const found = redeploys?.()
+      if (!found || !known(id) || !isProject(project)) return { state: 'failed' }
+      redeploying.add(owner)
+      return found.check(id, project)
+    },
+
+    async composeStart(owner: number, id: unknown, project: unknown): Promise<ComposeStarted> {
+      const found = redeploys?.()
+      if (!found || !known(id) || !isProject(project)) return { state: 'failed' }
+      redeploying.add(owner)
+      return found.start(id, project)
+    },
+
+    composeRun(owner: number, id: unknown, project: unknown): ComposeRun | undefined {
+      if (!known(id) || !isProject(project)) return undefined
+      redeploying.add(owner)
+      return redeploys?.()?.run(id, project)
+    },
+
+    composeDismiss(id: unknown, project: unknown): void {
+      if (known(id) && isProject(project)) redeploys?.()?.dismiss(id, project)
+    },
+
+    composeChanged(id: string, run: ComposeRun): void {
+      for (const owner of redeploying) send(owner, EVENTS.containersCompose, { id, run })
     },
 
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
@@ -188,6 +224,10 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersUnlock]: (id: unknown, password: unknown) => views.unlock(owner, id, password),
     [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
     [INVOKE.containersChange]: (id: unknown, containerId: unknown, change: unknown) => views.change(id, containerId, change),
+    [INVOKE.containersComposeCheck]: (id: unknown, project: unknown) => views.composeCheck(owner, id, project),
+    [INVOKE.containersComposeStart]: (id: unknown, project: unknown) => views.composeStart(owner, id, project),
+    [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
+    [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),
     [INVOKE.containersLogClose]: (key: unknown) => views.closeLog(owner, key),

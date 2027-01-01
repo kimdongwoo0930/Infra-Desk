@@ -1,0 +1,199 @@
+// compose 재배포 하나하나. 누를 때 라벨을 다시 읽어 확인하고(check), 확인한 그대로를 돌리고(start), 결과를 닫을
+// 때까지 갖는다. project마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다. Electron을 가져오지 않는다
+import type { ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted } from '../../shared/models/containers'
+import { cleanLine } from '../../shared/rules/logs'
+import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
+import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePushMs, containerStartRecheckMs } from '../config/containers'
+import type { Clock } from '../monitoring/monitor'
+import type { ComposeEnd } from './composeFollow'
+import { commandOf, readChecked, readHashes, readInspect, servicesOf } from './composePlan'
+import type { ContainersWatch } from './watch'
+
+export interface RedeploysOptions {
+  watch: () => Pick<ContainersWatch, 'compose' | 'busyIn' | 'mark' | 'view' | 'reread'> | undefined
+  changed: (serverId: string, run: ComposeRun) => void
+  clock?: Pick<Clock, 'now' | 'mono' | 'after'>
+}
+
+interface Planned {
+  stack: ComposeStack
+  home: string
+  expected?: string
+  services: ComposeService[]
+}
+
+const realClock: NonNullable<RedeploysOptions['clock']> = {
+  now: Date.now,
+  mono: () => performance.now(),
+  after: (ms, work) => {
+    const timer = setTimeout(work, ms)
+    timer.unref()
+    return () => clearTimeout(timer)
+  }
+}
+
+/** 같은 권한으로 다시 읽으면 확인한 그대로인데 실행할 때만 달랐다: 파일이 아니라 권한에 따라 읽히는 것이 다르다 */
+const ROOT_DIFFERS = '관리자 권한으로 읽으면 내용이 달라서 실행하지 않았어요. 서버에서 직접 실행해 주세요'
+
+/** 실행 직전에 글이 멈춘 까닭 */
+const STOPPED: Record<string, string> = {
+  changed: '그사이 파일이 바뀌었어요. 다시 확인해 주세요',
+  notfile: 'compose 파일을 찾지 못했어요',
+  unsafe: 'compose 파일을 남이 바꿀 수 있는 자리라 실행하지 않았어요',
+  nocompose: '이 서버에는 compose v2가 없어요',
+  untrusted: '이 서버의 docker는 관리자 권한으로 부를 수 없어요',
+  notemp: '서버에 임시 파일을 만들지 못했어요'
+}
+
+const REMADE: readonly ComposeService['action'][] = ['config', 'image', 'create', 'start']
+
+export function createRedeploys({ watch, changed, clock = realClock }: RedeploysOptions) {
+  const plans = new Map<string, Planned>()
+  const runs = new Map<string, ComposeRun>()
+  const keyOf = (id: string, project: string): string => `${id}\n${project}`
+  const running = (key: string): boolean => runs.get(key)?.status === 'running'
+  /** 시작하는 중(답을 기다리는 사이의 두 번 누르기) */
+  const starting = new Set<string>()
+
+  async function check(id: string, project: string): Promise<ComposeCheck> {
+    const key = keyOf(id, project)
+    if (!PROJECT.test(project)) return { state: 'refused', why: 'path' }
+    if (running(key) || starting.has(key)) return { state: 'busy' }
+    plans.delete(key)
+    const reader = watch()?.compose(id)
+    if (!reader) return { state: 'failed' }
+    const refused = (why: ComposeRefusal): ComposeCheck => ({ state: 'refused', why })
+    const labels = await reader.composeRead(project)
+    if (typeof labels !== 'string') return labels
+    const inspected = readInspect(labels, project)
+    if ('refused' in inspected) return refused(inspected.refused)
+    if ('problem' in inspected) return { state: 'failed' }
+    const { stack, containers } = inspected
+    const files = await reader.composeFiles(stack)
+    if (typeof files !== 'string') return files
+    const checked = readChecked(files)
+    if (checked !== 'ok') return checked === 'failed' ? { state: 'failed' } : refused(checked)
+    const answer = await reader.composeHash(stack)
+    if (typeof answer !== 'string') return answer
+    const hashed = readHashes(answer)
+    if (!hashed) return { state: 'failed' }
+    if (hashed.refused) return refused(hashed.refused)
+    const services = servicesOf(containers, hashed.lines)
+    plans.set(key, { stack, home: hashed.home, services, ...(hashed.lines && { expected: hashed.lines.join('\n') }) })
+    return { state: 'ok', plan: { project, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }) } }
+  }
+
+  /** 출력을 줄로 모아 run에 담고, 가끔 화면에 보낸다 */
+  function collector(id: string, run: ComposeRun) {
+    let rest = ''
+    let waiting: (() => void) | undefined
+    const push = (): void => {
+      waiting?.()
+      waiting = undefined
+      changed(id, { ...run, lines: [...run.lines] })
+    }
+    const add = (line: string): void => {
+      // 같은 줄을 덮어 쓴 것은 마지막만
+      const shown = cleanLine(line.slice(line.lastIndexOf('\r', line.length - 2) + 1).replace(/\r$/, ''), containerComposeLineMaxChars).text
+      if (!shown.trim()) return
+      run.lines.push(shown)
+      if (run.lines.length > containerComposeLinesMax) {
+        run.lines.shift()
+        run.dropped++
+      }
+      waiting ??= clock.after(containerComposePushMs, push)
+    }
+    return {
+      data(chunk: Buffer): void {
+        const parts = (rest + chunk.toString('utf8')).split('\n')
+        rest = parts.pop()!.slice(-containerComposeLineMaxChars * 2)
+        for (const line of parts) add(line)
+      },
+      end(): void {
+        if (rest) add(rest)
+        rest = ''
+        push()
+      },
+      push
+    }
+  }
+
+  /** 내 계정으로 다시 읽어도 확인한 그대로인지 */
+  async function unchanged(id: string, plan: Planned): Promise<boolean> {
+    if (plan.expected === undefined) return false
+    const answer = await watch()?.compose(id)?.composeHash(plan.stack)
+    return typeof answer === 'string' && readHashes(answer)?.lines?.join('\n') === plan.expected
+  }
+
+  async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, began: number, out: ReturnType<typeof collector>): Promise<void> {
+    // 까닭을 먼저 정한다: 끝난 상태가 까닭 없이 보이지 않게
+    if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : (STOPPED[end.word] ?? '실행하지 못했어요')
+    run.status = !end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
+    run.ms = Math.round(clock.mono() - began)
+    out.end()
+    const found = watch()
+    // 닫아서 지운 것이 아니면
+    if (runs.get(key) !== run) return
+    found?.mark(id, run.project, run.status)
+    if (!found || !(await found.reread(id)) || run.status !== 'done') return
+    await new Promise<void>((resolve) => void clock.after(containerStartRecheckMs, resolve))
+    if (!(await found.reread(id))) return
+    const remade = new Set(run.services.filter((s) => REMADE.includes(s.action) || s.action === 'unknown').map((s) => s.name))
+    const exited = (found.view(id).containers ?? []).filter((c) => c.compose?.project === run.project && !c.compose.oneoff && remade.has(c.compose.service) && (c.state === 'exited' || c.state === 'dead' || c.state === 'restarting') && (c.state === 'restarting' || c.exitCode !== 0))
+    if (exited.length === 0 || runs.get(key) !== run) return
+    run.exited = [...new Set(exited.map((c) => c.compose!.service))]
+    out.push()
+  }
+
+  async function start(id: string, project: string): Promise<ComposeStarted> {
+    const key = keyOf(id, project)
+    const plan = plans.get(key)
+    const found = watch()
+    if (running(key) || starting.has(key) || found?.busyIn(id, project)) return { state: 'busy' }
+    const reader = found?.compose(id)
+    if (!plan || !found || !reader) return { state: 'failed' }
+    starting.add(key)
+    const before = runs.get(key)
+    // 답을 기다리는 사이에 스택의 시작·정지가 끼어들지 않게
+    found.mark(id, project, 'running')
+    const run: ComposeRun = { project, status: 'running', startedAt: clock.now(), command: commandOf(plan.stack), services: plan.services, lines: [], dropped: 0 }
+    const out = collector(id, run)
+    const began = clock.mono()
+    try {
+      const got = await reader.composeUp({ stack: plan.stack, home: plan.home, ...(plan.expected !== undefined && { expected: plan.expected }) }, out.data)
+      if (got.state !== 'started') {
+        found.mark(id, project, before?.status)
+        return got
+      }
+      // 확인은 한 번 쓴다
+      plans.delete(key)
+      runs.set(key, run)
+      out.push()
+      void got.done.then((end) => finish(id, key, plan, run, end, began, out)).catch(() => {})
+      return { state: 'started' }
+    } catch {
+      found.mark(id, project, before?.status)
+      return { state: 'failed' }
+    } finally {
+      starting.delete(key)
+    }
+  }
+
+  return {
+    check,
+    start,
+    /** 지금의 결과. 없으면 undefined */
+    run(id: string, project: string): ComposeRun | undefined {
+      const run = runs.get(keyOf(id, project))
+      return run && { ...run, lines: [...run.lines] }
+    },
+    /** [닫기]. 도는 것은 지우지 않는다 */
+    dismiss(id: string, project: string): void {
+      const key = keyOf(id, project)
+      if (running(key) || !runs.delete(key)) return
+      watch()?.mark(id, project, undefined)
+    }
+  }
+}
+
+export type Redeploys = ReturnType<typeof createRedeploys>

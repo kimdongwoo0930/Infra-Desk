@@ -5,13 +5,13 @@ import { StackHead, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { cpuText, memoryText } from './rules'
 
-export function CardView({ stacks, view, now, stale, user, onPick, menu }: ViewProps) {
+export function CardView({ stacks, view, now, stale, user, onPick, menu, compose }: ViewProps) {
   return (
     <div className="flex flex-col gap-5 px-5 py-4">
       {stacks.map((stack) => (
         <section key={stack.project ?? ''} aria-label={revealed(stack.title)}>
           <div className="mb-2.5 flex items-center gap-2.5">
-            <StackHead stack={stack} user={user} />
+            <StackHead stack={stack} user={user} compose={compose(stack)} />
           </div>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3">
             {stack.containers.map((container) => (

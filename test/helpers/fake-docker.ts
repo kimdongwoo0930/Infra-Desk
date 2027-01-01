@@ -12,10 +12,29 @@ has() { [ -f "$box/$1" ]; }
 case $1 in
   --version) if has flag; then cat "$box/flag"; else echo 'Docker version 29.0.0, build abc'; fi; exit ;;
   context) if has context; then cat "$box/context"; exit; else echo 'SECRET-ERROR context' >&2; exit 1; fi ;;
+  # compose 플러그인이 있는지 묻는 것은 -H 없이 온다
+  compose) if has compose-version; then cat "$box/compose-version"; else echo 2.29.1; fi; exit ;;
   -H) shift 2 ;;
   *) exit 2 ;;
 esac
 case $1 in
+  compose)
+    # 설정 폴더와 비밀값 같은 것이 섞일 수 있는 환경을 적어 둔다
+    env | sort > "$box/compose-env"
+    case " $* " in
+      *' config --hash '*)
+        # 진짜처럼 오류 글에는 파일의 값이 섞일 수 있다
+        echo 'SECRET-ERROR interpolating DB_PASSWORD=hunter2' >&2
+        if has hashes; then cat "$box/hashes"; else exit 1; fi ;;
+      *' up -d '*)
+        echo "up $*" >> "$box/ups"
+        echo ' Container app-web-1  Recreate'
+        if has up-many; then /usr/bin/perl -e 'print "line $_\n" for 1..3000'; fi
+        if has up-sleep; then sleep "$(cat "$box/up-sleep")"; fi
+        echo ' Container app-web-1  Started' >&2
+        echo done >> "$box/up-done"
+        if has up-rc; then exit "$(cat "$box/up-rc")"; fi ;;
+    esac ;;
   version)
     if has denied && [ -z "\${IDR_FAKE_ROOT:-}" ]; then echo 'SECRET-ERROR permission denied while trying to connect to the docker API' >&2; exit 1; fi
     if has error; then cat "$box/error" >&2; exit 1; fi
@@ -27,7 +46,10 @@ case $1 in
     has peek && head -c 1 <&3 > /dev/null 2>&1 && echo 'fd3|' >> "$box/calls"
     has hang && sleep 3; has gone && exit 1; if has ids; then cat "$box/ids"; fi ;;
   inspect)
+    eval "last=\\\${$#}"
     case "$*" in
+      *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
+      *' {{.Config.Image}} '*) echo app-image; exit ;;
       *'{{.Image}}'*) if has image-id; then cat "$box/image-id"; exit; else exit 1; fi ;;
       *'e {{json .Config.Env}}'*) if has env; then cat "$box/env"; exit; else exit 1; fi ;;
     esac
@@ -49,7 +71,12 @@ case $1 in
     if [ -t 0 ]; then echo "box tty $4"; else echo 'box no-tty'; fi
     while IFS= read -r line; do case $line in exit) exit 3 ;; esac; echo "got $line"; done ;;
   stats) if has stats; then cat "$box/stats"; fi ;;
-  image) if has image-env; then cat "$box/image-env"; else echo 'SECRET-ERROR no such image' >&2; exit 1; fi ;;
+  image)
+    case "$*" in
+      *'{{.Id}}'*) if has current-image; then cat "$box/current-image"; else echo sha256:old; fi; exit ;;
+      *'l {"files"'*) if has image-labels; then cat "$box/image-labels"; else echo 'l {"files":"","dir":""}'; fi; exit ;;
+    esac
+    if has image-env; then cat "$box/image-env"; else echo 'SECRET-ERROR no such image' >&2; exit 1; fi ;;
   logs)
     # 남았는지 볼 수 있게 끝까지 이 pid 하나로
     echo $$ >> "$box/logs-pid"
@@ -79,7 +106,10 @@ export function fakeDocker() {
     owners: [0, process.getuid!()],
     above: top,
     id,
-    timeout
+    timeout,
+    plugins: [at('plugins')],
+    keep: ['IDR_FAKE_ROOT'],
+    keepSec: 2
   }
   context('unix:///var/run/docker.sock')
   function context(host: string): void {

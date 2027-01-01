@@ -1,0 +1,161 @@
+// compose 재배포의 화면 쪽: 확인하는 중, 확인 창, 결과. 결과는 main이 갖고 있고 여기는 받아 보일 뿐이다
+import { create } from 'zustand'
+import type { ComposePlan, ComposeRefusal, ComposeRun } from '../../../../shared/models/containers'
+import type { Container } from '../../../../shared/models/containers'
+import { revealed } from '../../../../shared/rules/text'
+import { api } from '../../api'
+import { useData } from '../../stores/data'
+import { notify } from '../../stores/notices'
+import { openTab, useUi } from '../../stores/ui'
+import { askContainers } from '../sudo/ask'
+import { composeSummary, redeployRisk } from './rules'
+
+export interface ComposeAsking {
+  serverId: string
+  plan: ComposePlan
+  /** 다시 만드는 동안 끊기는 밖의 포트 */
+  ports: string[]
+  /** 이 스택으로 서버에 접속하고 있을 수 있다 */
+  access: boolean
+}
+
+interface State {
+  /** 서버마다 상세 자리에 결과를 보이고 있는 project */
+  open: Record<string, string | undefined>
+  runs: Record<string, ComposeRun | undefined>
+  /** 누른 뒤 확인하거나 시작하는 중 */
+  working: Record<string, true | undefined>
+  asking: ComposeAsking | null
+}
+
+export const useCompose = create<State>()(() => ({ open: {}, runs: {}, working: {}, asking: null }))
+
+export const runKey = (serverId: string, project: string): string => `${serverId}\n${project}`
+
+export const REFUSED: Record<ComposeRefusal, string> = {
+  gone: '이 스택의 컨테이너를 찾지 못했어요',
+  differs: '서비스끼리 compose 파일이나 폴더가 달라요',
+  path: 'compose 파일 경로를 쓸 수 없어요',
+  'image-labels': '이미지에 compose 경로 라벨이 들어 있어요',
+  unsafe: 'compose 파일을 남이 바꿀 수 있는 자리예요',
+  notfile: 'compose 파일을 찾지 못했어요',
+  nocompose: '이 서버에는 compose v2가 없어요',
+  untrusted: '이 서버의 docker는 관리자 권한으로 부를 수 없어요',
+  many: '컨테이너가 너무 많아요'
+}
+
+/** 그 서버의 컨테이너 탭을 보고 있다 */
+function watching(serverId: string): boolean {
+  const { view, tabs } = useUi.getState()
+  return view.kind === 'server' && view.serverId === serverId && tabs[serverId]?.activeId === 'containers'
+}
+
+const tagOf = (serverId: string, project: string): string => `compose:${serverId}:${project}`
+
+export function openResult(serverId: string, project: string): void {
+  useCompose.setState((s) => ({ open: { ...s.open, [serverId]: project } }))
+  void load(serverId, project)
+}
+
+export function hideResult(serverId: string): void {
+  useCompose.setState((s) => (s.open[serverId] === undefined ? s : { open: { ...s.open, [serverId]: undefined } }))
+}
+
+/** [닫기]. 끝난 것은 지우고, 도는 것은 가리기만 한다 */
+export function closeResult(serverId: string, run: ComposeRun): void {
+  hideResult(serverId)
+  if (run.status === 'running') return
+  useCompose.setState((s) => ({ runs: { ...s.runs, [runKey(serverId, run.project)]: undefined } }))
+  void api.containers.composeDismiss(serverId, run.project)
+}
+
+const showResult = (serverId: string, project: string) => ({
+  label: '결과 보기',
+  onClick: () => {
+    openTab(serverId, 'containers')
+    openResult(serverId, project)
+  }
+})
+
+function receive(serverId: string, run: ComposeRun): void {
+  const key = runKey(serverId, run.project)
+  const before = useCompose.getState().runs[key]
+  useCompose.setState((s) => ({ runs: { ...s.runs, [key]: run } }))
+  if (run.status === 'running' || watching(serverId)) return
+  const tag = tagOf(serverId, run.project)
+  const server = useData.getState().servers.find((one) => one.id === serverId)
+  if (run.exited?.length && !before?.exited?.length) {
+    notify({ tag, tone: 'warning', title: `${revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요`, actions: [showResult(serverId, run.project)] })
+  } else if (before && before.status !== 'running') return
+  else if (run.status === 'done') {
+    notify({ tag, tone: 'success', title: 'compose를 재배포했어요', body: [composeSummary(run.services), server?.name].filter(Boolean).join(' · ') })
+  } else {
+    notify({ tag, tone: 'warning', title: run.status === 'failed' ? 'compose를 재배포하지 못했어요' : 'compose 재배포가 끝났는지 아직 몰라요', actions: [showResult(serverId, run.project)] })
+  }
+}
+
+let listening = false
+
+export function listenCompose(): void {
+  if (listening) return
+  listening = true
+  api.containers.onCompose(receive)
+}
+
+/** 창을 새로 고친 뒤처럼 main만 아는 결과를 가져온다 */
+export async function load(serverId: string, project: string): Promise<void> {
+  listenCompose()
+  const run = await api.containers.composeRun(serverId, project)
+  if (run) useCompose.setState((s) => ({ runs: { ...s.runs, [runKey(serverId, project)]: run } }))
+}
+
+const working = (key: string, on: boolean): void => useCompose.setState((s) => ({ working: { ...s.working, [key]: on || undefined } }))
+
+/** [compose 재배포]: 라벨을 다시 읽고 확인한 뒤 묻는다 */
+export async function redeploy(serverId: string, project: string, containers: readonly Container[]): Promise<void> {
+  const key = runKey(serverId, project)
+  if (useCompose.getState().working[key]) return
+  listenCompose()
+  working(key, true)
+  const tag = tagOf(serverId, project)
+  const cannot = (body: string, terminal = false): void =>
+    notify({ tag, tone: 'warning', title: `${revealed(project)} 스택을 재배포할 수 없어요`, body, ...(terminal && { actions: [{ label: '터미널 열기', onClick: () => openTab(serverId, 'terminal') }] }) })
+  try {
+    let got = await api.containers.composeCheck(serverId, project)
+    if (got.state === 'password') {
+      if (!(await askContainers(serverId))) return
+      got = await api.containers.composeCheck(serverId, project)
+    }
+    if (got.state === 'refused') return void cannot(REFUSED[got.why], got.why === 'nocompose')
+    if (got.state !== 'ok') return void cannot(got.state === 'busy' ? '재배포하는 중이에요' : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
+    const { ports, access } = redeployRisk(got.plan, containers)
+    // 접속하는 길이 끊길 수 있으면 설정을 꺼도 묻는다
+    if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access } })
+    else await run(serverId, project)
+  } finally {
+    working(key, false)
+  }
+}
+
+async function run(serverId: string, project: string): Promise<void> {
+  const tag = tagOf(serverId, project)
+  let got = await api.containers.composeStart(serverId, project)
+  if (got.state === 'password') {
+    if (!(await askContainers(serverId))) return
+    got = await api.containers.composeStart(serverId, project)
+  }
+  if (got.state === 'started') return openResult(serverId, project)
+  notify({ tag, tone: 'warning', title: 'compose를 재배포하지 못했어요', body: got.state === 'busy' ? '이 스택에 하는 중인 일이 있어요' : '다시 눌러 확인해 주세요' })
+}
+
+/** 확인 창의 [재배포] */
+export async function confirmRedeploy({ serverId, plan }: ComposeAsking): Promise<void> {
+  const key = runKey(serverId, plan.project)
+  useCompose.setState({ asking: null })
+  working(key, true)
+  try {
+    await run(serverId, plan.project)
+  } finally {
+    working(key, false)
+  }
+}

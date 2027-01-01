@@ -1,22 +1,22 @@
 // 목록, 카드, 상세가 같이 쓰는 작은 것
 import { Globe } from 'lucide-react'
-import type { Container, ContainerChange } from '../../../../shared/models/containers'
+import type { Container, ContainerBusy } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { cx } from '../../components/ui/cx'
 import { Tip } from '../../components/ui/Tip'
-import { CHANGE_TEXT } from './actions'
+import { BUSY_TEXT } from './actions'
 import { lookOf, portsText, stateText } from './rules'
 
 const DOTS = { running: 'bg-success', problem: 'bg-warning', off: 'border border-ink-muted' }
 
 /** stale이면 지금 값이 아니라서 초록·노랑을 쓰지 않는다. 시작·정지하는 중은 확인 중(점선) */
-export function Dot({ container, stale, busy }: { container: Container; stale?: boolean; busy?: ContainerChange }) {
+export function Dot({ container, stale, busy }: { container: Container; stale?: boolean; busy?: ContainerBusy }) {
   return <span aria-hidden="true" className={cx('inline-block size-2 flex-none rounded-full', busy ? 'border border-dashed border-ink-muted' : DOTS[stale ? 'off' : lookOf(container)])} />
 }
 
-export function State({ container, now, stale, busy, className }: { container: Container; now: number; stale?: boolean; busy?: ContainerChange; className?: string }) {
+export function State({ container, now, stale, busy, className }: { container: Container; now: number; stale?: boolean; busy?: ContainerBusy; className?: string }) {
   const look = busy ? 'off' : lookOf(container)
-  const text = busy ? CHANGE_TEXT[busy].doing : stateText(container, now)
+  const text = busy ? BUSY_TEXT(busy) : stateText(container, now)
   return (
     <span title={text} className={cx('min-w-0 truncate', look === 'problem' && !stale ? 'text-warning' : look === 'running' ? 'text-ink-secondary' : 'text-ink-muted', className)}>
       {text}

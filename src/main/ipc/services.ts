@@ -35,6 +35,7 @@ import { createContainersWatch, type ContainersWatch } from '../containers/watch
 import { createContainerReader } from '../containers/reader'
 import { createContainerShells, type ContainerShells } from '../containers/shells'
 import { createEnvViews, type EnvViews } from '../containers/envViews'
+import { createRedeploys, type Redeploys } from '../containers/redeploys'
 import { createLogStreams, type LogStreams } from '../containers/logStreams'
 import { saveLog } from '../containers/saveLog'
 import { dockerPlaces } from '../commands/containers/places'
@@ -258,6 +259,7 @@ export function createServices(onSettings: () => void) {
     send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload),
     logs: () => logStreams,
     env: () => envViews,
+    redeploys: () => redeploys,
     save: async (container, text) => {
       const folder = expandPath(data.settings.get().files.downloadDir, homeDir())
       if (!folder) throw new Error('다운로드 폴더가 없어요')
@@ -266,6 +268,7 @@ export function createServices(onSettings: () => void) {
   })
   let logStreams: LogStreams | undefined
   let envViews: EnvViews | undefined
+  let redeploys: Redeploys | undefined
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
     containers = createContainersWatch({
@@ -282,6 +285,7 @@ export function createServices(onSettings: () => void) {
       dropped: (id) => envViews?.clear(id)
     })
     const watch = containers
+    redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })
     logStreams = createLogStreams({
       open: watch.logs,
       lines: () => data.settings.get().containers.logLines,

@@ -1,6 +1,6 @@
 // 시작·정지·재시작과 셸 열기. 버튼과 우클릭 메뉴가 같이 쓴다. 상태는 main이 다시 읽은 목록이 답이라 여기서 미리 바꾸지 않는다
 import { create } from 'zustand'
-import type { Container, ContainerChange } from '../../../../shared/models/containers'
+import type { Container, ContainerBusy, ContainerChange } from '../../../../shared/models/containers'
 import { carriesAccess } from '../../../../shared/rules/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
@@ -9,6 +9,8 @@ import { notify, shortName } from '../../stores/notices'
 import { useUi } from '../../stores/ui'
 import { askContainers } from '../sudo/ask'
 import { openContainer, useContainersUi } from './store'
+
+export const BUSY_TEXT = (busy: ContainerBusy): string => (busy === 'redeploy' ? '재배포하는 중' : CHANGE_TEXT[busy].doing)
 
 export const CHANGE_TEXT: Record<ContainerChange, { label: string; doing: string }> = {
   start: { label: '시작', doing: '시작하는 중' },

@@ -1,4 +1,4 @@
-import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -137,6 +137,12 @@ export interface InfraDeskApi {
     closeEnv(): Promise<void>
     /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다. password면 비밀번호를 받은 뒤 다시 */
     change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
+    composeCheck(serverId: string, project: string): Promise<ComposeCheck>
+    composeStart(serverId: string, project: string): Promise<ComposeStarted>
+    composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
+    composeDismiss(serverId: string, project: string): Promise<void>
+    /** 도는 재배포가 바뀔 때마다 */
+    onCompose(cb: (serverId: string, run: ComposeRun) => void): Unsubscribe
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge

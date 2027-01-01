@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -99,6 +99,10 @@ export const INVOKE = {
   containersEnvReveal: 'containers:env-reveal',
   containersEnvClose: 'containers:env-close',
   containersChange: 'containers:change',
+  containersComposeCheck: 'containers:compose-check',
+  containersComposeStart: 'containers:compose-start',
+  containersComposeRun: 'containers:compose-run',
+  containersComposeDismiss: 'containers:compose-dismiss',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -171,6 +175,7 @@ export const EVENTS = {
   cardChanged: 'overview:card-changed',
   containersChanged: 'containers:changed',
   containersLog: 'containers:log',
+  containersCompose: 'containers:compose',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -383,6 +388,14 @@ export interface ContainersBridge {
   /** 눈 단추를 누르고 있는 동안만 */
   revealEnv(serverId: string, containerId: string, at: number): Promise<string | undefined>
   closeEnv(): Promise<void>
+  /** compose 재배포: 라벨을 다시 읽고 무엇이 바뀌는지 본다 */
+  composeCheck(serverId: string, project: string): Promise<ComposeCheck>
+  /** 방금 확인한 것을 돌린다 */
+  composeStart(serverId: string, project: string): Promise<ComposeStarted>
+  composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
+  /** 끝난 결과를 닫는다 */
+  composeDismiss(serverId: string, project: string): Promise<void>
+  onCompose(cb: (changed: { id: string; run: ComposeRun }) => void): Unsubscribe
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
 }

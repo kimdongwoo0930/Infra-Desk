@@ -1,7 +1,7 @@
 // 상세 머리의 버튼과 줄의 우클릭 메뉴. 같은 규칙(changesOf)을 쓴다
 import { Ellipsis, Play, RotateCw, ScrollText, Square, SquareTerminal } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import type { Container, ContainerChange } from '../../../../shared/models/containers'
+import type { Container, ContainerBusy, ContainerChange } from '../../../../shared/models/containers'
 import { changesOf } from '../../../../shared/rules/containers'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
@@ -11,7 +11,7 @@ import type { MenuEntry } from '../../components/ui/menuEntries'
 import { OffReason } from '../../components/ui/OffReason'
 import { dialogOpen } from '../../lib/focus'
 import { openShellTab } from '../../stores/ui'
-import { CHANGE_TEXT, request } from './actions'
+import { BUSY_TEXT, CHANGE_TEXT, request } from './actions'
 import { pick, useContainersUi } from './store'
 
 const ICONS: Record<ContainerChange, ReactNode> = { start: <Play />, stop: <Square />, restart: <RotateCw /> }
@@ -20,12 +20,12 @@ export interface ActsTarget {
   serverId: string
   container: Container
   all: readonly Container[]
-  busy: ContainerChange | undefined
+  busy: ContainerBusy | undefined
   /** 할 수 없는 까닭(끊김, 못 읽는 중, 없어짐) */
   off: string | undefined
 }
 
-const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy && `${CHANGE_TEXT[busy].doing}이에요`)
+const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy && `${BUSY_TEXT(busy)}이에요`)
 
 /** 도는 것에만 */
 const shellOf = ({ serverId, container }: ActsTarget): (() => void) | undefined => (container.state === 'running' ? () => openShellTab(serverId, { id: container.id, name: container.name }) : undefined)

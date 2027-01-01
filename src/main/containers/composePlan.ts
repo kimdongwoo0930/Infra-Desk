@@ -1,0 +1,152 @@
+// compose 재배포의 판단. 서버가 준 글(거르지 않은 라벨)을 읽어 받지 않을 것을 가리고, 해시와 견줘 서비스마다
+// 어떻게 되는지 정한다. 순수한 함수만
+import type { ComposeAction, ComposeRefusal, ComposeService } from '../../shared/models/containers'
+import { BEGIN, END } from '../commands/containers/common/frame'
+import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
+import { containerItemsMax } from '../config/containers'
+
+export interface ComposeContainer {
+  id: string
+  image: string
+  imageId: string
+  state: string
+  service: string
+  hash: string
+  /** 지금 그 이미지 이름이 가리키는 번호. 알 수 없으면 빈 글 */
+  current: string
+}
+
+export type Inspected = { stack: ComposeStack; containers: ComposeContainer[] } | { refused: ComposeRefusal } | { problem: 'gone' | 'slow' | 'failed' }
+
+/** 답의 줄. 끝까지 오지 않았으면 undefined */
+export function answerLines(stdout: string): string[] | undefined {
+  const from = stdout.indexOf(`${BEGIN}\n`)
+  const to = stdout.lastIndexOf(`\n${END}`)
+  return from < 0 || to < from ? undefined : stdout.slice(from + BEGIN.length + 1, to).split('\n')
+}
+
+const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/
+const SERVICE = /^[A-Za-z0-9._-]{1,200}$/
+
+/** 절대 경로만. 옵션(-)이나 주소(oci://, https://, git@…)는 /로 시작하지 않는다 */
+const isPath = (path: string): boolean => path.startsWith('/') && !CONTROL.test(path)
+
+function record(text: string): Record<string, string> | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    if (typeof value !== 'object' || value === null) return undefined
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, typeof one === 'string' ? one : '']))
+  } catch {
+    return undefined
+  }
+}
+
+export function readInspect(stdout: string, project: string): Inspected {
+  const lines = answerLines(stdout)
+  if (!lines) return { problem: 'failed' }
+  if (lines.includes('untrusted')) return { refused: 'untrusted' }
+  if (lines.includes('gone')) return { problem: 'gone' }
+  if (lines.includes('slow')) return { problem: 'slow' }
+  if (lines.includes('many')) return { refused: 'many' }
+  const found: (Record<string, string> & { current?: string; image?: string })[] = []
+  let imageLabeled = false
+  let broken = false
+  for (const line of lines) {
+    if (line.startsWith('c ')) {
+      const one = record(line.slice(2))
+      if (one) found.push(one)
+      else broken = true
+    } else if (line.startsWith('i ')) {
+      const [, id = '', current = ''] = line.split(' ')
+      const one = found.at(-1)
+      if (one && one['id'] === id) one.current = current
+    } else if (line.startsWith('l ')) {
+      const labels = record(line.slice(2))
+      if (!labels) broken = true
+      else if (labels['files'] || labels['dir']) imageLabeled = true
+    }
+  }
+  if (broken) return { problem: 'failed' }
+  // compose run으로 띄운 한 번짜리는 서비스가 아니다
+  const services = found.filter((one) => one['oneoff'] !== 'True')
+  if (services.length === 0) return { refused: 'gone' }
+  // 이미지를 만든 사람이 라벨로 스택에 끼어들 수 있다
+  if (imageLabeled) return { refused: 'image-labels' }
+  const first = services[0]!
+  if (services.some((one) => one['project'] !== project || one['files'] !== first['files'] || one['dir'] !== first['dir'] || one['env'] !== first['env'])) return { refused: 'differs' }
+  const files = first['files'] ? first['files'].split(',') : []
+  const envFiles = first['env'] ? first['env'].split(',') : []
+  const workingDir = first['dir'] ?? ''
+  if (!PROJECT.test(project) || files.length === 0 || files.length > containerItemsMax || envFiles.length > containerItemsMax || ![workingDir, ...files, ...envFiles].every(isPath)) return { refused: 'path' }
+  if (services.some((one) => !SERVICE.test(one['service'] ?? ''))) return { refused: 'differs' }
+  return {
+    stack: { project, workingDir, files, envFiles },
+    containers: services.map((one) => ({ id: one['id']!, image: one['image'] ?? '', imageId: one['imageId'] ?? '', state: one['state'] ?? '', service: one['service']!, hash: one['hash'] ?? '', current: one.current ?? '' }))
+  }
+}
+
+export type Checked = 'ok' | ComposeRefusal | 'failed'
+
+const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted']
+
+export function readChecked(stdout: string): Checked {
+  const lines = answerLines(stdout)
+  if (!lines) return 'failed'
+  return REFUSALS.find((word) => lines.includes(word)) ?? (lines.includes('ok') ? 'ok' : 'failed')
+}
+
+export interface Hashes {
+  home: string
+  /** "서비스 해시" 줄. 차례대로. 미리 볼 수 없으면 없다 */
+  lines?: string[]
+  refused?: ComposeRefusal
+}
+
+export function readHashes(stdout: string): Hashes | undefined {
+  const lines = answerLines(stdout)
+  const home = lines?.find((line) => line.startsWith('home '))?.slice(5)
+  if (!lines || !home || !isPath(home)) return undefined
+  const refused = REFUSALS.find((word) => lines.includes(word))
+  if (refused) return { home, refused }
+  const at = lines.indexOf('hashes')
+  const hashes = at < 0 ? [] : lines.slice(at + 1).filter((line) => /^[A-Za-z0-9._-]+ [0-9a-f]{64}$/.test(line))
+  return hashes.length ? { home, lines: hashes } : { home }
+}
+
+const LIVE: readonly string[] = ['running', 'restarting', 'paused']
+const ORDER: readonly ComposeAction[] = ['config', 'image', 'create', 'start', 'orphan', 'same', 'unknown']
+
+/** hashes가 없으면(미리 볼 수 없음) 있는 서비스만, 모두 'unknown' */
+export function servicesOf(containers: readonly ComposeContainer[], hashes: readonly string[] | undefined): ComposeService[] {
+  const inFile = new Map((hashes ?? []).map((line) => line.split(' ') as [string, string]))
+  const running = new Map<string, ComposeContainer[]>()
+  for (const one of containers) running.set(one.service, [...(running.get(one.service) ?? []), one])
+  const actionOf = (name: string, mine: readonly ComposeContainer[]): ComposeAction => {
+    if (!hashes) return 'unknown'
+    const hash = inFile.get(name)
+    if (hash === undefined) return 'orphan'
+    if (mine.length === 0) return 'create'
+    if (mine.some((one) => one.hash !== hash)) return 'config'
+    if (mine.some((one) => one.current && one.current !== one.imageId)) return 'image'
+    return mine.some((one) => !LIVE.includes(one.state)) ? 'start' : 'same'
+  }
+  return [...new Set([...running.keys(), ...inFile.keys()])]
+    .map((name) => ({ name, action: actionOf(name, running.get(name) ?? []) }))
+    .sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action) || (a.name < b.name ? -1 : 1))
+}
+
+const word = (path: string): string => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`)
+
+/** 화면과 기록에 보이는 한 줄. 실제로 보내는 것과 같은 뜻 */
+export function commandOf({ project, workingDir, files, envFiles }: ComposeStack): string {
+  const own = files[0]!.slice(0, files[0]!.lastIndexOf('/')) || '/'
+  return [
+    'docker compose',
+    `-p ${project}`,
+    ...(workingDir === own ? [] : [`--project-directory ${word(workingDir)}`]),
+    ...files.map((file) => `-f ${word(file)}`),
+    ...envFiles.map((file) => `--env-file ${word(file)}`),
+    'up -d'
+  ].join(' ')
+}
+

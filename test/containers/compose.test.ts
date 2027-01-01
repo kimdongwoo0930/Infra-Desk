@@ -1,0 +1,249 @@
+// compose 재배포. 판단은 순수한 함수로, 서버에서 도는 글은 연습용 sshd와 가짜 docker·sudo로 본다
+import assert from 'node:assert/strict'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { composeHashScript, composeInspectScript, composeUpScript, type ComposeStack } from '../../src/main/commands/containers/common/compose'
+import { BEGIN, END } from '../../src/main/commands/containers/common/frame'
+import { commandOf, readHashes, readInspect, servicesOf, type ComposeContainer } from '../../src/main/containers/composePlan'
+import { createRedeploys } from '../../src/main/containers/redeploys'
+import type { ContainersWatch } from '../../src/main/containers/watch'
+import type { ComposeRun, ComposeStatus } from '../../src/shared/models/containers'
+import { fakeCommand } from '../helpers/fake-command'
+import { ID } from './samples'
+import { setup, skip } from './setup'
+
+const HASH = (c: string): string => c.repeat(64)
+const answer = (...lines: string[]): string => `\n${BEGIN}\n${lines.join('\n')}\n${END}\n`
+const label = (over: Record<string, string> = {}): string =>
+  `c ${JSON.stringify({ id: ID(1), image: 'nginx', imageId: 'sha256:old', state: 'running', project: 'app', service: 'web', oneoff: 'False', version: '2.29.1', hash: HASH('a'), files: '/srv/app/compose.yml', dir: '/srv/app', env: '', ...over })}`
+
+test('파일이 아닌 경로, 다른 라벨, 이미지에서 온 라벨은 받지 않는다', () => {
+  const why = (...lines: string[]): string | undefined => {
+    const got = readInspect(answer(...lines), 'app')
+    return 'refused' in got ? got.refused : undefined
+  }
+  assert.equal(why(label()), undefined)
+  for (const path of ['compose.yml', '-', '--project-directory=/x', 'oci://a/b', 'https://example.com/c.yml', 'git@host:repo.git', '/srv/a\nb', '/srv/a\u001bb']) {
+    assert.equal(why(label({ files: path })), 'path', JSON.stringify(path))
+    assert.equal(why(label({ dir: path })), 'path', JSON.stringify(path))
+    assert.equal(why(label({ env: path })), 'path', JSON.stringify(path))
+  }
+  assert.equal(why(label({ files: '/srv/app/compose.yml,relative.yml' })), 'path')
+  assert.equal(why(label({ files: '' })), 'path')
+  const others: Record<string, string>[] = [{ files: '/tmp/evil.yml' }, { dir: '/tmp' }, { env: '/tmp/.env' }, { project: 'other' }]
+  for (const other of others) assert.equal(why(label(), label({ id: ID(2), ...other })), 'differs')
+  assert.equal(why(label(), 'l {"files":"/tmp/evil.yml","dir":""}'), 'image-labels')
+  // compose run으로 띄운 것은 서비스가 아니다
+  assert.equal(why(label(), label({ id: ID(2), oneoff: 'True', files: '/x' })), undefined)
+  assert.equal(why(label({ oneoff: 'True' })), 'gone')
+})
+
+test('해시와 이미지로 서비스마다 어떻게 되는지 정한다', () => {
+  const one = (service: string, over: Partial<ComposeContainer> = {}): ComposeContainer => ({ id: ID(1), image: 'i', imageId: 'x', current: 'x', state: 'running', service, hash: HASH('a'), ...over })
+  const line = (name: string, c = 'a'): string => `${name} ${HASH(c)}`
+  const got = servicesOf([one('same'), one('config'), one('image', { current: 'y' }), one('stopped', { state: 'exited' }), one('gone')], [line('same'), line('config', 'b'), line('image'), line('stopped'), line('new')])
+  assert.deepEqual(Object.fromEntries(got.map((s) => [s.name, s.action])), { config: 'config', image: 'image', new: 'create', stopped: 'start', gone: 'orphan', same: 'same' })
+  assert.deepEqual(servicesOf([one('web')], undefined), [{ name: 'web', action: 'unknown' }])
+  // 해시의 줄이 아닌 것은 버린다
+  assert.deepEqual(readHashes(answer('home /home/u', 'hashes', line('web'), 'DB_PASSWORD=hunter2')), { home: '/home/u', lines: [line('web')] })
+})
+
+const stack = (over: Partial<ComposeStack> = {}): ComposeStack => ({ project: 'app', workingDir: '/srv/app', files: ['/srv/app/compose.yml'], envFiles: [], ...over })
+
+test('라벨에서 온 값은 따옴표로 감싸 넣고, 이상한 것은 글을 만들지 않는다', () => {
+  const places = { dirs: ['/usr/bin'], system: ['/usr/bin'], rootSocket: '/var/run/docker.sock', owners: [0] }
+  const host = 'unix:///var/run/docker.sock'
+  const nasty = "/srv/a'; touch /tmp/x #/$(id)"
+  const { script } = composeUpScript('/usr/bin/docker', host, places, { stack: stack({ workingDir: nasty, files: [`${nasty}/c.yml`] }), home: '/home/u' }).script
+  assert.match(script, /'\/srv\/a'\\''; touch \/tmp\/x #\/\$\(id\)\/c\.yml'/)
+  assert.doesNotMatch(script.replaceAll("'\\''", ''), /^[^']*(?:'[^']*'[^']*)*touch \/tmp\/x/)
+  for (const bad of [stack({ project: 'App' }), stack({ project: '-x' }), stack({ project: 'a;b' }), stack({ files: ['c.yml'] }), stack({ envFiles: ['-e'] }), stack({ workingDir: '/a\nb' }), stack({ files: [] })]) {
+    assert.throws(() => composeHashScript('/usr/bin/docker', host, places, bad), TypeError)
+  }
+  assert.throws(() => composeInspectScript('/usr/bin/docker', host, places, "a'b"), TypeError)
+  // up에 덧붙이는 옵션이 없다
+  assert.doesNotMatch(script, /--remove-orphans|--build|--force-recreate|(?:^| )-y(?: |$)| -V /m)
+  assert.equal(commandOf(stack({ workingDir: '/other dir', envFiles: ['/srv/app/prod.env'] })), "docker compose -p app --project-directory '/other dir' -f /srv/app/compose.yml --env-file /srv/app/prod.env up -d")
+})
+
+const temps = (): string[] => readdirSync('/tmp').filter((name) => name.startsWith('infradesk-compose.'))
+const sleep = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
+  for (let i = 0; i < ms / 20 && !check(); i++) await sleep(20)
+  assert.ok(check(), what)
+}
+
+async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nopasswd' | 'password', timeoutMs = 0 } = {}) {
+  const s = await setup(t, { mode, recording: true })
+  s.docker.install()
+  if (denied) s.docker.put('denied')
+  const work = s.docker.at('app')
+  mkdirSync(work, { mode: 0o755 })
+  const file = join(work, 'compose.yml')
+  writeFileSync(file, 'services:\n  web:\n    image: app-image\n', { mode: 0o644 })
+  mkdirSync(s.docker.at('plugins'), { mode: 0o755 })
+  fakeCommand(s.docker.at('plugins/docker-compose'), 'exit 0\n')
+  const inspected = (over: Record<string, string> = {}): string => `${label({ files: file, dir: work, ...over })}\n`
+  s.docker.put('ids', `${ID(1)}\n`)
+  s.docker.put(`compose-${ID(1)}`, inspected())
+  s.docker.put('hashes', `web ${HASH('b')}\n`)
+  const marks: (ComposeStatus | undefined)[] = []
+  const sent: ComposeRun[] = []
+  const reader = timeoutMs ? { ...s.reader, composeUp: (request: Parameters<typeof s.reader.composeUp>[0], output: (chunk: Buffer) => void) => s.reader.composeUp(request, output, timeoutMs) } : s.reader
+  const watch = { compose: () => reader, busyIn: () => false, mark: (_: string, __: string, status: ComposeStatus | undefined) => void marks.push(status), view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  const redeploys = createRedeploys({ watch: () => watch, changed: (_, run) => void sent.push(run) })
+  const ups = (): string[] => (existsSync(join(s.docker.top, 'box/ups')) ? readFileSync(join(s.docker.top, 'box/ups'), 'utf8').split('\n').filter(Boolean) : [])
+  const upDone = (): boolean => existsSync(join(s.docker.top, 'box/up-done'))
+  const ended = async (): Promise<ComposeRun> => {
+    await until(() => redeploys.run('a', 'app')?.status !== 'running', '끝나지 않았어요')
+    return redeploys.run('a', 'app')!
+  }
+  const before = new Set(temps())
+  const left = (): string[] => temps().filter((name) => !before.has(name))
+  return { ...s, work, file, inspected, redeploys, marks, sent, ups, upDone, ended, left }
+}
+
+for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
+  test(`${name}: 미리 보고 재배포한다. 오류 글과 출력은 기록에 남지 않고 임시 파일은 지운다`, { skip }, async (t) => {
+    const s = await ready(t, { denied })
+    const checked = await s.redeploys.check('a', 'app')
+    assert.equal(checked.state, 'ok', JSON.stringify(checked))
+    assert.deepEqual(checked.state === 'ok' && checked.plan.services, [{ name: 'web', action: 'config' }])
+    assert.equal(s.ups().length, 0)
+    assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+    const run = await s.ended()
+    assert.equal(run.status, 'done', JSON.stringify(run))
+    assert.deepEqual(run.lines, [' Container app-web-1  Recreate', ' Container app-web-1  Started'])
+    assert.equal(s.ups().length, 1)
+    assert.match(s.ups()[0]!, /compose --ansi never --progress plain -p app --project-directory \S+ -f \S+ up -d$/)
+    assert.deepEqual(s.left(), [])
+    const recorded = s.logged.filter((e) => e.risk === 'danger')
+    assert.equal(recorded.length, 1)
+    assert.deepEqual([recorded[0]!.requester, recorded[0]!.result, recorded[0]!.exit], ['user', 'ok', 0])
+    // 서버의 오류 글(비밀값이 섞일 수 있다)은 화면으로도 기록으로도 가지 않고, 출력은 기록에 남지 않는다
+    assert.doesNotMatch(JSON.stringify([run, s.sent, checked]), /hunter2|SECRET|sudo-pass/)
+    assert.doesNotMatch(JSON.stringify(s.logged), /hunter2|Container app-web-1|sudo-pass/)
+    // 실행하는 환경은 비운 것
+    const env = readFileSync(join(s.docker.top, 'box/compose-env'), 'utf8')
+    assert.match(env, /^LC_ALL=C$/m)
+    assert.doesNotMatch(env, /^(?:SSH_|COMPOSE_|DOCKER_HOST)/m)
+    assert.equal(/^DOCKER_CONFIG=\/var\/empty\/infradesk-none$/m.test(env), denied)
+  })
+}
+
+test('확인한 뒤에 파일이 바뀌면 아무것도 하지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  s.docker.put('hashes', `web ${HASH('c')}\n`)
+  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  const run = await s.ended()
+  assert.equal(run.status, 'failed')
+  assert.match(run.message!, /그사이 파일이 바뀌었어요/)
+  assert.equal(s.ups().length, 0)
+  assert.deepEqual(s.left(), [])
+  // 한 번 확인한 것은 다시 쓰지 않는다
+  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'failed' })
+})
+
+test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, async (t) => {
+  const s = await ready(t, { denied: true })
+  // root로 읽으면 다른 해시
+  const path = s.docker.at('system/docker')
+  const body = readFileSync(path, 'utf8').replace('if has hashes; then', `if [ -n "\${IDR_FAKE_ROOT:-}" ] && has root-hashes; then cat "$box/root-hashes"; elif has hashes; then`)
+  writeFileSync(path, body)
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  s.docker.put('root-hashes', `web ${HASH('d')}\n`)
+  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  const run = await s.ended()
+  assert.match(run.message!, /관리자 권한으로 읽으면 내용이 달라/)
+  assert.equal(s.ups().length, 0)
+})
+
+test('두 번 눌러도 한 번만 돌고, 도는 동안은 다시 확인하지 않는다. 닫아도 지우지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('up-sleep', '1')
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  const both = await Promise.all([s.redeploys.start('a', 'app'), s.redeploys.start('a', 'app')])
+  assert.deepEqual(both.map((one) => one.state).sort(), ['busy', 'started'])
+  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'busy' })
+  s.redeploys.dismiss('a', 'app')
+  assert.equal(s.redeploys.run('a', 'app')?.status, 'running')
+  assert.equal((await s.ended()).status, 'done')
+  assert.equal(s.ups().length, 1)
+  s.redeploys.dismiss('a', 'app')
+  assert.equal(s.redeploys.run('a', 'app'), undefined)
+  assert.equal(s.marks.at(-1), undefined)
+})
+
+for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
+  test(`${name}: 도는 중에 연결이 끊겨도 서버에서 끝까지 하고 임시 파일을 지운다`, { skip }, async (t) => {
+    const s = await ready(t, { denied })
+    s.docker.put('up-sleep', '2')
+    assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+    assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+    await until(() => s.ups().length === 1, '시작하지 않았어요')
+    assert.equal(s.upDone(), false)
+    s.connection.close()
+    assert.equal((await s.ended()).status, 'unknown')
+    await until(s.upDone, '서버의 일이 멈췄어요')
+    assert.equal(s.ups().length, 1)
+    await until(() => s.left().length === 0, `남았어요: ${s.left().join()}`)
+  })
+}
+
+test('오래 걸리면 끝을 모른다고 하고 서버의 일은 간다', { skip }, async (t) => {
+  const s = await ready(t, { timeoutMs: 700 })
+  s.docker.put('up-sleep', '2')
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  await s.redeploys.start('a', 'app')
+  assert.equal((await s.ended()).status, 'unknown')
+  await until(s.upDone, '서버의 일이 멈췄어요')
+  await until(() => s.left().length === 0, '임시 파일이 남았어요')
+})
+
+test('출력이 많으면 뒤의 것만 남기고, 실패한 종료 코드는 실패다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('up-many')
+  s.docker.put('up-rc', '1')
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  await s.redeploys.start('a', 'app')
+  const run = await s.ended()
+  assert.equal(run.status, 'failed')
+  assert.equal(run.lines.length, 500)
+  assert.equal(run.dropped, 3002 - 500)
+  assert.equal(run.lines.at(-2), 'line 3000')
+  assert.ok(s.sent.length < 50, `${s.sent.length}번 보냈어요`)
+})
+
+test('compose v2가 없거나, root가 읽을 파일을 남이 바꿀 수 있으면 확인에서 멈춘다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('compose-version', '1.29.2')
+  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'nocompose' })
+  s.docker.remove('compose-version')
+  s.docker.put(`compose-${ID(1)}`, s.inspected({ files: `${s.work}/none.yml` }))
+  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'notfile' })
+  assert.equal(s.ups().length, 0)
+})
+
+test('sudo: 남이 쓸 수 있는 compose 파일은 root로 돌리지 않는다', { skip }, async (t) => {
+  const s = await ready(t, { denied: true })
+  chmodSync(s.file, 0o666)
+  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'unsafe' })
+  chmodSync(s.file, 0o644)
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+})
+
+test('sudo: 도는 중에 화면을 잠가도 끝까지 따라 읽는다', { skip }, async (t) => {
+  const s = await ready(t, { denied: true, mode: 'password' })
+  assert.equal((await s.reader.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
+  s.docker.put('up-sleep', '1')
+  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  s.reader.close('화면 잠금')
+  s.admin.forgetAll()
+  const run = await s.ended()
+  assert.equal(run.status, 'done', JSON.stringify(run))
+  assert.deepEqual(s.left(), [])
+  assert.doesNotMatch(JSON.stringify([s.logged, run, s.sent]), /sudo-pass/)
+})

@@ -1,0 +1,81 @@
+// 상세 자리의 재배포 결과. 닫기 전까지 남고, 도는 중에 닫아도 계속 간다
+import { ArrowLeft, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ComposeRun, ComposeStatus } from '../../../../shared/models/containers'
+import { revealed } from '../../../../shared/rules/text'
+import { Button } from '../../components/ui/Button'
+import { cx } from '../../components/ui/cx'
+import { IconButton } from '../../components/ui/IconButton'
+import { closeResult, runKey, useCompose } from './compose'
+import { composeSummary, runTime, tildeAll } from './rules'
+
+const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '끝났는지 아직 몰라요' }
+
+export function ComposeResult({ serverId, project, user, split }: { serverId: string; project: string; user: string; split: boolean }) {
+  const run = useCompose((s) => s.runs[runKey(serverId, project)])
+  const title = `${revealed(project)} 재배포`
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-1 flex-col bg-surface">
+      {run && <Shown run={run} title={title} serverId={serverId} user={user} split={split} />}
+    </section>
+  )
+}
+
+function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: string; serverId: string; user: string; split: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  const running = run.status === 'running'
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+  const output = useRef<HTMLDivElement>(null)
+  /** 바닥을 보고 있으면 따라간다 */
+  const bottom = useRef(true)
+  useLayoutEffect(() => {
+    if (bottom.current && output.current) output.current.scrollTop = output.current.scrollHeight
+  }, [run.lines.length, run.dropped])
+  const took = runTime(run.ms ?? Math.max(0, now - run.startedAt), running)
+  const summary = composeSummary(run.services)
+  return (
+    <>
+      <div className={cx('flex min-h-13 flex-none items-center gap-2 border-b border-line py-1.5', split ? 'pr-3 pl-5' : 'px-3')}>
+        {!split && (
+          <Button size="sm" variant="ghost" icon={<ArrowLeft />} data-detail-focus onClick={() => closeResult(serverId, run)}>
+            컨테이너
+          </Button>
+        )}
+        <div className="min-w-0 flex-1">
+          <h2 tabIndex={-1} data-result-title className="truncate text-heading">
+            {title}
+          </h2>
+          <p role="status" className="text-small break-keep text-ink-muted">
+            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{STATUS[run.status]}</span>
+            {summary && ` · ${revealed(summary)}`} · <span className="tabular-nums">{took}</span>
+          </p>
+        </div>
+        {split && <IconButton label="닫기" size="sm" icon={<X />} onClick={() => closeResult(serverId, run)} />}
+      </div>
+      {run.message && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-danger">{run.message}</p>}
+      {run.exited && <p role="status" className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-warning">{revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요</p>}
+      <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small break-all select-text">$ {revealed(tildeAll(run.command, user))}</p>
+      <div
+        ref={output}
+        tabIndex={0}
+        aria-label="출력"
+        className="min-h-0 flex-1 overflow-auto px-5 py-2 font-mono text-small whitespace-pre-wrap select-text"
+        onScroll={(event) => {
+          const box = event.currentTarget
+          bottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 8
+        }}
+      >
+        {run.dropped > 0 && <p className="text-ink-muted">앞의 {run.dropped}줄은 지웠어요</p>}
+        {run.lines.map((line, i) => (
+          <p key={run.dropped + i} className="break-all">
+            {line}
+          </p>
+        ))}
+      </div>
+    </>
+  )
+}

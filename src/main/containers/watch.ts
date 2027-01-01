@@ -1,7 +1,7 @@
 // 컨테이너를 언제 읽을지. 보고 있는 서버만: 탭이 보이면 refreshSec마다 목록과 사용량을, 개요의 카드만 보이면
 // 평소 간격으로 목록만. 창을 가리거나 화면을 잠그면 멈추고, 아무도 안 본 지 오래면 관리자 통로를 닫는다.
 // 읽는 것은 reader.ts가 한다. Electron을 가져오지 않는다
-import type { ChangeResult, ContainerChange, ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
+import type { ChangeResult, ComposeStatus, ContainerBusy, ContainerChange, ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import type { Server } from '../../shared/models/server'
 import type { ServerInfo } from '../../shared/models/status'
@@ -75,6 +75,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   const asking = new Map<string, symbol>()
   /** 서버 → 컨테이너 → 하는 중인 것. reader를 버려도 남는다 */
   const busy = new Map<string, Map<string, ContainerChange>>()
+  /** 서버 → project → compose 재배포의 상태. 도는 동안 그 스택은 시작·정지하지 않는다 */
+  const redeploys = new Map<string, Map<string, ComposeStatus>>()
   let asleep = false
   let locked = false
   let stopped = false
@@ -295,8 +297,11 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
 
   const view = (id: string): ContainersView => {
     const now = entries.get(id)?.view ?? {}
-    const doing = busy.get(id)
-    return doing?.size ? { ...now, busy: Object.fromEntries(doing) } : now
+    const doing = new Map<string, ContainerBusy>(busy.get(id))
+    const stacks = redeploys.get(id)
+    // 재배포하는 동안은 그 스택의 컨테이너가 모두 하는 중
+    for (const c of now.containers ?? []) if (c.compose && !c.compose.oneoff && stacks?.get(c.compose.project) === 'running') doing.set(c.id, 'redeploy')
+    return doing.size || stacks?.size ? { ...now, ...(doing.size && { busy: Object.fromEntries(doing) }), ...(stacks?.size && { redeploys: Object.fromEntries(stacks) }) } : now
   }
 
   /** 지금 다시 읽는다. 읽을 수 없는 때(잠금, 끊김)면 아무것도 하지 않고 false */
@@ -315,6 +320,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     async change(id: string, containerId: string, change: ContainerChange): Promise<ChangeResult> {
       const mine = busy.get(id) ?? new Map<string, ContainerChange>()
       if (mine.has(containerId)) return { state: 'busy' }
+      const project = entries.get(id)?.view.containers?.find((c) => c.id === containerId)?.compose?.project
+      if (project !== undefined && redeploys.get(id)?.get(project) === 'running') return { state: 'busy' }
       const at = holding(id, containerId)
       if ('state' in at) return { state: 'failed', message: at.state === 'gone' ? '그사이 없어진 컨테이너예요' : DISCONNECTED }
       const name = entries.get(id)!.view.containers!.find((c) => c.id === containerId)!.name
@@ -369,6 +376,31 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
 
     view,
 
+    reread,
+
+    /** compose 재배포가 쓸 reader. 읽을 수 없는 때(잠금, 끊김)면 없다. 사용자가 한 일이라 비밀번호의 시간을 다시 센다 */
+    compose(id: string): ContainerReader | undefined {
+      const entry = ready(id)
+      if (!entry || paused() || stopped) return undefined
+      const server = serverOf(id)
+      if (server) admin.touch(server)
+      return readerOf(id, entry)
+    },
+
+    /** 그 스택의 컨테이너를 시작·정지하는 중이다 */
+    busyIn(id: string, project: string): boolean {
+      const doing = busy.get(id)
+      return Boolean(doing && entries.get(id)?.view.containers?.some((c) => c.compose?.project === project && doing.has(c.id)))
+    },
+
+    /** compose 재배포의 상태. 없으면 지운다 */
+    mark(id: string, project: string, status: ComposeStatus | undefined): void {
+      const mine = redeploys.get(id) ?? new Map<string, ComposeStatus>()
+      if (status) redeploys.set(id, mine.set(project, status))
+      else mine.delete(project)
+      changed(id)
+    },
+
     /** 보기 시작. visible은 그 창이 지금 보이는지. 돌려준 함수를 부르면 그만 본다 */
     want(id: string, kind: ContainersWatchKind, visible: () => boolean): () => void {
       const mine = { kind, visible }
@@ -398,6 +430,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
           wants.delete(id)
           asking.delete(id)
           busy.delete(id)
+          redeploys.delete(id)
         } else if (entryOf(id)) plan(id)
       }
     },

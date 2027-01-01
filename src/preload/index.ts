@@ -118,7 +118,12 @@ const containers: ContainersBridge = {
   openEnv: call(INVOKE.containersEnvOpen),
   revealEnv: call(INVOKE.containersEnvReveal),
   closeEnv: call(INVOKE.containersEnvClose),
-  change: call(INVOKE.containersChange)
+  change: call(INVOKE.containersChange),
+  composeCheck: call(INVOKE.containersComposeCheck),
+  composeStart: call(INVOKE.containersComposeStart),
+  composeRun: call(INVOKE.containersComposeRun),
+  composeDismiss: call(INVOKE.containersComposeDismiss),
+  onCompose: (cb) => listen(EVENTS.containersCompose, cb)
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다

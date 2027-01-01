@@ -655,6 +655,33 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       }
     },
     /**
+     * 글 하나를 root로 띄워 출력을 흘려 받는다(compose 재배포의 따라 읽기). 비밀번호는 기억한 것만.
+     * 통로(pipe)와 달리 잊는 때(잠금, 시간)에 닫지 않는다. attach는 시작한 그 자리에서 불려 채널의 'data'를 붙인다
+     */
+    async follow<T>(server: Server, connection: VerifiedConnection, script: Script, attach: (channel: ClientChannel, rest: Buffer) => T, wanted: () => boolean = () => true): Promise<T> {
+      const grant = current(server)
+      const copy = grant?.password && Buffer.from(grant.password)
+      let started = ''
+      try {
+        const { value } = await launch(
+          { target: targetOf(server, connection, { record: () => {} }), sudo, password: copy, allowed: () => wanted() && (!copy || grants.get(server.id) === grant), waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), 'user') },
+          (channel, rest) => {
+            const attached = attach(channel, rest)
+            channel.end(rootInput(started, script.script))
+            return attached
+          }
+        )
+        if (grant && grants.get(server.id) === grant) grant.used = Date.now()
+        return value
+      } catch (error) {
+        if (error instanceof SudoError && error.kind === 'wrong' && grant && grants.get(server.id) === grant) forget(server.id)
+        if (!copy && error instanceof SudoError && error.kind === 'need-password') asksNow(server.id)
+        throw error
+      } finally {
+        copy?.fill(0)
+      }
+    },
+    /**
      * pty 채널에서 글 하나를 sudo로 띄운다(컨테이너 셸). 비밀번호는 창에서 받아 기억한 것만, 물음 뒤에 한 번.
      * 채널은 사용자가 쓰는 터미널이라 잊는 때(잠금, 시간)에 닫지 않는다
      */

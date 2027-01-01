@@ -13,6 +13,7 @@ import { containerListScript, containerStatsScript } from '../../src/main/comman
 import { dockerPlaces } from '../../src/main/commands/containers/places'
 import { runScript, type Script } from '../../src/main/commands/run'
 import { createContainerReader } from '../../src/main/containers/reader'
+import { createRedeploys } from '../../src/main/containers/redeploys'
 import { createContainerShells } from '../../src/main/containers/shells'
 import type { ContainersWatch } from '../../src/main/containers/watch'
 import { createEnvViews } from '../../src/main/containers/envViews'
@@ -20,10 +21,10 @@ import { createLogStreams } from '../../src/main/containers/logStreams'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
-import type { Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
+import type { ComposeRun, Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
-import { linux, SERVER_KEY, SERVER_PORT, skip, SUDO_PASSWORD } from './at'
+import { linux, put, root, SERVER_KEY, SERVER_PORT, skip, SUDO_PASSWORD } from './at'
 
 const off = skip || !linux
 const IMAGE = 'alpine:3'
@@ -76,6 +77,14 @@ after(() => {
     if (left.length > 0) docker('rm', '-f', ...left)
   })
   tidy(() => void docker('network', 'rm', 'idrshop_default'))
+  // compose 재배포 시험의 것. 돌지 않았으면 없다
+  for (const left of [['network', 'rm', 'idrstack_default'], ['volume', 'rm', 'idrstack_data'], ['rmi', 'idr-compose-img:latest']]) {
+    try {
+      docker(...left)
+    } catch {
+      // 없는 것
+    }
+  }
   tidy(() => void docker('volume', 'rm', 'idr-vol'))
   tidy(() => rmSync(composeDir, { recursive: true, force: true }))
   assert.deepEqual(failed, [])
@@ -94,7 +103,7 @@ async function ready(t: TestContext, user: string) {
   const admin = createAdmin({ sudo: 'sudo', log })
   t.after(() => admin.forgetAll())
   const server = { id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user } as Server
-  const reader = createContainerReader({ server, connection: opened.connection, places: dockerPlaces(false), admin, log })
+  const reader = createContainerReader({ server, connection: opened.connection, places: { ...dockerPlaces(false), keepSec: 3 }, admin, log })
   t.after(() => reader.close())
   return { reader, logged, admin, connection: opened.connection }
 }
@@ -449,3 +458,157 @@ test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안�
     admin.forgetAll()
   }
 })
+
+// compose 재배포. 스택의 파일은 서버 컨테이너 안에 두고 거기서 띄운다: 라벨의 경로를 앱이 그대로 읽는다
+const STACK = '/srv/idr-stack'
+const composeV2 = (): boolean => /^v?[2-9]\./.test(root('docker compose version --short 2>/dev/null || true').trim())
+const onServer = (words: string): string => root(`cd ${STACK} && docker compose -p idrstack ${words} 2>&1`)
+
+interface StackOptions {
+  extra?: boolean
+  volumeLabel?: string
+  stubborn?: boolean
+}
+
+function writeStack({ extra, volumeLabel, stubborn }: StackOptions = {}): void {
+  const common = `    labels: ['${LABEL}']\n`
+  const web = stubborn ? `    command: ['sh', '-c', 'trap "" TERM; sleep 900']\n    stop_grace_period: 5s\n` : '    command: sleep 900\n'
+  put(
+    `${STACK}/compose.yml`,
+    `services:\n  web:\n    image: idr-compose-img:latest\n${web}${common}    environment:\n      GREETING: \${GREETING:-none}\n    volumes: ['data:/data']\n` +
+      `  db:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` +
+      (extra ? `  extra:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` : '') +
+      `volumes:\n  data:${volumeLabel ? `\n    labels: ['${volumeLabel}']` : ' {}'}\n`
+  )
+}
+
+const greet = (word: string): void => put(`${STACK}/.env`, `GREETING=${word}\n`)
+const inspected = (name: string, format: string): string => docker('inspect', '--format', format, name)
+
+function freshStack(options?: StackOptions): void {
+  root(`mkdir -p ${STACK} && chmod 755 ${STACK}`)
+  docker('tag', IMAGE, 'idr-compose-img:latest')
+  writeStack(options)
+  greet('one')
+  onServer('down -v --remove-orphans')
+  onServer('up -d')
+}
+
+async function redeploying(t: TestContext, user: string) {
+  const made = await ready(t, user)
+  if (user === 'idadmin') assert.equal((await made.reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
+  const watch = { compose: () => made.reader, busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  const redeploys = createRedeploys({ watch: () => watch, changed: () => {} })
+  const actions = async (): Promise<Record<string, string>> => {
+    const got = await redeploys.check('a', 'idrstack')
+    assert.ok(got.state === 'ok' && !got.plan.blind, `${user}: ${JSON.stringify(got)}`)
+    return Object.fromEntries(got.plan.services.map((s) => [s.name, s.action]))
+  }
+  const ended = async (): Promise<ComposeRun> => {
+    await untilTrue(() => redeploys.run('a', 'idrstack')?.status !== 'running', 120_000)
+    const run = redeploys.run('a', 'idrstack')!
+    console.log(user, JSON.stringify(run))
+    return run
+  }
+  const apply = async (): Promise<ComposeRun> => {
+    assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
+    return ended()
+  }
+  return { ...made, redeploys, actions, apply, ended }
+}
+
+const temps = (): string => root('ls -d /tmp/infradesk-compose.* 2>/dev/null || true').trim()
+
+test('compose v2가 없는 서버는 확인에서 멈춘다', { skip: off }, async (t) => {
+  if (composeV2()) return t.skip('compose v2가 있어요')
+  const { redeploys } = await redeploying(t, 'iddocker')
+  assert.deepEqual(await redeploys.check('a', 'idrshop'), { state: 'refused', why: 'nocompose' })
+})
+
+for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+  test(`${user}: compose 재배포. 안 바꾼 스택은 모두 그대로, 바꾼 것만 다시 만든다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    freshStack()
+    console.log('compose', root('docker compose version --short').trim())
+    const { actions, apply, logged } = await redeploying(t, user)
+    // config --hash가 라벨의 config-hash와 같다
+    assert.deepEqual(await actions(), { db: 'same', web: 'same' })
+    const dry = onServer('up -d --dry-run 2>&1 || true')
+    console.log(dry)
+    assert.doesNotMatch(dry, /Recreate/)
+
+    greet('two')
+    writeStack({ extra: true })
+    onServer('stop -t 1 db')
+    assert.deepEqual(await actions(), { web: 'config', extra: 'create', db: 'start' })
+    const done = await apply()
+    assert.equal(done.status, 'done')
+    assert.match(inspected('idrstack-web-1', '{{json .Config.Env}}'), /GREETING=two/)
+    assert.equal(inspected('idrstack-db-1', '{{.State.Status}}'), 'running')
+    assert.deepEqual(await actions(), { db: 'same', extra: 'same', web: 'same' })
+
+    // 파일에서 지운 서비스는 그대로 둔다
+    writeStack()
+    assert.deepEqual(await actions(), { extra: 'orphan', db: 'same', web: 'same' })
+    assert.equal((await apply()).status, 'done')
+    assert.equal(inspected('idrstack-extra-1', '{{.State.Status}}'), 'running')
+
+    // 같은 이름의 이미지가 바뀌면 해시는 같고 이미지가 다르다
+    docker('pull', '-q', 'bash:5')
+    docker('tag', 'bash:5', 'idr-compose-img:latest')
+    assert.equal((await actions())['web'], 'image')
+    assert.equal((await apply()).status, 'done')
+    assert.equal(inspected('idrstack-web-1', '{{.Image}}'), docker('image', 'inspect', '--format', '{{.Id}}', 'bash:5'))
+
+    // 볼륨의 설정이 바뀌어도 "다시 만들까요?"에 저절로 '예'라고 하지 않는다
+    docker('exec', 'idrstack-web-1', 'sh', '-c', 'echo keep > /data/keep')
+    writeStack({ volumeLabel: 'idr=changed' })
+    await actions()
+    await apply()
+    onServer('up -d </dev/null || true')
+    assert.equal(docker('exec', 'idrstack-web-1', 'cat', '/data/keep'), 'keep')
+
+    assert.equal(temps(), '')
+    assert.ok(!JSON.stringify(logged).includes(SUDO_PASSWORD))
+  })
+}
+
+test('확인한 뒤에 파일이 바뀌면 돌리지 않는다', { skip: off }, async (t) => {
+  if (!composeV2()) return t.skip('compose v2가 없어요')
+  freshStack()
+  for (const user of ['iddocker', 'idadmin']) {
+    greet('one')
+    const { actions, apply } = await redeploying(t, user)
+    await actions()
+    const before = inspected('idrstack-web-1', '{{.Id}}')
+    greet('other')
+    const run = await apply()
+    assert.equal(run.status, 'failed')
+    assert.match(run.message!, /그사이 파일이 바뀌었어요/)
+    assert.equal(inspected('idrstack-web-1', '{{.Id}}'), before)
+  }
+})
+
+for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+  test(`${user}: compose가 도는 중에 연결이 끊겨도 서버에서 끝까지 한다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    freshStack({ stubborn: true })
+    const { actions, redeploys, ended, connection } = await redeploying(t, user)
+    greet('late')
+    assert.equal((await actions())['web'], 'config')
+    assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
+    // 옛 컨테이너를 멈추는 5초 사이
+    await sleep(1000)
+    connection.close()
+    assert.equal((await ended()).status, 'unknown')
+    const recreated = (): boolean => {
+      try {
+        return inspected('idrstack-web-1', '{{.State.Status}} {{json .Config.Env}}').startsWith('running') && inspected('idrstack-web-1', '{{json .Config.Env}}').includes('GREETING=late')
+      } catch {
+        return false
+      }
+    }
+    assert.ok(await untilTrue(recreated, 60_000), docker('ps', '-a', '--filter', 'label=com.docker.compose.project=idrstack'))
+    assert.ok(await untilTrue(() => temps() === '', 20_000), temps())
+  })
+}

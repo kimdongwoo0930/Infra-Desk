@@ -1,11 +1,13 @@
 // 넓은 목록(초안 1): 스택마다 묶고, 한 줄을 누르면 고른다
+import { Button } from '../../components/ui/Button'
 import { ContextMenu } from '../../components/ui/ContextMenu'
 import { IconButton } from '../../components/ui/IconButton'
 import { Menu } from '../../components/ui/Menu'
+import { Tip } from '../../components/ui/Tip'
 import type { MenuEntry } from '../../components/ui/menuEntries'
-import type { Container, ContainersView } from '../../../../shared/models/containers'
+import type { ComposeStatus, Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
-import { Ellipsis } from 'lucide-react'
+import { Ellipsis, LoaderCircle } from 'lucide-react'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { cpuText, memoryText, tilde, type Stack } from './rules'
 
@@ -14,7 +16,20 @@ const GRID = 'grid grid-cols-[8px_minmax(0,1fr)_minmax(0,160px)_56px_28px] items
 const MEMORY = 'hidden @[36rem]:block'
 const PORTS = 'hidden min-w-0 @[46rem]:block'
 
+/** 스택 머리의 compose 재배포 */
+export interface StackCompose {
+  /** 결과를 닫지 않은 것 */
+  status?: ComposeStatus
+  /** 확인하는 중 */
+  working: boolean
+  /** 누를 수 없는 까닭 */
+  off?: string
+  onRedeploy?: () => void
+  onOpen: () => void
+}
+
 export interface ViewProps {
+  compose: (stack: Stack) => StackCompose | undefined
   stacks: Stack[]
   view: ContainersView
   now: number
@@ -25,7 +40,7 @@ export interface ViewProps {
   menu: (container: Container) => MenuEntry[]
 }
 
-export function StackHead({ stack, user, count }: { stack: Stack; user: string; count?: boolean }) {
+export function StackHead({ stack, user, count, compose }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose }) {
   const file = stack.files[0]
   const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
   return (
@@ -37,11 +52,26 @@ export function StackHead({ stack, user, count }: { stack: Stack; user: string; 
       <span title={stack.files.map(revealed).join('\n') || undefined} className="min-w-0 flex-1 truncate font-mono text-small text-ink-muted">
         {path}
       </span>
+      {compose?.status && (
+        <Button size="sm" variant="ghost" icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
+          {compose.status === 'running' ? '재배포하는 중' : '재배포 결과'}
+        </Button>
+      )}
+      {compose?.onRedeploy && compose.status !== 'running' && (
+        <Tip text={compose.off}>
+          {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
+          <span tabIndex={compose.off ? 0 : undefined} className="flex flex-none">
+            <Button size="sm" disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
+              compose 재배포
+            </Button>
+          </span>
+        </Tip>
+      )}
     </>
   )
 }
 
-export function ListView({ stacks, view, now, stale, user, onPick, menu }: ViewProps) {
+export function ListView({ stacks, view, now, stale, user, onPick, menu, compose }: ViewProps) {
   return (
     <div className="flex flex-col gap-4 px-5 py-4">
       <div aria-hidden="true" className={`${GRID} -mb-2 text-small text-ink-muted`}>
@@ -56,7 +86,7 @@ export function ListView({ stacks, view, now, stale, user, onPick, menu }: ViewP
       {stacks.map((stack) => (
         <section key={stack.project ?? ''} className="flex-none overflow-hidden rounded-lg border border-line bg-surface">
           <div className="flex h-11 items-center gap-2.5 px-4">
-            <StackHead stack={stack} user={user} count />
+            <StackHead stack={stack} user={user} count compose={compose(stack)} />
           </div>
           <ul>
             {stack.containers.map((container) => (

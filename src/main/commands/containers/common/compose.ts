@@ -1,0 +1,242 @@
+// compose 재배포의 글. 누를 때 라벨을 거르지 않고 다시 읽고(inspect), 파일을 확인하고(files), 일반 권한으로 해시를
+// 구하고(hash), 확인한 뒤에 `up -d`를 돌린다(up). 라벨에서 온 값은 모두 shQuoted로만 넣는다.
+// compose의 `config`는 비밀값이 든 전체를 찍을 수 있어서 `--hash`의 줄만 받고, 오류 글은 받지 않는다
+import { randomBytes } from 'node:crypto'
+import { containerComposeKeepSec, containersMax } from '../../../config/containers'
+import { shQuoted } from '../../quote'
+import type { Script } from '../../run'
+import type { DockerPlaces } from '../places'
+import { FAILED, scriptOf, setup, trusted, use } from './frame'
+
+const label = (key: string): string => `{{json (index .Config.Labels "com.docker.compose.${key}")}}`
+
+const FIELDS: readonly (readonly [string, string])[] = [
+  ['id', '{{json .ID}}'],
+  ['image', '{{json .Config.Image}}'],
+  ['imageId', '{{json .Image}}'],
+  ['state', '{{json .State.Status}}'],
+  ['project', label('project')],
+  ['service', label('service')],
+  ['oneoff', label('oneoff')],
+  ['version', label('version')],
+  ['hash', label('config-hash')],
+  ['files', label('project.config_files')],
+  ['dir', label('project.working_dir')],
+  ['env', label('project.environment_file')]
+]
+const FORMAT = `c {${FIELDS.map(([key, value]) => `"${key}":${value}`).join(',')}}`
+const IMAGE_LABELS = `l {"files":${label('project.config_files')},"dir":${label('project.working_dir')}}`
+
+/** 명령에 넣어도 되는 project 이름 */
+export const PROJECT = /^[a-z0-9][a-z0-9_-]*$/
+
+export interface ComposeStack {
+  project: string
+  workingDir: string
+  files: readonly string[]
+  envFiles: readonly string[]
+}
+
+function checkProject(project: string): void {
+  if (!PROJECT.test(project)) throw new TypeError('compose 이름이 아니에요')
+}
+
+function checkStack({ project, workingDir, files, envFiles }: ComposeStack): void {
+  checkProject(project)
+  // 옵션이나 주소로 읽히지 않게
+  if (!files.length || [workingDir, ...files, ...envFiles].some((path) => !path.startsWith('/') || /[\x00-\x1f\x7f]/.test(path))) throw new TypeError('compose 경로가 아니에요')
+}
+
+export function composeInspectScript(docker: string, host: string, places: DockerPlaces, project: string): Script {
+  checkProject(project)
+  const ask = (what: string, format: string, of: string): string => `limited "$d" -H "$h" ${what} --format ${shQuoted(format)} ${of} 2>/dev/null </dev/null`
+  return {
+    label: `compose 라벨 읽기: ${project}`,
+    script: scriptOf(places, [
+      ...use(docker, host, places),
+      FAILED,
+      'stack_of() {',
+      `all=$(limited "$d" -H "$h" ps -aq --no-trunc --filter ${shQuoted(`label=com.docker.compose.project=${project}`)} 2>/dev/null </dev/null) || { failed gone; return; }`,
+      'n=0',
+      'for id in $all; do',
+      'case $id in *[!0-9a-f]*) continue ;; esac',
+      '[ ${#id} = 64 ] || continue',
+      'n=$((n+1))',
+      `[ $n -le ${containersMax} ] || { echo many; return; }`,
+      `${ask('inspect --type container', FORMAT, '"$id"')} || { failed gone; return; }`,
+      `ref=$(${ask('inspect --type container', '{{.Config.Image}}', '"$id"')})`,
+      `img=$(${ask('inspect --type container', '{{.Image}}', '"$id"')})`,
+      `echo "i $id $(${ask('image inspect', '{{.Id}}', '-- "$ref"')})"`,
+      `${ask('image inspect', IMAGE_LABELS, '-- "$img"')} || echo 'l ?'`,
+      'done',
+      '}',
+      '[ -z "$d" ] || stack_of'
+    ]),
+    requester: 'user',
+    risk: 'read'
+  }
+}
+
+/**
+ * compose 파일·env 파일·작업 폴더를 지금의 권한으로 확인하는 함수. 안 되면 까닭 낱말을 적고 실패한다.
+ * root로 돌 때는 파일과 그 윗폴더가 root나 로그인한 계정의 것이고 남이 쓸 수 없어야 하고, compose 플러그인도 시스템의 믿을 수 있는 것만
+ */
+function checks(places: DockerPlaces, { workingDir, files, envFiles }: ComposeStack): string[] {
+  const dot = shQuoted(`${workingDir}/.env`)
+  const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
+  return [
+    'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
+    ...trusted(places, { name: 'mine', also: '"$me"', last: '[ -f "$cur" ]' }),
+    ...trusted(places, { name: 'folder', also: '"$me"', last: '[ -d "$cur" ]' }),
+    'checked() {',
+    `for f in ${[...files, ...envFiles].map(shQuoted).join(' ')}; do`,
+    '[ -f "$f" ] || { echo notfile; return 1; }',
+    '[ -z "$root" ] || mine "$f" || { echo unsafe; return 1; }',
+    'done',
+    `[ -d ${shQuoted(workingDir)} ] || { echo notfile; return 1; }`,
+    'if [ -n "$root" ]; then',
+    `folder ${shQuoted(workingDir)} || { echo unsafe; return 1; }`,
+    // compose가 저절로 읽는 것
+    `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe; return 1; }`,
+    'p=',
+    plugins ? `for f in ${plugins}; do [ -e "$f" ] && { p=$f; break; }; done` : ':',
+    '[ -n "$p" ] || { echo nocompose; return 1; }',
+    'trusted "$p" || { echo unsafe; return 1; }',
+    'fi',
+    '}'
+  ]
+}
+
+/** "$@"를 비운 환경의 compose 명령으로 둔다. 미리 보기와 실행이 같은 환경이어야 해시가 같다. home은 셸의 말 */
+function composeWords(places: DockerPlaces, { project, workingDir, files, envFiles }: ComposeStack): string[] {
+  const keep = (places.keep ?? []).map((name) => `\${${name}:+"${name}=$${name}"}`).join(' ')
+  const words = [
+    'u=${SUDO_USER:-$(id -un)}',
+    `set -- env -i "HOME=$home" "USER=$u" "LOGNAME=$u" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C ${keep}`,
+    '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none',
+    `set -- "$@" "$d" -H "$h" compose --ansi never --progress plain -p ${shQuoted(project)} --project-directory ${shQuoted(workingDir)}${files.map((f) => ` -f ${shQuoted(f)}`).join('')}${envFiles.map((f) => ` --env-file ${shQuoted(f)}`).join('')}`
+  ]
+  return words
+}
+
+const HASHES = `hashes() { limited "$@" config --hash '*' 2>/dev/null </dev/null | grep -E '^[A-Za-z0-9._-]+ [0-9a-f]{64}$' | sort; }`
+
+/** 파일 검사와 compose v2가 있는지. 실행할 권한으로 */
+export function composeFilesScript(docker: string, host: string, places: DockerPlaces, stack: ComposeStack): Script {
+  checkStack(stack)
+  return {
+    label: `compose 파일 확인: ${stack.project}`,
+    script: scriptOf(places, [
+      ...use(docker, host, places),
+      ...checks(places, stack),
+      'if [ -n "$d" ] && checked; then',
+      // 플러그인이 없으면 실패한다. v1(docker-compose)은 쓰지 않는다
+      'v=$(env -i PATH=/usr/bin:/bin ${root:+DOCKER_CONFIG=/var/empty/infradesk-none} HOME="$HOME" "$d" compose version --short 2>/dev/null </dev/null)',
+      'case ${v#v} in [2-9].*|[1-9][0-9].*) echo ok ;; *) echo nocompose ;; esac',
+      'fi'
+    ]),
+    requester: 'user',
+    risk: 'read'
+  }
+}
+
+/** 파일의 서비스마다 해시. 읽기만 하는 일이라 늘 일반 권한으로 보낸다(root로 로그인했으면 파일 검사를 지난 뒤) */
+export function composeHashScript(docker: string, host: string, places: DockerPlaces, stack: ComposeStack): Script {
+  checkStack(stack)
+  return {
+    label: `compose 해시 읽기: ${stack.project}`,
+    script: scriptOf(places, [
+      ...use(docker, host, places),
+      ...checks(places, stack),
+      'home=$HOME',
+      'printf \'home %s\\n\' "$home"',
+      'if [ -n "$d" ] && { [ -z "$root" ] || checked; }; then',
+      'read_all=1',
+      `for f in ${[...stack.files, ...stack.envFiles].map(shQuoted).join(' ')}; do [ -r "$f" ] || read_all=; done`,
+      'if [ -z "$read_all" ]; then echo unreadable; else',
+      ...composeWords(places, stack),
+      HASHES,
+      'out=$(hashes "$@")',
+      'if [ -n "$out" ]; then echo hashes; printf \'%s\\n\' "$out"; else echo failed; fi',
+      'fi',
+      'fi'
+    ]),
+    requester: 'user',
+    risk: 'read'
+  }
+}
+
+export interface ComposeUpRequest {
+  stack: ComposeStack
+  /** 로그인한 계정의 HOME(해시를 구할 때의 것) */
+  home: string
+  /** 확인 창에 보인 해시("서비스 해시" 줄, 차례대로). 미리 볼 수 없었으면 없다 */
+  expected?: string
+}
+
+export interface ComposeUp {
+  script: Script
+  /** 답의 표시. 출력이 흉내 낼 수 없게 난수 */
+  mark: string
+}
+
+/**
+ * 서버에 남아 끝까지 도는 일. 연결이 끊겨도 반쯤 다시 만든 채 멈추지 않게 하려는 것이라, 컨테이너 셸의 지켜보기(남으면 안 되는 것)와
+ * 반대다. 출력은 mktemp가 만든 나만 읽는 폴더($1)에 두고, 끝나면 종료 코드를 남긴 뒤 $2초 뒤에 지운다(따라 읽는 쪽이 먼저 지운다)
+ */
+const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; "$@" >"$d/out" 2>&1 </dev/null; echo $? >"$d/rc.tmp"; mv "$d/rc.tmp" "$d/rc"; sleep "$k"; rm -f "$d/out" "$d/rc"; rmdir "$d" 2>/dev/null`
+
+/** 출력 파일의 늘어난 것을 보내고, 끝났으면 종료 코드를 알리고 지운다 */
+const follow = (mark: string): string[] => [
+  'n=0',
+  'while :; do',
+  'done_=; [ -f "$dir/rc" ] && done_=1',
+  'size=$(wc -c 2>/dev/null <"$dir/out") || size=$n',
+  'size=$((size+0))',
+  'if [ "$size" -gt "$n" ]; then tail -c +$((n+1)) "$dir/out" | head -c $((size-n)) || exit 1; n=$size; fi',
+  '[ -z "$done_" ] || break',
+  // 종료 코드를 남기지 못하고 죽었으면 기다리지 않는다
+  '[ -n "$done_" ] || kill -0 "$job" 2>/dev/null || [ -f "$dir/rc" ] || break',
+  'sleep 1',
+  'done',
+  'rc=$(cat "$dir/rc" 2>/dev/null)',
+  'rm -f "$dir/out" "$dir/rc"; rmdir "$dir" 2>/dev/null',
+  `printf '\\n%s done %s\\n' ${shQuoted(mark)} "$rc"`
+]
+
+export function composeUpScript(docker: string, host: string, places: DockerPlaces, { stack, home, expected }: ComposeUpRequest): ComposeUp {
+  checkStack(stack)
+  if (!home.startsWith('/') || /[\x00-\x1f\x7f]/.test(home)) throw new TypeError('홈 폴더가 아니에요')
+  const mark = `@@infradesk:${randomBytes(12).toString('hex')}`
+  const say = (word: string): string => `printf '%s %s\\n' ${shQuoted(mark)} ${word}`
+  return {
+    mark,
+    script: {
+      label: `compose 재배포: ${stack.project}`,
+      script:
+        [
+          ...setup(places),
+          ...use(docker, host, places),
+          ...checks(places, stack),
+          HASHES,
+          `home=${shQuoted(home)}`,
+          'up() {',
+          `[ -n "$d" ] || { ${say('untrusted')}; return; }`,
+          // checked가 적는 까닭 낱말을 표시 뒤에
+          `why=$(checked) || { ${say('"$why"')}; return; }`,
+          ...composeWords(places, stack),
+          ...(expected === undefined ? [] : [`[ "$(hashes "$@")" = ${shQuoted(expected)} ] || { ${say('changed')}; return; }`]),
+          `dir=$(mktemp -d /tmp/infradesk-compose.XXXXXX) || { ${say('notemp')}; return; }`,
+          's=; n=; if command -v setsid >/dev/null 2>&1; then s=setsid; else n=nohup; fi',
+          `$s $n /bin/sh -c ${shQuoted(DETACHED)} idr "$dir" ${places.keepSec ?? containerComposeKeepSec} "$@" up -d </dev/null >/dev/null 2>&1 & job=$!`,
+          say('run'),
+          ...follow(mark),
+          '}',
+          'up'
+        ].join('\n') + '\n',
+      requester: 'user',
+      risk: 'danger'
+    }
+  }
+}
+

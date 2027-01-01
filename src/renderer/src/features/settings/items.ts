@@ -174,7 +174,7 @@ const ALL_ITEMS: Item[] = [
   { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', '돌던 명령도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
   { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'editorSave' },
   { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers' },
-  { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers', unbuilt: true },
+  { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers' },
   item('confirm', '항상 묻는 확인', 'alwaysDelete', '파일 삭제', '서버에는 휴지통이 없어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysHostKey', '호스트 키가 바뀐 서버 접속', '가로채기일 수 있어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysSudo', '관리자 권한(sudo)으로 저장', undefined, always),

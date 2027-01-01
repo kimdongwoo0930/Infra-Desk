@@ -1,6 +1,6 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
-import type { Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
-import { judgeContainer } from '../../../../shared/rules/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
+import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { duration, size } from '../../lib/format'
 import { compareNames } from '../../lib/fileOrder'
 import { portsShownMax } from '../../config/lists'
@@ -11,6 +11,8 @@ export interface Stack {
   title: string
   /** compose 파일의 경로. 여럿이면 첫 번째부터 */
   files: string[]
+  /** 거르거나 자른 경로가 있다 */
+  inexact?: true
   containers: Container[]
 }
 
@@ -37,7 +39,7 @@ export function stacksOf(containers: readonly Container[]): Stack[] {
       const services = filed.filter((c) => !c.compose!.oneoff)
       const lists = (services.length > 0 ? services : filed).map((c) => c.compose!.configFiles)
       const same = new Set(lists.map((files) => JSON.stringify(files))).size === 1
-      return { project, title: project, files: same ? lists[0]! : [], containers: sorted }
+      return { project, title: project, files: same ? lists[0]! : [], ...(filed.some((c) => c.compose!.inexact) && { inexact: true as const }), containers: sorted }
     })
   if (alone.length > 0) stacks.push({ title: ALONE, files: [], containers: alone.sort(byName) })
   return stacks
@@ -241,4 +243,59 @@ export function staleWhy(problem: Problem, server: { user: string }, mac: boolea
   if (problem.state === 'failed') return FAILED[problem.why]
   if (problem.state === 'denied') return problem.sudo === 'password' ? '관리자 권한이 필요해요' : '이 계정으로는 볼 수 없어요'
   return noticeOf(problem, server, mac).title
+}
+
+/** 여러 경로가 든 한 줄에서도 홈 아래는 ~로 */
+export const tildeAll = (command: string, user: string): string => command.replace(/ (\/[^ ']+)/g, (_, path: string) => ` ${tilde(path, user)}`)
+
+const someNames = (names: readonly string[]): string => (names.length > 3 ? `${names.slice(0, 3).join(', ')} 외 ${names.length - 3}개` : names.join(', '))
+
+const COMPOSE_ACTIONS: Record<ComposeService['action'], { label: string; why?: string }> = {
+  config: { label: '다시 만듦', why: '설정이 바뀜' },
+  image: { label: '다시 만듦', why: '이미지가 바뀜' },
+  create: { label: '새로 만듦' },
+  start: { label: '시작함' },
+  orphan: { label: '그대로 둠', why: '파일에 없음' },
+  same: { label: '그대로' },
+  unknown: { label: '서비스' }
+}
+
+export interface ComposeGroup {
+  label: string
+  why?: string
+  names: string
+  /** 접기 전의 전부 */
+  all: string
+}
+
+/** 확인 창의 줄: 같은 일이 생기는 서비스끼리 */
+export function composeGroups(services: readonly ComposeService[]): ComposeGroup[] {
+  return (Object.keys(COMPOSE_ACTIONS) as ComposeService['action'][]).flatMap((action) => {
+    const names = services.filter((one) => one.action === action).map((one) => one.name)
+    if (names.length === 0) return []
+    const { label, why } = COMPOSE_ACTIONS[action]
+    return [{ label, ...(why && { why }), names: someNames(names), all: names.join(', ') }]
+  })
+}
+
+/** "nginx 다시 만듦 · bot, redis 그대로". 미리 볼 수 없었으면 없다 */
+export function composeSummary(services: readonly ComposeService[]): string {
+  const said = new Map<string, string[]>()
+  for (const { name, action } of services) {
+    if (action === 'unknown' || action === 'orphan') continue
+    const label = COMPOSE_ACTIONS[action].label
+    said.set(label, [...(said.get(label) ?? []), name])
+  }
+  return [...said].map(([label, names]) => `${someNames(names)} ${label}`).join(' · ')
+}
+
+export const runTime = (ms: number, running: boolean): string => (ms >= 60_000 ? duration(ms) : running ? `${Math.floor(ms / 1000)}초` : `${(ms / 1000).toFixed(1)}초`)
+
+/** 다시 만드는(잠깐 꺼지는) 컨테이너의 밖에 연 포트와, 접속하는 길이 있는지 */
+export function redeployRisk(plan: ComposePlan, containers: readonly Container[]): { ports: string[]; access: boolean } {
+  const remade = new Set(plan.services.filter((s) => s.action === 'config' || s.action === 'image' || s.action === 'unknown').map((s) => s.name))
+  const hit = containers.filter((c) => c.state === 'running' && c.compose?.project === plan.project && !c.compose.oneoff && remade.has(c.compose.service))
+  // 미리 볼 수 없으면 포트가 끊긴다고 말하지 않는다
+  const ports = plan.blind ? [] : [...new Set(hit.flatMap((c) => portItems(c.ports).filter((p) => p.reach === 'public').map((p) => p.text)))]
+  return { ports, access: hit.some(carriesAccess) }
 }

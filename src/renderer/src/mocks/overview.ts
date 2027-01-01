@@ -4,6 +4,7 @@ import { keepLastHour, recordDue } from '../../../shared/rules/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
 import { makeContainers, mockChange, MOCK_ENV, MOCK_ENV_VALUES, mockLine, mockLog } from './containers'
+import { composeMock, mockRedeploys } from './compose'
 import { toPoint } from './seed'
 import { delay, overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
 import { retryLater } from './retry'
@@ -64,13 +65,15 @@ export function startTicking(): void {
 const unlocked = new Set<string>()
 
 export const containers: InfraDeskApi['containers'] = {
+  ...composeMock(() => overviewWatchers.forEach((send) => send()), () => delay(600)),
   watch(serverId, _kind, cb) {
     let bornAt: number | undefined
     const send = (): void => {
       const snapshot = state.details[serverId]?.snapshot
       if (!snapshot) return cb({})
       bornAt ??= snapshot.readAt
-      cb(makeContainers(serverId, bornAt, snapshot.readAt, unlocked.has(serverId)))
+      const redeploys = mockRedeploys(serverId)
+      cb({ ...makeContainers(serverId, bornAt, snapshot.readAt, unlocked.has(serverId)), ...(redeploys && { redeploys }) })
     }
     overviewWatchers.add(send)
     send()

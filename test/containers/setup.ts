@@ -23,9 +23,9 @@ import { ID } from './samples'
 
 export const skip = skipSshd || process.platform === 'win32'
 
-type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string; sudoDelay?: number; plain?: boolean; now?: () => number } & Partial<Omit<ContainerReaderOptions, 'admin'>>
+type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string; sudoDelay?: number; plain?: boolean; now?: () => number; recording?: boolean } & Partial<Omit<ContainerReaderOptions, 'admin'>>
 
-export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, ...more }: Options = {}) {
+export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, recording, ...more }: Options = {}) {
   const docker = fakeDocker()
   const server = await practiceSshd(t)
   const socket = connect(server.port, '127.0.0.1')
@@ -45,7 +45,7 @@ export async function setup(t: TestContext, { mode = 'password', admin: adminOpt
   const admin = createAdmin({ sudo: raised, log, waitMs: 5000, ...adminOptions })
   t.after(() => admin.forgetAll())
   const saved = { id: 'a', name: 'practice', host: '127.0.0.1', port: server.port, user: userInfo().username } as Server
-  const reader = createContainerReader({ server: saved, connection: opened.connection, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...(now && { rest: createRest(now) }), ...more })
+  const reader = createContainerReader({ server: saved, connection: opened.connection, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...(recording && { record: log }), ...(now && { rest: createRest(now) }), ...more })
   t.after(() => reader.close())
   /** root의 글을 띄운 횟수만큼의 pid */
   const launched = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
