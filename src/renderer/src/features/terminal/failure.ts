@@ -19,6 +19,8 @@ export function failureOf(
   tmux = false
 ): Failure {
   const title = '터미널을 열지 못했어요'
+  if (result.reason === 'password') return { title: '관리자 비밀번호가 필요해요', detail: '', overview: false }
+  if (result.reason === 'box') return { title: '컨테이너 셸을 열지 못했어요', detail: result.message === '컨테이너 셸을 열지 못했어요' ? '' : result.message, overview: false }
   if (result.reason === 'refused') return { title, detail: tmux ? 'tmux에 다시 붙지 못했어요' : '서버가 셸을 열어 주지 않았어요', overview: false }
   const status = result.reason === 'connect' ? result.status : undefined
   if (!status) return { title, detail: '', overview: false }

@@ -39,6 +39,11 @@ case $1 in
     if has change-err; then cat "$box/change-err" >&2; exit 1; fi
     if has "after-$1"; then cat "$box/after-$1" > "$box/inspect"; fi
     echo "$2" ;;
+  exec)
+    # 컨테이너 셸인 척: 줄을 받아 되돌려주고 exit이면 3으로 끝난다
+    echo $$ >> "$box/exec-pid"
+    if [ -t 0 ]; then echo "box tty $4"; else echo 'box no-tty'; fi
+    while IFS= read -r line; do case $line in exit) exit 3 ;; esac; echo "got $line"; done ;;
   stats) if has stats; then cat "$box/stats"; fi ;;
   image) if has image-env; then cat "$box/image-env"; else echo 'SECRET-ERROR no such image' >&2; exit 1; fi ;;
   logs)

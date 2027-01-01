@@ -86,6 +86,14 @@ export function saidOf(lines: readonly string[], max = containerSaidMaxChars): s
   return shown.slice(0, max) || undefined
 }
 
+export interface ShellTarget {
+  state: 'ok'
+  path: string
+  host: string
+  places: DockerPlaces
+  sudo: boolean
+}
+
 export function createContainerReader({ server, connection, places, admin, log, record = log, logLimits, rest = createRest(), tool = docker, timeouts, pipeLimits }: ContainerReaderOptions) {
   // 빠뜨리고 켜면 이 컴퓨터의 docker를 찾는 일이 생긴다
   if (!places?.dirs.length || !places.system.length) throw new TypeError('docker를 찾을 곳이 필요해요')
@@ -455,6 +463,17 @@ export function createContainerReader({ server, connection, places, admin, log, 
       }
       streams.add(lost)
       return { state: 'ok', channel: channel!, close }
+    },
+
+    /** 컨테이너 셸을 열 때 쓸 docker와 소켓. sudo면 읽을 때와 같은 문을 지난다 */
+    async shell(): Promise<ShellTarget | Problem> {
+      const at = await detect()
+      if (at.state !== 'ok') return at
+      if (at.sudo) {
+        const no = await barred()
+        if (no) return no
+      }
+      return { state: 'ok', path: at.path, host: at.host, places, sudo: at.sudo }
     },
 
     /** 컨테이너 하나의 환경변수. 값은 비밀값일 수 있어 부른 쪽이 기록하지 않는다 */

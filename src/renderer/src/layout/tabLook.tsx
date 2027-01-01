@@ -17,7 +17,7 @@ export function tabLook(tab: ServerTab, names?: Map<string, string>): { tip?: st
     case 'overview':
       return { title: '개요', icon: <LayoutGrid /> }
     case 'terminal':
-      return { title: tab.title, icon: <Terminal />, note: TERMINAL_NOTES[tab.state] }
+      return { title: tab.title, icon: tab.box ? <Box /> : <Terminal />, note: TERMINAL_NOTES[tab.state] }
     case 'monitoring':
       return { title: '모니터링', icon: <TrendingUp /> }
     case 'containers':

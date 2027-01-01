@@ -47,6 +47,7 @@ function setup() {
         unlock: (password: Buffer, wanted: () => boolean) => state.unlock(password, wanted),
         logs: async () => ({ state: 'gone' as const }) as never,
         change: async () => ({ state: 'done' as const }),
+        shell: async () => ({ state: 'gone' as const }) as never,
     env: async () => ({ state: 'gone' as const }),
         release: (why?: string) => void calls.push(`release:${why}`),
         close: (why?: string) => void calls.push(`close:${why}`)

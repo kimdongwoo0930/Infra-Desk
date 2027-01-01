@@ -1,5 +1,5 @@
 // 상세 머리의 버튼과 줄의 우클릭 메뉴. 같은 규칙(changesOf)을 쓴다
-import { Ellipsis, Play, RotateCw, ScrollText, Square } from 'lucide-react'
+import { Ellipsis, Play, RotateCw, ScrollText, Square, SquareTerminal } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { Container, ContainerChange } from '../../../../shared/models/containers'
 import { changesOf } from '../../../../shared/rules/containers'
@@ -10,6 +10,7 @@ import { Menu } from '../../components/ui/Menu'
 import type { MenuEntry } from '../../components/ui/menuEntries'
 import { OffReason } from '../../components/ui/OffReason'
 import { dialogOpen } from '../../lib/focus'
+import { openShellTab } from '../../stores/ui'
 import { CHANGE_TEXT, request } from './actions'
 import { pick, useContainersUi } from './store'
 
@@ -26,12 +27,17 @@ export interface ActsTarget {
 
 const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy && `${CHANGE_TEXT[busy].doing}이에요`)
 
+/** 도는 것에만 */
+const shellOf = ({ serverId, container }: ActsTarget): (() => void) | undefined => (container.state === 'running' ? () => openShellTab(serverId, { id: container.id, name: container.name }) : undefined)
+
 /** 좁으면 하나만 남기고 ⋯ 안으로 */
 export function Acts(target: ActsTarget) {
   const { serverId, container, all } = target
   const changes = changesOf(container)
   const reason = reasonOf(target)
   const folded = changes.length > 1
+  // 좁아도 [셸 열기]는 남긴다
+  const shell = shellOf(target)
   // 누른 버튼이 상태가 바뀌어 사라지면 남은 버튼으로
   const root = useRef<HTMLDivElement>(null)
   const inside = useRef(false)
@@ -47,6 +53,13 @@ export function Acts(target: ActsTarget) {
       onFocusCapture={() => (inside.current = true)}
       onBlurCapture={(event) => event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && (inside.current = false)}
     >
+      {shell && (
+        <OffReason reason={reason}>
+          <Button size="sm" icon={<SquareTerminal />} onClick={shell}>
+            셸 열기
+          </Button>
+        </OffReason>
+      )}
       {changes.map((change) => (
         <span key={change} className={cx(folded ? 'hidden @[34rem]:flex' : 'flex')}>
           <OffReason reason={reason}>
@@ -61,7 +74,7 @@ export function Acts(target: ActsTarget) {
           <Menu
             align="end"
             trigger={<IconButton label="더 보기" size="sm" icon={<Ellipsis />} />}
-            entries={changes.map((change) => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason }), onSelect: () => request(serverId, container, all, change) }))}
+            entries={changes.map((change) => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) }))}
           />
         </span>
       )}
@@ -74,6 +87,7 @@ export function rowEntries(target: ActsTarget): MenuEntry[] {
   const { serverId, container, all } = target
   const reason = reasonOf(target)
   const changes = changesOf(container)
+  const shell = shellOf(target)
   return [
     {
       type: 'item',
@@ -84,7 +98,8 @@ export function rowEntries(target: ActsTarget): MenuEntry[] {
         pick(serverId, { id: container.id, name: container.name })
       }
     },
+    ...(shell ? [{ type: 'item', label: '셸 열기', icon: <SquareTerminal />, ...(reason && { tip: reason, disabled: true }), onSelect: shell } as const] : []),
     ...(changes.length ? [{ type: 'separator' } as const] : []),
-    ...changes.map((change): MenuEntry => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason }), onSelect: () => request(serverId, container, all, change) }))
+    ...changes.map((change): MenuEntry => ({ type: 'item', label: CHANGE_TEXT[change].label, icon: ICONS[change], ...(reason && { tip: reason, disabled: true }), onSelect: () => request(serverId, container, all, change) }))
   ]
 }

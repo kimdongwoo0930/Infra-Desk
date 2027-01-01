@@ -15,7 +15,7 @@ import { sudoMessage } from '../ssh/admin/say'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { boundTo, sameBound, type Bound } from '../ssh/files/bound'
 import type { LogScriptRequest } from '../commands/containers/common/logs'
-import type { ContainerReader, LogChannel, LogSink } from './reader'
+import type { ContainerReader, LogChannel, LogSink, ShellTarget } from './reader'
 import { createRest, type Rest } from './rest'
 
 export interface ContainersWatchOptions {
@@ -344,6 +344,16 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     async logs(id: string, containerId: string, request: LogScriptRequest, sink: LogSink, wanted: () => boolean): Promise<LogChannel | ContainerReadProblem> {
       const at = holding(id, containerId)
       return 'state' in at ? at : at.reader.logs({ ...request, id: containerId }, sink, wanted)
+    },
+
+    /** 목록에 있고 도는 컨테이너의 셸을 열 준비 */
+    async shell(id: string, containerId: string): Promise<ShellTarget | ContainerReadProblem | { state: 'stopped' }> {
+      const at = holding(id, containerId)
+      if ('state' in at) return at
+      if (entries.get(id)!.view.containers!.find((c) => c.id === containerId)!.state !== 'running') return { state: 'stopped' }
+      const server = serverOf(id)
+      if (server) admin.touch(server)
+      return at.reader.shell()
     },
 
     /** 목록에 있는 컨테이너의 환경변수. 값은 기록하지 않는다 */

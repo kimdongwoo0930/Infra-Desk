@@ -5,7 +5,7 @@ import { tailCommand } from '../commands/terminal/common/tail'
 import { terminalInputMaxChars, terminalSizeMax, terminalUnackedHighBytes, terminalBatchMaxBytes } from '../config/terminal'
 import type { LeftoverCleanup } from '../ssh/terminal/leftovers'
 import type { Terminals } from '../ssh/terminal/terminals'
-import { isId } from './validate'
+import { isContainerId, isId } from './validate'
 import { isTabNo } from '../store/terminalData'
 import { isRecord } from '../store/jsonDoc'
 
@@ -26,8 +26,12 @@ export function createTerminalHandlers(terminals: Terminals, owner: number, left
   return {
     create: (serverId: unknown, cols: unknown, rows: unknown, from?: unknown) => {
       if (!isId(serverId) || !isSize(cols) || !isSize(rows)) return undefined
-      const { key, tab: no, restored, tail } = isRecord(from) ? from : ({} as Record<string, unknown>)
+      const { key, tab: no, restored, tail, container } = isRecord(from) ? from : ({} as Record<string, unknown>)
       const tab = isTabNo(no) ? no : undefined
+      if (container !== undefined) {
+        // 되살리지도, 남은 것에 붙지도, 글을 넣지도 않는다
+        return isContainerId(container) ? terminals.create(owner, serverId, cols, rows, undefined, tab, false, container as string) : undefined
+      }
       if (key === undefined) {
         const made = terminals.create(owner, serverId, cols, rows, undefined, tab, restored === true)
         const typed = tailOf(tail)

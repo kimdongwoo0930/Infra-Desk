@@ -1,0 +1,101 @@
+// 컨테이너 셸: pty 채널이 곧 컨테이너의 셸이다. sudo 비밀번호는 물음 뒤에 한 번, 시작 앞의 글은 밖으로 내지 않는다
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import type { ClientChannel } from 'ssh2'
+import { containerShellAsRoot, containerShellScript } from '../../src/main/commands/containers/common/exec'
+import { createContainerShells } from '../../src/main/containers/shells'
+import type { ContainersWatch } from '../../src/main/containers/watch'
+import { ID } from './samples'
+import { setup, skip } from './setup'
+
+const marks = { prompt: 'p', started: 's' }
+const places = { dirs: ['/usr/bin'], system: ['/usr/bin'], rootSocket: '/var/run/docker.sock', owners: [0] }
+
+test('번호가 16진수 64자가 아니면 글을 만들지 않고, sudo에게는 docker 한 줄만 준다', () => {
+  for (const id of ['web', `${ID(1)};id`, ID(1).slice(1)]) {
+    assert.throws(() => containerShellScript('/usr/bin/docker', 'unix:///var/run/docker.sock', places, id, 'm'))
+    assert.throws(() => containerShellAsRoot('sudo', '/usr/bin/docker', places, id, marks))
+  }
+  const { script } = containerShellAsRoot('sudo', '/usr/bin/docker', places, ID(1), marks)
+  const launch = script.split('\n').find((line) => line.startsWith('exec '))!
+  assert.match(launch, /unset DOCKER_HOST/)
+  assert.match(launch, /unix:\/\/\/var\/run\/docker\.sock/)
+  assert.doesNotMatch(launch, /trusted|own\(\)/)
+})
+
+async function ready(t: TestContext, options: Parameters<typeof setup>[1], denied: boolean) {
+  const s = await setup(t, options)
+  s.docker.install()
+  if (denied) s.docker.put('denied')
+  const watch = { view: () => ({ containers: [{ id: ID(1), name: 'web' }] }), shell: () => s.reader.shell() } as unknown as ContainersWatch
+  const shells = createContainerShells({ watch: () => watch, admin: s.admin })
+  const open = () => shells.open(s.server, s.connection, ID(1), { cols: 80, rows: 24 }, () => true)
+  return { ...s, shells, open }
+}
+
+/** 받은 글을 모은다 */
+function listen(channel: ClientChannel) {
+  let text = ''
+  let code: number | undefined
+  channel.on('data', (data: Buffer) => (text += data.toString()))
+  channel.on('exit', (exit: number) => (code = exit))
+  const closed = new Promise<void>((resolve) => channel.on('close', () => resolve()))
+  channel.resume()
+  const until = async (what: string): Promise<void> => {
+    for (let i = 0; i < 500 && !text.includes(what); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(text.includes(what), JSON.stringify(text))
+  }
+  return { until, closed, text: () => text, code: () => code }
+}
+
+test('일반 권한: tty가 있는 docker exec이고, exit하면 채널이 끝난다', { skip }, async (t) => {
+  const { open, docker, shells } = await ready(t, { mode: 'nopasswd' }, false)
+  assert.equal(shells.name('a', ID(1)), 'web')
+  const got = await open()
+  assert.ok('channel' in got, 'problem' in got ? got.problem : 'refused')
+  const heard = listen(got.channel)
+  await heard.until('box tty')
+  assert.doesNotMatch(heard.text(), /infradesk/)
+  got.channel.write('hello\n')
+  await heard.until('got hello')
+  got.channel.write('exit\n')
+  await heard.closed
+  assert.equal(heard.code(), 3)
+  const call = docker.calls().find((line) => line.includes(' exec '))!
+  assert.match(call, new RegExp(`^user\\|.*exec -it -e TERM=xterm-256color ${ID(1)} sh -c `))
+})
+
+test('sudo: 기억한 비밀번호를 물음 뒤에 보내고, 비밀번호와 물음은 화면에 가지 않는다', { skip }, async (t) => {
+  const { open, docker, sudo, reader, admin, server, logged } = await ready(t, { mode: 'password' }, true)
+  assert.deepEqual(await open(), { problem: 'password' })
+  assert.equal((await reader.unlock(Buffer.from(sudo.password), () => true)).state, 'ok')
+  const before = sudo.received().length
+  const got = await open()
+  assert.ok('channel' in got, 'problem' in got ? got.problem : 'refused')
+  const heard = listen(got.channel)
+  await heard.until('box tty')
+  assert.doesNotMatch(heard.text(), /sudo-pass|infradesk/)
+  assert.equal(sudo.received().length, before + 1)
+  got.channel.write('exit\n')
+  await heard.closed
+  assert.match(docker.calls().find((line) => line.includes(' exec '))!, /^1\|\/var\/empty\/infradesk-none\|/)
+  assert.doesNotMatch(JSON.stringify(logged) + sudo.calls().join(), /sudo-pass/)
+  // 그사이 서버에서 비밀번호를 바꿨다: 한 번만 보내고 잊는다
+  writeFileSync(join(sudo.dir, 'password'), 'other\n')
+  const sent = sudo.received().length
+  assert.deepEqual(await open(), { problem: 'password' })
+  assert.equal(sudo.received().length, sent + 1)
+  assert.equal(admin.hasPassword(server), false)
+})
+
+test('NOPASSWD sudo는 묻지 않고 연다', { skip }, async (t) => {
+  const { open, sudo } = await ready(t, { mode: 'nopasswd' }, true)
+  const got = await open()
+  assert.ok('channel' in got, 'problem' in got ? got.problem : 'refused')
+  const heard = listen(got.channel)
+  await heard.until('box tty')
+  assert.equal(sudo.received().length, 0)
+  got.channel.close()
+})

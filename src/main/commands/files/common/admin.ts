@@ -55,7 +55,7 @@ export interface Marks {
  * -S는 비밀번호를 표준 입력에서 읽게, -p는 물음을 우리 글로.
  * 로그인 셸의 표준 입력이 채널로 남아야 해서 run.ts의 openStdinScript로 보낸다
  */
-const asRoot = (sudo: string, marks: Marks, then: string): string => {
+export const asRoot = (sudo: string, marks: Marks, then: string): string => {
   const { find, program } = sudoOf(sudo)
   const inner = `${ROOT_PATH}; printf '%s' ${shQuoted(marks.started)}; ${then}`
   // 서버가 SHELLOPTS=xtrace를 주면 셸이 도는 글을 stderr에 찍는다. 물음이 그대로 찍히면 sudo가 묻지 않았는데 비밀번호를

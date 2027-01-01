@@ -35,6 +35,8 @@ export interface Launch {
   allowed?: () => boolean
   waitMs: number
   noiseMaxBytes: number
+  /** 채널을 여는 다른 방법(pty). 주면 sudo의 물음도 출력에 섞여 온다 */
+  open?: (script: Script) => Promise<ClientChannel | string>
 }
 
 const newMarks = (): Marks => ({ prompt: `infradesk-ask-${randomBytes(16).toString('hex')}:`, started: `infradesk-go-${randomBytes(16).toString('hex')}` })
@@ -51,11 +53,11 @@ const count = (text: Buffer, mark: string): number => {
  * asked는 sudo가 물어서 비밀번호를 보냈는지. 물었는데 시작했으면 그 비밀번호가 맞는 것이다
  */
 export async function launch<T>(
-  { target, sudo, script, password, allowed, waitMs, noiseMaxBytes }: Launch,
+  { target, sudo, script, password, allowed, waitMs, noiseMaxBytes, open }: Launch,
   started: (channel: ClientChannel, rest: Buffer) => T
 ): Promise<{ value: T; asked: boolean }> {
   const marks = newMarks()
-  const channel = await openStdinScript(target, script(sudo, marks), waitMs)
+  const channel = await (open ? open(script(sudo, marks)) : openStdinScript(target, script(sudo, marks), waitMs))
   if (typeof channel === 'string') throw new SudoError('failed')
   return new Promise((resolve, reject) => {
     let out = Buffer.alloc(0)
@@ -86,7 +88,10 @@ export async function launch<T>(
       if (done) return
       err = Buffer.concat([err, data])
       if (err.length > noiseMaxBytes) return fail('failed')
-      const asked = count(err, marks.prompt)
+      ask(err)
+    }
+    const ask = (text: Buffer): void => {
+      const asked = count(text, marks.prompt)
       // 두 번 물었으면 틀린 것이다. 다시 보내지 않는다(계정이 잠길 수 있다)
       if (asked >= 2) return fail('wrong')
       if (asked === 1 && !sent) {
@@ -100,7 +105,12 @@ export async function launch<T>(
       if (done) return
       out = Buffer.concat([out, data])
       const at = out.indexOf(marks.started)
-      if (at < 0) return void (out.length > noiseMaxBytes && fail('failed'))
+      if (at < 0) {
+        // 시작 표시를 본 뒤에는 보내지 않는다(컨테이너 안의 글이 물음을 흉내 내도)
+        if (open) ask(out)
+        if (!done && out.length > noiseMaxBytes) fail('failed')
+        return
+      }
       stop()
       try {
         resolve({ value: started(channel, out.subarray(at + marks.started.length)), asked: sent })

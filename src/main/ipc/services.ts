@@ -33,6 +33,7 @@ import { createAsks } from './asks'
 import { createContainerViews, containerChannels } from './containerHandlers'
 import { createContainersWatch, type ContainersWatch } from '../containers/watch'
 import { createContainerReader } from '../containers/reader'
+import { createContainerShells, type ContainerShells } from '../containers/shells'
 import { createEnvViews, type EnvViews } from '../containers/envViews'
 import { createLogStreams, type LogStreams } from '../containers/logStreams'
 import { saveLog } from '../containers/saveLog'
@@ -97,6 +98,7 @@ export function createServices(onSettings: () => void) {
   let programs: ProgramsWatch | undefined
   let checkList: Checks | undefined
   let containers: ContainersWatch | undefined
+  let shells: ContainerShells | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
@@ -211,6 +213,11 @@ export function createServices(onSettings: () => void) {
     looked: pool.lookAgain,
     tmux: useTmux,
     connection: (serverId) => pool.connection(serverId),
+    // 컨테이너 셸은 아래에서 만든 뒤에 쓴다
+    boxes: {
+      name: (serverId, containerId) => shells?.name(serverId, containerId),
+      open: async (...args) => shells?.open(...args) ?? { problem: 'failed' }
+    },
     send: (owner, event) => sendTo(webContents.fromId(owner), EVENTS.terminal, event),
     // 가려지거나 접은 창은 타이머가 1초~1분으로 늦어진다. 그러면 화면이 못 그려 서버의 명령이 멈춘다
     held: (owner, has) => webContents.fromId(owner)?.setBackgroundThrottling(!has)
@@ -218,6 +225,7 @@ export function createServices(onSettings: () => void) {
 
   // 파일, 전송, 열린 포트의 이름 보기가 같이 쓴다. 비밀번호의 기억과 지우는 때가 하나다
   const admin = createAdmin({ sudo: sudoProgram(), log: commandLog })
+  shells = createContainerShells({ watch: () => containers, admin })
 
   if (monitoring) {
     ports = createPortsWatch({

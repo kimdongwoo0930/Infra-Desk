@@ -324,6 +324,8 @@ export interface TerminalFrom {
   restored?: boolean
   /** 셸이 열리면 그 파일의 tail -f를 넣는다(Enter 없이). 명령은 main이 만든다 */
   tail?: { path: string; admin: boolean }
+  /** 컨테이너 번호. 주면 그 컨테이너 안의 셸 */
+  container?: string
 }
 
 /** 다시 켜면 이어갈 화면 */

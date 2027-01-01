@@ -22,6 +22,7 @@ import type { SignLine } from '../connection/signLine'
 import { userConnect, type Connected } from '../pool/userConnect'
 import { createInput, createOutput, type OutputLimits } from './flow'
 import { createLinks, type Link } from './links'
+import type { ContainerShells, ShellProblem } from '../../containers/shells'
 import type { VerifiedConnection } from '../connection/client'
 import { createTmuxSession, type PasteState } from './tmux'
 
@@ -54,6 +55,8 @@ interface Terminal {
   /** 셸이 열리면 한 번 넣을 명령 */
   pending?: { command: string; label: string }
   typing?: ReturnType<typeof createTyping>
+  /** 컨테이너 셸. tmux를 쓰지 않고, 화면의 탭으로 적지도 되살리지도 않는다 */
+  box?: { id: string; name: string; problem?: ShellProblem }
 }
 
 /** 연 것 */
@@ -87,12 +90,22 @@ export interface TerminalsOptions {
   install?: { everyMs: number; waitMs: number }
   /** 시험에서 작은 값을 쓴다 */
   typing?: TypingLimits
+  /** 컨테이너 셸 */
+  boxes?: ContainerShells
+}
+
+const BOX_PROBLEMS: Record<Exclude<ShellProblem, 'password'>, string> = {
+  gone: '지금은 없는 컨테이너예요',
+  stopped: '꺼져 있는 컨테이너예요',
+  sudo: '관리자 권한을 쓸 수 없어요',
+  lost: '연결이 끊겼어요',
+  failed: '컨테이너 셸을 열지 못했어요'
 }
 
 /** 포커스 알림, 커서 자리, 장치 속성처럼 xterm이 물음에 답하는 글만으로 된 것 */
 const TERMINAL_REPLY = /^(?:\x1b\[(?:[IO]|[?>=]?[\d;]*(?:R|c|n|t|\$y))|\x1b[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
-export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs }, typing = { readyQuietMs: typeReadyQuietMs, maxMs: typeMaxWaitMs } }: TerminalsOptions) {
+export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, send, output, settleMs = terminalEndSettleMs, max = terminalsMax, held, looked, tmux = () => false, tmuxEndMs = tmuxEndTimeoutMs, tmuxLimits, connection: queryConnection, install = { everyMs: tmuxInstallPollMs, waitMs: tmuxInstallWaitMs }, typing = { readyQuietMs: typeReadyQuietMs, maxMs: typeMaxWaitMs }, boxes }: TerminalsOptions) {
   const terminals = new Map<string, Terminal>()
   /** 서버 정보를 읽어 macOS라고 안 연결. 셸의 로캘을 여기에만 보낸다 */
   const macs = new WeakSet<VerifiedConnection>()
@@ -179,6 +192,14 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
 
   /** null은 연결을 더 맺어도 열 수 없는 것 */
   async function openChannel(connection: VerifiedConnection, server: Server, terminal: Terminal): Promise<Opening | null | undefined> {
+    const { box } = terminal
+    if (box) {
+      const got = boxes ? await boxes.open(server, connection, box.id, terminal.size, () => terminals.get(terminal.id) === terminal) : { problem: 'failed' as const }
+      if ('channel' in got) return { channel: got.channel, connection, mode: { kind: 'box' } }
+      if ('refused' in got) return undefined
+      box.problem = got.problem
+      return null
+    }
     const tried = await openTmux(connection, server, terminal)
     if (typeof tried !== 'string') return tried
     // 세션이 있는 탭은 일반 셸로 열지 않는다. 하던 것이 사라진 것처럼 보인다
@@ -303,7 +324,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
     const { channel, output, id, owner, exitCode } = terminal
     if (!channel) return
     // 끝난 셸의 탭은 되살리지 않는다
-    if (reason === 'exit' && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
+    if (reason === 'exit' && terminal.tab && !terminal.box) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     clearTimeout(terminal.settling)
     terminal.watching?.end()
     terminal.typing?.stop()
@@ -401,7 +422,7 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       links.leave(terminal.serverId)
     }
     // 마지막 탭이면 연결도 닫히므로, 끝난 것을 확인한 뒤에 (기다리는 시간에는 상한이 있다)
-    if (end && terminal.tab) void data.terminal.dropTab(terminal.serverId, terminal.tab)
+    if (end && terminal.tab && !terminal.box) void data.terminal.dropTab(terminal.serverId, terminal.tab)
     const ending = end && terminal.session ? endSession(terminal, end.record) : undefined
     // 닫은 탭의 끝남은 알리지 않는다
     terminal.channel = terminal.input = terminal.output = terminal.link = terminal.tmux = undefined
@@ -419,12 +440,12 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
      * session은 서버에 남아 있던 것을 여는 탭. 화면에서 온 값이 아니라 main이 찾은 이름이다.
      * restored는 되살린 탭. 그 번호로 적어 둔 세션에 붙는다
      */
-    create(owner: number, serverId: string, cols: number, rows: number, session?: string, tab?: number, restored?: boolean): TerminalInfo | undefined {
+    create(owner: number, serverId: string, cols: number, rows: number, session?: string, tab?: number, restored?: boolean, container?: string): TerminalInfo | undefined {
       const server = data.servers.get(serverId)
       if (restored && tab) session = data.terminal.tabs(serverId).find((saved) => saved.no === tab)?.session
       if (!server || terminals.size >= max || (session !== undefined && live(session))) return undefined
       const id = randomUUID()
-      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {}, ...(session && { session }), ...(tab && { tab }) })
+      terminals.set(id, { id, owner, serverId, size: { cols, rows }, started: false, paste: {}, ...(session && { session }), ...(tab && { tab }), ...(container && { box: { id: container, name: boxes?.name(serverId, container) ?? container.slice(0, 12) } }) })
       links.enter(serverId)
       held?.(owner, true)
       return { id, user: server.user, host: server.host }
@@ -456,13 +477,17 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       if (!opened.ok) {
         // 여는 동안 닫아서 새로 만든 세션이 남았다. 다음에 끝낸다
         if (opened.reason === 'cancelled' && made?.tmux && !terminal.session) void data.terminal.addPendingEnd(server.id, made.tmux.session)
-        if (opened.reason !== 'refused') recordShell(target, stepOptions.log, opened.reason === 'cancelled' ? 'cancelled' : 'refused', performance.now() - began)
+        const { box } = terminal
+        // 일반 셸의 거절은 openShell이 적었다
+        if (box || opened.reason !== 'refused') recordShell(target, stepOptions.log, opened.reason === 'cancelled' ? 'cancelled' : 'refused', performance.now() - began, box?.name)
         // 실패한 번호는 버린다. 다시 연결은 새 번호로. 세션이 있는 탭은 남겨서 다시 붙을 수 있게
         if (terminals.get(id) === terminal) {
           if (terminal.session) terminal.ended = true
           else destroy(terminal)
         }
-        return opened
+        const problem = opened.reason === 'refused' ? box?.problem : undefined
+        if (problem === 'password') return { ok: false, reason: 'password' }
+        return problem ? { ok: false, reason: 'box', message: BOX_PROBLEMS[problem] } : opened
       }
       if (terminals.get(id) !== terminal) {
         // 여는 동안 닫았다. 새로 만든 세션은 끝낸다
@@ -477,7 +502,12 @@ export function createTerminals({ data, stepOptions, signLine, hostKeyPassed, se
       // 첫 글보다 먼저 가야 화면이 그 글을 맞게 읽는다
       send(owner, { id, type: 'mode', mode: made!.mode })
       wire(terminal, made!, opened.link)
-      if (terminal.tab) void data.terminal.saveTab(server.id, { no: terminal.tab, ...(made!.tmux && { session: made!.tmux.session }) })
+      if (terminal.box) {
+        recordShell(target, stepOptions.log, 'ok', performance.now() - began, terminal.box.name)
+        // 받는 쪽을 붙였다
+        opened.channel.resume()
+      }
+      if (terminal.tab && !terminal.box) void data.terminal.saveTab(server.id, { no: terminal.tab, ...(made!.tmux && { session: made!.tmux.session }) })
       if (made!.tmux) void endLeftovers(made!.connection, server)
       // 여는 동안 크기가 바뀌었다
       else if (terminal.size !== size) opened.channel.setWindow(terminal.size.rows, terminal.size.cols, 0, 0)

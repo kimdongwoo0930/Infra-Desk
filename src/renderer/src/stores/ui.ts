@@ -4,6 +4,7 @@ import type { HistoryRange, LeftoverNotice, RestoredScreen, ScreenLayout, Server
 import { fileTabsMax } from '../../../shared/config/limits'
 import { fileTabId, fileTabPath } from '../../../shared/rules/fileTab'
 import { screenTabKind, type ScreenTabKind } from '../../../shared/rules/screenTab'
+import { revealed } from '../../../shared/rules/text'
 import type { ProgramSort } from '../lib/programOrder'
 import { api, features, terminalSupport } from '../api'
 import { confirmCloseFile } from '../features/editor/save'
@@ -135,6 +136,19 @@ export function openTab(serverId: string, kind: NewTabKind, leftover?: string, t
   useUi.setState({ view: { kind: 'server', serverId } })
 }
 
+/** 컨테이너 셸 탭. 같은 컨테이너를 또 열면 새 탭에 번호가 붙는다 */
+export function openShellTab(serverId: string, box: { id: string; name: string }): void {
+  if (!canOpenTerminal(serverId)) return
+  const current = tabsOf(useUi.getState().tabs, serverId)
+  const used = new Set(current.tabs.flatMap((t) => (t.kind === 'terminal' ? [t.title] : [])))
+  const base = `${revealed(box.name)} 셸`
+  let title = base
+  for (let n = 2; used.has(title); n++) title = `${base} ${n}`
+  const id = `terminal-${freeTabNo(current.tabs)}`
+  setTabs(serverId, (t) => ({ ...t, tabs: [...t.tabs, { id, kind: 'terminal', title, state: 'opening', box }], activeId: id }))
+  useUi.setState({ view: { kind: 'server', serverId } })
+}
+
 /** 서버마다 파일 하나에 탭 하나. 더 열 수 없으면 false */
 export function openFile(serverId: string, path: string): boolean {
   const id = fileTabId(path)
@@ -207,7 +221,8 @@ export function removeTab(serverId: string, tabId: string): void {
   const path = fileTabPath(tabId)
   if (path !== undefined) dropDoc(serverId, path)
   // 채널이 없던 탭(되살린 뒤 연결하지 않은 것)의 세션도 끝낸다
-  if (tabId.startsWith('terminal-')) terminalSupport?.forget(serverId, tabNoOf(tabId))
+  const box = tabsOf(useUi.getState().tabs, serverId).tabs.some((t) => t.id === tabId && t.kind === 'terminal' && t.box)
+  if (tabId.startsWith('terminal-') && !box) terminalSupport?.forget(serverId, tabNoOf(tabId))
   setTabs(serverId, (t) => {
     const index = t.tabs.findIndex((tab) => tab.id === tabId)
     if (index < 0 || t.tabs[index]?.kind === 'overview') return t
@@ -390,7 +405,8 @@ function layoutOf({ view, beforeAdd, beforeSettings, tabs, monitoringRange }: Ui
     servers: Object.fromEntries(
       [...ids].map((id) => {
         const mine = tabs[id]
-        const written = mine?.tabs.map((tab) => tab.id).filter((tabId) => screenTabKind(tabId) !== undefined)
+        // 컨테이너 셸은 되살리지 않는다
+        const written = mine?.tabs.filter((tab) => !(tab.kind === 'terminal' && tab.box)).map((tab) => tab.id).filter((tabId) => screenTabKind(tabId) !== undefined)
         const tree = trees[id]
         return [id, { tabs: written ?? [], active: mine?.activeId ?? 'overview', ...(tree && { tree }) }]
       })

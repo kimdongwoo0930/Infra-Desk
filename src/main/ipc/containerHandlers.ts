@@ -10,7 +10,7 @@ import type { EnvViews } from '../containers/envViews'
 import type { LogStreams } from '../containers/logStreams'
 import type { ContainersWatch } from '../containers/watch'
 import { createAsks } from './asks'
-import { isId } from './validate'
+import { isContainerId, isId } from './validate'
 
 export interface ContainerViewDeps {
   containers: () => ContainersWatch | undefined
@@ -26,7 +26,6 @@ export interface ContainerViewDeps {
 
 /** 화면이 갖는 줄(5000)이 모두 가장 길어도 들어간다 */
 const SAVE_MAX_CHARS = 25_000_000
-const isContainerId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id)
 const isKey = (key: unknown): key is number => typeof key === 'number' && Number.isSafeInteger(key) && key > 0
 
 function logRequest(value: unknown): LogRequest | undefined {

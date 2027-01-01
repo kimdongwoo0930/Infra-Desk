@@ -17,7 +17,7 @@ export interface TerminalInfo {
  * tmux: 끊겨도 서버에 셸이 남는다. resumed는 남아 있던 셸에 이어 붙은 것(화면을 비우고 다시 채운다).
  * shell: 일반 셸. why는 꺼 둠 / 서버에 없음 / 옛 판 / tmux로 열지 못함
  */
-export type TerminalMode = { kind: 'tmux'; resumed: boolean } | { kind: 'shell'; why: 'off' | 'missing' | 'old' | 'failed'; install?: TmuxInstall }
+export type TerminalMode = { kind: 'tmux'; resumed: boolean } | { kind: 'box' } | { kind: 'shell'; why: 'off' | 'missing' | 'old' | 'failed'; install?: TmuxInstall }
 
 export type PackageManager = 'apt' | 'dnf' | 'yum' | 'apk' | 'brew'
 
@@ -36,6 +36,10 @@ export type TerminalStart =
   | { ok: false; reason: 'connect'; status?: ServerStatus }
   /** 서버가 셸을 주지 않음 / 여는 동안 닫음 / 모르는 번호 */
   | { ok: false; reason: 'refused' | 'cancelled' | 'unknown' }
+  /** 컨테이너 셸: 관리자 비밀번호가 필요하다 */
+  | { ok: false; reason: 'password' }
+  /** 컨테이너 셸을 열지 못한 까닭 */
+  | { ok: false; reason: 'box'; message: string }
 
 /** exit는 셸이 끝남(code는 서버가 알려줄 때만), lost는 연결이 끊김, removed는 서버를 목록에서 지움 */
 export interface TerminalEnd {

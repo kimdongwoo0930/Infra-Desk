@@ -18,6 +18,8 @@ const WHY: Record<Extract<TerminalMode, { kind: 'shell' }>['why'], string> = {
 }
 
 export const badgeOf = (mode: TerminalMode): { label: string; why: string } =>
-  mode.kind === 'tmux'
+  mode.kind === 'box'
+    ? { label: '컨테이너', why: `컨테이너 안의 셸이에요. ${PLAIN}` }
+    : mode.kind === 'tmux'
     ? { label: 'tmux', why: '끊겨도 서버에서 계속 돌아요' }
     : { label: '일반 셸', why: mode.why === 'missing' && mode.install && !mode.install.ok ? `${NO_INSTALL[mode.install.why]}. ${PLAIN}` : WHY[mode.why] }

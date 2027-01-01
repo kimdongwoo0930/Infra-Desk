@@ -9,7 +9,7 @@
 import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
 import { adminChannelIdleMs, adminIdleMs, adminMaxMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
-import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS } from '../../commands/files/common/admin'
+import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS, type Marks } from '../../commands/files/common/admin'
 import { runScript, type CommandResult, type Requester, type Script, type Target } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
@@ -652,6 +652,37 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         }
       } finally {
         end(grant, connection, channel)
+      }
+    },
+    /**
+     * pty 채널에서 글 하나를 sudo로 띄운다(컨테이너 셸). 비밀번호는 창에서 받아 기억한 것만, 물음 뒤에 한 번.
+     * 채널은 사용자가 쓰는 터미널이라 잊는 때(잠금, 시간)에 닫지 않는다
+     */
+    async shell(
+      server: Server,
+      connection: VerifiedConnection,
+      open: (script: Script) => Promise<ClientChannel | string>,
+      script: (program: string, marks: Marks) => Script,
+      wanted: () => boolean
+    ): Promise<{ channel: ClientChannel; rest: Buffer }> {
+      const grant = current(server)
+      const copy = grant?.password && Buffer.from(grant.password)
+      try {
+        const { value } = await launch(
+          { target: targetOf(server, connection, { record: () => {} }), sudo, password: copy, allowed: () => wanted() && (!copy || grants.get(server.id) === grant), waitMs, noiseMaxBytes, open, script },
+          (channel, rest) => {
+            channel.pause()
+            return { channel, rest }
+          }
+        )
+        if (grant && grants.get(server.id) === grant) grant.used = Date.now()
+        return value
+      } catch (error) {
+        if (error instanceof SudoError && error.kind === 'wrong' && grant && grants.get(server.id) === grant) forget(server.id)
+        if (!copy && error instanceof SudoError && error.kind === 'need-password') asksNow(server.id)
+        throw error
+      } finally {
+        copy?.fill(0)
       }
     },
     /**

@@ -79,3 +79,6 @@ export function parseKeyInput(value: unknown): KeyInput | null {
   if (passphrase !== undefined) input.passphrase = passphrase
   return input
 }
+
+/** 컨테이너 번호: 16진수 64자 */
+export const isContainerId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id)

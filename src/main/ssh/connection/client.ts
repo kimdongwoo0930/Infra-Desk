@@ -88,6 +88,8 @@ export interface VerifiedConnection {
   channel(command: string): Promise<ClientChannel>
   /** 로그인한 뒤에만. 부르는 곳은 commands/terminal/shell.ts 하나다. env는 서버가 받아 주면 쓰이고, 거절해도 셸은 열린다(답을 기다리지 않는다) */
   shell(pty: Pty, env?: Record<string, string>): Promise<ClientChannel>
+  /** pty가 있는 채널에서 명령 하나(컨테이너 셸). 부르는 곳은 commands/terminal/shell.ts 하나다 */
+  terminal(command: string, pty: Pty): Promise<ClientChannel>
   /** 로그인한 뒤에만. 부르는 곳은 ssh/files/links.ts 하나다 */
   sftp(): Promise<SftpChannel>
   /** channel()로 띄운 것이 sftp-server일 때 그 채널 위에 SFTP를 올린다. 그 뒤로 channel은 쓰지 않는다 */
@@ -215,6 +217,15 @@ export function openVerified({ socket, username, algorithms, hostVerifier, signa
           try {
             // ssh2는 끊기면 기다리던 것을 거절과 같은 말('Unable to exec')로 끝낸다. 'close'를 먼저 알리므로 그때 lost는 이미 있다
             client.exec(command, (error, channel) => (error ? reject(lost ? new Error(CHANNEL_LOST) : error) : resolve(channel)))
+          } catch (error) {
+            reject(error)
+          }
+        }),
+      terminal: (command, pty) =>
+        new Promise((resolve, reject) => {
+          if (!authenticated || !allowed()) return reject(new Error('로그인한 연결이 아니에요'))
+          try {
+            client.exec(command, { pty: { ...pty, modes: { IUTF8: 1 } as never } }, (error, channel) => (error ? reject(error) : resolve(channel)))
           } catch (error) {
             reject(error)
           }
