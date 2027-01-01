@@ -1,7 +1,7 @@
 // compose 재배포. 판단은 순수한 함수로, 서버에서 도는 글은 연습용 sshd와 가짜 docker·sudo로 본다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -200,6 +200,59 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     await until(s.upDone, '서버의 일이 멈췄어요')
     assert.equal(s.ups().length, 1)
     await until(() => s.left().length === 0, `남았어요: ${s.left().join()}`)
+  })
+}
+
+// 이미지를 받는 compose처럼 줄을 이어 찍는다. 따라 읽던 쪽이 끊긴 뒤에도 보낼 것이 생긴다
+function chatty(path: string): void {
+  const before = readFileSync(path, 'utf8')
+  const after = before.replace("echo ' Container app-web-1  Recreate'", 'for i in 1 2 3 4 5 6 7 8 9 10; do echo " web Pulling $i"; sleep 0.3; done')
+  assert.notEqual(after, before)
+  writeFileSync(path, after)
+}
+
+for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
+  test(`${name}: 따라 읽다 끊겨도 compose가 도는 동안은 임시 폴더를 지우지 않는다`, { skip }, async (t) => {
+    const s = await ready(t, { denied })
+    chatty(s.docker.at('system/docker'))
+    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await s.redeploys.start('a', APP)
+    await until(() => s.ups().length === 1, '시작하지 않았어요')
+    await sleep(500)
+    const dir = join('/tmp', s.left()[0]!)
+    s.connection.close()
+    while (!s.upDone()) {
+      assert.ok(existsSync(dir), '도는 중에 지웠어요')
+      await sleep(50)
+    }
+    await until(() => s.left().length === 0, `남았어요: ${s.left().join()}`)
+  })
+
+  test(`${name}: 도는 중에 그 이름이 링크를 넣은 다른 폴더로 바뀌어도 따라가지 않는다`, { skip }, async (t) => {
+    const s = await ready(t, { denied })
+    s.docker.put('up-sleep', '2')
+    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await s.redeploys.start('a', APP)
+    await until(() => s.ups().length === 1, '시작하지 않았어요')
+    await sleep(300)
+    const dir = join('/tmp', s.left()[0]!)
+    // 끊어서 따라 읽는 쪽을 멈추고, 누가 폴더를 지우고 같은 이름을 다시 만든 것처럼 한다
+    s.connection.close()
+    const victim = s.docker.at('victim')
+    const victimDir = s.docker.at('victim-dir')
+    writeFileSync(victim, '중요한 파일\n')
+    mkdirSync(victimDir)
+    rmSync(dir, { recursive: true, force: true })
+    mkdirSync(dir)
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    symlinkSync(victim, join(dir, 'rc.tmp'))
+    symlinkSync(victimDir, join(dir, 'rc'))
+    symlinkSync(victim, join(dir, 'out'))
+    await until(s.upDone, '서버의 일이 멈췄어요')
+    await sleep(1500)
+    assert.equal(readFileSync(victim, 'utf8'), '중요한 파일\n')
+    assert.deepEqual(readdirSync(victimDir), [])
+    assert.deepEqual(readdirSync(dir).sort(), ['out', 'rc', 'rc.tmp'])
   })
 }
 

@@ -52,13 +52,15 @@ async function watching(t: TestContext, first: string, options: Parameters<typeo
   if (denied) s.docker.put('denied')
   listed(s.docker, first)
   const removed: string[] = []
+  const at = { server: s.server as typeof s.server | undefined }
   const watch = createContainersWatch({
-    servers: () => ['a'],
-    server: () => s.server,
+    servers: () => (at.server ? ['a'] : []),
+    server: () => at.server,
     connection: () => s.connection,
     info: () => ({ os: 'Ubuntu 24.04', arch: 'x86_64', hostname: 'h' }),
     admin: s.admin,
-    reader: () => s.reader,
+    // 서버가 바뀌면 reader를 버리고 새로 만든다. 시험에서는 하나를 닫지 않고 이어 쓴다
+    reader: () => ({ ...s.reader, close: () => {} }),
     refreshSec: () => 3600,
     normalMin: () => 60,
     changed: () => {},
@@ -69,7 +71,7 @@ async function watching(t: TestContext, first: string, options: Parameters<typeo
   await watch.refresh('a')
   const names = () => watch.view('a').containers?.map((c) => c.name)
   const commands = () => recorded.filter((entry) => entry.command.startsWith('docker '))
-  return { ...s, watch, removed, names, commands }
+  return { ...s, at, watch, removed, names, commands }
 }
 
 for (const denied of [false, true]) {
@@ -129,6 +131,33 @@ test('끝을 모르면 모름이고, 다음 목록에서 없어졌을 때 한 �
   await s.watch.refresh('a')
   assert.deepEqual(s.removed, ['app-1'])
 })
+
+test('끝을 모르는 사이에 서버의 주소나 계정이 바뀌면 적지 않는다', { skip }, async (t) => {
+  for (const over of [{ host: 'localhost' }, { user: 'other' }]) {
+    const s = await watching(t, stopped(1), { timeouts: { changeMs: 1200 } })
+    s.docker.put('change-sleep', '6')
+    assert.deepEqual(await s.watch.remove('a', ID(1)), { state: 'unknown' })
+    listed(s.docker)
+    s.at.server = { ...s.server, ...over }
+    s.watch.sync()
+    await s.watch.refresh('a')
+    assert.deepEqual(s.names(), [])
+    assert.deepEqual(s.removed, [], JSON.stringify(over))
+  }
+})
+
+for (const [how, changeMs] of [['된 것', 20_000], ['끝을 모르는 것', 1200]] as const) {
+  test(`도는 중에 서버를 목록에서 지우면 ${how}도 적지 않는다`, { skip }, async (t) => {
+    const s = await watching(t, stopped(1), { timeouts: { changeMs } })
+    s.docker.put('change-sleep', changeMs > 2000 ? '0.6' : '6')
+    const removing = s.watch.remove('a', ID(1))
+    for (let i = 0; i < 500 && !s.docker.changes().length; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    s.at.server = undefined
+    s.watch.sync()
+    await removing
+    assert.deepEqual(s.removed, [])
+  })
+}
 
 test('비밀번호가 필요하면 sudo를 띄우지 않고 묻는다. 받은 뒤에는 된다', { skip }, async (t) => {
   const s = await watching(t, stopped(1), { mode: 'password' }, true)

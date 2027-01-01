@@ -78,8 +78,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   const asking = new Map<string, symbol>()
   /** 서버 → 컨테이너 → 하는 중인 것. reader를 버려도 남는다 */
   const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
-  /** 삭제를 보냈는데 끝을 못 본 것. "서버\n번호"마다 */
-  const unsure = new Map<string, { serverId: string; container: Container; since: number }>()
+  /** 삭제를 보냈는데 끝을 못 본 것. "서버\n번호"마다. serverKey는 보낼 때의 주소·계정·호스트 키 */
+  const unsure = new Map<string, { serverId: string; serverKey: string; container: Container; since: number }>()
   /** 서버 → project → compose 재배포의 상태. 도는 동안 그 스택은 시작·정지하지 않는다 */
   const redeploys = new Map<string, Map<string, ComposeStatus>>()
   /** 재배포가 다시 만들거나 시작하는 서비스. 없으면 모두. "서버\nproject"마다 */
@@ -88,6 +88,12 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   let locked = false
   let stopped = false
   const paused = (): boolean => asleep || locked
+
+  /** 지금 그 서버의 주소·계정·호스트 키. 지워진 서버면 없다 */
+  const keyOf = (id: string): string | undefined => {
+    const server = serverOf(id)
+    return server && JSON.stringify(boundTo(server))
+  }
 
   /** 지금 무엇이 보이는지. 탭이 보이면 탭 */
   function seen(id: string): ContainersWatchKind | undefined {
@@ -208,9 +214,11 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return
     }
     // 상한에서 자른 목록에 없는 것은 지워졌다는 뜻이 아니다
-    for (const [key, { serverId, container, since }] of unsure) {
+    for (const [key, { serverId, serverKey, container, since }] of unsure) {
       if (entries.get(serverId) !== entry) continue
-      if (!list.containers.some((c) => c.id === container.id)) {
+      // 그사이 다른 서버를 가리키게 됐으면 그 목록에 없는 것은 삭제의 끝이 아니다
+      if (keyOf(serverId) !== serverKey) unsure.delete(key)
+      else if (!list.containers.some((c) => c.id === container.id)) {
         if (list.total !== undefined) continue
         removed?.(serverId, container)
         unsure.delete(key)
@@ -343,11 +351,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     busy.set(id, mine.set(containerId, change))
     changed(id)
     let result: ChangeResult
+    const sentTo = keyOf(id)!
     try {
       result = await at.reader.change({ change, id: containerId, name: container.name })
       if (change === 'remove') {
-        if (result.state === 'done') removed?.(id, container)
-        else if (result.state === 'unknown') unsure.set(`${id}\n${containerId}`, { serverId: id, container, since: clock.mono() })
+        // 도는 중에 목록에서 지운 서버의 것은 적지 않는다
+        if (result.state === 'done' && serverOf(id)) removed?.(id, container)
+        else if (result.state === 'unknown' && serverOf(id)) unsure.set(`${id}\n${containerId}`, { serverId: id, serverKey: sentTo, container, since: clock.mono() })
       }
       // 상태는 끝난 뒤에 읽은 것. 읽기 전에 '하는 중'을 풀면 앞의 상태가 잠깐 보인다
       if (result.state !== 'password') await reread(id)
@@ -425,10 +435,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     },
 
     /** 지금 그 서버의 주소·계정·호스트 키. 확인한 것이 그대로인지 견준다 */
-    serverKey(id: string): string | undefined {
-      const server = serverOf(id)
-      return server && JSON.stringify(boundTo(server))
-    },
+    serverKey: keyOf,
 
     /** 그 스택의 컨테이너를 시작·정지하는 중이다 */
     busyIn(id: string, project: string): boolean {

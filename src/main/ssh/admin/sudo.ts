@@ -28,8 +28,14 @@ export class SudoError extends Error {
   }
 }
 
-/** sudo와 sudo-rs가 비밀번호를 확인한 뒤에 하는 말(LC_ALL=C). 틀린 비밀번호에는 나오지 않는다 */
+/**
+ * sudo와 sudo-rs가 비밀번호를 확인한 뒤에 하는 말(LC_ALL=C). 물음 앞의 안내나 서버가 바꾼 '틀렸어요' 글에도 같은 말이
+ * 있을 수 있어서, 비밀번호를 보낸 뒤의 글에서, 한 번만 묻고 sudo가 스스로 끝났을 때만 본다
+ */
 const UNAUTHORIZED = /not in the sudoers|is not allowed to (execute|run)|may not run sudo|afraid I can't do that/
+
+/** 한 번만 묻는 서버는 '틀렸어요' 글 없이 이 말을 남기고 끝난다. 이것이 있으면 비밀번호가 틀린 것이다 */
+const INCORRECT = /incorrect (password|authentication) attempt/
 
 export interface Launch {
   target: Target
@@ -69,6 +75,8 @@ export async function launch<T>(
     let out = Buffer.alloc(0)
     let err = Buffer.alloc(0)
     let sent = false
+    /** 비밀번호를 보낼 때까지 받은 글의 길이. 그 뒤의 글만 sudo의 판단이다 */
+    let sentAt = 0
     let done = false
     const stop = (): void => {
       done = true
@@ -79,7 +87,15 @@ export async function launch<T>(
       // 읽어야 창이 막히지 않는다
       channel.stderr.resume()
     }
-    const fail = (kind: SudoFailure): void => {
+    // 두 번 물었으면 비밀번호가 틀린 것이다
+    const unauthorized = (): boolean => {
+      const said = open ? out : err
+      if (!sent || count(said, marks.prompt) !== 1) return false
+      const after = said.subarray(sentAt).toString('utf8')
+      return UNAUTHORIZED.test(after) && !INCORRECT.test(after)
+    }
+    /** ended: sudo가 종료 코드를 남기고 끝났다 */
+    const fail = (kind: SudoFailure, ended = false): void => {
       if (done) return
       stop()
       channel.resume()
@@ -88,7 +104,7 @@ export async function launch<T>(
       } catch {
         // 이미 끊긴 연결
       }
-      reject(new SudoError(kind, sent, sent && UNAUTHORIZED.test(err.toString('utf8'))))
+      reject(new SudoError(kind, sent, ended && unauthorized()))
     }
     const onErr = (data: Buffer): void => {
       if (done) return
@@ -103,6 +119,7 @@ export async function launch<T>(
       if (asked === 1 && !sent) {
         if (!password || (allowed && !allowed())) return fail('need-password')
         sent = true
+        sentAt = text.length
         const line = Buffer.concat([password, Buffer.from('\n')])
         channel.write(line, () => line.fill(0))
       }
@@ -126,7 +143,7 @@ export async function launch<T>(
       }
     }
     // 종료 코드 없이 닫힌 것은 연결이 끊긴 것
-    const onClose = (code?: number | null): void => fail(typeof code === 'number' ? 'wrong' : 'failed')
+    const onClose = (code?: number | null): void => (typeof code === 'number' ? fail('wrong', true) : fail('failed'))
     // 비밀번호를 보낸 뒤에 늦는 것은 느린 서버다. 보내기 전이면 다른 것을 묻는 sudo와 가를 수 없다
     const timer = setTimeout(() => fail(sent ? 'failed' : 'unusable'), waitMs)
     channel.on('error', () => {})

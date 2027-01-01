@@ -241,28 +241,34 @@ export interface ComposeUp {
 
 /**
  * 서버에 남아 끝까지 도는 일. 연결이 끊겨도 반쯤 다시 만든 채 멈추지 않게 하려는 것이라, 컨테이너 셸의 지켜보기(남으면 안 되는 것)와
- * 반대다. 출력은 mktemp가 만든 나만 읽는 폴더($1)에 두고, 끝나면 종료 코드를 남긴 뒤 $2초 뒤에 지운다(따라 읽는 쪽이 먼저 지운다)
+ * 반대다. 출력은 mktemp가 만든 나만 읽는 폴더($1)에 두고, 끝나면 종료 코드를 남긴 뒤 $2초 뒤에 지운다(따라 읽는 쪽이 먼저 지운다).
+ * 폴더에는 들어가서 상대 이름으로만 쓴다. root로 도는 동안 그 이름이 남의 폴더로 바뀌어도 따라가지 않는다.
+ * compose는 원래 있던 폴더에서 돈다
  */
-const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; "$@" >"$d/out" 2>&1 </dev/null; echo $? >"$d/rc.tmp"; mv "$d/rc.tmp" "$d/rc"; sleep "$k"; rm -f "$d/out" "$d/rc"; rmdir "$d" 2>/dev/null`
+const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; w=$PWD; cd "$d" || exit 1; (cd "$w" 2>/dev/null || cd /; exec "$@") >out 2>&1 </dev/null; echo $? >rc.tmp; mv rc.tmp rc; sleep "$k"; rm -f out rc; cd /; rmdir "$d" 2>/dev/null`
 
 const FOLLOW_CHUNK = 256 * 1024
 
-/** 출력 파일의 늘어난 것을 보내고, 끝났으면 종료 코드를 알리고 지운다 */
+/**
+ * 출력 파일의 늘어난 것을 보내고, 끝났으면 종료 코드를 알리고 지운다. 지우는 것은 그 일이 끝난 것(종료 코드나 죽음)을
+ * 본 뒤에만: 도는 중에 지우면 같은 이름을 남이 다시 만들 수 있다
+ */
 const follow = (mark: string): string[] => [
+  'cd "$dir" || exit 1',
   'n=0; done_=; rc=',
   'while :; do',
   // 종료 코드는 본 그때 읽어 둔다. 보낼 것이 밀리면 그사이 지워질 수 있다
-  '[ -n "$done_" ] || { [ -f "$dir/rc" ] && { done_=1; rc=$(cat "$dir/rc" 2>/dev/null); }; }',
-  'size=$(wc -c 2>/dev/null <"$dir/out") || size=$n',
+  '[ -n "$done_" ] || { [ -f rc ] && { done_=1; rc=$(cat rc 2>/dev/null); }; }',
+  'size=$(wc -c 2>/dev/null <out) || size=$n',
   'size=$((size+0))',
   // 한 번에 조금씩 보내고 사이에 끝났는지 본다
-  `if [ "$size" -gt "$n" ]; then len=$((size-n)); more=; [ "$len" -le ${FOLLOW_CHUNK} ] || { len=${FOLLOW_CHUNK}; more=1; }; tail -c +$((n+1)) "$dir/out" | head -c "$len" || break; n=$((n+len)); [ -z "$more" ] || continue; fi`,
+  `if [ "$size" -gt "$n" ]; then len=$((size-n)); more=; [ "$len" -le ${FOLLOW_CHUNK} ] || { len=${FOLLOW_CHUNK}; more=1; }; tail -c +$((n+1)) out | head -c "$len" || { [ -n "$done_" ] || exit 1; break; }; n=$((n+len)); [ -z "$more" ] || continue; fi`,
   '[ -z "$done_" ] || break',
   // 종료 코드를 남기지 못하고 죽었으면 기다리지 않는다
-  '[ -n "$done_" ] || kill -0 "$job" 2>/dev/null || [ -f "$dir/rc" ] || break',
+  '[ -n "$done_" ] || kill -0 "$job" 2>/dev/null || [ -f rc ] || break',
   'sleep 1',
   'done',
-  'rm -f "$dir/out" "$dir/rc"; rmdir "$dir" 2>/dev/null',
+  'rm -f out rc; cd /; rmdir "$dir" 2>/dev/null',
   `printf '\\n%s done %s\\n' ${shQuoted(mark)} "$rc"`
 ]
 

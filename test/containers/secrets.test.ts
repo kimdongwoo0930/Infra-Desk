@@ -1,5 +1,6 @@
 // 잠긴 환경변수를 확인 뒤에 보기. 연습용 sshd와 가짜 docker·sudo로 본다: 통과 여부와 값은 main(envViews)만 갖는다
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { createEnvViews } from '../../src/main/containers/envViews'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -112,3 +113,36 @@ test('sudo를 쓸 수 없는 계정은 비밀번호가 맞으면 통과한다', 
   assert.equal((await s.unlock('wrong')).state, 'failed')
   assert.equal((await s.unlock(s.sudo.password)).state, 'ok')
 })
+
+// 물은 뒤 틀리면 두 번째 물음까지 가는 가짜 sudo. 물음 앞(before), 틀렸을 때(wrong), 맞았을 때(right)의 글을 바꾼다
+const sudoSaying = (path: string, before: string, wrong: string, right: string): void =>
+  writeFileSync(path, `#!/bin/sh
+n=; p=
+while [ $# -gt 0 ]; do case $1 in -n) n=1; shift ;; -p) p=$2; shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done
+[ -n "$n" ] && { echo 'sudo: a password is required' >&2; exit 1; }
+${before}
+printf '%s' "$p" >&2; IFS= read -r given
+if [ "$given" = sudo-pass ]; then ${right}; exit 1; fi
+${wrong}
+`, { mode: 0o755 })
+const AGAIN = `echo 'Sorry, try again.' >&2; printf '%s' "$p" >&2; IFS= read -r given; exit 1`
+const said = (line: string): string => `echo "${line}" >&2`
+const RUN = 'exec "$@"'
+
+for (const [name, before, wrong, right] of [
+  ['sudo의 권한 없는 계정', ':', AGAIN, said('practice is not in the sudoers file.')],
+  ['sudo-rs의 권한 없는 계정', ':', AGAIN, said("sudo: I'm sorry practice. I'm afraid I can't do that")],
+  ['물음 앞의 안내에 그 말이 있음', said('Anyone who is not allowed to run commands here must leave.'), AGAIN, RUN],
+  ['틀렸다는 글에 그 말이 있음', ':', `${said("I'm afraid I can't do that")}; ${AGAIN}`, RUN],
+  ['한 번만 묻고 틀렸다는 글에 그 말이 있음', ':', `${said("I'm afraid I can't do that")}; ${said('sudo: 1 incorrect password attempt')}; exit 1`, RUN]
+] as const) {
+  test(`${name}: 틀린 비밀번호는 통과가 아니고 맞는 비밀번호는 통과다`, { skip }, async (t) => {
+    const s = await viewing(t)
+    sudoSaying(s.sudo.path, before, wrong, right)
+    assert.equal(await s.ask(), 'password')
+    assert.equal((await s.unlock('wrong-pass')).state, 'failed')
+    assert.equal(s.value(), undefined)
+    assert.equal((await s.unlock(s.sudo.password)).state, 'ok')
+    assert.equal(s.value(), 'SECRETVALUE-1')
+  })
+}

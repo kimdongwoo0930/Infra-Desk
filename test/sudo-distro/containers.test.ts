@@ -621,6 +621,55 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
   })
 }
 
+/** 우리 스택의 `up -d`가 아직 도는지. 끝난 뒤 지우기를 기다리는 셸(infradesk-compose.)은 아니다 */
+const composing = (): boolean =>
+  root(`for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < "$f"; echo; done 2>/dev/null | grep '[c]ompose .*-p idrstack .*up -d' | grep -v '[i]nfradesk-compose' || true`).trim() !== ''
+
+for (const user of ['idnopass', 'idadmin']) {
+  test(`${user}: root로 도는 중에 끊겨도 임시 폴더를 지우지 않고, 그 이름이 링크를 넣은 폴더로 바뀌어도 따라가지 않는다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    const victim = '/root/idr-victim'
+    t.after(() => root(`rm -rf ${victim} ${victim}-dir /tmp/infradesk-compose.*`))
+    for (const swap of [false, true]) {
+      freshStack({ stubborn: true })
+      assert.ok(await untilTrue(() => temps() === '', 20_000), temps())
+      const { actions, redeploys, ended, connection } = await redeploying(t, user)
+      greet(`cut-${swap}`)
+      await actions()
+      assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
+      await sleep(1000)
+      const dir = temps()
+      assert.ok(dir && composing(), `도는 중이 아니에요 ${dir}`)
+      connection.close()
+      assert.equal((await ended()).status, 'unknown')
+      if (swap) {
+        root(`printf keep > ${victim}; rm -rf ${victim}-dir; mkdir ${victim}-dir`)
+        root(`rm -rf ${dir} && mkdir ${dir} && ln -s ${victim} ${dir}/rc.tmp && ln -s ${victim}-dir ${dir}/rc && ln -s ${victim} ${dir}/out`)
+        assert.ok(await untilTrue(() => !composing(), 60_000))
+        await sleep(5000)
+        assert.equal(root(`cat ${victim}; ls -A ${victim}-dir`).trim(), 'keep')
+        assert.equal(root(`ls ${dir}`).trim().split(/\s+/).sort().join(' '), 'out rc rc.tmp')
+        root(`rm -rf ${dir}`)
+      } else {
+        while (composing()) {
+          // 폴더를 먼저 보고 그 뒤에도 도는 중이면, 도는 중에 지운 것이다
+          const there = temps() !== ''
+          assert.ok(there || !composing(), '도는 중에 지웠어요')
+          await sleep(100)
+        }
+        assert.ok(await untilTrue(() => temps() === '', 20_000), temps())
+      }
+    }
+  })
+}
+
+test('권한 없는 계정: 맞는 비밀번호만 통과한다 (진짜 sudo의 글)', { skip: off }, async (t) => {
+  const { reader, admin } = await ready(t, 'idplain')
+  await assert.rejects(reader.prove(Buffer.from('idr-wrong-password'), () => true))
+  assert.equal(await reader.prove(Buffer.from(SUDO_PASSWORD), () => true), 'ok')
+  assert.equal(admin.remembered('a'), false)
+})
+
 test('셸의 변수로 띄운 스택은 그 이름을 알리고 값은 어디에도 없다', { skip: off }, async (t) => {
   if (!composeV2()) return t.skip('compose v2가 없어요')
   freshStack({ shellVar: true })
