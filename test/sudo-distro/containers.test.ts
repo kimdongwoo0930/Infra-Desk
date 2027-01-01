@@ -638,7 +638,7 @@ test('root로 돌릴 때: 나만 있는 그룹이 쓸 수 있는 파일은 받�
   if (!composeV2()) return t.skip('compose v2가 없어요')
   freshStack()
   const own = (group: string): void => void root(`chown -R idadmin:${group} ${STACK} && chmod 775 ${STACK} && chmod 664 ${STACK}/compose.yml ${STACK}/.env`)
-  t.after(() => root(`chown -R root:root ${STACK} && chmod 755 ${STACK} && chmod 644 ${STACK}/compose.yml ${STACK}/.env`))
+  t.after(() => root(`chown -R root:root ${STACK} && chmod 755 ${STACK} && chmod 644 ${STACK}/compose.yml ${STACK}/.env || echo '권한을 되돌리지 못했어요'`))
   const group = root('id -gn idadmin').trim()
   const state = async (): Promise<string> => {
     const got = await (await redeploying(t, 'idadmin')).redeploys.check('a', 'idrstack')
@@ -649,6 +649,7 @@ test('root로 돌릴 때: 나만 있는 그룹이 쓸 수 있는 파일은 받�
   assert.equal(await state(), group === 'idadmin' ? 'ok' : 'unsafe')
   if (group !== 'idadmin') return
   root(`adduser idplain ${group} 2>/dev/null || usermod -aG ${group} idplain`)
-  t.after(() => root(`deluser idplain ${group} 2>/dev/null || gpasswd -d idplain ${group}`))
+  // busybox에는 gpasswd가 없고 deluser는 그룹에서 빼지 못한다. 뒷정리가 실패하면 뒤의 것(연결 닫기)이 안 돌아 시험이 끝나지 않는다
+  t.after(() => root(`gpasswd -d idplain ${group} 2>/dev/null || delgroup idplain ${group} 2>/dev/null || deluser idplain ${group} 2>/dev/null || echo '그룹에서 빼지 못했어요'`))
   assert.equal(await state(), 'unsafe')
 })
