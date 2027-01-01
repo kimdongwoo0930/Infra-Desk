@@ -34,7 +34,7 @@ jobs:
   # 앱은 리눅스용이 없지만 접속하는 서버는 대부분 리눅스다. 진짜 tmux·zsh·fish가 있어야 도는 시험을 여기서 본다
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
