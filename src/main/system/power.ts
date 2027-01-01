@@ -11,3 +11,9 @@ export function watchLock(onLock: () => void): void {
   powerMonitor.on('suspend', onLock)
   powerMonitor.on('lock-screen', onLock)
 }
+
+/** 화면 잠금과 풀기. 잠자기와 따로 본다(잠자기에서 잠그지 않고 돌아오면 풀었다는 소식이 없다). 리눅스에는 없다 */
+export function watchScreenLock(onLock: () => void, onUnlock: () => void): void {
+  powerMonitor.on('lock-screen', onLock)
+  powerMonitor.on('unlock-screen', onUnlock)
+}

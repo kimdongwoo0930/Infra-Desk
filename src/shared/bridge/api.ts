@@ -1,3 +1,4 @@
+import type { ContainersView, ContainersWatchKind } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -120,6 +121,13 @@ export interface InfraDeskApi {
     watch(serverId: string, cb: (o: ServerOverview) => void): Unsubscribe
     /** 기록. 1h는 적은 그대로, 24h는 5분, 7d는 1시간 평균 */
     history(serverId: string, range: HistoryRange): Promise<MonitoringHistory>
+  }
+  containers: {
+    /** 컨테이너 탭('tab')이나 개요의 카드('summary')가 보는 동안. 읽어 둔 것을 받은 뒤 바뀔 때마다 */
+    watch(serverId: string, kind: ContainersWatchKind, cb: (view: ContainersView) => void): Unsubscribe
+    refresh(serverId: string): Promise<void>
+    unlock(serverId: string, password: string): Promise<Result<ContainersView>>
+    cancel(serverId: string): Promise<void>
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge

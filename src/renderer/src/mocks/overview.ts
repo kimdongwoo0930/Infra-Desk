@@ -3,7 +3,7 @@ import type { InfraDeskApi } from '../../../shared/bridge/api'
 import { keepLastHour, recordDue } from '../../../shared/rules/monitoring'
 import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
-import { toPoint } from './seed'
+import { makeContainers, toPoint } from './seed'
 import { overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
 import { retryLater } from './retry'
 import { HOUR, MINUTE, OVERVIEW_FIRST_MS, SECOND } from './timing'
@@ -57,6 +57,24 @@ export function startTicking(): void {
     tick()
     startTicking()
   }, getSettings().monitoring.watchingSec * SECOND)
+}
+
+export const containers: InfraDeskApi['containers'] = {
+  watch(serverId, _kind, cb) {
+    let bornAt: number | undefined
+    const send = (): void => {
+      const snapshot = state.details[serverId]?.snapshot
+      if (!snapshot) return cb({})
+      bornAt ??= snapshot.readAt
+      cb(makeContainers(serverId, bornAt, snapshot.readAt))
+    }
+    overviewWatchers.add(send)
+    send()
+    return () => void overviewWatchers.delete(send)
+  },
+  refresh: async () => {},
+  unlock: async () => ({ ok: false, code: 'failed', message: '예시 데이터에서는 할 수 없어요' }),
+  cancel: async () => {}
 }
 
 export const monitoring: InfraDeskApi['monitoring'] = {

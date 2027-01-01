@@ -1,0 +1,411 @@
+// 컨테이너를 언제 읽을지. 보고 있는 서버만: 탭이 보이면 refreshSec마다 목록과 사용량을, 개요의 카드만 보이면
+// 평소 간격으로 목록만. 창을 가리거나 화면을 잠그면 멈추고, 아무도 안 본 지 오래면 관리자 통로를 닫는다.
+// 읽는 것은 reader.ts가 한다. Electron을 가져오지 않는다
+import type { ContainerList, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
+import type { Result } from '../../shared/models/result'
+import type { Server } from '../../shared/models/server'
+import type { ServerInfo } from '../../shared/models/status'
+import { minuteMs, secondMs } from '../../shared/config/time'
+import { isMacOs } from '../commands/server/mac/facts'
+import { containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs } from '../config/containers'
+import { wakeReadDelayMs } from '../config/monitoring'
+import type { Clock } from '../monitoring/monitor'
+import type { Admin } from '../ssh/admin/admin'
+import { sudoMessage } from '../ssh/admin/say'
+import type { VerifiedConnection } from '../ssh/connection/client'
+import { boundTo, sameBound, type Bound } from '../ssh/files/bound'
+import type { ContainerReader } from './reader'
+import { createRest, type Rest } from './rest'
+
+export interface ContainersWatchOptions {
+  servers: () => string[]
+  server: (id: string) => Server | undefined
+  connection: (id: string) => VerifiedConnection | undefined
+  info: (id: string) => ServerInfo | undefined
+  admin: Pick<Admin, 'receive' | 'touch'>
+  /** 연결 하나의 reader를 만든다. 기본값이 없다: 시험이 빠뜨리면 이 컴퓨터의 docker를 찾게 된다 */
+  reader: (server: Server, connection: VerifiedConnection, mac: boolean, rest: Rest) => ContainerReader
+  refreshSec: () => number
+  normalMin: () => number
+  changed: (id: string) => void
+  clock?: Clock
+}
+
+interface Entry {
+  bound: Bound
+  connection?: VerifiedConnection
+  reader?: ContainerReader
+  /** 서버마다. 다시 붙어도 이어 쓴다 */
+  rest: Rest
+  view: ContainersView
+  /** 앞의 연결에서 하던 일을 가리는 것. reset이 새로 만든다 */
+  stop: AbortController
+  cancel?: () => void
+  /** 통로를 닫으려고 기다리는 것 */
+  idle?: () => void
+  /** 차례를 서 있거나 읽는 일의 수 */
+  reading: number
+  queue: Promise<unknown>
+  startedAt: number
+  endedAt: number
+  /** 마지막 목록에 걸린 시간 */
+  listMs: number
+}
+
+const realClock: Clock = {
+  now: Date.now,
+  mono: () => performance.now(),
+  after: (ms, work) => {
+    const timer = setTimeout(work, ms)
+    timer.unref()
+    return () => clearTimeout(timer)
+  }
+}
+
+const fail = (message: string): Result<never> => ({ ok: false, code: 'failed', message })
+const DISCONNECTED = '연결이 끊겼어요'
+
+export function createContainersWatch({ servers, server: serverOf, connection, info, admin, reader: makeReader, refreshSec, normalMin, changed, clock = realClock }: ContainersWatchOptions) {
+  const entries = new Map<string, Entry>()
+  const wants = new Map<string, Set<{ kind: ContainersWatchKind; visible: () => boolean }>>()
+  /** 비밀번호를 확인하는 중. 창을 닫으면 지운다 */
+  const asking = new Map<string, symbol>()
+  let asleep = false
+  let locked = false
+  let stopped = false
+  const paused = (): boolean => asleep || locked
+
+  /** 지금 무엇이 보이는지. 탭이 보이면 탭 */
+  function seen(id: string): ContainersWatchKind | undefined {
+    const visible = [...(wants.get(id) ?? [])].filter((want) => want.visible())
+    return visible.some((want) => want.kind === 'tab') ? 'tab' : visible.length > 0 ? 'summary' : undefined
+  }
+
+  /** 하던 것을 그만두고 reader를 버린다. 읽어 둔 것은 남는다 */
+  function drop(entry: Entry, to: VerifiedConnection | undefined, reason: string): void {
+    entry.stop.abort()
+    entry.stop = new AbortController()
+    entry.cancel?.()
+    entry.cancel = undefined
+    entry.idle?.()
+    entry.idle = undefined
+    entry.reader?.close(reason)
+    entry.reader = undefined
+    entry.connection = to
+    entry.reading = 0
+    entry.queue = Promise.resolve()
+    entry.startedAt = -Infinity
+    entry.endedAt = -Infinity
+    entry.listMs = 0
+  }
+
+  /** 지금의 서버와 연결에 맞는 것. 서버의 주소·사용자·호스트 키가 바뀌었으면 읽어 둔 것도 버린다 */
+  function entryOf(id: string): Entry | undefined {
+    const server = serverOf(id)
+    let entry = entries.get(id)
+    if (entry && (!server || !sameBound(entry.bound, boundTo(server)))) {
+      drop(entry, undefined, '서버가 지워졌거나 바뀜')
+      entries.delete(id)
+      entry = undefined
+      changed(id)
+    }
+    if (!server) return undefined
+    if (!entry) {
+      entry = { bound: boundTo(server), rest: createRest(clock.mono), view: {}, stop: new AbortController(), reading: 0, queue: Promise.resolve(), startedAt: -Infinity, endedAt: -Infinity, listMs: 0 }
+      entries.set(id, entry)
+    }
+    if (paused()) return entry
+    const now = connection(id)
+    if (now !== entry.connection) {
+      const had = entry.connection
+      drop(entry, now, '연결이 바뀜')
+      // 앞의 목록은 두고 마지막 값인 것을 알린다
+      if (had && !now && entry.view.containers) {
+        entry.view = { ...entry.view, problem: { state: 'failed', why: 'lost' } }
+        changed(id)
+      }
+    }
+    return entry
+  }
+
+  function turn<T>(entry: Entry, job: () => Promise<T>): Promise<T> {
+    entry.reading++
+    const { stop } = entry
+    entry.cancel?.()
+    entry.cancel = undefined
+    const mine = entry.queue.then(job)
+    entry.queue = mine.catch(() => {})
+    return mine.finally(() => {
+      if (entry.stop === stop) entry.reading--
+    })
+  }
+
+  /** 아무도 안 보면 얼마 뒤 통로를 닫는다 */
+  function minded(id: string, entry: Entry): void {
+    if (seen(id)) {
+      entry.idle?.()
+      entry.idle = undefined
+    } else if (!entry.idle && entry.reader) {
+      entry.idle = clock.after(containersIdleCloseMs, () => {
+        entry.idle = undefined
+        if (!seen(id)) entry.reader?.release('보는 사람이 없음')
+      })
+    }
+  }
+
+  /** 다음 읽기를 잡는다. gap을 주면 앞의 읽기에서 그만큼만 지나면 읽는다(돌아왔을 때) */
+  function plan(id: string, gap?: number): void {
+    const entry = entries.get(id)
+    if (!entry) return
+    minded(id, entry)
+    entry.cancel?.()
+    entry.cancel = undefined
+    const mode = seen(id)
+    if (stopped || paused() || entry.reading > 0 || !entry.connection || !info(id) || !mode) return
+    const { problem } = entry.view
+    const due =
+      gap !== undefined
+        ? entry.startedAt + gap
+        : problem && problem.state !== 'failed'
+          ? entry.startedAt + containersRecheckMs
+          : mode === 'tab'
+            ? // 늦은 서버는 적어도 목록에 걸린 시간만큼 쉰다. 사용량의 2초는 docker가 재는 시간이라 세지 않는다
+              Math.max(entry.startedAt + refreshSec() * secondMs, entry.endedAt + entry.listMs)
+            : entry.startedAt + normalMin() * minuteMs
+    const wait = Math.max(0, due - clock.mono())
+    // 서버의 글이 스스로 끝날 만큼 쉬면 먼저 닫는다
+    if (wait > containerPipeIdleSec * secondMs - containerPipeIdleMarginMs) entry.reader?.release('다음 읽기까지 오래 걸림')
+    entry.cancel = clock.after(wait, () => {
+      entry.cancel = undefined
+      void cycle(id, entry)
+    })
+  }
+
+  function readerOf(id: string, entry: Entry): ContainerReader {
+    entry.reader ??= makeReader(serverOf(id)!, entry.connection!, isMacOs(info(id)!.os), entry.rest)
+    return entry.reader
+  }
+
+  function applyList(entry: Entry, list: ContainerList): void {
+    if (list.state !== 'ok') {
+      // docker가 없어졌거나 다른 것을 보면 앞의 목록은 이 서버의 것이 아니다
+      entry.view = list.state === 'none' || list.state === 'podman' || list.state === 'remote' ? { problem: list } : { ...entry.view, problem: list }
+      return
+    }
+    const alive = new Set(list.containers.filter((c) => c.state === 'running' || c.state === 'paused' || c.state === 'restarting').map((c) => c.id))
+    const usage = Object.fromEntries(Object.entries(entry.view.usage ?? {}).filter(([id]) => alive.has(id)))
+    const kept = Object.keys(usage).length > 0
+    entry.view = {
+      containers: list.containers,
+      readAt: clock.now(),
+      root: list.root,
+      ...(list.capped && { capped: true }),
+      ...(kept && { usage, usageAt: entry.view.usageAt })
+    }
+  }
+
+  function applyUsage(entry: Entry, used: ContainerUsages): void {
+    if (used.state !== 'ok') {
+      entry.view = { ...entry.view, problem: used }
+      return
+    }
+    const alive = new Set((entry.view.containers ?? []).filter((c) => c.state === 'running' || c.state === 'paused' || c.state === 'restarting').map((c) => c.id))
+    entry.view = { ...entry.view, usage: Object.fromEntries(used.usage.filter((u) => alive.has(u.id)).map((u) => [u.id, u])), usageAt: clock.now() }
+  }
+
+  /** 목록을 읽는다. 그사이 버렸으면 false */
+  async function readList(id: string, entry: Entry): Promise<boolean> {
+    const { stop } = entry
+    const began = clock.mono()
+    entry.startedAt = began
+    const list = await readerOf(id, entry).list()
+    if (entry.stop !== stop) return false
+    entry.listMs = clock.mono() - began
+    applyList(entry, list)
+    changed(id)
+    return true
+  }
+
+  /** 사용량은 탭이 보일 때만, 도는 것이 있을 때만 */
+  async function readUsage(id: string, entry: Entry): Promise<void> {
+    const { stop, view } = entry
+    if (view.problem || seen(id) !== 'tab' || !view.containers?.some((c) => c.state === 'running' || c.state === 'paused' || c.state === 'restarting')) return
+    const used = await readerOf(id, entry).usage()
+    if (entry.stop !== stop) return
+    applyUsage(entry, used)
+    changed(id)
+  }
+
+  /** 목록 다음에 사용량 */
+  function cycle(id: string, entry: Entry): Promise<void> {
+    const { stop } = entry
+    return turn(entry, async () => {
+      if (entry.stop !== stop) return
+      if (await readList(id, entry)) await readUsage(id, entry)
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (entry.stop !== stop) return
+        entry.endedAt = clock.mono()
+        plan(id)
+      })
+  }
+
+  const ready = (id: string): Entry | undefined => {
+    const entry = entryOf(id)
+    return entry?.connection && info(id) ? entry : undefined
+  }
+
+  function pause(): void {
+    for (const entry of entries.values()) drop(entry, undefined, '화면 잠금·잠자기·끄기')
+  }
+
+  function resume(delay: number): void {
+    if (paused() || stopped) return
+    for (const id of [...entries.keys()]) {
+      const entry = entryOf(id)
+      if (!entry) continue
+      if (delay > 0) {
+        entry.startedAt = clock.mono()
+        plan(id, delay)
+      } else plan(id)
+    }
+  }
+
+  return {
+    view: (id: string): ContainersView => entries.get(id)?.view ?? {},
+
+    /** 보기 시작. visible은 그 창이 지금 보이는지. 돌려준 함수를 부르면 그만 본다 */
+    want(id: string, kind: ContainersWatchKind, visible: () => boolean): () => void {
+      const mine = { kind, visible }
+      const set = wants.get(id) ?? new Set()
+      wants.set(id, set.add(mine))
+      entryOf(id)
+      // 탭을 열면 바로. 카드는 읽은 지 얼마 안 됐으면 다음 차례에
+      plan(id, seen(id) === 'tab' ? containersMinGapMs : undefined)
+      return () => {
+        set.delete(mine)
+        plan(id)
+      }
+    },
+
+    /** 창을 가렸거나 다시 보인다 */
+    poke: (id: string): void => plan(id, seen(id) === 'tab' ? containersMinGapMs : undefined),
+
+    /** 서버 목록, 연결, 서버 정보, 설정이 바뀌었다 */
+    sync(): void {
+      if (stopped) return
+      const known = new Set(servers())
+      for (const id of new Set([...entries.keys(), ...wants.keys()])) {
+        if (!known.has(id)) {
+          const entry = entries.get(id)
+          if (entry) drop(entry, undefined, '서버가 지워졌거나 바뀜')
+          entries.delete(id)
+          wants.delete(id)
+          asking.delete(id)
+        } else if (entryOf(id)) plan(id)
+      }
+    },
+
+    /** [다시 확인]. 사용자가 한 일이라 기억한 비밀번호의 시간을 다시 센다 */
+    async refresh(id: string): Promise<void> {
+      const server = serverOf(id)
+      const entry = ready(id)
+      if (!server || !entry || paused()) return
+      admin.touch(server)
+      entry.rest.retry()
+      await cycle(id, entry)
+    },
+
+    /** 창에서 받은 비밀번호로 통로를 열고 바로 목록을 읽어 돌려준다. password는 여기서 지운다 */
+    async unlock(id: string, password: Buffer): Promise<Result<ContainersView>> {
+      const mine = Symbol()
+      asking.set(id, mine)
+      const server = serverOf(id)
+      // 차례를 기다리는 동안 화면을 잠가도 무효가 되게 지금 맡긴다
+      const got = server && admin.receive(server, password)
+      const wanted = (): boolean => asking.get(id) === mine && (got?.valid() ?? false)
+      /** 창을 닫은 것이 아니라 잠겨서 안 보낸 것이면 까닭을 말한다 */
+      const cancelled = (): Result<never> => fail(got && !got.valid() && asking.get(id) === mine ? '화면이 잠겨서 비밀번호를 쓰지 않았어요. 다시 넣어 주세요' : '그만뒀어요')
+      let entry: Entry | undefined
+      try {
+        entry = ready(id)
+        if (!server || !entry || paused()) return fail(DISCONNECTED)
+        const at = entry
+        const { stop } = at
+        const result = await turn(at, async (): Promise<Result<ContainersView>> => {
+          if (at.stop !== stop) return wanted() ? fail(DISCONNECTED) : cancelled()
+          if (!wanted()) return cancelled()
+          try {
+            const opened = await readerOf(id, at).unlock(password, wanted)
+            if (!wanted()) {
+              at.reader?.release()
+              return cancelled()
+            }
+            if (opened.state !== 'ok') {
+              if (opened.state === 'failed') return fail(sudoMessage(undefined))
+              at.view = { ...at.view, problem: opened }
+              changed(id)
+              return fail('관리자 권한으로도 Docker를 읽지 못했어요')
+            }
+          } catch (error) {
+            return wanted() ? fail(sudoMessage(error)) : cancelled()
+          }
+          admin.touch(server)
+          if (!(await readList(id, at))) return fail(DISCONNECTED)
+          return { ok: true, value: at.view }
+        })
+        // 사용량은 기다리게 하지 않는다
+        if (result.ok && at.stop === stop) {
+          void turn(at, () => readUsage(id, at))
+            .catch(() => {})
+            .finally(() => {
+              if (at.stop !== stop) return
+              at.endedAt = clock.mono()
+              plan(id)
+            })
+        }
+        return result
+      } finally {
+        got?.done()
+        password.fill(0)
+        if (asking.get(id) === mine) asking.delete(id)
+        if (entry) plan(id)
+      }
+    },
+
+    cancel: (id: string): void => void asking.delete(id),
+
+    sleep(): void {
+      asleep = true
+      pause()
+    },
+
+    wake(): void {
+      if (!asleep) return
+      asleep = false
+      resume(wakeReadDelayMs)
+    },
+
+    /** 화면 잠금. 열어 둔 관리자 통로를 닫고, 풀 때까지 읽지 않는다 */
+    lockScreen(): void {
+      locked = true
+      pause()
+    },
+
+    unlockScreen(): void {
+      if (!locked) return
+      locked = false
+      resume(0)
+    },
+
+    stop(): void {
+      stopped = true
+      pause()
+      entries.clear()
+      wants.clear()
+    }
+  }
+}
+
+export type ContainersWatch = ReturnType<typeof createContainersWatch>

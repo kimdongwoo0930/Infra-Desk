@@ -50,7 +50,7 @@ export interface HandlerDeps {
 }
 
 /** 터미널 채널은 terminalHandlers.ts, 화면 채널은 screenHandlers.ts, 파일 채널은 fileHandlers.ts, 전송은 transferHandlers.ts, 끄기는 quit/channels.ts가 맡는다 */
-export type Handlers = Record<Exclude<InvokeChannel, `overview:${string}` | `monitoring:${string}` | `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}` | `quit:${string}`>, (...args: unknown[]) => unknown>
+export type Handlers = Record<Exclude<InvokeChannel, `overview:${string}` | `monitoring:${string}` | `containers:${string}` | `terminal:${string}` | `screen:${string}` | `files:${string}` | `transfers:${string}` | `quit:${string}`>, (...args: unknown[]) => unknown>
 
 const invalid = () => fail('invalid-request', '요청이 올바르지 않아요')
 

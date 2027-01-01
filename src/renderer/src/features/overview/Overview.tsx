@@ -21,7 +21,7 @@ import { openMonitoring, openTab } from '../../stores/ui'
 import { ServerStatusBox } from './ServerStatusBox'
 import { Metrics, MetricsGhost } from './Metrics'
 import { AttemptsCard, ConnectionCard, ContainersCard, DiskCard, GhostCard, PortsCard } from './Panels'
-import { useOverview } from './useOverview'
+import { useContainerSummary, useOverview } from './useOverview'
 import { minuteMs, secondMs } from '../../../../shared/config/time'
 
 const SOURCES = { manual: '직접 입력', 'ssh-config': 'ssh config', tailscale: 'Tailscale' }
@@ -31,6 +31,7 @@ const PANELS = 'grid grid-cols-1 gap-3 @[40rem]:grid-cols-2'
 export function Overview({ server }: { server: Server }) {
   const status = useData((s) => s.statuses[server.id]) ?? ({ kind: 'checking' } as ServerStatus)
   const overview = useOverview(server.id)
+  const containers = useContainerSummary(server.id, features.containers)
   const checking = status.kind === 'checking'
   // 다시 확인하는 동안에는 보이던 화면 그대로 둔다
   const shown: ServerStatus = checking ? (settledStatus(server.id) ?? status) : status
@@ -81,7 +82,7 @@ export function Overview({ server }: { server: Server }) {
             {features.metrics && shown.kind === 'unreachable' ? (
               <AttemptsCard attempts={overview?.attempts ?? []} />
             ) : (
-              features.containers && snapshot && <ContainersCard server={server} snapshot={snapshot} stale={stale} />
+              features.containers && snapshot && <ContainersCard server={server} view={containers} stale={stale} />
             )}
             <ConnectionCard server={server} keyChanged={keyChanged} />
           </div>

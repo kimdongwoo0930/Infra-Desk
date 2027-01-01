@@ -8,6 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
+import type { ContainersView, ContainersWatchKind } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -85,6 +86,11 @@ export const INVOKE = {
   monitoringWatch: 'monitoring:watch',
   monitoringUnwatch: 'monitoring:unwatch',
   monitoringHistory: 'monitoring:history',
+  containersWatch: 'containers:watch',
+  containersUnwatch: 'containers:unwatch',
+  containersRefresh: 'containers:refresh',
+  containersUnlock: 'containers:unlock',
+  containersCancel: 'containers:cancel',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -155,6 +161,7 @@ export const EVENTS = {
   overviewChanged: 'overview:changed',
   summaryChanged: 'overview:summary-changed',
   cardChanged: 'overview:card-changed',
+  containersChanged: 'containers:changed',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -343,6 +350,18 @@ export interface MonitoringBridge {
   onSummary(cb: (changed: { id: string; summary: ServerSummary | null }) => void): Unsubscribe
 }
 
+export interface ContainersBridge {
+  /** 보기 시작. 지금 읽어 둔 것을 돌려주고, 바뀌면 onChanged로 온다 */
+  watch(serverId: string, kind: ContainersWatchKind): Promise<ContainersView>
+  unwatch(serverId: string, kind: ContainersWatchKind): Promise<void>
+  /** [다시 확인] */
+  refresh(serverId: string): Promise<void>
+  /** 관리자 권한으로 읽기. 비밀번호는 main이 sudo에만 준다 */
+  unlock(serverId: string, password: string): Promise<Result<ContainersView>>
+  cancel(serverId: string): Promise<void>
+  onChanged(cb: (changed: { id: string; view: ContainersView }) => void): Unsubscribe
+}
+
 export interface LeftoverBridge {
   list(): Promise<LeftoverNotice[]>
   /** 끝낸 것을 확인하지 못하면 false */
@@ -359,6 +378,7 @@ export interface PreloadBridge {
   leftovers: LeftoverBridge
   screen: ScreenBridge
   monitoring: MonitoringBridge
+  containers: ContainersBridge
   /** 화면 글을 고를 때 */
   os: Os
   /** 시험용 암호화로 켰다. 화면에 계속 표시한다 */

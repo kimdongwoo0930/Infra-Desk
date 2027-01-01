@@ -3,7 +3,7 @@ import type { Settings } from '../models/settings'
 
 /** 처음 켰을 때의 값. 바꿔도 이미 저장한 설정은 그대로다 */
 export const DEFAULT_SETTINGS: Settings = {
-  version: 6,
+  version: 7,
   general: {
     theme: null,
     leftPanel: true,
@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   terminal: { fontSizePx: 13, useTmux: true, cleanupHours: 12, suggestTmux: true },
   files: { showHidden: true, editMaxMB: 10, downloadDir: '~/Downloads', markDownloads: true, onSameName: 'ask' },
   monitoring: { normalMin: 1, watchingSec: 5, keepDays: 7, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 },
-  containers: { refreshSec: 5, logLines: 500, maskEnv: true },
+  containers: { refreshSec: 5, logLines: 500, maskEnv: true, view: 'list' },
   confirm: { closeTerminal: true, closeUnsaved: true, stopContainer: true, composeRedeploy: true },
   data: { keepLogDays: 30 }
 }

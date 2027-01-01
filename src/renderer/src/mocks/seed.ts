@@ -1,4 +1,5 @@
 // design/screens의 Mon*, Add*, Set* 화면과 같은 값
+import type { ContainersView } from '../../../shared/models/containers'
 import type {
   ConnectionAttempt,
   MetricPoint,
@@ -100,13 +101,32 @@ export function makeSnapshot(id: string, readAt: number): ServerSnapshot {
     memory: { used: spec.memory[0] * GB, total: spec.memory[1] * GB },
     disks: spec.disks.map(([mount, used, total]) => ({ mount, used: used * GB, total: total * GB })),
     network: { rxPerSec: spec.rxMB * MB, txPerSec: spec.rxMB * 0.3 * MB },
-    ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, addresses: [address] })),
-    containers:
-      spec.containers === 'no-permission'
-        ? { kind: 'no-permission' }
-        : spec.containers
-          ? { kind: 'ok', items: spec.containers.map(([name, running, days]) => ({ name, running, since: readAt - days * DAY })) }
-          : { kind: 'no-docker' }
+    ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, addresses: [address] }))
+  }
+}
+
+/** bornAt은 컨테이너들의 때를 세는 기준. 읽을 때마다 같아야 "○일째"가 흐른다 */
+export function makeContainers(id: string, bornAt: number, readAt: number): ContainersView {
+  const { containers } = specs[id] ?? newServerSpec
+  if (containers === 'no-permission') return { problem: { state: 'denied', sudo: 'none' } }
+  if (!containers) return { problem: { state: 'none', searched: [] } }
+  return {
+    readAt,
+    containers: containers.map(([name, running, days], index) => ({
+      id: index.toString(16).padStart(64, '0'),
+      name,
+      image: name,
+      state: running ? 'running' : 'exited',
+      exitCode: 0,
+      oomKilled: false,
+      createdAt: bornAt - days * DAY,
+      ...(running ? { startedAt: bornAt - days * DAY } : { finishedAt: bornAt - days * DAY }),
+      restarts: 0,
+      restartPolicy: 'unless-stopped',
+      hostNetwork: false,
+      networks: ['bridge'],
+      ports: []
+    }))
   }
 }
 

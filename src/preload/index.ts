@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { EVENTS, INVOKE, IPC, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type MonitoringBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
+import { EVENTS, INVOKE, IPC, type ContainersBridge, type DataBridge, type FilesBridge, type InvokeChannel, type LeftoverBridge, type MonitoringBridge, type ScreenBridge, type PreloadBridge, type TerminalBridge } from '../shared/bridge/bridge'
 import { MENU_COMMANDS, type MenuCommand } from '../shared/bridge/menu'
 import type { QuitBridge } from '../shared/bridge/quit'
 import type { Os } from '../shared/config/os'
@@ -103,6 +103,15 @@ const monitoring: MonitoringBridge = {
   onSummary: (cb) => listen(EVENTS.summaryChanged, cb)
 }
 
+const containers: ContainersBridge = {
+  watch: call(INVOKE.containersWatch),
+  unwatch: call(INVOKE.containersUnwatch),
+  refresh: call(INVOKE.containersRefresh),
+  unlock: call(INVOKE.containersUnlock),
+  cancel: call(INVOKE.containersCancel),
+  onChanged: (cb) => listen(EVENTS.containersChanged, cb)
+}
+
 // 첫 그림 전에 필요해서 동기로 묻는다
 const initial = ipcRenderer.sendSync(IPC.initialTheme) as { theme: unknown; os: Os; testData: boolean; fullScreen: boolean } | null
 
@@ -196,6 +205,7 @@ const bridge: PreloadBridge = {
   leftovers,
   screen,
   monitoring,
+  containers,
   os: initial?.os ?? 'mac',
   testData: initial?.testData === true,
   initialTheme: initial?.theme === 'light' ? 'light' : 'dark',

@@ -57,11 +57,6 @@ export interface OpenPort {
   user?: string
 }
 
-export type ContainerSummary =
-  | { kind: 'ok'; items: { name: string; running: boolean; since: number }[] }
-  | { kind: 'no-docker' }
-  | { kind: 'no-permission' }
-
 /** 많이 쓰는 프로그램의 한 줄. 이름·유닛·계정이 같은 것을 합친 것 */
 export interface ProgramRow {
   name: string
@@ -107,7 +102,6 @@ export interface ServerSnapshot {
   }
   /** 마지막으로 읽지 못했다. programs가 있으면 앞의 값이다 */
   programsFailed?: boolean
-  containers?: ContainerSummary
   responseMs?: number
   cpuSteal?: number
   cpuIowait?: number

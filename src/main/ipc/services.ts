@@ -29,6 +29,10 @@ import { createMonitor, type Monitor } from '../monitoring/monitor'
 import { createReader } from '../monitoring/reader'
 import { createMonitorViews, monitorChannels, portChannels } from './monitorHandlers'
 import { createPortsWatch, type PortsWatch } from '../monitoring/ports/watch'
+import { createContainerViews, containerChannels } from './containerHandlers'
+import { createContainersWatch, type ContainersWatch } from '../containers/watch'
+import { createContainerReader } from '../containers/reader'
+import { dockerPlaces } from '../commands/containers/places'
 import { createProgramsWatch, type ProgramsWatch } from '../monitoring/programs/watch'
 import { isId } from './validate'
 import { createCommandLog } from '../log/commandLog'
@@ -88,6 +92,7 @@ export function createServices(onSettings: () => void) {
   let ports: PortsWatch | undefined
   let programs: ProgramsWatch | undefined
   let checkList: Checks | undefined
+  let containers: ContainersWatch | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
@@ -105,12 +110,14 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      containers?.sync()
       checkList?.sync()
     },
     infosChanged: (all) => {
       sendToWindows(EVENTS.infosChanged, all)
       ports?.sync()
       programs?.sync()
+      containers?.sync()
     },
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     resumed: () => {
@@ -126,6 +133,7 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      containers?.sync()
       checkList?.sync()
     },
     attempted: (serverId) => monitorViews.changed(serverId),
@@ -138,6 +146,7 @@ export function createServices(onSettings: () => void) {
       monitor?.sync()
       ports?.sync()
       programs?.sync()
+      containers?.sync()
       checkList?.sync()
     }
   })
@@ -223,6 +232,31 @@ export function createServices(onSettings: () => void) {
       log: failuresOnly(commandLog),
       changed: monitorViews.changed,
       everySec: () => data.settings.get().monitoring.watchingSec
+    })
+  }
+
+  const containerViews = createContainerViews({
+    containers: () => containers,
+    servers: serverIds,
+    visible: (owner) => {
+      const contents = webContents.fromId(owner)
+      const window = contents && BrowserWindow.fromWebContents(contents)
+      return Boolean(window && window.isVisible() && !window.isMinimized())
+    },
+    send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload)
+  })
+  if (REAL_FEATURES.containers && !MOCK) {
+    const log = failuresOnly(commandLog)
+    containers = createContainersWatch({
+      servers: serverIds,
+      server: (id) => data.servers.get(id) ?? undefined,
+      connection: (id) => pool.connection(id),
+      info: (id) => pool.infos()[id],
+      admin,
+      reader: (server, connection, mac, rest) => createContainerReader({ server, connection, places: dockerPlaces(mac), admin, log, rest }),
+      refreshSec: () => data.settings.get().containers.refreshSec,
+      normalMin: () => data.settings.get().monitoring.normalMin,
+      changed: containerViews.changed
     })
   }
 
@@ -346,12 +380,14 @@ export function createServices(onSettings: () => void) {
         monitor?.sync()
         ports?.sync()
         programs?.sync()
+        containers?.sync()
         checkList?.sync()
         await history.removeServer(id)
       }
     },
     settingsChanged: () => {
       monitor?.sync()
+      containers?.sync()
       checkList?.settingsChanged()
       // 보관 기간을 줄였으면 바로 지운다
       if (monitoring) void history.cleanup()
@@ -362,7 +398,7 @@ export function createServices(onSettings: () => void) {
 
   /** more: 창과 켜고 끄는 일처럼 index.ts가 갖고 있는 채널 */
   function listen(fromOurWindow: (event: IpcMainInvokeEvent) => boolean, more: Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>>): void {
-    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner), ...portChannels(() => ports, (id): id is string => isId(id) && serverIds().includes(id)) })
+    const all = (owner: number): Partial<Record<InvokeChannel, (...args: unknown[]) => unknown>> => ({ ...more, ...handlers(owner), ...terminalChannels(terminals, owner, leftovers), ...fileChannels(files, data), ...transferChannels(transfers, data, pickDownloadFolder, pickUploadFiles, (serverId) => sendTo(webContents.fromId(owner), EVENTS.transfersPicked, serverId)), ...screenChannels(screen), ...monitorChannels(monitorViews, owner), ...containerChannels(containerViews, owner), ...portChannels(() => ports, (id): id is string => isId(id) && serverIds().includes(id)) })
     for (const channel of Object.keys(all(0)) as InvokeChannel[]) {
       ipcMain.handle(channel, (event, ...args: unknown[]) => {
         if (!fromOurWindow(event)) throw new Error('허용하지 않는 요청이에요')
@@ -378,20 +414,25 @@ export function createServices(onSettings: () => void) {
       checkList?.sleep()
       ports?.sleep()
       programs?.sleep()
+      containers?.sleep()
     },
+    lockScreen: (): void => containers?.lockScreen(),
+    unlockScreen: (): void => containers?.unlockScreen(),
     wake: (): void => {
       monitor?.wake()
       ports?.wake()
       programs?.wake()
+      containers?.wake()
     },
     stop: (): void => {
       ports?.stop()
       programs?.stop()
+      containers?.stop()
       checkList?.stop()
       monitor?.stop()
       history.stop()
     }
   }
 
-  return { data, checks, pool, terminals, files, transfers, commandLog, history, monitorViews, monitorPower, listen }
+  return { data, checks, pool, terminals, files, transfers, commandLog, history, monitorViews, containerViews, monitorPower, listen }
 }

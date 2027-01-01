@@ -16,6 +16,7 @@ const LEGACY_SETTINGS = 'infradesk.settings'
 const { store } = window.api
 /** 개발 중에 preload를 다시 켜기 전의 앱과 시험의 가짜에는 없다 */
 const monitoring = window.api.monitoring
+const containers = window.api.containers
 
 const unavailable = async (message: string) => fail('unavailable', message)
 
@@ -165,6 +166,20 @@ export const api: InfraDeskApi = {
     portNames: (serverId) => later(async () => window.api.monitoring.portNames(serverId)),
     portUnlock: (serverId, password) => later(async () => window.api.monitoring.portUnlock(serverId, password)),
     portCancel: async (serverId) => monitoring?.portCancel(serverId)
+  },
+  containers: {
+    watch(serverId, kind, cb) {
+      if (!containers) return () => {}
+      const stop = containers.onChanged(({ id, view }) => id === serverId && cb(view))
+      void containers.watch(serverId, kind).then(cb)
+      return () => {
+        stop()
+        void containers.unwatch(serverId, kind)
+      }
+    },
+    refresh: async (serverId) => containers?.refresh(serverId),
+    unlock: (serverId, password) => later(async () => window.api.containers.unlock(serverId, password)),
+    cancel: async (serverId) => containers?.cancel(serverId)
   },
   monitoring: {
     watch(serverId, cb) {

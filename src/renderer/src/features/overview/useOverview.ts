@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
+import type { ContainersView } from '../../../../shared/models/containers'
 import type { ServerOverview } from '../../../../shared/models'
 import { api } from '../../api'
 
@@ -8,4 +9,11 @@ export function useOverview(serverId: string): ServerOverview | undefined {
   // 읽어 둔 값이 있으면 화면을 그리기 전에 받는다
   useLayoutEffect(() => api.overview.watch(serverId, setOverview), [serverId])
   return overview
+}
+
+/** 개요의 컨테이너 카드. on이 아니면(기능 꺼짐) 아무것도 보지 않는다 */
+export function useContainerSummary(serverId: string, on: boolean): ContainersView | undefined {
+  const [view, setView] = useState<ContainersView>()
+  useLayoutEffect(() => (on ? api.containers.watch(serverId, 'summary', setView) : undefined), [serverId, on])
+  return view
 }

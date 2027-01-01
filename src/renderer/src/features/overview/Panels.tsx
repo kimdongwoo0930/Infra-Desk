@@ -4,6 +4,7 @@ import { PenLine } from 'lucide-react'
 import { formatAddress } from '../../lib/address'
 import { useState, type ReactNode } from 'react'
 import { agentLabel } from '../../../../shared/rules/agentName'
+import type { ContainersView } from '../../../../shared/models/containers'
 import type { ConnectionAttempt, DiskUsage, OpenPort, Server, ServerSnapshot } from '../../../../shared/models'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -175,39 +176,45 @@ export function PortsCard({ serverId, snapshot, stale }: { serverId: string; sna
   )
 }
 
-export function ContainersCard({ server, snapshot, stale }: { server: Server; snapshot: ServerSnapshot; stale: boolean }) {
-  const { containers, readAt } = snapshot
-  if (!containers)
+export function ContainersCard({ server, view, stale: offline }: { server: Server; view: ContainersView | undefined; stale: boolean }) {
+  const containers = view?.containers
+  const problem = view?.problem?.state
+  const readAt = view?.readAt ?? 0
+  if (!containers && problem !== 'none' && problem !== 'denied')
     return (
       <Card title="컨테이너">
         <Unread />
       </Card>
     )
-  const items = containers.kind === 'ok' ? containers.items : []
-  const sub = stale ? '마지막 값' : items.length > 0 ? `실행 ${items.filter((c) => c.running).length} / ${items.length}` : undefined
+  const items = containers ?? []
+  // 목록이 있는데 지금은 못 읽는다
+  const stale = offline || Boolean(containers && problem)
+  const sub = stale ? '마지막 값' : items.length > 0 ? `실행 ${items.filter((c) => c.state === 'running').length} / ${items.length}` : undefined
   return (
     <Card title="컨테이너" sub={sub}>
-      {containers.kind === 'no-docker' ? (
+      {!containers && problem === 'none' ? (
         <>
           <Empty>Docker를 찾지 못했어요</Empty>
           <p className="mt-2 text-small text-ink-muted">설치하면 여기에 컨테이너가 보여요</p>
         </>
-      ) : containers.kind === 'no-permission' ? (
+      ) : !containers ? (
         <Empty>docker 그룹에 {server.user} 사용자가 없어서 볼 수 없어요</Empty>
       ) : items.length === 0 ? (
         <Empty>컨테이너가 없어요</Empty>
       ) : (
         <Folded items={items} label="컨테이너">
           {(container) => {
-            const up = container.running && !stale
-            const note = !container.running
-              ? `멈춤 · ${duration(readAt - container.since)} 전`
+            const running = container.state === 'running'
+            const up = running && !stale
+            const since = (running ? container.startedAt : (container.finishedAt ?? container.createdAt)) ?? readAt
+            const note = !running
+              ? `멈춤 · ${duration(readAt - since)} 전`
               : stale
                 ? `${clock(readAt)} 실행 중`
-                : `${duration(readAt - container.since)}째`
+                : `${duration(readAt - since)}째`
             return (
-              <li key={container.name} className="flex items-center gap-2.5">
-                <StatusDot status={up ? 'connected' : 'unreachable'} label={container.running ? '실행' : '멈춤'} decorative />
+              <li key={container.id} className="flex items-center gap-2.5">
+                <StatusDot status={up ? 'connected' : 'unreachable'} label={running ? '실행' : '멈춤'} decorative />
                 <span title={container.name} className={cx('min-w-0 flex-1 truncate text-body', stale && 'text-ink-secondary')}>
                   {container.name}
                 </span>

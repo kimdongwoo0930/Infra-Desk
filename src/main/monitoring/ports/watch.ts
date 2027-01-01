@@ -12,6 +12,7 @@ import { isMacOs } from '../../commands/server/mac/facts'
 import { portNamesTimeoutMs, portsMinGapMs, portsReadMs, portsTimeoutMs, readMaxBytes, slowRetryAfterTimeoutMs, sudoAskAgainMs, sudoNamesEveryMs, wakeReadDelayMs } from '../../config/monitoring'
 import type { Recorder } from '../../log/record'
 import type { Admin, Probe } from '../../ssh/admin/admin'
+import { SUDO_SLOW, sudoMessage } from '../../ssh/admin/say'
 import { SudoError } from '../../ssh/admin/sudo'
 import type { VerifiedConnection } from '../../ssh/connection/client'
 import { boundTo, sameBound, type Bound } from '../../ssh/files/bound'
@@ -260,7 +261,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     const { connection: at, stop } = entry
     const left = missing(entry)
     const result = await admin.script(server, at!, namesScript(left), { signal: stop.signal, timeoutMs: portNamesTimeoutMs }, { ...how, maxBytes: readMaxBytes })
-    if (entry.stop !== stop) return SLOW
+    if (entry.stop !== stop) return SUDO_SLOW
     if (!result.ok && result.code === 'too-big') {
       entry.namesAfter = retryAt()
       return TOO_BIG
@@ -268,25 +269,15 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
     // 끝을 모르고 끝난 것은 시간을 넘긴 것
     if (result.ok && result.exit === null) entry.namesAfter = retryAt()
     // 도는 동안 그만뒀으면 읽은 이름도 버린다
-    if (how?.wanted && !how.wanted()) return SLOW
+    if (how?.wanted && !how.wanted()) return SUDO_SLOW
     const found = result.ok && result.exit === 0 ? parseNames(result.stdout) : undefined
-    if (!found) return SLOW
+    if (!found) return SUDO_SLOW
     for (const socket of left) entry.programs.set(keyOf(socket), { program: found.get(socket.inode!), asRoot: true })
     return undefined
   }
 
   const fail = (message: string): Result<never> => ({ ok: false, code: 'failed', message })
-  const SLOW = '서버가 제때 답하지 않아서 확인하지 못했어요. 다시 해 주세요'
   const TOO_BIG = '서버의 답이 너무 커서 이름을 읽지 못했어요'
-  const messageOf = (error: unknown): string =>
-    !(error instanceof SudoError)
-      ? SLOW
-      : error.kind === 'wrong' || error.kind === 'need-password'
-        ? '비밀번호가 틀렸거나 sudo를 쓸 수 없는 계정이에요'
-        : error.kind === 'unusable'
-          ? '이 서버의 sudo는 앱에서 쓸 수 없어요'
-          : SLOW
-
   /** [이름 보기]와 비밀번호 창이 함께 쓴다 */
   function byUser<T>(id: string, work: (server: Server, entry: Entry, at: VerifiedConnection) => Promise<Result<T>>): Promise<Result<T>> {
     const entry = entryOf(id)
@@ -362,7 +353,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
         } catch (error) {
           // 기억한 것이 더는 맞지 않는다
           if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { ok: true, value: 'password' }
-          return fail(messageOf(error))
+          return fail(sudoMessage(error))
         }
         publish(id, entry, entry.view.portsAt)
         return { ok: true, value: 'done' }
@@ -386,7 +377,7 @@ export function createPortsWatch({ servers, server: serverOf, connection, info, 
             if (!wanted()) return stopped()
             if (failure) return fail(failure)
           } catch (error) {
-            return wanted() ? fail(messageOf(error)) : stopped()
+            return wanted() ? fail(sudoMessage(error)) : stopped()
           }
           publish(id, entry, entry.view.portsAt)
           return { ok: true, value: true }

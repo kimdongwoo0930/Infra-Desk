@@ -29,7 +29,7 @@ import { createServices } from './ipc/services'
 import { watchParent } from './dev/devParent'
 import { MOCK, realDataDirs, userDataDir, useTestCipher } from './system/env'
 import { platform, shownOs } from './system/platform'
-import { watchLock, watchPower } from './system/power'
+import { watchLock, watchPower, watchScreenLock } from './system/power'
 import { probeDir, sameFolder } from './app/dataFolderCheck'
 import { APP_ID } from '../shared/config/appId'
 import { copyMaxChars } from '../shared/config/limits'
@@ -236,7 +236,10 @@ function createWindow(): void {
     if (unsaved.blocksClose(guarded(window))) event.preventDefault()
   }
   // 가리거나 접은 창은 "보고 있는 것"이 아니다
-  for (const event of ['show', 'hide', 'minimize', 'restore'] as const) window.on(event as 'show', () => services.monitorViews.visibility(id))
+  for (const event of ['show', 'hide', 'minimize', 'restore'] as const) window.on(event as 'show', () => {
+    services.monitorViews.visibility(id)
+    services.containerViews.visibility(id)
+  })
   window.on('close', block)
   // Windows의 로그아웃·종료
   window.on('query-session-end', (event) => {
@@ -263,6 +266,7 @@ app.on('web-contents-created', (_event, contents) => {
     services.data.keys.cancelAdd(id)
     services.terminals.closeOwner(id)
     services.monitorViews.closeOwner(id)
+    services.containerViews.closeOwner(id)
     services.transfers.lookCancelAll()
   }
   contents.on('did-start-navigation', (details) => {
@@ -312,6 +316,8 @@ void app.whenReady().then(() => {
     }
   )
   if (adminForgetOnLock) watchLock(services.files.forgetAdmin)
+  // 컨테이너의 관리자 통로는 설정과 관계없이 잠그면 닫는다
+  watchScreenLock(services.monitorPower.lockScreen, services.monitorPower.unlockScreen)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

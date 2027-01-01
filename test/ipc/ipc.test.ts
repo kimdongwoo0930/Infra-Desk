@@ -14,6 +14,7 @@ import { testCipher } from '../../src/main/store/testCipher'
 import { INVOKE } from '../../src/shared/bridge/bridge'
 import { quitChannels } from '../../src/main/quit/channels'
 import { monitorChannels, portChannels } from '../../src/main/ipc/monitorHandlers'
+import { containerChannels } from '../../src/main/ipc/containerHandlers'
 import { transferChannels } from '../../src/main/ipc/transferHandlers'
 import { tempDir } from '../helpers/temp'
 
@@ -71,7 +72,7 @@ const good = {
 }
 
 test('모든 채널에 처리하는 곳이 있다', () => {
-  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null, async () => null)), ...Object.keys(quitChannels({} as never)), ...Object.keys(monitorChannels({} as never, 1)), ...Object.keys(portChannels(() => undefined, (_id): _id is string => true))]
+  const channels = [...Object.keys(setup().handlers), ...Object.keys(terminalChannels({} as never, 1)), ...Object.keys(screenChannels({} as never)), ...Object.keys(fileChannels({} as never, {} as never)), ...Object.keys(transferChannels({} as never, {} as never, async () => null, async () => null)), ...Object.keys(quitChannels({} as never)), ...Object.keys(monitorChannels({} as never, 1)), ...Object.keys(containerChannels({} as never, 1)), ...Object.keys(portChannels(() => undefined, (_id): _id is string => true))]
   assert.deepEqual(channels.sort(), Object.values(INVOKE).sort())
 })
 
