@@ -397,7 +397,8 @@ test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안�
     const watch = { view: () => (list.state === 'ok' ? list : {}), shell: () => reader.shell() } as unknown as ContainersWatch
     const shells = createContainerShells({ watch: () => watch, admin })
     const server = { id: 'a', name: 'distro', host: '127.0.0.1', port: Number(SERVER_PORT), user } as Server
-    for (const name of ['idr-bash', 'idr-run', 'idr-noshell']) {
+    // 남는 것은 가끔이라 계정마다 bash는 다섯 번 닫는다
+    for (const name of ['idr-bash', 'idr-bash', 'idr-bash', 'idr-bash', 'idr-bash', 'idr-run', 'idr-noshell']) {
       const got = await shells.open(server, connection, byName(list, name).id, { cols: 80, rows: 24 }, () => true)
       assert.ok('channel' in got, `${user} ${name}: ${'problem' in got ? got.problem : 'refused'}`)
       let text = ''
@@ -414,6 +415,14 @@ test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안�
       got.channel.write('echo idr-$((40+2)) ${BASH_VERSION:+bash}; sleep 500 &\n')
       assert.ok(await untilTrue(() => /idr-42/.test(text)), `${user} ${name}: ${JSON.stringify(text)}`)
       assert.equal(/idr-42 bash/.test(text), name === 'idr-bash', JSON.stringify(text))
+      // Ctrl+P(앞 명령)가 docker의 떼기 글쇠로 먹히지 않고 한 번에 간다
+      if (name === 'idr-bash') {
+        got.channel.write('echo idr-$((1+1))-p\n')
+        assert.ok(await untilTrue(() => /idr-2-p/.test(text)), JSON.stringify(text))
+        const before = text.split('idr-2-p').length
+        got.channel.write('\x10\n')
+        assert.ok(await untilTrue(() => text.split('idr-2-p').length > before), `Ctrl+P: ${JSON.stringify(text.slice(-400))}`)
+      }
       // 비밀번호와 sudo의 물음은 화면에 없다
       assert.ok(!text.includes(SUDO_PASSWORD) && !text.includes('infradesk'), JSON.stringify(text))
       assert.ok(inside(name).length >= 1, inside(name).join('\n'))

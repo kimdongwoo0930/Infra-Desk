@@ -6,3 +6,6 @@ export const shQuoted = (value: string): string => `'${value.replaceAll("'", `'\
  * 그 셋은 따옴표 밖에 \로 적는다. 어느 셸에서나 같은 뜻이다
  */
 export const typedQuoted = (value: string): string => `'${value.replace(/['\\!]/g, (c) => `'\\${c}'`)}'`
+
+/** 둘로 나눠 적는다: 서버가 xtrace나 verbose로 셸이 도는 글을 찍어도 우리가 기다리는 표시가 그대로 나오지 않게 */
+export const shSplit = (value: string): string => `${shQuoted(value.slice(0, value.length >> 1))}${shQuoted(value.slice(value.length >> 1))}`

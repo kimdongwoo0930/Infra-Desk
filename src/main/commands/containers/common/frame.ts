@@ -21,7 +21,7 @@ const asRoot = ({ id }: DockerPlaces): string => [
  * limited 명령…: 서버에서 정한 초가 지나면 끝낸다. 데몬이 매달리면 docker도 멈춘다.
  * timeout이 없는 서버(맥)는 perl로. docker(Go)는 SIGALRM을 흘려보내서 alarm만 걸고 exec해서는 끝나지 않는다
  */
-const limited = ({ limitSec = containerServerTimeoutSec }: DockerPlaces): string => {
+export const limited = ({ limitSec = containerServerTimeoutSec }: DockerPlaces): string => {
   const watch = '$t=shift; $p=fork; exit 1 unless defined $p; unless($p){exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "KILL",$p}; alarm $t; waitpid $p,0; exit($?&127 ? 124 : $?>>8)'
   return `limited() { if command -v timeout >/dev/null 2>&1; then timeout ${limitSec} "$@"; elif command -v perl >/dev/null 2>&1; then perl -e ${shQuoted(watch)} ${limitSec} "$@"; else "$@"; fi; }`
 }
@@ -51,10 +51,12 @@ export const scriptOf = (places: DockerPlaces, lines: readonly string[]): string
  * 맥의 ACL은 보지 않는다: ACL을 줄 수 있는 것은 주인이나 root라 우리가 믿는 계정이 일부러 연 경우뿐이다.
  * 마지막이 실행할 수 있는 파일이어야 한다. '..'은 바로 가기를 풀고 난 자리에서 올라간다
  */
-export function trusted({ owners, above }: DockerPlaces): string[] {
-  const mine = owners.filter((uid) => Number.isSafeInteger(uid) && uid >= 0).join('|')
+export function trusted({ owners, above }: DockerPlaces, { name = 'trusted', also = '', last = '[ -f "$cur" ] && [ -x "$cur" ]' } = {}): string[] {
+  // also: 글에서 정한 계정(로그인한 계정)의 것도 되게. 셸의 말 그대로 넣는다
+  const mine = [...owners.filter((uid) => Number.isSafeInteger(uid) && uid >= 0), ...(also ? [also] : [])].join('|')
+  const own = `${name}_own`
   return [
-    'own() {',
+    `${own}() {`,
     above === undefined ? '' : `case ${shQuoted(`${above}/`)} in "\${1%/}/"*) return 0 ;; esac`,
     'set -- $(ls -ldn "$1" 2>/dev/null)',
     '[ $# -ge 3 ] || return 1',
@@ -62,9 +64,9 @@ export function trusted({ owners, above }: DockerPlaces): string[] {
     // 여섯째 글자는 group, 아홉째는 남이 쓰기
     'case $1 in ?????w*|????????w*) return 1 ;; esac',
     '}',
-    'trusted() {',
+    `${name}() {`,
     'rest=${1#/}; cur=; hops=0',
-    'own / || return 1',
+    `${own} / || return 1`,
     'while [ -n "$rest" ]; do',
     'part=${rest%%/*}; case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac',
     'case $part in ""|.) continue ;; ..) cur=${cur%/*}; continue ;; esac',
@@ -75,10 +77,10 @@ export function trusted({ owners, above }: DockerPlaces): string[] {
     'case $to in /*) cur=; rest=${to#/}${rest:+/$rest} ;; *) rest=$to${rest:+/$rest} ;; esac',
     'continue',
     'fi',
-    'own "$next" || return 1',
+    `${own} "$next" || return 1`,
     'cur=$next',
     'done',
-    '[ -f "$cur" ] && [ -x "$cur" ]',
+    last,
     '}'
   ].filter(Boolean)
 }

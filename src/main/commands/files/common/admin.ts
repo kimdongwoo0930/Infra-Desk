@@ -1,7 +1,7 @@
 // 관리자 권한(sudo)에 보내는 글. 맥과 리눅스가 같고 sftp-server의 자리만 다르다.
 // sudo는 이름이나 절대 경로를 받는다(시험은 가짜의 절대 경로를 넘긴다). 비밀번호는 어떤 글에도 넣지 않는다
 import type { Script } from '../../run'
-import { shQuoted } from '../../quote'
+import { shQuoted, shSplit } from '../../quote'
 import { LINUX_SFTP_SERVERS } from '../linux/sftpServer'
 import { MAC_SFTP_SERVERS } from '../mac/sftpServer'
 
@@ -58,7 +58,7 @@ export interface Marks {
 /** stay: sudo를 띄운 셸이 남아 기다린다. root의 글은 그 셸의 번호를 $1로 받는다 */
 export const asRoot = (sudo: string, marks: Marks, then: string, stay = false): string => {
   const { find, program } = sudoOf(sudo)
-  const inner = `${ROOT_PATH}; printf '%s' ${shQuoted(marks.started)}; ${then}`
+  const inner = `${ROOT_PATH}; printf '%s' ${shSplit(marks.started)}; ${then}`
   // 서버가 SHELLOPTS=xtrace를 주면 셸이 도는 글을 stderr에 찍는다. 물음이 그대로 찍히면 sudo가 묻지 않았는데 비밀번호를
   // 보내게 돼서, 물음은 둘로 나눠 적고 sudo를 부르기 전에 끈다
   const half = marks.prompt.length >> 1

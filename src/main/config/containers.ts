@@ -85,3 +85,16 @@ export const containersMinGapMs = 2_000
 
 /** sudo로 연 컨테이너 셸이 끊겼는지(바깥 셸이 살아 있는지) 보는 간격 */
 export const containerShellWatchSec = 1
+
+/** compose 재배포를 이 PC가 기다리는 시간. 넘으면 '끝났는지 몰라요'. 서버의 compose는 끝까지 간다 */
+export const containerComposeTimeoutMs = 30 * 60_000
+/** 결과에 남기는 출력의 줄 수와 한 줄의 글자 수 */
+export const containerComposeLinesMax = 500
+export const containerComposeLineMaxChars = 500
+/** 화면에 출력을 다시 보내는 가장 짧은 간격 */
+export const containerComposePushMs = 200
+/** 따라 읽는 쪽이 사라졌을 때 서버가 임시 파일을 지우기까지(초) */
+export const containerComposeKeepSec = 60
+
+/** 끊긴 뒤 남은 셸을 끝내는 exec를 기다리는 초 */
+export const containerShellEndSec = 20

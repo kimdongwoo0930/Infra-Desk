@@ -44,6 +44,8 @@ case $1 in
     # -it가 아니면 끊긴 뒤에 남은 셸을 끝내는 것
     [ "$2" = -it ] || exit 0
     echo $$ >> "$box/exec-pid"
+    # 터미널이 끊겨도 모르는 docker: HUP을 무시하고 입력을 읽지 않는다
+    has deaf && { trap '' HUP; echo 'box deaf'; exec sleep 8; }
     if [ -t 0 ]; then echo "box tty $4"; else echo 'box no-tty'; fi
     while IFS= read -r line; do case $line in exit) exit 3 ;; esac; echo "got $line"; done ;;
   stats) if has stats; then cat "$box/stats"; fi ;;

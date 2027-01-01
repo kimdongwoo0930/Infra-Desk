@@ -68,7 +68,7 @@ test('일반 권한: tty가 있는 docker exec이고, exit하면 채널이 끝�
   await heard.closed
   assert.equal(heard.code(), 3)
   const call = docker.calls().find((line) => line.includes(' exec '))!
-  assert.match(call, new RegExp(`^user\\|.*exec -it -e TERM=xterm-256color -e IDR_SHELL=[0-9a-f]{32} ${ID(1)} sh -c `))
+  assert.match(call, new RegExp(`^user\\|.*exec -it --detach-keys=ctrl-@,ctrl-\\^,ctrl-_,ctrl-@ -e TERM=xterm-256color -e IDR_SHELL=[0-9a-f]{32} ${ID(1)} sh -c `))
   // exit으로 끝난 것은 더 하지 않는다
   assert.equal(docker.calls().filter((line) => line.includes(' exec ')).length, 1)
 })
@@ -130,6 +130,20 @@ test('sudo가 HUP을 안으로 전하지 않아도(sudo-rs) 바깥 셸이 없어
   assert.ok('channel' in got, 'problem' in got ? got.problem : 'refused')
   const heard = listen(got.channel)
   await heard.until('box ')
+  got.channel.close()
+  const calls = () => docker.calls().filter((line) => line.includes(' exec '))
+  for (let i = 0; i < 500 && calls().length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls().length, 2, calls().join('\n'))
+  assert.match(calls()[1]!, new RegExp(`exec ${ID(1)} sh -c for p in /proc/`))
+})
+
+test('일반 권한: docker가 끊긴 것을 몰라도 터미널이 없어진 것을 보고 끝낸다', { skip }, async (t) => {
+  const { open, docker } = await ready(t, { mode: 'nopasswd' }, false)
+  docker.put('deaf')
+  const got = await open()
+  assert.ok('channel' in got)
+  const heard = listen(got.channel)
+  await heard.until('box deaf')
   got.channel.close()
   const calls = () => docker.calls().filter((line) => line.includes(' exec '))
   for (let i = 0; i < 500 && calls().length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10))
