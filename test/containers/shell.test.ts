@@ -19,7 +19,9 @@ test('번호가 16진수 64자가 아니면 글을 만들지 않고, sudo에게�
     assert.throws(() => containerShellAsRoot('sudo', '/usr/bin/docker', places, id, marks))
   }
   const { script } = containerShellAsRoot('sudo', '/usr/bin/docker', places, ID(1), marks)
-  const launch = script.split('\n').find((line) => line.startsWith('exec '))!
+  const launch = script.split('\n').find((line) => line.includes(' -S -p '))!
+  // 바깥 셸은 남아 있어야 한다(exec하지 않는다)
+  assert.doesNotMatch(launch, /^exec /)
   assert.match(launch, /unset DOCKER_HOST/)
   assert.match(launch, /unix:\/\/\/var\/run\/docker\.sock/)
   assert.doesNotMatch(launch, /trusted|own\(\)/)
@@ -117,6 +119,21 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.match(calls()[1]!, new RegExp(`exec ${ID(1)} sh -c for p in /proc/.*IDR_SHELL=${mark}`))
   })
 }
+
+test('sudo가 HUP을 안으로 전하지 않아도(sudo-rs) 바깥 셸이 없어진 것을 보고 끝낸다', { skip }, async (t) => {
+  const { open, docker, sudo } = await ready(t, { mode: 'nopasswd' }, true)
+  // HUP을 무시하고, 터미널이 닫혀도 끝나지 않는 입력을 주는 sudo
+  sudo.set('deaf')
+  const got = await open()
+  assert.ok('channel' in got, 'problem' in got ? got.problem : 'refused')
+  const heard = listen(got.channel)
+  await heard.until('box ')
+  got.channel.close()
+  const calls = () => docker.calls().filter((line) => line.includes(' exec '))
+  for (let i = 0; i < 500 && calls().length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls().length, 2, calls().join('\n'))
+  assert.match(calls()[1]!, new RegExp(`exec ${ID(1)} sh -c for p in /proc/`))
+})
 
 test('비밀번호를 받은 지 오래되면 열려 있는 로그도 닫는다', { skip }, async (t) => {
   const { reader, sudo, docker } = await ready(t, { mode: 'password', admin: { maxMs: 1500 } }, true)

@@ -2,6 +2,7 @@
 // 시작 표시 앞의 글(로그인 셸의 말, sudo의 물음)은 화면에 보내지 않는다. tmux를 쓰지 않는다.
 // docker는 exec를 띄운 쪽이 끊겨도 컨테이너 안의 셸을 남긴다. 그래서 터미널이 끊긴 것(HUP)을 받으면 그 셸을 끝낸다
 import { randomBytes } from 'node:crypto'
+import { containerShellWatchSec } from '../../../config/containers'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import { asRoot, type Marks } from '../../files/common/admin'
@@ -22,20 +23,42 @@ const check = (id: string): void => {
 const ending = (mark: string): string => `for p in /proc/[0-9]*; do tr '\\0' '\\n' < "$p/environ" 2>/dev/null | grep -qx ${shQuoted(`IDR_SHELL=${mark}`)} && kill -HUP "\${p#/proc/}" 2>/dev/null; done`
 
 /**
+ * sudo로 연 셸을 지켜보는 글. sudo-rs는 터미널이 끊긴 것(HUP)을 안으로 전하지 않아서 신호를 기다리지 않는다.
+ * sudo를 띄운 바깥 셸(로그인 계정의 것, 끊기면 죽는다. 번호는 $1)이 없어졌으면 컨테이너 안의 셸을 끝내고,
+ * 그래도 남은 docker(인자에 표시가 있다)를 끝낸다. 셸이 exit로 끝났으면 TERM을 받고 그만둔다
+ */
+function watching(call: string, id: string, mark: string): string {
+  return [
+    `trap 'kill "$s" 2>/dev/null; exit 0' TERM`,
+    "trap '' HUP INT",
+    `while kill -0 "$1" 2>/dev/null; do sleep ${containerShellWatchSec} & s=$!; wait "$s"; done`,
+    "trap '' TERM",
+    `${call} ${id} sh -c ${shQuoted(ending(mark))}`,
+    'sleep 1',
+    `for p in /proc/[0-9]*; do tr '\\0' '\\n' < "$p/cmdline" 2>/dev/null | grep -qx ${shQuoted(`IDR_SHELL=${mark}`)} && kill "\${p#/proc/}" 2>/dev/null; done`
+  ].join('; ')
+}
+
+/**
  * 컨테이너의 셸을 띄우고 기다린다. 끊겨서 끝났으면 남은 셸을 끝낸다. sudo가 이 프로세스 묶음을 마저 죽여도 돌게
  * setsid가 있으면 따로 띄운다
  */
-function session(docker: string, host: string, id: string): string[] {
+function session(docker: string, host: string, id: string, watched = false): string[] {
   const mark = randomBytes(16).toString('hex')
   const call = `${docker} -H ${host} exec`
+  // sudo가 프로세스 묶음을 죽여도 남게 setsid가 있으면 따로 띄운다
+  const watch = watched ? ['idr_s=', 'command -v setsid >/dev/null 2>&1 && idr_s=setsid', `$idr_s /bin/sh -c ${shQuoted(watching(call, id, mark))} idr "$1" </dev/null >/dev/null 2>&1 & idr_w=$!`] : []
   return [
     'idr_hup=',
     "trap 'idr_hup=1' HUP TERM",
+    ...watch,
     `${call} -it -e TERM=${TERM} -e IDR_SHELL=${mark} ${id} sh -c ${shQuoted(INSIDE)}`,
     'idr_rc=$?',
     'idr_s=',
     'command -v setsid >/dev/null 2>&1 && idr_s=setsid',
     `if [ -n "$idr_hup" ]; then ( trap '' HUP TERM INT; exec $idr_s ${call} ${id} sh -c ${shQuoted(ending(mark))} ) </dev/null >/dev/null 2>&1 & fi`,
+    // 바깥 셸이 살아 있으면 보통의 끝이다. 끊긴 것이면 지켜보는 쪽이 마저 한다
+    ...(watched ? [`[ -z "$idr_hup" ] && kill -0 "$1" 2>/dev/null && kill "$idr_w" 2>/dev/null`] : []),
     'exit $idr_rc'
   ]
 }
@@ -62,10 +85,10 @@ export function containerShellAsRoot(sudo: string, docker: string, places: Docke
     'unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION',
     'DOCKER_CONFIG=/var/empty/infradesk-none',
     'export DOCKER_CONFIG',
-    ...session(shQuoted(docker), shQuoted(`unix://${places.rootSocket}`), id)
+    ...session(shQuoted(docker), shQuoted(`unix://${places.rootSocket}`), id, true)
   ].join('; ')
   return {
     ...meta,
-    script: ['set -f', 'PATH="$PATH:/usr/bin:/bin"', ...trusted(places), `d=${shQuoted(docker)}`, ...rootMayRun(places), refuse(marks.started), asRoot(sudo, marks, root)].join('\n')
+    script: ['set -f', 'PATH="$PATH:/usr/bin:/bin"', ...trusted(places), `d=${shQuoted(docker)}`, ...rootMayRun(places), refuse(marks.started), asRoot(sudo, marks, root, true)].join('\n')
   }
 }

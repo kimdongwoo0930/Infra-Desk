@@ -15,8 +15,9 @@ case $ID in
     ;;
   rocky)
     # perl은 있고 Time::HiRes 모듈이 없는 서버. 로그를 덜어 내지 않고 그대로 읽는지 본다(containers.test.ts)
-    # 뒤의 셋은 다른 시험의 perl 글이 쓰는 것(mkfifo, glob, 소켓)
-    dnf install -y -q openssh-server sudo perl-interpreter perl-POSIX perl-File-Glob perl-Socket passwd >/dev/null
+    # 뒤의 둘은 다른 시험의 perl 글이 쓰는 것(mkfifo, 소켓). glob은 perl-interpreter에 따라온다
+    dnf install -y -q openssh-server sudo perl-interpreter perl-POSIX perl-Socket passwd >/dev/null
+    perl -MFile::Glob -MPOSIX -MSocket -e 1
     perl -MTime::HiRes -e 1 2>/dev/null && echo 'Time::HiRes가 같이 깔렸음' || echo 'Time::HiRes 없음'
     ;;
   fedora) dnf install -y -q openssh-server sudo perl passwd >/dev/null ;;

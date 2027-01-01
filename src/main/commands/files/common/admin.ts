@@ -55,14 +55,16 @@ export interface Marks {
  * -S는 비밀번호를 표준 입력에서 읽게, -p는 물음을 우리 글로.
  * 로그인 셸의 표준 입력이 채널로 남아야 해서 run.ts의 openStdinScript로 보낸다
  */
-export const asRoot = (sudo: string, marks: Marks, then: string): string => {
+/** stay: sudo를 띄운 셸이 남아 기다린다. root의 글은 그 셸의 번호를 $1로 받는다 */
+export const asRoot = (sudo: string, marks: Marks, then: string, stay = false): string => {
   const { find, program } = sudoOf(sudo)
   const inner = `${ROOT_PATH}; printf '%s' ${shQuoted(marks.started)}; ${then}`
   // 서버가 SHELLOPTS=xtrace를 주면 셸이 도는 글을 stderr에 찍는다. 물음이 그대로 찍히면 sudo가 묻지 않았는데 비밀번호를
   // 보내게 돼서, 물음은 둘로 나눠 적고 sudo를 부르기 전에 끈다
   const half = marks.prompt.length >> 1
   const prompt = `${shQuoted(marks.prompt.slice(0, half))}${shQuoted(marks.prompt.slice(half))}`
-  return ['set +x', ...find, `exec ${program} -k -S -p ${prompt} -- /bin/sh -c ${shQuoted(inner)}`].join('\n') + '\n'
+  const call = `${program} -k -S -p ${prompt} -- /bin/sh -c ${shQuoted(inner)}`
+  return ['set +x', ...find, ...(stay ? [`${call} idr "$$"`, 'exit $?'] : [`exec ${call}`])].join('\n') + '\n'
 }
 
 /** sftp-server를 root로. path는 SFTP_SERVERS의 것만 */

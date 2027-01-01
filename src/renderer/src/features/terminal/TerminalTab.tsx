@@ -1,4 +1,5 @@
 // 터미널 탭 하나: 위 줄(어느 서버의 무엇인지), 터미널, 연결 중·끊김·끝남의 안내
+import { revealed } from '../../../../shared/rules/text'
 import { CircleAlert, Copy, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { InstallResult, Server, ServerStatus, TerminalChannel, TerminalEnd, TerminalMode, TerminalStart, TerminalState } from '../../../../shared/models'
@@ -120,7 +121,8 @@ export function TerminalTab({ server, tabId, support, active }: { server: Server
       <div className="flex h-[34px] flex-none items-center gap-2.5 border-b border-line pr-3 pl-4">
         <StatusDot status={dot} label={dotLabel} />
         <span title={who.host} className="truncate font-mono text-small">
-          {who.text}
+          {/* 컨테이너 셸은 어느 컨테이너 안인지가 먼저다 */}
+          {started?.box ? `${revealed(started.box.name)} · ${server.name}` : who.text}
         </span>
         {/* 말풍선은 오른쪽: 위의 탭 이름과 아래의 터미널 첫 줄을 가리지 않는다 */}
         {badge && (

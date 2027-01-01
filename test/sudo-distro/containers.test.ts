@@ -432,6 +432,8 @@ test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안�
     got.channel.resume()
     got.channel.write('exit\n')
     assert.ok(await untilTrue(() => closed))
+    // 지켜보던 것도 남지 않는다
+    assert.ok(await untilTrue(() => clients().length === 0), clients().join(' | '))
     assert.ok(!JSON.stringify(logged).includes(SUDO_PASSWORD))
     admin.forgetAll()
   }

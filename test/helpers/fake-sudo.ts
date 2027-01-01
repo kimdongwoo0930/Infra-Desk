@@ -26,6 +26,8 @@ export type SudoMode =
   | 'noisy'
   /** 묻는 도중에 죽는다 */
   | 'dies'
+  /** 묻지 않고, 터미널이 끊긴 것(HUP)을 안에 전하지 않는다(sudo-rs) */
+  | 'deaf'
 
 const SCRIPT = `dir=\${0%/*}
 mode=$(cat "$dir/mode")
@@ -48,6 +50,7 @@ done
 case $mode in
   requiretty) echo 'sudo: sorry, you must have a tty to run sudo' >&2; exit 1 ;;
   nopasswd) exec "$@" ;;
+  deaf) { [ -n "$n" ] || [ ! -t 0 ]; } && exec "$@"; trap '' HUP; sleep 8 | "$@"; exit ;;
   cached) [ -n "$k" ] || exec "$@" ;;
 esac
 if [ -n "$n" ]; then echo 'sudo: a password is required' >&2; exit 1; fi

@@ -82,3 +82,6 @@ export const containersIdleCloseMs = 60_000
 export const containersRecheckMs = 60_000
 /** 돌아왔을 때 앞의 읽기에서 이만큼은 지나야 다시 읽는다(ms) */
 export const containersMinGapMs = 2_000
+
+/** sudo로 연 컨테이너 셸이 끊겼는지(바깥 셸이 살아 있는지) 보는 간격 */
+export const containerShellWatchSec = 1
