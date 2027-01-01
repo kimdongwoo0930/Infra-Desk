@@ -1,6 +1,7 @@
 // 개발 메뉴의 상태 전환. api/index.ts가 개발 실행에서만 부른다
 import type { DevScenario } from '../../../shared/config/dev'
 import { abortChecks, AUTH_FAILURE } from './check'
+import { CONTAINER_CASES } from './containers'
 import { tailscaleChannel } from './importFrom'
 import { firstRead } from './servers'
 import { KEY_BLOCKS, KNOWN_HOSTS, makeDetail, seedAuthFailServer, seedGroups, unreachable } from './seed'
@@ -49,6 +50,15 @@ const apply: Record<DevScenario, (next: State) => void> = {
   'no-ssh-config': (next) => {
     emptied(next)
     next.sshConfigMissing = true
+  },
+  // 경우마다 서버 하나씩. 컨테이너 탭을 열어 본다
+  containers: (next) => {
+    next.groups.push({ id: 'containers', name: '컨테이너 경우', order: next.groups.length, isDefault: false, collapsed: false })
+    CONTAINER_CASES.forEach(({ id, name }, order) => {
+      next.servers.push({ ...next.servers[1]!, id, name, groupId: 'containers', order, host: id, user: 'ubuntu' })
+      next.statuses[id] = { kind: 'connected', since: Date.now() }
+      next.details[id] = makeDetail(id, Date.now())
+    })
   },
   'first-run': (next) => {
     emptied(next)

@@ -351,6 +351,7 @@ function applyScreen({ view, servers, terminals, after, suspect, monitoringRange
     const back: Record<ScreenTabKind, (id: string) => ServerTab | undefined> = {
       edit: (id) => ({ id, kind: 'edit' }),
       monitoring: (id) => (features.metrics ? { id, kind: 'monitoring' } : undefined),
+      containers: (id) => (features.containers ? { id, kind: 'containers' } : undefined),
       file: (id) => (features.editor ? { id, kind: 'file', path: fileTabPath(id)!, dirty: false } : undefined),
       terminal: (id) => ({ id, kind: 'terminal', title: `터미널 ${tabNoOf(id)}`, state: 'lost', tmux: terminals[serverId]?.[id]?.tmux === true, restored: { after, waiting: true } })
     }

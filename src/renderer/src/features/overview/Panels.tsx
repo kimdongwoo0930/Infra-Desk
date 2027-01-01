@@ -10,14 +10,16 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { cx } from '../../components/ui/cx'
 import { Skeleton } from '../../components/ui/Skeleton'
-import { StatusDot } from '../../components/ui/StatusDot'
 import { Tip } from '../../components/ui/Tip'
 import { UsageBar } from '../../components/ui/UsageBar'
-import { clock, duration, monthDay, percentOf, sameDay, size } from '../../lib/format'
+import { clock, monthDay, percentOf, sameDay, size } from '../../lib/format'
 import { useOnline } from '../../lib/online'
 import { useData } from '../../stores/data'
 import { recoverFocus } from '../../lib/focus'
 import { askPorts } from '../sudo/ask'
+import { Dot, Name, State } from '../containers/parts'
+import { noticeOf, problemsFirst, runningCount } from '../containers/rules'
+import { openContainer } from '../containers/store'
 import { portsFoldRows } from '../../config/lists'
 import { inodeNoteOver } from '../../config/metrics'
 
@@ -176,54 +178,50 @@ export function PortsCard({ serverId, snapshot, stale }: { serverId: string; sna
   )
 }
 
+/** 문제가 있는 것 먼저. 한 줄을 누르면 컨테이너 탭이 그것을 고른 채 열린다 */
 export function ContainersCard({ server, view, stale: offline }: { server: Server; view: ContainersView | undefined; stale: boolean }) {
   const containers = view?.containers
-  const problem = view?.problem?.state
+  const problem = view?.problem
   const readAt = view?.readAt ?? 0
-  if (!containers && problem !== 'none' && problem !== 'denied')
+  const mac = /^mac/i.test(useData((s) => s.infos[server.id]?.os) ?? '')
+  if (!containers)
     return (
       <Card title="컨테이너">
-        <Unread />
+        {!problem ? (
+          <Unread />
+        ) : problem.state === 'denied' && problem.sudo === 'password' ? (
+          <>
+            <Empty>{noticeOf(problem, server, mac).title}</Empty>
+            <Button size="sm" className="mt-2" onClick={() => openContainer(server.id)}>
+              컨테이너 열기
+            </Button>
+          </>
+        ) : (
+          <Empty>{noticeOf(problem, server, mac).title}</Empty>
+        )}
       </Card>
     )
-  const items = containers ?? []
   // 목록이 있는데 지금은 못 읽는다
-  const stale = offline || Boolean(containers && problem)
-  const sub = stale ? '마지막 값' : items.length > 0 ? `실행 ${items.filter((c) => c.state === 'running').length} / ${items.length}` : undefined
+  const stale = offline || Boolean(problem)
+  const sub = stale ? '마지막 값' : containers.length > 0 ? `실행 ${runningCount(containers)} / ${containers.length}` : undefined
   return (
     <Card title="컨테이너" sub={sub}>
-      {!containers && problem === 'none' ? (
-        <>
-          <Empty>Docker를 찾지 못했어요</Empty>
-          <p className="mt-2 text-small text-ink-muted">설치하면 여기에 컨테이너가 보여요</p>
-        </>
-      ) : !containers ? (
-        <Empty>docker 그룹에 {server.user} 사용자가 없어서 볼 수 없어요</Empty>
-      ) : items.length === 0 ? (
+      {containers.length === 0 ? (
         <Empty>컨테이너가 없어요</Empty>
       ) : (
-        <Folded items={items} label="컨테이너">
-          {(container) => {
-            const running = container.state === 'running'
-            const up = running && !stale
-            const since = (running ? container.startedAt : (container.finishedAt ?? container.createdAt)) ?? readAt
-            const note = !running
-              ? `멈춤 · ${duration(readAt - since)} 전`
-              : stale
-                ? `${clock(readAt)} 실행 중`
-                : `${duration(readAt - since)}째`
-            return (
-              <li key={container.id} className="flex items-center gap-2.5">
-                <StatusDot status={up ? 'connected' : 'unreachable'} label={running ? '실행' : '멈춤'} decorative />
-                <span title={container.name} className={cx('min-w-0 flex-1 truncate text-body', stale && 'text-ink-secondary')}>
-                  {container.name}
-                </span>
-                <span className="flex-none text-small text-ink-muted tabular-nums">{note}</span>
-              </li>
-            )
-          }}
+        <Folded items={problemsFirst(containers)} label="컨테이너">
+          {(container) => (
+            <li key={container.id}>
+              <button type="button" onClick={() => openContainer(server.id, { id: container.id, name: container.name })} className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-sm text-left -outline-offset-2 hover:bg-surface-hover">
+                <Dot container={container} stale={stale} />
+                <Name container={container} className={cx('flex-1 text-body', stale && 'text-ink-secondary')} />
+                <State container={container} now={readAt} stale={stale} className="max-w-[60%] text-small tabular-nums" />
+              </button>
+            </li>
+          )}
         </Folded>
       )}
+      {stale && view.readAt !== undefined && <p className="mt-2 text-small text-ink-muted">{clock(view.readAt)}에 읽은 값이에요</p>}
     </Card>
   )
 }

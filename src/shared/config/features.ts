@@ -41,7 +41,7 @@ export const REAL_FEATURES: Features = {
   terminal: true,
   tmux: true,
   tmuxInstall: true,
-  containers: false
+  containers: true
 }
 
 export const ALL_FEATURES: Features = {

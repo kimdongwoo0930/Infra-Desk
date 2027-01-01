@@ -1,0 +1,19 @@
+// 앱이 켜진 동안만 기억하는 것: 서버마다 고른 컨테이너. 저장하지 않는다
+import { create } from 'zustand'
+import { openTab } from '../../stores/ui'
+import type { Picked } from './rules'
+
+export const useContainersUi = create<{ picked: Record<string, Picked> }>()(() => ({ picked: {} }))
+
+export function pick(serverId: string, picked: Picked | undefined): void {
+  useContainersUi.setState((s) => {
+    const { [serverId]: _, ...rest } = s.picked
+    return { picked: picked ? { ...rest, [serverId]: picked } : rest }
+  })
+}
+
+/** 개요의 카드에서 누른 것: 컨테이너 탭을 그것을 고른 채 연다 */
+export function openContainer(serverId: string, picked?: Picked): void {
+  if (picked) pick(serverId, picked)
+  openTab(serverId, 'containers')
+}

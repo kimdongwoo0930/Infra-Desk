@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { EmptyState } from '../components/ui/EmptyState'
 import { ToastStack, useToasts } from '../components/ui/Toast'
 import { AddServer } from '../features/add-server/AddServer'
+import { Containers } from '../features/containers/Containers'
 import { EditServer } from '../features/edit-server/EditServer'
 import { openEdit } from '../features/edit-server/store'
 import { AskDialog } from '../features/editor/AskDialog'
@@ -271,7 +272,7 @@ export function AppShell() {
             {server && tabsOf(tabs, server.id).activeId === 'edit' && <EditServer key={server.id} server={server} />}
             {server && <ActiveFile key={`file:${server.id}`} server={server} />}
             {server && <ActiveMonitoring server={server} />}
-            {server && <NotYet serverId={server.id} />}
+            {server && <ActiveContainers server={server} />}
             {terminalSupport && <Terminals support={terminalSupport} />}
           </main>
           {/* 알림창은 가운데 작업 영역 오른쪽 아래. 파일 패널을 가리지 않는다 */}
@@ -391,14 +392,15 @@ function ActiveMonitoring({ server }: { server: Server }) {
   return <Monitoring key={server.id} server={server} />
 }
 
-/** 아직 만들지 않은 탭 */
-function NotYet({ serverId }: { serverId: string }) {
-  const kind = useUi((s) => {
-    const { tabs, activeId } = tabsOf(s.tabs, serverId)
-    return tabs.find((t) => t.id === activeId)?.kind
+/** 고른 탭이 컨테이너면 */
+function ActiveContainers({ server }: { server: Server }) {
+  const on = useUi((s) => {
+    const { tabs, activeId } = tabsOf(s.tabs, server.id)
+    return tabs.find((t) => t.id === activeId)?.kind === 'containers'
   })
-  if (kind !== 'containers') return null
-  return <EmptyState title="아직 할 수 없어요" />
+  if (!on) return null
+  if (!features.containers) return <EmptyState title="아직 할 수 없어요" />
+  return <Containers key={server.id} server={server} />
 }
 
 function RemoveServerDialog({ serverId, onRemoved }: { serverId: string | null; onRemoved: (name: string) => void }) {

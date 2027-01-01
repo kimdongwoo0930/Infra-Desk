@@ -14,7 +14,7 @@ export interface SaveTarget {
 /** 열기와 저장이 아닌 파일 일 */
 export type WorkVerb = 'create' | 'rename' | 'paste' | 'delete'
 /** 창이 말하는 일. 전송도 같은 창이다 */
-export type AdminVerb = WorkVerb | 'upload' | 'download' | 'ports'
+export type AdminVerb = WorkVerb | 'upload' | 'download' | 'ports' | 'containers'
 
 export interface TransferTarget {
   /** 창의 표에 적는 것. 업로드는 올릴 곳 하나, 다운로드는 받을 것들 */
@@ -42,8 +42,8 @@ export type SudoAsk = {
   transfer?: TransferTarget
   /** [빼고 다운로드] */
   without?: () => void
-  /** 비밀번호를 파일이 아닌 곳에 건넨다(열린 포트의 이름) */
-  unlock?: (password: string) => Promise<Result<true>>
+  /** 비밀번호를 파일이 아닌 곳에 건넨다(열린 포트의 이름, 컨테이너) */
+  unlock?: (password: string) => Promise<Result<unknown>>
   done: (ok: boolean) => void
 }
 
@@ -153,6 +153,31 @@ export function askPorts(serverId: string): Promise<void> {
       })
     })
   })
+  line = mine.catch(() => {})
+  return line as Promise<void>
+}
+
+/** 컨테이너 탭의 [비밀번호 입력]. 끝나면(닫으면) 돌아온다 */
+export function askContainers(serverId: string): Promise<void> {
+  const mine = line.then(
+    () =>
+      new Promise<void>((resolve) => {
+        useSudo.setState({
+          asking: {
+            serverId,
+            path: '',
+            needsPassword: true,
+            work: 'containers',
+            unlock: (password) => api.containers.unlock(serverId, password),
+            done: (ok) => {
+              useSudo.setState({ asking: null })
+              if (!ok) void api.containers.cancel(serverId).catch(() => {})
+              resolve()
+            }
+          }
+        })
+      })
+  )
   line = mine.catch(() => {})
   return line as Promise<void>
 }

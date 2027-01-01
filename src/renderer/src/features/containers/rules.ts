@@ -1,0 +1,223 @@
+// 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
+import type { Container, ContainerPort, ContainersView, ContainerUsage } from '../../../../shared/models/containers'
+import { judgeContainer } from '../../../../shared/rules/containers'
+import { duration, size } from '../../lib/format'
+import { compareNames } from '../../lib/fileOrder'
+import { portsShownMax } from '../../config/lists'
+
+export interface Stack {
+  /** compose 프로젝트 이름. 따로 띄운 것은 없다 */
+  project?: string
+  title: string
+  /** compose 파일의 경로. 여럿이면 첫 번째부터 */
+  files: string[]
+  containers: Container[]
+}
+
+export const ALONE = '따로 띄운 컨테이너'
+
+const byName = (a: Container, b: Container): number => compareNames(a.name, b.name) || compareNames(a.id, b.id)
+
+/** 스택은 이름 차례, 따로 띄운 것은 맨 아래. 읽는 차례와 상태에 따라 바뀌지 않는다 */
+export function stacksOf(containers: readonly Container[]): Stack[] {
+  const projects = new Map<string, Container[]>()
+  const alone: Container[] = []
+  for (const one of containers) {
+    const project = one.compose?.project
+    if (project === undefined) alone.push(one)
+    else projects.set(project, [...(projects.get(project) ?? []), one])
+  }
+  const stacks: Stack[] = [...projects]
+    .sort(([a], [b]) => compareNames(a, b))
+    .map(([project, members]) => {
+      const sorted = members.sort(byName)
+      // 한 번 실행한 것의 라벨은 다를 수 있어 서비스의 것을 먼저
+      const from = sorted.find((c) => !c.compose!.oneoff && c.compose!.configFiles.length > 0) ?? sorted.find((c) => c.compose!.configFiles.length > 0)
+      return { project, title: project, files: from?.compose!.configFiles ?? [], containers: sorted }
+    })
+  if (alone.length > 0) stacks.push({ title: ALONE, files: [], containers: alone.sort(byName) })
+  return stacks
+}
+
+/** 홈 아래는 ~로. 홈의 자리는 계정 이름으로 안다 */
+export function tilde(path: string, user: string): string {
+  const homes = user === 'root' ? ['/root'] : [`/home/${user}`, `/Users/${user}`]
+  const home = homes.find((one) => path.startsWith(`${one}/`))
+  return home ? `~${path.slice(home.length)}` : path
+}
+
+export const isProblem = (c: Container): boolean => judgeContainer(c).kind === 'problem'
+
+export const problemCount = (containers: readonly Container[]): number => containers.filter(isProblem).length
+
+export const runningCount = (containers: readonly Container[]): number => containers.filter((c) => c.state === 'running').length
+
+/** 문제만 보기: 문제가 없는 스택은 빠진다 */
+export function onlyProblems(stacks: readonly Stack[]): Stack[] {
+  return stacks.map((stack) => ({ ...stack, containers: stack.containers.filter(isProblem) })).filter((stack) => stack.containers.length > 0)
+}
+
+/** 문제가 있는 것 먼저, 그다음 이름 차례(개요의 카드) */
+export const problemsFirst = (containers: readonly Container[]): Container[] => [...containers].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || byName(a, b))
+
+const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : `${label} · ${duration(now - at)} 전`)
+
+/** 상태 한 줄. now는 값을 읽은 때 */
+export function stateText(c: Container, now: number): string {
+  const verdict = judgeContainer(c)
+  if (verdict.kind === 'problem') {
+    if (verdict.why === 'unhealthy') return '헬스체크 실패'
+    if (verdict.why === 'restarting') return '재시작 반복 중'
+    if (verdict.why === 'oom') return ago('메모리 부족으로 꺼짐', c.finishedAt, now)
+    if (verdict.why === 'exit-code') return ago(`오류로 꺼짐 (${c.exitCode})`, c.finishedAt, now)
+    return '망가짐'
+  }
+  if (verdict.kind === 'running') {
+    if (c.health === 'starting') return '헬스체크 중'
+    return c.startedAt === undefined ? '실행' : `${duration(now - c.startedAt)}째 실행`
+  }
+  if (verdict.kind === 'paused') return '일시정지'
+  if (verdict.kind === 'unknown') return '상태를 몰라요'
+  return c.state === 'created' ? '시작한 적 없음' : ago('멈춤', c.finishedAt, now)
+}
+
+/** 좁은 목록의 짧은 까닭. 문제가 아니면 undefined */
+export function shortWhy(c: Container): string | undefined {
+  const verdict = judgeContainer(c)
+  if (verdict.kind !== 'problem') return undefined
+  return { dead: '망가짐', oom: '메모리 부족', restarting: '재시작 반복', unhealthy: '헬스체크 실패', 'exit-code': '오류' }[verdict.why]
+}
+
+export type Look = 'running' | 'problem' | 'off'
+
+export function lookOf(c: Container): Look {
+  const { kind } = judgeContainer(c)
+  return kind === 'problem' ? 'problem' : kind === 'running' ? 'running' : 'off'
+}
+
+export type Reach = 'public' | 'local' | 'inner'
+
+export const REACH: Record<Reach, string> = { public: '밖에서 접속할 수 있음', local: '이 서버만', inner: '내부' }
+
+export interface PortItem {
+  /** "80", "9000-9002", "53/udp" */
+  text: string
+  reach: Reach
+}
+
+const span = (from: number, count: number, proto: ContainerPort['proto']): string => `${count > 0 ? `${from}-${from + count}` : from}${proto === 'tcp' ? '' : `/${proto}`}`
+const isLocal = (ip: string): boolean => /^(127\.|::1$|::ffff:127\.)/.test(ip)
+
+/** 이어진 포트는 서버 쪽 번호로, 같은 번호의 IPv4·IPv6는 하나로. 안쪽에만 연 것은 뒤에 */
+export function portItems(ports: readonly ContainerPort[]): PortItem[] {
+  const published = new Map<string, Reach>()
+  const inner: string[] = []
+  for (const port of ports) {
+    const count = (port.containerTo ?? port.container) - port.container
+    if (!port.host) {
+      inner.push(span(port.container, count, port.proto))
+      continue
+    }
+    const text = span(port.host.port, count, port.proto)
+    const reach: Reach = isLocal(port.host.ip) ? 'local' : 'public'
+    if (published.get(text) !== 'public') published.set(text, reach)
+  }
+  return [...[...published].map(([text, reach]) => ({ text, reach })), ...[...new Set(inner)].map((text) => ({ text, reach: 'inner' as const }))]
+}
+
+export interface PortsText {
+  /** 앞의 몇 개. 넘치면 "외 2개". 안쪽 것은 "5432 내부"라고 inner에 */
+  main: string
+  inner: string
+  /** 밖에서·이 서버만 */
+  reach: string
+  /** 전부. 말풍선 */
+  all: string
+}
+
+export function portsText(c: Pick<Container, 'ports' | 'manyPorts' | 'hostNetwork'>): PortsText {
+  if (c.manyPorts) return { main: '포트 많음', inner: '', reach: '', all: '연 포트가 아주 많아 읽지 않았어요' }
+  const items = portItems(c.ports)
+  if (items.length === 0) return { main: '', inner: '', reach: c.hostNetwork ? '호스트 네트워크' : '', all: '' }
+  const shown = items.slice(0, portsShownMax)
+  const more = items.length - shown.length
+  const published = shown.filter((p) => p.reach !== 'inner')
+  const reaches = new Set(items.filter((p) => p.reach !== 'inner').map((p) => p.reach))
+  const main = published.map((p) => p.text).join(', ')
+  const inner = shown.filter((p) => p.reach === 'inner').map((p) => `${p.text} ${REACH.inner}`).join(', ')
+  const tail = more > 0 ? ` 외 ${more}개` : ''
+  return {
+    main: inner ? main : main + tail,
+    inner: inner ? inner + tail : '',
+    reach: reaches.size === 2 ? '일부는 밖에서 접속할 수 있음' : reaches.has('public') ? REACH.public : reaches.has('local') ? REACH.local : '',
+    all: items.map((p) => `${p.text} · ${REACH[p.reach]}`).join('\n')
+  }
+}
+
+export const cpuText = (usage: ContainerUsage | undefined): string => (usage?.cpuPercent === undefined ? '—' : `${Math.round(usage.cpuPercent * 10) / 10}%`)
+export const memoryText = (usage: ContainerUsage | undefined): string => (usage?.memoryBytes === undefined ? '—' : size(usage.memoryBytes))
+
+export interface Picked {
+  id: string
+  name: string
+}
+
+/** 고른 것을 따라간다. 다시 만들어져 번호가 바뀌면 이름으로. 없어졌으면 undefined */
+export function follow(picked: Picked, containers: readonly Container[]): Picked | undefined {
+  const found = containers.find((c) => c.id === picked.id) ?? containers.find((c) => c.name === picked.name)
+  return found && { id: found.id, name: found.name }
+}
+
+/** 목록의 차례에서 위아래로. 끝에서는 그대로 */
+export function step(stacks: readonly Stack[], id: string, by: 1 | -1): Container | undefined {
+  const all = stacks.flatMap((stack) => stack.containers)
+  const at = all.findIndex((c) => c.id === id)
+  return at < 0 ? all[0] : all[Math.max(0, Math.min(all.length - 1, at + by))]
+}
+
+type Problem = NonNullable<ContainersView['problem']>
+
+const FAILED: Record<Extract<Problem, { state: 'failed' }>['why'], string> = {
+  timeout: '서버가 늦게 답해요',
+  resting: '서버가 늦게 답해요',
+  lost: '연결이 끊겼어요',
+  'too-big': '답이 너무 커요',
+  'no-timeout': '이 서버에는 timeout 명령이 없어서 관리자 권한으로 읽지 못해요',
+  failed: '명령이 실패했어요'
+}
+
+export interface Notice {
+  title: string
+  /** 둘째 줄 */
+  detail?: string
+  /** 말풍선 */
+  tip?: string
+  action?: 'retry' | 'password'
+}
+
+/** 읽지 못할 때 가운데에 보이는 것 */
+export function noticeOf(problem: Problem, server: { user: string }, mac: boolean): Notice {
+  switch (problem.state) {
+    case 'none':
+      return { title: 'Docker를 찾지 못했어요', tip: problem.searched.length > 0 ? `찾아본 곳\n${problem.searched.join('\n')}` : undefined, action: 'retry' }
+    case 'podman':
+      return { title: 'Podman은 아직 볼 수 없어요' }
+    case 'down':
+      return { title: 'Docker가 꺼져 있어요', detail: mac ? 'Docker 앱을 켜 주세요' : 'sudo systemctl start docker', action: 'retry' }
+    case 'denied':
+      return problem.sudo === 'password'
+        ? { title: '컨테이너를 보려면 관리자 권한이 필요해요', action: 'password' }
+        : { title: '이 계정으로는 컨테이너를 볼 수 없어요', detail: `docker 그룹에 ${server.user} 계정을 넣으면 보여요`, action: 'retry' }
+    case 'remote':
+      return { title: '이 서버의 docker가 다른 컴퓨터를 보고 있어요', detail: '이 서버의 것이 아니라서 읽지 않아요' }
+    case 'failed':
+      return { title: '컨테이너를 읽지 못했어요', detail: FAILED[problem.why], action: 'retry' }
+  }
+}
+
+/** 앞의 값을 둔 채 머리 아래에 붙이는 까닭 */
+export function staleWhy(problem: Problem, server: { user: string }, mac: boolean): string {
+  if (problem.state === 'failed') return FAILED[problem.why]
+  if (problem.state === 'denied') return problem.sudo === 'password' ? '관리자 권한이 필요해요' : '이 계정으로는 볼 수 없어요'
+  return noticeOf(problem, server, mac).title
+}

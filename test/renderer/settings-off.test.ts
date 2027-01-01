@@ -8,7 +8,8 @@ const inSection = (...sections: string[]) => sections.map((section) => ({ sectio
 const confirms = (['terminal', 'files', 'containers', 'containers'] as const).map((needs) => ({ section: 'confirm', needs }))
 
 test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () => {
-  assert.ok(isOff({ section: 'containers' }, REAL_FEATURES))
+  assert.ok(!isOff({ section: 'containers' }, REAL_FEATURES))
+  assert.ok(isOff({ section: 'containers' }, { ...REAL_FEATURES, containers: false }))
   assert.ok(!isOff({ section: 'monitoring' }, REAL_FEATURES))
   // 파일 분류는 편집기와 다운로드까지 켜졌다
   assert.ok(!isOff({ section: 'files' }, REAL_FEATURES))
@@ -20,7 +21,7 @@ test('기능이 없는 분류는 꺼지고 한 줄로 까닭을 말한다', () =
   assert.ok(!isOff({ section: 'terminal' }, REAL_FEATURES))
   assert.equal(offNote([{ section: 'terminal', needs: 'tmuxInstall' }], REAL_FEATURES), undefined)
   assert.equal(offNote(inSection('monitoring'), { ...REAL_FEATURES, metrics: false }), '아직 할 수 없어요. 모니터링이 생기면 쓸 수 있어요')
-  assert.equal(offNote(confirms.slice(2), REAL_FEATURES), '아직 할 수 없어요. 컨테이너가 생기면 쓸 수 있어요')
+  assert.equal(offNote(confirms.slice(2), { ...REAL_FEATURES, containers: false }), '아직 할 수 없어요. 컨테이너가 생기면 쓸 수 있어요')
   assert.ok(!isOff(confirms[0]!, REAL_FEATURES))
 })
 

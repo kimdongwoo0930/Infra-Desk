@@ -12,7 +12,7 @@ export const SECTIONS = [
   { id: 'terminal', label: '터미널', description: '글자 크기, tmux와 세션' },
   { id: 'files', label: '파일', description: '트리, 에디터, 전송' },
   { id: 'monitoring', label: '모니터링', description: '읽는 간격, 기록, 확인할 것' },
-  { id: 'containers', label: '컨테이너', description: '갱신, 로그, 환경변수' },
+  { id: 'containers', label: '컨테이너', description: '갱신' },
   { id: 'confirm', label: '확인 창', description: '실행 전에 한 번 더 묻는 창' },
   { id: 'data', label: '데이터 & 보안', description: '보관 기간과 저장한 비밀값' },
   { id: 'about', label: '정보', description: '버전과 라이선스' }
@@ -71,6 +71,8 @@ export interface Item {
   control: Control
   /** 분류와 따로 기능이 필요한 설정(확인 창). 분류 전체의 것은 off.ts에 */
   needs?: keyof Features
+  /** 아직 쓰는 곳이 없어 화면에도 찾기에도 보이지 않는다 */
+  unbuilt?: boolean
 }
 
 const secrets = (usage: DataUsage | null): number =>
@@ -108,7 +110,7 @@ const item = (
 
 const always: Control = { kind: 'always' }
 
-export const ITEMS: Item[] = [
+const ALL_ITEMS: Item[] = [
   item('general', '화면', 'theme', '테마', '처음 켤 때 고른 테마예요. 언제든 바꿀 수 있어요', { kind: 'theme', key: 'general.theme' }),
   item('general', '화면', 'leftPanel', '왼쪽 서버 목록', `${keyText('toggleLeft')}로 접고 펼 수 있어요`, toggle('general.leftPanel')),
   item('general', '화면', 'rightPanel', '오른쪽 파일 패널', `${keyText('toggleRight')}로 접고 펼 수 있어요`, toggle('general.rightPanel')),
@@ -166,13 +168,13 @@ export const ITEMS: Item[] = [
   item('monitoring', '확인할 것', 'diskCheck', '디스크', '이 이상 차면 개요에 보여줘요', count('monitoring.diskCheckPercent', '%')),
 
   item('containers', '목록', 'refresh', '탭을 보고 있을 때 갱신', (c) => `개요의 요약은 평소 간격(${c.settings.monitoring.normalMin}분)으로 갱신해요`, count('containers.refreshSec', '초')),
-  item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')),
-  item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')),
+  { ...item('containers', '로그', 'logLines', '처음 불러올 줄 수', '로그 패널을 열 때 마지막 몇 줄을 가져올지', count('containers.logLines', '줄')), unbuilt: true },
+  { ...item('containers', '환경변수', 'maskEnv', '값 가리기', 'TOKEN, KEY, SECRET, PASSWORD, URL이 들어간 이름은 이 설정과 관계없이 항상 가려요', toggle('containers.maskEnv')), unbuilt: true },
 
   { ...item('confirm', '끌 수 있는 확인', 'closeTerminal', '터미널 탭 닫기', '돌던 명령도 함께 끝나요', toggle('confirm.closeTerminal')), needs: 'terminal' },
   { ...item('confirm', '끌 수 있는 확인', 'closeUnsaved', '저장 안 한 탭 닫기', '고친 내용이 사라져요', toggle('confirm.closeUnsaved')), needs: 'editorSave' },
-  { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers' },
-  { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers' },
+  { ...item('confirm', '끌 수 있는 확인', 'stopContainer', '컨테이너 정지·재시작', undefined, toggle('confirm.stopContainer')), needs: 'containers', unbuilt: true },
+  { ...item('confirm', '끌 수 있는 확인', 'compose', 'compose 재배포', undefined, toggle('confirm.composeRedeploy')), needs: 'containers', unbuilt: true },
   item('confirm', '항상 묻는 확인', 'alwaysDelete', '파일 삭제', '서버에는 휴지통이 없어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysHostKey', '호스트 키가 바뀐 서버 접속', '가로채기일 수 있어요', always),
   item('confirm', '항상 묻는 확인', 'alwaysSudo', '관리자 권한(sudo)으로 저장', undefined, always),
@@ -198,6 +200,8 @@ export const ITEMS: Item[] = [
   item('about', '더 보기', 'github', 'GitHub', '소스 코드와 지난 버전', { kind: 'button', label: '열기', variant: 'ghost' }),
   item('about', '더 보기', 'licenses', '오픈소스 라이선스', undefined, { kind: 'button', label: '보기', variant: 'ghost' })
 ]
+
+export const ITEMS: Item[] = ALL_ITEMS.filter((item) => !item.unbuilt)
 
 export const text = (value: Text | undefined, context: Context): string =>
   typeof value === 'function' ? value(context) : (value ?? '')

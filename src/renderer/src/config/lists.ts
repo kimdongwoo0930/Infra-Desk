@@ -14,3 +14,8 @@ export const checkTipRows = 5
 export const checkFoldRows = 8
 /** "확인할 것"의 글에서 마운트 이름이 이보다 길면 가운데를 줄인다 */
 export const checkMountShownChars = 40
+
+/** 컨테이너 한 줄에 보이는 포트의 수. 넘으면 "외 2개" */
+export const portsShownMax = 3
+/** 컨테이너 탭이 이보다 좁으면 고른 것이 전체를 쓴다(px) */
+export const containersSplitMinPx = 720

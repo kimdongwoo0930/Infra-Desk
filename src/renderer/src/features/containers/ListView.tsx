@@ -1,0 +1,82 @@
+// 넓은 목록(초안 1): 스택마다 묶고, 한 줄을 누르면 고른다
+import type { Container, ContainersView } from '../../../../shared/models/containers'
+import { revealed } from '../../../../shared/rules/text'
+import { Dot, Name, OneOff, Ports, State } from './parts'
+import { cpuText, memoryText, tilde, type Stack } from './rules'
+
+/** 좁으면 포트, 메모리 차례로 뺀다 */
+const GRID = 'grid grid-cols-[8px_minmax(0,1fr)_minmax(0,160px)_56px] items-center gap-3.5 px-4 @[36rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px] @[46rem]:grid-cols-[8px_minmax(0,1fr)_minmax(0,190px)_56px_64px_minmax(0,170px)]'
+const MEMORY = 'hidden @[36rem]:block'
+const PORTS = 'hidden min-w-0 @[46rem]:block'
+
+export interface ViewProps {
+  stacks: Stack[]
+  view: ContainersView
+  now: number
+  stale: boolean
+  user: string
+  onPick: (container: Container) => void
+}
+
+export function StackHead({ stack, user, count }: { stack: Stack; user: string; count?: boolean }) {
+  const file = stack.files[0]
+  const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
+  return (
+    <>
+      <h2 title={revealed(stack.title)} className="min-w-0 max-w-[60%] flex-none truncate text-body font-bold">
+        {revealed(stack.title)}
+      </h2>
+      {count && <span className="flex-none text-small text-ink-muted tabular-nums">{stack.containers.length}개</span>}
+      <span title={stack.files.map(revealed).join('\n') || undefined} className="min-w-0 flex-1 truncate font-mono text-small text-ink-muted">
+        {path}
+      </span>
+    </>
+  )
+}
+
+export function ListView({ stacks, view, now, stale, user, onPick }: ViewProps) {
+  return (
+    <div className="flex flex-col gap-4 px-5 py-4">
+      <div aria-hidden="true" className={`${GRID} -mb-2 text-small text-ink-muted`}>
+        <span />
+        <span>이름</span>
+        <span>상태</span>
+        <span className="text-right">CPU</span>
+        <span className={`${MEMORY} text-right`}>메모리</span>
+        <span className={PORTS}>포트</span>
+      </div>
+      {stacks.map((stack) => (
+        <section key={stack.project ?? ''} className="flex-none overflow-hidden rounded-lg border border-line bg-surface">
+          <div className="flex h-11 items-center gap-2.5 px-4">
+            <StackHead stack={stack} user={user} count />
+          </div>
+          <ul>
+            {stack.containers.map((container) => (
+              <li key={container.id}>
+                {/* 줄 전체를 누른다. 말풍선이 있는 칸이 버튼 안에 있다 */}
+                <button type="button" data-container={container.id} onClick={() => onPick(container)} className={`${GRID} h-14 w-full cursor-pointer border-t border-line text-left text-body -outline-offset-2 hover:bg-surface-hover`}>
+                  <Dot container={container} stale={stale} />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Name container={container} className="font-semibold" />
+                      <OneOff container={container} />
+                    </span>
+                    <span title={revealed(container.image)} className="truncate font-mono text-small text-ink-muted">
+                      {revealed(container.image)}
+                    </span>
+                  </span>
+                  <State container={container} now={now} stale={stale} />
+                  <span className="text-right tabular-nums">{cpuText(view.usage?.[container.id])}</span>
+                  <span className={`${MEMORY} text-right whitespace-nowrap tabular-nums`}>{memoryText(view.usage?.[container.id])}</span>
+                  <span className={PORTS}>
+                    <Ports container={container} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  )
+}

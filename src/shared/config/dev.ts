@@ -11,6 +11,7 @@ export const DEV_SCENARIOS = [
   { id: 'key-broken', label: '깨진 지문' },
   { id: 'key-while-trusting', label: '신뢰하는 사이에 바뀐 키' },
   { id: 'no-ssh-config', label: 'ssh config 없음' },
+  { id: 'containers', label: '컨테이너 경우' },
   { id: 'first-run', label: '첫 실행으로 되돌리기' }
 ] as const
 

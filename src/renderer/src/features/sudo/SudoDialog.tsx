@@ -22,7 +22,8 @@ const WORK: Record<AdminVerb, { title: string; button: string; body: string }> =
   delete: { title: '관리자 권한이 필요해요', button: '관리자 권한으로 보기', body: '일반 권한으로는 삭제할 수 없어요. 지울 것을 관리자 권한으로 먼저 살펴봐요.' },
   upload: { title: '관리자 권한으로 업로드할까요?', button: '관리자 권한으로 업로드', body: '일반 권한으로는 이 폴더에 쓸 수 없어요. 새로 올린 것은 root 소유가 돼요.' },
   download: { title: '관리자 권한으로 다운로드할까요?', button: '관리자 권한으로 다운로드', body: '' },
-  ports: { title: '관리자 권한으로 이름을 볼까요?', button: '관리자 권한으로 보기', body: '다른 계정이 연 포트의 프로그램 이름은 일반 권한으로 볼 수 없어요.' }
+  ports: { title: '관리자 권한으로 이름을 볼까요?', button: '관리자 권한으로 보기', body: '다른 계정이 연 포트의 프로그램 이름은 일반 권한으로 볼 수 없어요.' },
+  containers: { title: '관리자 권한으로 컨테이너를 볼까요?', button: '관리자 권한으로 보기', body: '일반 권한으로는 Docker를 읽을 수 없어요.' }
 }
 
 const titleOf = (ask: SudoAsk | null): string => {
@@ -162,8 +163,8 @@ function Target({ ask: { path, save, work, transfer }, server }: { ask: SudoAsk;
     <dl className="grid grid-cols-[64px_1fr] gap-x-3 gap-y-1 rounded-md border border-line bg-bg px-3 py-2.5 text-small">
       <dt className="text-ink-muted">서버</dt>
       <dd className="break-all">{server}</dd>
-      {/* 포트의 이름 보기는 경로가 없다 */}
-      {work !== 'ports' && (
+      {/* 포트의 이름 보기와 컨테이너는 경로가 없다 */}
+      {work !== 'ports' && work !== 'containers' && (
         <>
           <dt className="text-ink-muted">{save ? '파일' : work === 'upload' ? '올릴 곳' : work === 'download' ? '받을 것' : work ? '자리' : '여는 곳'}</dt>
           <dd className="font-mono break-all">

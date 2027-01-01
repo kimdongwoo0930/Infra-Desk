@@ -1,5 +1,4 @@
 // design/screens의 Mon*, Add*, Set* 화면과 같은 값
-import type { ContainersView } from '../../../shared/models/containers'
 import type {
   ConnectionAttempt,
   MetricPoint,
@@ -73,18 +72,16 @@ interface Spec {
   disks: [mount: string, used: number, total: number][]
   rxMB: number
   ports: [port: number, process: string | null, docker: boolean, address: string][]
-  containers?: [name: string, running: boolean, days: number][] | 'no-permission'
 }
 
 const specs: Record<string, Spec> = {
-  'mac-mini': { os: 'macOS 15.5', arch: 'arm64', cores: 10, uptimeDays: 21, cpu: 8, memory: [9.1, 16], disks: [['/', 212, 460]], rxMB: 0.4, containers: [], ports: [[22, 'sshd', false, '0.0.0.0'], [88, 'kdc', false, '0.0.0.0'], [445, 'smbd', false, '0.0.0.0'], [548, 'afpd', false, '0.0.0.0'], [3000, 'node', false, '127.0.0.1'], [5000, 'ControlCenter', false, '0.0.0.0'], [5900, 'screensharingd', false, '0.0.0.0'], [8080, null, false, '0.0.0.0']] },
+  'mac-mini': { os: 'macOS 15.5', arch: 'arm64', cores: 10, uptimeDays: 21, cpu: 8, memory: [9.1, 16], disks: [['/', 212, 460]], rxMB: 0.4, ports: [[22, 'sshd', false, '0.0.0.0'], [88, 'kdc', false, '0.0.0.0'], [445, 'smbd', false, '0.0.0.0'], [548, 'afpd', false, '0.0.0.0'], [3000, 'node', false, '127.0.0.1'], [5000, 'ControlCenter', false, '0.0.0.0'], [5900, 'screensharingd', false, '0.0.0.0'], [8080, null, false, '0.0.0.0']] },
   'discord-bot': {
     os: 'Ubuntu 24.04', arch: 'aarch64', cores: 4, uptimeDays: 9, cpu: 14, memory: [10.8, 24],
     disks: [['/', 19.6, 46.6], ['/data', 141, 200]], rxMB: 2.6,
-    ports: [[22, 'sshd', false, '0.0.0.0'], [80, 'nginx', true, '0.0.0.0'], [443, 'nginx', true, '0.0.0.0'], [6379, 'redis', true, '127.0.0.1']],
-    containers: [['bot', true, 14], ['nginx', true, 9], ['redis', true, 14], ['watchtower', false, 3]]
+    ports: [[22, 'sshd', false, '0.0.0.0'], [80, 'nginx', true, '0.0.0.0'], [443, 'nginx', true, '0.0.0.0'], [6379, 'redis', true, '127.0.0.1']]
   },
-  'api-gateway': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 44, cpu: 11, memory: [1.9, 8], disks: [['/', 12.2, 46.6]], rxMB: 0.8, containers: 'no-permission', ports: [[22, 'sshd', false, '0.0.0.0'], [443, 'nginx', false, '0.0.0.0']] },
+  'api-gateway': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 44, cpu: 11, memory: [1.9, 8], disks: [['/', 12.2, 46.6]], rxMB: 0.8, ports: [[22, 'sshd', false, '0.0.0.0'], [443, 'nginx', false, '0.0.0.0']] },
   'batch-worker': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 31, cpu: 71, memory: [5.9, 8], disks: [['/', 41, 46.6]], rxMB: 1.1, ports: [[22, 'sshd', false, '0.0.0.0'], [9100, 'node_exporter', false, '0.0.0.0']] },
   'oci-db': { os: 'Ubuntu 22.04', arch: 'x86_64', cores: 2, uptimeDays: 2, cpu: 12, memory: [1.2, 4], disks: [['/', 8.4, 46.6]], rxMB: 0.1, ports: [[22, 'sshd', false, '0.0.0.0'], [5432, 'postgres', false, '127.0.0.1']] }
 }
@@ -102,31 +99,6 @@ export function makeSnapshot(id: string, readAt: number): ServerSnapshot {
     disks: spec.disks.map(([mount, used, total]) => ({ mount, used: used * GB, total: total * GB })),
     network: { rxPerSec: spec.rxMB * MB, txPerSec: spec.rxMB * 0.3 * MB },
     ports: spec.ports.map(([port, process, docker, address]) => ({ port, process, docker, addresses: [address] }))
-  }
-}
-
-/** bornAt은 컨테이너들의 때를 세는 기준. 읽을 때마다 같아야 "○일째"가 흐른다 */
-export function makeContainers(id: string, bornAt: number, readAt: number): ContainersView {
-  const { containers } = specs[id] ?? newServerSpec
-  if (containers === 'no-permission') return { problem: { state: 'denied', sudo: 'none' } }
-  if (!containers) return { problem: { state: 'none', searched: [] } }
-  return {
-    readAt,
-    containers: containers.map(([name, running, days], index) => ({
-      id: index.toString(16).padStart(64, '0'),
-      name,
-      image: name,
-      state: running ? 'running' : 'exited',
-      exitCode: 0,
-      oomKilled: false,
-      createdAt: bornAt - days * DAY,
-      ...(running ? { startedAt: bornAt - days * DAY } : { finishedAt: bornAt - days * DAY }),
-      restarts: 0,
-      restartPolicy: 'unless-stopped',
-      hostNetwork: false,
-      networks: ['bridge'],
-      ports: []
-    }))
   }
 }
 
