@@ -1,13 +1,14 @@
 // 환경변수: 가리는 규칙, 나온 곳, 화면으로 가는 것과 기록에 비밀값이 없는지, 목록에 없는 번호, 저장
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { createEnvViews } from '../../src/main/containers/envViews'
 import { saveLog } from '../../src/main/containers/saveLog'
 import { createContainerViews } from '../../src/main/ipc/containerHandlers'
 import { createContainersWatch } from '../../src/main/containers/watch'
 import { alwaysMasked } from '../../src/shared/rules/env'
+import { cleanLine } from '../../src/shared/rules/logs'
 import { tempDir } from '../helpers/temp'
 import { listed, setup, skip } from './setup'
 import { ID, line } from './samples'
@@ -44,23 +45,24 @@ for (const mode of ['user', 'root'] as const) {
     assert.equal(got.state, 'ok')
     if (got.state !== 'ok') return
     const by = Object.fromEntries(got.rows.map((row) => [row.name, row]))
-    assert.deepEqual(by['PATH'], { name: 'PATH', source: 'image', revealable: true })
+    const at = (name: string): number => by[name]!.at
+    assert.deepEqual(by['PATH'], { at: at('PATH'), name: 'PATH', source: 'image', revealable: true })
     // 이름은 같고 값이 다르면 이미지의 것이 아니다
     assert.equal(by['NODE_ENV']!.source, 'compose')
-    assert.deepEqual(by['API_TOKEN'], { name: 'API_TOKEN', source: 'compose', revealable: false })
-    assert.deepEqual(by['DB'], { name: 'DB', source: 'compose', revealable: false })
+    assert.deepEqual(by['API_TOKEN'], { at: at('API_TOKEN'), name: 'API_TOKEN', source: 'compose', revealable: false })
+    assert.deepEqual(by['DB'], { at: at('DB'), name: 'DB', source: 'compose', revealable: false })
     assert.equal(got.rows.filter((row) => row.name === 'TWICE').length, 1)
     assert.ok(!JSON.stringify(got).includes('SECRETVALUE'))
     assert.ok(!JSON.stringify(got).includes('production'))
-    assert.equal(views.reveal(1, 'a', ID(1), 'NODE_ENV'), 'production')
-    assert.equal(views.reveal(1, 'a', ID(1), 'TWICE'), '2')
-    assert.equal(views.reveal(1, 'a', ID(1), 'MULTI'), 'a\nb')
-    assert.equal(views.reveal(1, 'a', ID(1), 'LONG')!.length, 4000)
-    assert.equal(views.reveal(1, 'a', ID(1), 'API_TOKEN'), undefined)
-    assert.equal(views.reveal(2, 'a', ID(1), 'PATH'), undefined)
-    assert.equal(views.reveal(1, 'a', ID(2), 'PATH'), undefined)
+    assert.equal(views.reveal(1, 'a', ID(1), at('NODE_ENV')), 'production')
+    assert.equal(views.reveal(1, 'a', ID(1), at('TWICE')), '2')
+    assert.equal(views.reveal(1, 'a', ID(1), at('MULTI')), 'a\nb')
+    assert.equal(views.reveal(1, 'a', ID(1), at('LONG'))!.length, 4000)
+    assert.equal(views.reveal(1, 'a', ID(1), at('API_TOKEN')), undefined)
+    assert.equal(views.reveal(2, 'a', ID(1), at('PATH')), undefined)
+    assert.equal(views.reveal(1, 'a', ID(2), at('PATH')), undefined)
     views.clear('a')
-    assert.equal(views.reveal(1, 'a', ID(1), 'PATH'), undefined)
+    assert.equal(views.reveal(1, 'a', ID(1), at('PATH')), undefined)
     // 가리기를 끄면 늘 가리는 것 말고는 처음부터
     mask = false
     const open = await views.open(1, 'a', ID(1))
@@ -83,7 +85,7 @@ test('없어진 컨테이너는 gone, 읽는 사이에 닫으면 버린다', { s
   const pending = views.open(1, 'a', ID(1))
   views.close(1)
   assert.deepEqual(await pending, { state: 'failed', why: 'lost' })
-  assert.equal(views.reveal(1, 'a', ID(1), 'PATH'), undefined)
+  assert.equal(views.reveal(1, 'a', ID(1), 0), undefined)
 })
 
 test('목록에 없는 번호는 로그도 환경변수도 서버에 보내지 않는다', { skip }, async (t) => {
@@ -127,7 +129,7 @@ test('IPC: 모양이 아닌 번호·때·글은 아무 데도 넘기지 않는�
   for (const id of ['abc', `${ID(1)} --help`, ID(1).toUpperCase().replace('0', 'G'), 5, null]) {
     assert.deepEqual(await views.openLog(1, 'a', id, { key: 1, follow: true }), bad)
     assert.deepEqual(await views.openEnv(1, 'a', id), bad)
-    assert.equal(views.revealEnv(1, 'a', id, 'X'), undefined)
+    assert.equal(views.revealEnv(1, 'a', id, 0), undefined)
   }
   for (const request of [null, { key: 0, follow: true }, { key: 1 }, { key: 1, follow: true, since: "x'; rm -rf /" }, { key: 1, follow: true, since: 5 }]) assert.deepEqual(await views.openLog(1, 'a', ID(1), request), bad)
   assert.deepEqual(await views.openLog(1, 'z', ID(1), { key: 1, follow: true }), bad)
@@ -143,7 +145,9 @@ test('저장: <이름>-<날짜>-<시각>.log, 같은 이름이면 번호, 있는
   mkdirSync(folder)
   const now = new Date(2027, 0, 2, 3, 4, 5)
   const first = await saveLog(folder, 'web/../x', 'one\n', 'linux', now)
-  assert.match(first, /\/down\/web_\.\._x-20270102-030405\.log$/)
+  // Windows의 경로는 \\라 조각으로 견준다
+  assert.equal(basename(dirname(first)), 'down')
+  assert.equal(basename(first), 'web_.._x-20270102-030405.log')
   assert.equal(statSync(first).mode & 0o777, 0o600)
   const second = await saveLog(folder, 'web/../x', 'two\n', 'linux', now)
   assert.match(second, /030405 \(1\)\.log$/)
@@ -155,3 +159,34 @@ test('저장: <이름>-<날짜>-<시각>.log, 같은 이름이면 번호, 있는
   await assert.rejects(saveLog(join(top, 'none'), 'api', 'x', 'linux', now))
 })
 
+
+test('안 보이는 글자로 이름을 겹쳐도 다른 값이 보이지 않고, 끼운 이름도 가린다', async () => {
+  const views = createEnvViews({ read: async () => ({ state: 'ok', env: [['A\u200b', '첫째'], ['A', '둘째'], ['TO\u200bKEN', '숨김']], image: [], compose: false }), mask: () => true })
+  const got = await views.open(1, 'a', ID(1))
+  assert.ok(got.state === 'ok')
+  assert.deepEqual(got.rows.map((row) => [row.name, row.revealable]), [['A', true], ['A', true], ['TOKEN', false]])
+  assert.deepEqual(got.rows.map((row) => views.reveal(1, 'a', ID(1), row.at)), ['첫째', '둘째', undefined])
+})
+
+test('늘 가리는 것: 더한 낱말과 값의 모양', () => {
+  for (const name of ['SLACK_WEBHOOK', 'JWT', 'SESSION_COOKIE', 'CONNECTION_STRING', 'ConnectionStrings__Default', 'DB_CONN_STR', 'GITHUB_PAT', 'PAT', 'gh.pat.ci']) assert.ok(alwaysMasked(name, 'x'), name)
+  for (const name of ['PATH', 'PATTERN', 'COMPAT', 'CONNECTIONS']) assert.ok(!alwaysMasked(name, 'x'), name)
+  for (const value of ['Server=db;Password=x', '-Ddb.password=x', '{"password": "x"}', '-----BEGIN RSA PRIVATE KEY-----', '-----BEGIN PRIVATE KEY-----', 'https://ghp_x@github.com/a/b', 'see http://tok@host']) assert.ok(alwaysMasked('A', value), value)
+  for (const value of ['https://host/a@b', 'ssh://git@github.com/a', 'passwordless', '-----BEGIN CERTIFICATE-----']) assert.ok(!alwaysMasked('A', value), value)
+})
+
+test('서버가 준 나쁜 글 128KB도 곧 끝난다', () => {
+  const size = 128 * 1024
+  const fill = (unit: string): string => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
+  const values = [fill('://:'), fill('://'), `://${fill(':')}`, `://${fill(':a')}`, fill('password'), fill('"password"'), `"password"${fill(' ')}`, fill('-----BEGIN '), fill('http://'), fill('@://:')]
+  for (const value of values) {
+    const began = performance.now()
+    alwaysMasked('A', value)
+    assert.ok(performance.now() - began < 50, value.slice(0, 20))
+  }
+  for (const text of [fill('\r'), `${fill('\r')}a`, fill('\x1b['), fill('\x1b]'), `\x1b[${fill('0')}`, fill('ERROR ')]) {
+    const began = performance.now()
+    cleanLine(`2027-01-01T00:00:00Z ${text}`, 4000)
+    assert.ok(performance.now() - began < 50, JSON.stringify(text.slice(0, 12)))
+  }
+})

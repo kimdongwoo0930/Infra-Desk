@@ -73,7 +73,8 @@ export function containerLogScript(docker: string, host: string, places: DockerP
       [
         ...setup(places),
         ...use(docker, host, places),
-        `thin() { if command -v perl >/dev/null 2>&1; then perl -e ${shQuoted(THIN)} ${Math.ceil(rateBytes)} ${Math.ceil(burstBytes)}; else cat; fi; }`,
+        // perl은 있고 Time::HiRes만 없는 서버(rockylinux의 perl-interpreter)가 있다. 그때는 덜어 내지 않는다
+        `thin() { if perl -MTime::HiRes -e 1 >/dev/null 2>&1; then perl -e ${shQuoted(THIN)} ${Math.ceil(rateBytes)} ${Math.ceil(burstBytes)}; else cat; fi; }`,
         'echo',
         `echo ${BEGIN}`,
         // stoppable이 /proc을 glob으로 훑는다

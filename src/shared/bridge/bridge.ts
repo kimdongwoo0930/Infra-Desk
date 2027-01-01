@@ -379,7 +379,7 @@ export interface ContainersBridge {
   saveLog(serverId: string, containerId: string, text: string): Promise<Result<string>>
   openEnv(serverId: string, containerId: string): Promise<EnvOpened>
   /** 눈 단추를 누르고 있는 동안만 */
-  revealEnv(serverId: string, containerId: string, name: string): Promise<string | undefined>
+  revealEnv(serverId: string, containerId: string, at: number): Promise<string | undefined>
   closeEnv(): Promise<void>
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>

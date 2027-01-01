@@ -337,7 +337,7 @@ for (const user of ['iddocker', 'idnopass']) {
     const by = Object.fromEntries(env.rows.map((row) => [row.name, row]))
     assert.equal(by['GREETING']!.source, 'run')
     assert.equal(by['PATH']!.source, 'image')
-    assert.equal(views.reveal(1, 'a', talk.id, 'GREETING'), 'hello')
+    assert.equal(views.reveal(1, 'a', talk.id, by['GREETING']!.at), 'hello')
     const secret = await views.open(1, 'a', byName(list, 'idr-run').id)
     assert.ok(secret.state === 'ok' && secret.rows.some((row) => row.name === 'API_TOKEN' && !row.revealable && row.value === undefined))
     quiet(secret, env, logged)

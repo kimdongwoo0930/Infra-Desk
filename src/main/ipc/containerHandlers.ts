@@ -113,7 +113,9 @@ export function createContainerViews({ containers, servers, visible, send, logs,
     },
 
     async refresh(id: unknown): Promise<void> {
-      if (known(id)) await containers()?.refresh(id)
+      if (!known(id)) return
+      logs?.()?.retry(id)
+      await containers()?.refresh(id)
     },
 
     /** 창을 닫거나 새로 고쳐도 끝까지 한다 */
@@ -166,8 +168,8 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return views && known(id) && isContainerId(containerId) && visible(owner) ? views.open(owner, id, containerId) : { state: 'failed', why: 'failed' }
     },
 
-    revealEnv(owner: number, id: unknown, containerId: unknown, name: unknown): string | undefined {
-      return known(id) && isContainerId(containerId) && typeof name === 'string' && visible(owner) ? env?.()?.reveal(owner, id, containerId, name) : undefined
+    revealEnv(owner: number, id: unknown, containerId: unknown, at: unknown): string | undefined {
+      return known(id) && isContainerId(containerId) && typeof at === 'number' && Number.isSafeInteger(at) && visible(owner) ? env?.()?.reveal(owner, id, containerId, at) : undefined
     },
 
     closeEnv(owner: number): void {
@@ -192,6 +194,6 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersLogClose]: (key: unknown) => views.closeLog(owner, key),
     [INVOKE.containersLogSave]: (id: unknown, containerId: unknown, text: unknown) => views.saveLog(id, containerId, text),
     [INVOKE.containersEnvOpen]: (id: unknown, containerId: unknown) => views.openEnv(owner, id, containerId),
-    [INVOKE.containersEnvReveal]: (id: unknown, containerId: unknown, name: unknown) => views.revealEnv(owner, id, containerId, name),
+    [INVOKE.containersEnvReveal]: (id: unknown, containerId: unknown, at: unknown) => views.revealEnv(owner, id, containerId, at),
     [INVOKE.containersEnvClose]: () => views.closeEnv(owner)
   }) satisfies Record<string, (...args: never[]) => unknown>

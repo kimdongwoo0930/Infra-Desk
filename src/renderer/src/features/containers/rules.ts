@@ -31,9 +31,13 @@ export function stacksOf(containers: readonly Container[]): Stack[] {
     .sort(([a], [b]) => compareNames(a, b))
     .map(([project, members]) => {
       const sorted = members.sort(byName)
-      // 한 번 실행한 것의 라벨은 다를 수 있어 서비스의 것을 먼저
-      const from = sorted.find((c) => !c.compose!.oneoff && c.compose!.configFiles.length > 0) ?? sorted.find((c) => c.compose!.configFiles.length > 0)
-      return { project, title: project, files: from?.compose!.configFiles ?? [], containers: sorted }
+      // 한 번 실행한 것의 라벨은 다를 수 있어 서비스의 것을 본다. 서비스끼리 다르면 하나를 고르지 않는다
+      // (이미지의 라벨만으로 남의 스택에 낄 수 있다)
+      const filed = sorted.filter((c) => c.compose!.configFiles.length > 0)
+      const services = filed.filter((c) => !c.compose!.oneoff)
+      const lists = (services.length > 0 ? services : filed).map((c) => c.compose!.configFiles)
+      const same = new Set(lists.map((files) => JSON.stringify(files))).size === 1
+      return { project, title: project, files: same ? lists[0]! : [], containers: sorted }
     })
   if (alone.length > 0) stacks.push({ title: ALONE, files: [], containers: alone.sort(byName) })
   return stacks

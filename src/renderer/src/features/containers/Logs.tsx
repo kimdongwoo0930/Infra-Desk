@@ -112,6 +112,17 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
     if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [rows, stamps, wrap, state.kind, shown])
 
+  // 화면 밖이던 줄이 배치되면서 높이가 늘면 맨 아래에 다시 붙인다
+  const [linesBox, setLinesBox] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!linesBox) return
+    const watch = new ResizeObserver(() => {
+      if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight
+    })
+    watch.observe(linesBox)
+    return () => watch.disconnect()
+  }, [linesBox])
+
   const onScroll = (): void => {
     const element = box.current!
     atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8
@@ -120,7 +131,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
 
   // 찾기. 지금 것은 줄과 그 줄에서의 차례로 기억한다. 처음에는 가장 새 것
   const [query, setQuery] = useState('')
-  const found = useMemo(() => find(rows, query), [rows, query])
+  const { found, more } = useMemo(() => find(rows, query), [rows, query])
   const [current, setCurrent] = useState<{ seq: number; nth: number }>()
   const at = current ? found.findIndex((one) => one.seq === current.seq && one.nth === current.nth) : -1
   const index = at >= 0 ? at : found.length - 1
@@ -190,7 +201,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
       {query && (
         <span className="flex items-center gap-0.5">
           <span role="status" className="text-small whitespace-nowrap text-ink-muted tabular-nums">
-            {found.length === 0 ? '없어요' : `${index + 1}/${found.length}`}
+            {found.length === 0 ? '없어요' : `${index + 1}/${found.length.toLocaleString('ko-KR')}${more ? '개 넘게' : ''}`}
           </span>
           <IconButton label="앞의 것" size="sm" icon={<ChevronUp />} onClick={() => move(-1)} />
           <IconButton label="다음 것" size="sm" icon={<ChevronDown />} onClick={() => move(1)} />
@@ -225,7 +236,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
           </Button>
         )}
         {'action' in notice && notice.action === 'retry' && (
-          <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+          <Button size="sm" onClick={() => void api.containers.refresh(server.id).then(() => setAttempt((n) => n + 1))}>
             다시 확인
           </Button>
         )}
@@ -241,7 +252,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
       {toolbar && createPortal(tools, toolbar)}
       {center ?? (
         <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-live="off" aria-label={`${revealed(container.name)}의 로그`} className={cx('relative min-h-0 flex-1 overflow-auto py-2 font-mono text-small select-text', !wrap && 'overflow-x-auto')}>
-          <div className={cx(!wrap && 'w-max min-w-full')}>
+          <div ref={setLinesBox} className={cx(!wrap && 'w-max min-w-full')}>
             {rows.map((row, i) => {
               const before = i > 0 ? rows[i - 1]!.at : undefined
               const day = row.at && before && !sameDay(Date.parse(before), Date.parse(row.at)) ? monthDay(Date.parse(row.at)) : undefined
@@ -279,7 +290,9 @@ const timeOf = (at: string): string => {
 const Line = memo(function Line({ row, stamps, wrap, query, current }: { row: Row; stamps: boolean; wrap: boolean; query: string; current: number | undefined }) {
   if (row.skipped !== undefined) return <div className="px-5 py-0.5 text-center font-sans text-caption text-warning">{skippedText(row.skipped)}</div>
   return (
-    <div className="flex gap-3 px-5 leading-5">
+    // 줄을 바꿀 때는 화면 밖의 줄을 배치하지 않는다. 5,000줄이 모두 길고 색칠이 많아도 멎지 않게.
+    // 줄을 안 바꿀 때 하면 가로 스크롤의 폭이 보이는 줄만 따라 흔들린다
+    <div className={cx('flex gap-3 px-5 leading-5', wrap && '[contain-intrinsic-block-size:auto_20px] [content-visibility:auto]')}>
       {stamps && row.at && (
         <span title={row.at} className="flex-none text-ink-muted tabular-nums">
           {timeOf(row.at)}

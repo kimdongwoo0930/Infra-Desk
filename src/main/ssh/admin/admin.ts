@@ -407,7 +407,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       connection: VerifiedConnection,
       script: Script,
       attach: (channel: ClientChannel, rest: Buffer) => T,
-      { password, wanted = () => true, passive = false, quiet = false }: { password?: Buffer; wanted?: () => boolean; passive?: boolean; quiet?: boolean } = {}
+      { password, wanted = () => true, passive = false, quiet = false, judge = false }: { password?: Buffer; wanted?: () => boolean; passive?: boolean; quiet?: boolean; judge?: boolean } = {}
     ): Promise<Pipe<T>> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -422,8 +422,22 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       let opened: number | undefined
       let until = Number.POSITIVE_INFINITY
       let timer: NodeJS.Timeout | undefined
+      /** 쓰는 쪽이 첫 답을 보기 전에 서버가 닫았다. 무엇이라고 적을지는 그 답을 본 쪽이 안다 */
+      let pending = false
+      let judged = !judge
+      const ended = (reason: string): void => {
+        if (opened === undefined || quiet) return
+        const entryOf = { server: { id: server.id, name: server.name }, requester: 'app' as const, risk: 'read' as const }
+        log.record({ ...entryOf, label: '관리자 권한 통로 닫기', command: reason, result: 'ok', exit: 0, ms: Math.round(performance.now() - opened) })
+      }
       const close = (reason = '다 썼음'): void => {
-        if (shut) return
+        if (shut) {
+          if (pending) {
+            pending = false
+            ended(reason)
+          }
+          return
+        }
         shut = true
         clearTimeout(timer)
         pipes.delete(entry)
@@ -433,9 +447,8 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         } catch {
           // 이미 끊긴 연결
         }
-        if (opened === undefined || quiet) return
-        const entryOf = { server: { id: server.id, name: server.name }, requester: 'app' as const, risk: 'read' as const }
-        log.record({ ...entryOf, label: '관리자 권한 통로 닫기', command: reason, result: 'ok', exit: 0, ms: Math.round(performance.now() - opened) })
+        if (!judged && dropped) pending = true
+        else ended(reason)
       }
       // 열기 전에 넣는다. 여는 사이의 잠금이 닫게
       const entry = { serverId: server.id, bound: boundTo(server), close }
@@ -492,9 +505,15 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           },
           dropped: () => dropped,
           loud() {
-            if (!quiet) return
-            quiet = false
-            log.record({ server: { id: server.id, name: server.name }, requester: 'app', risk: 'read', label: `관리자 권한으로 ${script.label}`, command: '', result: 'ok', exit: 0, ms: 0 })
+            judged = true
+            if (quiet) {
+              quiet = false
+              log.record({ server: { id: server.id, name: server.name }, requester: 'app', risk: 'read', label: `관리자 권한으로 ${script.label}`, command: '', result: 'ok', exit: 0, ms: 0 })
+            }
+            if (pending) {
+              pending = false
+              ended('서버에서 닫힘')
+            }
           },
           close
         }

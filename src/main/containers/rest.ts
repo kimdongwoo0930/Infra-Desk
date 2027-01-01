@@ -28,6 +28,10 @@ export function createRest(now: () => number = () => performance.now()) {
       opens.push(when)
       return when - at
     },
+    /** 띄우기 전에 그만둔 차례를 돌려준다 */
+    rootBack(): void {
+      opens.pop()
+    },
     resting: (): boolean => now() < until,
     slow(): void {
       // 같이 가던 읽기가 함께 넘긴 것은 한 번으로

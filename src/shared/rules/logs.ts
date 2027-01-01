@@ -12,7 +12,10 @@ const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0
 export function cleanLine(raw: string, max: number): LogLine {
   const stamp = STAMP.exec(raw)
   let text = stamp ? raw.slice(stamp[0].length) : raw
-  text = text.replace(/\r+$/, '')
+  // /\r+$/는 \r이 길게 이어지면 길이의 제곱이 걸린다
+  let end = text.length
+  while (end > 0 && text[end - 1] === '\r') end--
+  text = text.slice(0, end)
   const back = text.lastIndexOf('\r')
   if (back >= 0) text = text.slice(back + 1)
   let cut = text.length > max * 4

@@ -48,7 +48,8 @@ const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeou
 export interface LogSink {
   data(chunk: Buffer): void
   /** 채널이 닫혔다. 우리가 닫은 것이면 부르지 않는다 */
-  closed(): void
+  /** cut: 우리가 버린 것이 아니라 서버 쪽에서 닫혔다 */
+  closed(cut?: boolean): void
 }
 
 export interface LogChannel {
@@ -188,7 +189,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     }
     let opened: Pipe<WordPipe>
     try {
-      opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, quiet, wanted })
+      opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, quiet, wanted, judge: true })
     } catch (error) {
       if (wanted() && !gone) note(error instanceof SudoError ? error.kind : 'failed')
       throw error
@@ -208,7 +209,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
     }
     note(got.state === 'failed' ? got.why : got.state)
     rest.rootFailed(got)
-    opened.close('읽을 수 없음')
+    // 답을 받았으면 서버가 먼저 닫았어도 그 까닭으로 적는다
+    opened.close(got.state === 'failed' && got.why === 'lost' && opened.dropped() ? '서버에서 닫힘' : '읽을 수 없음')
     return got
   }
 
@@ -257,6 +259,15 @@ export function createContainerReader({ server, connection, places, admin, log, 
     if (able.uid === 0 || able.sudo === 'none') return { state: 'denied', sudo: 'none' }
     if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'denied', sudo: 'password' }
     return undefined
+  }
+
+  /** root로 글 하나를 띄울 차례를 기다린다(로그와 환경변수가 같이 쓴다). 그사이 그만뒀으면 차례를 돌려주고 false */
+  async function turnToOpen(alive: () => boolean): Promise<boolean> {
+    const wait = rest.rootOpen()
+    if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {})
+    if (alive()) return true
+    rest.rootBack()
+    return false
   }
 
   /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
@@ -401,7 +412,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
           .on('error', () => {})
           .on('close', () => {
             streams.delete(lost)
-            if (!mine) sink.closed()
+            if (!mine) sink.closed(true)
           })
         opened.stderr.on('data', () => {}).on('error', () => {})
       }
@@ -411,9 +422,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (at.sudo) {
         const no = await barred()
         if (no) return no
-        const wait = rest.rootOpen()
-        if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {})
-        if (!alive()) return failed('lost')
+        if (!(await turnToOpen(alive))) return failed('lost')
         try {
           const pipe = await admin.pipe(server, connection, script(true), attach, { passive: true, wanted: alive })
           end = (reason) => pipe.close(reason)
@@ -443,7 +452,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     },
 
     /** 컨테이너 하나의 환경변수. 값은 비밀값일 수 있어 부른 쪽이 기록하지 않는다 */
-    async env(id: string): Promise<({ state: 'ok' } & Pick<Env, 'env' | 'image'>) | { state: 'gone' } | Problem> {
+    async env(id: string, wanted: () => boolean = () => true): Promise<({ state: 'ok' } & Pick<Env, 'env' | 'image'>) | { state: 'gone' } | Problem> {
       const at = await detect()
       if (at.state !== 'ok') return at
       const script = tool.env(at.path, at.host, places, id)
@@ -451,6 +460,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (at.sudo) {
         const no = await barred()
         if (no) return no
+        if (!(await turnToOpen(() => !stop.signal.aborted && wanted()))) return failed('lost')
         try {
           const ran = await admin.script(server, connection, script, { signal: stop.signal, timeoutMs: wait.listMs }, { maxBytes: containerEnvMaxBytes })
           stdout = !ran.ok ? failed(ran.code === 'timeout' ? 'timeout' : ran.code === 'too-big' ? 'too-big' : ran.code === 'refused' ? 'failed' : 'lost') : ran.exit === 0 ? ran.stdout : failed()

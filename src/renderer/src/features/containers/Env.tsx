@@ -36,7 +36,8 @@ export function Env({ server, container, connected, gone: missing, mac }: { serv
       setGot(undefined)
       void api.containers.closeEnv()
     }
-  }, [server.id, container.id, container.startedAt, connected, missing, shown, mask, attempt])
+  // 다시 시작할 때마다 읽지 않는다. 되풀이해 죽는 컨테이너면 그때마다 sudo를 띄운다
+  }, [server.id, container.id, connected, missing, shown, mask, attempt])
 
   let body
   if (missing) {
@@ -75,8 +76,8 @@ export function Env({ server, container, connected, gone: missing, mac }: { serv
         </div>
         {[...got.rows]
           .sort((a, b) => compareNames(a.name, b.name))
-          .map((row, i) => (
-            <Variable key={`${row.name} ${i}`} row={row} server={server} container={container} shown={shown} />
+          .map((row) => (
+            <Variable key={row.at} row={row} server={server} container={container} shown={shown} />
           ))}
         {got.capped && <p className="px-5 py-2 text-small text-ink-muted">500개까지만 보여요</p>}
       </div>
@@ -95,7 +96,7 @@ function Variable({ row, server, container, shown }: { row: EnvRow; server: Serv
   const show = (): void => {
     if (held.current) return
     held.current = true
-    void api.containers.revealEnv(server.id, container.id, row.name).then((next) => held.current && setValue(next))
+    void api.containers.revealEnv(server.id, container.id, row.at).then((next) => held.current && setValue(next))
   }
   const hide = (): void => {
     held.current = false

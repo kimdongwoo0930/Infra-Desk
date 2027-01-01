@@ -201,7 +201,7 @@ export const api: InfraDeskApi = {
     },
     saveLog: (serverId, containerId, text) => containers?.saveLog?.(serverId, containerId, text) ?? unavailable('앱을 다시 켜 주세요'),
     openEnv: async (serverId, containerId) => (await containers?.openEnv?.(serverId, containerId)) ?? { state: 'failed', why: 'failed' },
-    revealEnv: async (serverId, containerId, name) => containers?.revealEnv?.(serverId, containerId, name),
+    revealEnv: async (serverId, containerId, at) => containers?.revealEnv?.(serverId, containerId, at),
     closeEnv: async () => containers?.closeEnv?.(),
     refresh: async (serverId) => containers?.refresh(serverId),
     unlock: (serverId, password) => later(async () => window.api.containers.unlock(serverId, password)),

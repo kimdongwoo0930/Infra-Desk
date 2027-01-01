@@ -107,6 +107,8 @@ function composeOf(fields: Fields, cut: () => void): ComposeInfo | undefined {
     service,
     ...(workingDir && { workingDir }),
     configFiles: some(parts('files'), containerItemsMax, cut),
+    // 거르거나 자른 경로는 서버의 것과 다르다
+    ...(typeof fields['files'] === 'string' && (label('files', containerLabelMaxChars) !== fields['files'] || parts('files').length > containerItemsMax) && { inexact: true as const }),
     // "redis:service_started:false"
     dependsOn: some(parts('depends'), containerItemsMax, cut).flatMap((one) => {
       const [on = '', condition = ''] = one.split(':')

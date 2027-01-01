@@ -5,7 +5,7 @@ import { cleanLine, lineSplitter } from '../../shared/rules/logs'
 import { logKeepLines } from '../../shared/config/containers'
 import { BEGIN, END } from '../commands/containers/common/frame'
 import { SKIPPED } from '../commands/containers/common/logs'
-import { containerLogBatchLines, containerLogBurstBytes, containerLogFlushMs, containerLogLineMaxChars, containerLogReadBytes, containerLogUnackedMax } from '../config/containers'
+import { containerLogBatchLines, containerLogBurstBytes, containerLogFlushMs, containerLogLineMaxChars, containerLogReadBytes, containerLogUnackedMax, containerPipeDropForgetMs, containerRestAfterTimeoutMs, containerRestMaxMs } from '../config/containers'
 import type { ContainersWatch } from './watch'
 
 export interface LogStreamDeps {
@@ -20,6 +20,8 @@ export interface LogStreamDeps {
   burstBytes?: number
   flushMs?: number
   keep?: number
+  /** 시험만. 단조 시계(ms) */
+  now?: () => number
 }
 
 interface Stream {
@@ -35,8 +37,18 @@ interface Stream {
   exit?: number
 }
 
-export function createLogStreams({ open, lines, send, failed, readBytes = containerLogReadBytes, burstBytes = containerLogBurstBytes, flushMs = containerLogFlushMs, keep = logKeepLines }: LogStreamDeps) {
+export function createLogStreams({ open, lines, send, failed, readBytes = containerLogReadBytes, burstBytes = containerLogBurstBytes, flushMs = containerLogFlushMs, keep = logKeepLines, now = () => performance.now() }: LogStreamDeps) {
   const streams = new Map<number, Stream>()
+  /** 한 줄도 못 받고 서버 쪽에서 끊긴 서버. 화면은 목록을 읽을 때마다 다시 열어서, 점점 길게 쉬지 않으면 sudo를 그때마다 띄운다 */
+  const fruitless = new Map<string, { times: number; at: number; until: number }>()
+  function cutEmpty(serverId: string): void {
+    const at = now()
+    const before = fruitless.get(serverId)
+    const times = before && at - before.at <= containerPipeDropForgetMs ? before.times : 0
+    // 한 번은 바로 다시 연다
+    const until = times === 0 ? 0 : at + Math.min(containerRestMaxMs, containerRestAfterTimeoutMs * 2 ** (times - 1))
+    fruitless.set(serverId, { times: times + 1, at, until })
+  }
 
   function stop(owner: number, key?: number): void {
     const stream = streams.get(owner)
@@ -75,6 +87,9 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
   return {
     async open(owner: number, serverId: string, containerId: string, request: LogRequest, wanted: () => boolean): Promise<LogOpened> {
       stop(owner)
+      if (now() < (fruitless.get(serverId)?.until ?? 0)) return { state: 'failed', why: 'resting' }
+      /** 로그나 docker의 말이 한 줄이라도 왔다 */
+      let fed = false
       const stream: Stream = { key: request.key, over: false, pending: [], unacked: 0 }
       streams.set(owner, stream)
       const decoder = new TextDecoder()
@@ -98,6 +113,8 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
         } else if (line !== '' && !stream.ended) {
           // 빈 줄은 우리가 끝 표시 앞에 넣은 것이다. 로그의 빈 줄에는 시각이 있다
           stream.pending.push(cleanLine(line, containerLogLineMaxChars))
+          fed = true
+          fruitless.delete(serverId)
         }
       }
 
@@ -129,9 +146,10 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
             pace(chunk.length)
             later(owner, stream)
           },
-          closed: () => {
+          closed: (cut) => {
             const last = split.rest()
             if (last !== undefined) take(last)
+            if (cut && !stream.ended && !fed) cutEmpty(serverId)
             stream.ended ??= 'lost'
             later(owner, stream)
           }
@@ -161,6 +179,11 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
     },
 
     stop,
+
+    /** 사용자가 [다시 확인]을 눌렀다 */
+    retry(serverId: string): void {
+      fruitless.delete(serverId)
+    },
 
     stopAll(): void {
       for (const owner of [...streams.keys()]) stop(owner)

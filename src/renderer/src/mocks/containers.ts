@@ -190,18 +190,18 @@ export const mockLog = (count: number, now: number): LogLine[] =>
 export const mockLine = (n: number, now: number): LogLine => ({ at: stamp(now, n), text: SAMPLE[n % SAMPLE.length]! })
 
 export const MOCK_ENV: EnvRow[] = [
-  { name: 'NODE_ENV', source: 'compose', revealable: true },
-  { name: 'PORT', source: 'compose', revealable: true },
-  { name: 'PATH', source: 'image', revealable: true },
-  { name: 'NODE_VERSION', source: 'image', revealable: true },
-  { name: 'DATABASE_URL', source: 'compose', revealable: false },
-  { name: 'REDIS_HOST', source: 'compose', revealable: true },
-  { name: 'JWT_SECRET', source: 'compose', revealable: false },
-  { name: 'DISCORD_BOT_TOKEN', source: 'compose', revealable: false },
-  { name: 'TZ', source: 'run', revealable: true }
+  { at: 0, name: 'NODE_ENV', source: 'compose', revealable: true },
+  { at: 1, name: 'PORT', source: 'compose', revealable: true },
+  { at: 2, name: 'PATH', source: 'image', revealable: true },
+  { at: 3, name: 'NODE_VERSION', source: 'image', revealable: true },
+  { at: 4, name: 'DATABASE_URL', source: 'compose', revealable: false },
+  { at: 5, name: 'REDIS_HOST', source: 'compose', revealable: true },
+  { at: 6, name: 'JWT_SECRET', source: 'compose', revealable: false },
+  { at: 7, name: 'DISCORD_BOT_TOKEN', source: 'compose', revealable: false },
+  { at: 8, name: 'TZ', source: 'run', revealable: true }
 ]
 
-export const MOCK_ENV_VALUES: Record<string, string> = {
+const VALUES: Record<string, string> = {
   NODE_ENV: 'production',
   PORT: '8080',
   PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
@@ -209,3 +209,5 @@ export const MOCK_ENV_VALUES: Record<string, string> = {
   REDIS_HOST: 'redis',
   TZ: 'Asia/Seoul'
 }
+/** 눈 단추는 줄의 차례로 묻는다 */
+export const MOCK_ENV_VALUES: Record<number, string> = Object.fromEntries(MOCK_ENV.flatMap((row) => (VALUES[row.name] === undefined ? [] : [[row.at, VALUES[row.name]!]])))

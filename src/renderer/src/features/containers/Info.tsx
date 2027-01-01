@@ -72,7 +72,7 @@ export function Info({ container, usage, now, stale, server, mac }: { container:
                 {compose.configFiles.map((file) => (
                   <li key={file} className="flex flex-wrap items-center gap-2">
                     <span className="min-w-0 font-mono text-small">{revealed(tilde(file, server.user))}</span>
-                    {openable && file.startsWith('/') && revealed(file) === file && (
+                    {openable && !compose.inexact && file.startsWith('/') && revealed(file) === file && (
                       <Button size="sm" variant="ghost" onClick={() => void openFile(server.id, file)}>
                         편집기로 열기
                       </Button>

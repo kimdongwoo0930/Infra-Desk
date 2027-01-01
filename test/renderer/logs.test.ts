@@ -20,8 +20,8 @@ test('붙이기: 번호는 이어지고, 넘치면 오래된 것부터, 버린 �
 
 test('찾기는 대소문자를 가리지 않고 한 줄에 여러 번', () => {
   const { rows } = append([], [{ text: 'Error error' }, { text: 'none' }, { text: 'ERRORS' }])
-  assert.deepEqual(find(rows, 'error'), [{ seq: 1, nth: 0 }, { seq: 1, nth: 1 }, { seq: 3, nth: 0 }])
-  assert.deepEqual(find(rows, ''), [])
+  assert.deepEqual(find(rows, 'error').found, [{ seq: 1, nth: 0 }, { seq: 1, nth: 1 }, { seq: 3, nth: 0 }])
+  assert.deepEqual(find(rows, ''), { found: [], more: false })
 })
 
 test('색은 낱말에만, 찾은 것과 겹치면 둘 다', () => {
@@ -36,4 +36,15 @@ test('저장할 글: 시각을 보이면 docker의 시각을 붙인다', () => {
   const { rows } = append([], [{ at: at(1), text: 'a' }, { text: '', skipped: 1240 }])
   assert.equal(fileText(rows, true), `${at(1)} a\n너무 빨라서 1,240줄을 건너뛰었어요\n`)
   assert.equal(fileText(rows, false), 'a\n너무 빨라서 1,240줄을 건너뛰었어요\n')
+})
+
+test('색칠과 찾은 것에는 상한이 있고, 전체는 새 줄의 것부터 남긴다', () => {
+  const marked = pieces('ERROR '.repeat(600), 'e')
+  assert.ok(marked.length < 200, String(marked.length))
+  const rows = [1, 2, 3].map((seq) => ({ seq, text: 'e'.repeat(4000) }))
+  const got = find(rows, 'e', 50)
+  assert.equal(got.found.length, 50)
+  assert.ok(got.more)
+  assert.deepEqual(got.found.at(-1), { seq: 3, nth: 39 })
+  assert.deepEqual(got.found[0], { seq: 2, nth: 30 })
 })

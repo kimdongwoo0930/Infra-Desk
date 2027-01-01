@@ -17,6 +17,8 @@ export interface ComposeInfo {
   service: string
   workingDir?: string
   configFiles: string[]
+  /** 거르거나 자른 파일 경로가 있어 서버의 것과 다르다 */
+  inexact?: true
   dependsOn: { service: string; condition: string }[]
   /** docker compose run으로 띄운 한 번짜리 */
   oneoff: boolean
@@ -174,6 +176,8 @@ export interface LogRequest {
 
 /** 환경변수 하나. 가린 것의 값은 담지 않는다 */
 export interface EnvRow {
+  /** main이 읽은 차례. 눈 단추는 이것으로 묻는다 */
+  at: number
   name: string
   source: 'image' | 'compose' | 'run'
   /** 가리지 않은 것만 */

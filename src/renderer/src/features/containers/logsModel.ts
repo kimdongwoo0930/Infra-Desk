@@ -1,5 +1,5 @@
 // 화면이 갖는 로그 줄: 이어 붙이기, 상한, 겹침, 찾기, 색, 저장할 글. 화면 없이 시험한다
-import { logKeepLines } from '../../../../shared/config/containers'
+import { logFoundMax, logKeepLines, logMarksPerLine } from '../../../../shared/config/containers'
 import type { LogLine } from '../../../../shared/models/containers'
 
 export interface Row extends LogLine {
@@ -23,16 +23,26 @@ export interface Found {
   nth: number
 }
 
-/** 대소문자를 가리지 않는다. 겹치지 않게 앞에서부터 */
-export function find(rows: readonly Row[], query: string): Found[] {
+/** 찾은 글의 자리. 한 줄에서 앞의 것 몇십 개까지 */
+function places(low: string, needle: string): number[] {
+  const at: number[] = []
+  for (let i = low.indexOf(needle); i >= 0 && at.length < logMarksPerLine; i = low.indexOf(needle, i + needle.length)) at.push(i)
+  return at
+}
+
+/** 대소문자를 가리지 않는다. 겹치지 않게 앞에서부터. 너무 많으면 새 줄의 것부터 남기고 more */
+export function find(rows: readonly Row[], query: string, max = logFoundMax): { found: Found[]; more: boolean } {
   const needle = query.toLowerCase()
-  if (!needle) return []
   const found: Found[] = []
-  for (const row of rows) {
-    const text = row.text.toLowerCase()
-    for (let at = text.indexOf(needle), nth = 0; at >= 0; at = text.indexOf(needle, at + needle.length), nth++) found.push({ seq: row.seq, nth })
+  if (!needle) return { found, more: false }
+  // 새 줄부터 거꾸로 모은 뒤 뒤집는다
+  for (let i = rows.length - 1; i >= 0 && found.length <= max; i--) {
+    const row = rows[i]!
+    for (let nth = places(row.text.toLowerCase(), needle).length - 1; nth >= 0; nth--) found.push({ seq: row.seq, nth })
   }
-  return found
+  const more = found.length > max
+  if (more) found.length = max
+  return { found: found.reverse(), more }
 }
 
 export type Tone = 'danger' | 'warning'
@@ -47,13 +57,17 @@ const LEVEL = /\b(?:ERROR|FATAL|WARN(?:ING)?)\b/g
 
 /** 한 줄을 색과 찾은 것의 경계로 나눈다 */
 export function pieces(text: string, query: string): Piece[] {
-  const levels = [...text.matchAll(LEVEL)].map((m) => ({ from: m.index, to: m.index + m[0].length, tone: (m[0].startsWith('W') ? 'warning' : 'danger') as Tone }))
+  const levels: { from: number; to: number; tone: Tone }[] = []
+  for (const m of text.matchAll(LEVEL)) {
+    levels.push({ from: m.index, to: m.index + m[0].length, tone: m[0].startsWith('W') ? 'warning' : 'danger' })
+    if (levels.length >= logMarksPerLine) break
+  }
   const needle = query.toLowerCase()
   const hits: { from: number; to: number }[] = []
   if (needle) {
     const low = text.toLowerCase()
     // 소문자로 바꾸면 길이가 달라지는 글자가 있으면 자리가 어긋나서 강조하지 않는다
-    if (low.length === text.length) for (let at = low.indexOf(needle); at >= 0; at = low.indexOf(needle, at + needle.length)) hits.push({ from: at, to: at + needle.length })
+    if (low.length === text.length) for (const at of places(low, needle)) hits.push({ from: at, to: at + needle.length })
   }
   if (!levels.length && !hits.length) return [{ text }]
   const cuts = [...new Set([0, text.length, ...levels.flatMap((l) => [l.from, l.to]), ...hits.flatMap((h) => [h.from, h.to])])].sort((a, b) => a - b)

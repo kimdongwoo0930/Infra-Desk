@@ -219,3 +219,43 @@ test('화면이 받았다고 하지 않으면 더 보내지 않고, 밀린 것�
   assert.ok(lines.filter((l) => l.at).length + lines.reduce((n, l) => n + (l.skipped ?? 0), 0) === 5000)
 })
 
+
+test('한 줄도 못 받고 서버 쪽에서 끊기면 점점 길게 쉬고, [다시 확인]은 푼다', async () => {
+  let now = 0
+  let opens = 0
+  let line = ''
+  const streams = createLogStreams({
+    open: async (_server, _id, _request, sink) => {
+      opens++
+      setImmediate(() => {
+        if (line) sink.data(Buffer.from(`@@infradesk:begin\n${line}\n`))
+        sink.closed(true)
+      })
+      return { state: 'ok', channel: { pause: () => {}, resume: () => {} } as never, close: () => {} }
+    },
+    lines: () => 100,
+    send: () => {},
+    failed: () => {},
+    now: () => now
+  })
+  const open = async (): Promise<string> => {
+    const got = await streams.open(1, 'a', 'x'.repeat(64), { key: 1, follow: true }, () => true)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return got.state
+  }
+  // 한 번은 바로, 두 번째부터 1분, 2분
+  assert.deepEqual([await open(), await open(), await open()], ['ok', 'ok', 'failed'])
+  now = 60_000
+  assert.deepEqual([await open(), await open()], ['ok', 'failed'])
+  now += 60_000
+  assert.equal(await open(), 'failed')
+  streams.retry('a')
+  assert.equal(await open(), 'ok')
+  assert.equal(opens, 4)
+  // 줄이 오면 잊는다
+  line = '2027-01-01T00:00:00Z a'
+  await open()
+  line = ''
+  assert.deepEqual([await open(), await open()], ['ok', 'ok'])
+  streams.stopAll()
+})

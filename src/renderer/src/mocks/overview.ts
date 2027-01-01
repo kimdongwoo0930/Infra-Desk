@@ -112,9 +112,9 @@ export const containers: InfraDeskApi['containers'] = {
   openEnv: async () => {
     await delay()
     const mask = getSettings().containers.maskEnv
-    return { state: 'ok', rows: MOCK_ENV.map((row) => (!mask && row.revealable ? { ...row, revealable: false, value: MOCK_ENV_VALUES[row.name] } : row)) }
+    return { state: 'ok', rows: MOCK_ENV.map((row) => (!mask && row.revealable ? { ...row, revealable: false, value: MOCK_ENV_VALUES[row.at] } : row)) }
   },
-  revealEnv: async (_serverId, _containerId, name) => MOCK_ENV_VALUES[name],
+  revealEnv: async (_serverId, _containerId, at) => MOCK_ENV_VALUES[at],
   closeEnv: async () => {}
 }
 

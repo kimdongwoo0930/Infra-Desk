@@ -347,13 +347,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     },
 
     /** 목록에 있는 컨테이너의 환경변수. 값은 기록하지 않는다 */
-    async env(id: string, containerId: string): Promise<{ state: 'ok'; env: [string, string][]; image: [string, string][]; compose: boolean } | ContainerReadProblem> {
+    async env(id: string, containerId: string, wanted?: () => boolean): Promise<{ state: 'ok'; env: [string, string][]; image: [string, string][]; compose: boolean } | ContainerReadProblem> {
       const at = holding(id, containerId)
       if ('state' in at) return at
       const server = serverOf(id)
       // 사용자가 탭을 연 것
       if (server) admin.touch(server)
-      const got = await at.reader.env(containerId)
+      const got = await at.reader.env(containerId, wanted)
       return got.state === 'ok' ? { ...got, compose: at.compose } : got
     },
 

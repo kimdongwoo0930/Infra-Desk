@@ -15,8 +15,8 @@ export interface EnvViewDeps {
 interface Held {
   serverId: string
   containerId: string
-  /** 이름 → 눈 단추로 볼 값 */
-  values: Map<string, string>
+  /** 줄의 차례 → 눈 단추로 볼 값. 거른 뒤의 이름은 겹칠 수 있다 */
+  values: Map<number, string>
 }
 
 export function createEnvViews({ read, mask }: EnvViewDeps) {
@@ -32,7 +32,7 @@ export function createEnvViews({ read, mask }: EnvViewDeps) {
       close(owner)
       const mine: Held = { serverId, containerId, values: new Map() }
       held.set(owner, mine)
-      const got = await read(serverId, containerId)
+      const got = await read(serverId, containerId, () => held.get(owner) === mine)
       // 읽는 사이에 닫았거나 잠갔다
       if (held.get(owner) !== mine) return { state: 'failed', why: 'lost' }
       if (got.state !== 'ok') {
@@ -42,23 +42,24 @@ export function createEnvViews({ read, mask }: EnvViewDeps) {
       const image = new Map(got.image)
       // 같은 이름이 둘이면 docker처럼 뒤의 것
       const own = [...new Map(got.env)]
-      const rows = own.slice(0, containerEnvMax).map(([name, value]): EnvRow => {
+      const rows = own.slice(0, containerEnvMax).map(([name, value], at): EnvRow => {
         const shownName = printable(name.slice(0, containerNameMaxChars))
         const source = image.get(name) === value ? 'image' : got.compose ? 'compose' : 'run'
-        if (alwaysMasked(name, value)) return { name: shownName, source, revealable: false }
+        // 안 보이는 글자를 끼운 이름(TO\u200bKEN)도 거른 이름으로 한 번 더 본다
+        if (alwaysMasked(name, value) || alwaysMasked(shownName, value)) return { at, name: shownName, source, revealable: false }
         const long = value.length > containerEnvValueMaxChars
         const kept = long ? value.slice(0, containerEnvValueMaxChars) : value
         const cut = long && { cut: true as const }
-        if (!mask()) return { name: shownName, source, revealable: false, value: kept, ...cut }
-        mine.values.set(shownName, kept)
-        return { name: shownName, source, revealable: true, ...cut }
+        if (!mask()) return { at, name: shownName, source, revealable: false, value: kept, ...cut }
+        mine.values.set(at, kept)
+        return { at, name: shownName, source, revealable: true, ...cut }
       })
       return { state: 'ok', rows, ...(own.length > containerEnvMax && { capped: true as const }) }
     },
 
-    reveal(owner: number, serverId: string, containerId: string, name: string): string | undefined {
+    reveal(owner: number, serverId: string, containerId: string, at: number): string | undefined {
       const mine = held.get(owner)
-      return mine && mine.serverId === serverId && mine.containerId === containerId ? mine.values.get(name) : undefined
+      return mine && mine.serverId === serverId && mine.containerId === containerId ? mine.values.get(at) : undefined
     },
 
     close,
