@@ -421,6 +421,8 @@ test('컨테이너 셸: bash, sh만, 셸 없는 것. 닫으면 컨테이너 안�
       got.channel.close()
       const gone = await untilTrue(() => inside(name).length === 0 && clients().length === 0)
       console.log(user, name, '닫은 뒤 컨테이너 안:', JSON.stringify(inside(name)), '서버:', JSON.stringify(clients()))
+      // 남았으면 까닭을 알 수 있게
+      if (!gone) console.log(execFileSync('ps', ['-eo', 'pid,ppid,pgid,sid,stat,tty,args']).toString().split('\n').filter((line) => /sh -c|sudo|docker/.test(line)).map((line) => line.slice(0, 160)).join('\n'))
       assert.ok(gone, `${user} ${name}: 남았어요 ${inside(name).join(' | ')} ${clients().join(' | ')}`)
     }
     // exit하면 채널이 끝난다(서버의 셸로 떨어지지 않는다)

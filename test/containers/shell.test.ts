@@ -1,13 +1,15 @@
 // 컨테이너 셸: pty 채널이 곧 컨테이너의 셸이다. sudo 비밀번호는 물음 뒤에 한 번, 시작 앞의 글은 밖으로 내지 않는다
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { ClientChannel } from 'ssh2'
-import { containerShellAsRoot, containerShellScript } from '../../src/main/commands/containers/common/exec'
+import { aliveFunction, containerShellAsRoot, containerShellScript } from '../../src/main/commands/containers/common/exec'
 import { createContainerShells } from '../../src/main/containers/shells'
 import type { ContainersWatch } from '../../src/main/containers/watch'
 import { ID } from './samples'
+import { tempDir } from '../helpers/temp'
 import { setup, skip } from './setup'
 
 const marks = { prompt: 'p', started: 's' }
@@ -146,4 +148,23 @@ test('비밀번호를 받은 지 오래되면 열려 있는 로그도 닫는다'
   assert.equal(closed, false)
   for (let i = 0; i < 300 && !closed; i++) await new Promise((resolve) => setTimeout(resolve, 10))
   assert.ok(closed)
+})
+
+test('지켜보기: 좀비, 터미널이 끊긴 것, 번호가 다시 쓰인 것은 없어진 것으로 본다', { skip }, async () => {
+  // Linux의 /proc/번호/stat을 흉내 낸 것. 이름에 괄호와 빈칸이 있어도 된다
+  const proc = tempDir()
+  mkdirSync(join(proc, 'self'))
+  mkdirSync(join(proc, '42'))
+  const stat = (state: string, tty: number, born: number): string => `42 (a) sh) ${state} 1 42 42 ${tty} ${Array(14).fill(0).join(' ')} ${born} 0\n`
+  const answers = (next: string | undefined): string => {
+    writeFileSync(join(proc, '42', 'stat'), stat('S', 34816, 777))
+    const change = next === undefined ? `rm ${join(proc, '42', 'stat')}` : `printf '%s' '${next.trim()}' > ${join(proc, '42', 'stat')}; echo >> ${join(proc, '42', 'stat')}`
+    const script = ['set -f', 'o=42', ...aliveFunction(proc), 'alive && echo yes || echo no', change, 'alive && echo yes || echo no'].join('\n')
+    return execFileSync('/bin/sh', ['-c', script]).toString().trim().replace('\n', ' ')
+  }
+  assert.equal(answers(stat('R', 34816, 777)), 'yes yes')
+  assert.equal(answers(stat('Z', 34816, 777)), 'yes no')
+  assert.equal(answers(stat('S', 0, 777)), 'yes no')
+  assert.equal(answers(stat('S', 34816, 999)), 'yes no')
+  assert.equal(answers(undefined), 'yes no')
 })

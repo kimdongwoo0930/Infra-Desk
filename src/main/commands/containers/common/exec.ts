@@ -23,6 +23,20 @@ const check = (id: string): void => {
 const ending = (mark: string): string => `for p in /proc/[0-9]*; do tr '\\0' '\\n' < "$p/environ" 2>/dev/null | grep -qx ${shQuoted(`IDR_SHELL=${mark}`)} && kill -HUP "\${p#/proc/}" 2>/dev/null; done`
 
 /**
+ * outer가 아직 터미널을 가진 채 살아 있는지 보는 함수(alive)와 처음 본 값. `kill -0`은 거두지 않은 좀비에도 되고
+ * (1번 프로세스가 거두지 않는 서버에서 dash의 바깥 셸이 고아가 된다), HUP이 안 와도 알아야 해서 stat을 본다:
+ * 상태가 Z가 아니고, 터미널 번호(끊기면 0)와 시작한 때(번호가 다시 쓰인 것)가 처음과 같아야 한다. /proc이 없으면(맥) kill -0
+ */
+export function aliveFunction(proc = '/proc'): string[] {
+  return [
+    // 이름(괄호) 뒤부터: $1 상태, $5 터미널, $20 시작한 때
+    `seen() { l=; { read -r l < ${shQuoted(proc)}/"$o"/stat; } 2>/dev/null; set -- \${l##*) }; case $1 in Z|X|"") now=gone ;; *) t=$5; shift 19; now="$t $1" ;; esac; }`,
+    `if [ -r ${shQuoted(proc)}/$$/stat ] || [ -d ${shQuoted(proc)}/self ]; then seen; born=$now; alive() { seen; [ "$now" != gone ] && [ "$now" = "$born" ]; }`,
+    'else alive() { kill -0 "$o" 2>/dev/null; }; fi'
+  ]
+}
+
+/**
  * sudo로 연 셸을 지켜보는 글. sudo-rs는 터미널이 끊긴 것(HUP)을 안으로 전하지 않아서 신호를 기다리지 않는다.
  * sudo를 띄운 바깥 셸(로그인 계정의 것, 끊기면 죽는다. 번호는 $1)이 없어졌으면 컨테이너 안의 셸을 끝내고,
  * 그래도 남은 docker(인자에 표시가 있다)를 끝낸다. 셸이 exit로 끝났으면 TERM을 받고 그만둔다
@@ -31,7 +45,9 @@ function watching(call: string, id: string, mark: string): string {
   return [
     `trap 'kill "$s" 2>/dev/null; exit 0' TERM`,
     "trap '' HUP INT",
-    `while kill -0 "$1" 2>/dev/null; do sleep ${containerShellWatchSec} & s=$!; wait "$s"; done`,
+    'o=$1',
+    ...aliveFunction(),
+    `while alive; do sleep ${containerShellWatchSec} & s=$!; wait "$s"; done`,
     "trap '' TERM",
     `${call} ${id} sh -c ${shQuoted(ending(mark))}`,
     'sleep 1',
@@ -58,7 +74,8 @@ function session(docker: string, host: string, id: string, watched = false): str
     'command -v setsid >/dev/null 2>&1 && idr_s=setsid',
     `if [ -n "$idr_hup" ]; then ( trap '' HUP TERM INT; exec $idr_s ${call} ${id} sh -c ${shQuoted(ending(mark))} ) </dev/null >/dev/null 2>&1 & fi`,
     // 바깥 셸이 살아 있으면 보통의 끝이다. 끊긴 것이면 지켜보는 쪽이 마저 한다
-    ...(watched ? [`[ -z "$idr_hup" ] && kill -0 "$1" 2>/dev/null && kill "$idr_w" 2>/dev/null`] : []),
+    // 좀비가 된 바깥 셸은 살아 있는 것이 아니다
+    ...(watched ? [`l=; { read -r l < "/proc/$1/stat"; } 2>/dev/null; case \${l##*) } in Z*) ;; *) [ -z "$idr_hup" ] && kill -0 "$1" 2>/dev/null && kill "$idr_w" 2>/dev/null ;; esac`] : []),
     'exit $idr_rc'
   ]
 }
