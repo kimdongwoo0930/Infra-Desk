@@ -16,21 +16,24 @@ import { dialogOpen } from '../../lib/focus'
 import { clock } from '../../lib/format'
 import { osText } from '../../lib/osText'
 import { changeSettings, useData } from '../../stores/data'
-import { notify, shortName } from '../../stores/notices'
 import { settledStatus } from '../../stores/statusWatch'
+import { recheck } from '../overview/ServerStatusBox'
 import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
 import { CardView } from './CardView'
 import { Detail } from './Detail'
 import { ListView, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
-import { follow, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
+import { follow, idleText, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
 import { pick, useContainersUi } from './store'
 
 const VIEWS = [
   { value: 'list', label: '목록' },
   { value: 'cards', label: '카드' }
 ] as const
+
+/** 서버마다 고른 것을 마지막으로 본 값. 없어져도 닫을 때까지 이것을 보여준다 */
+const lastSeen = new Map<string, Container>()
 
 export function Containers({ server }: { server: Server }) {
   const status = useData((s) => s.statuses[server.id]) ?? ({ kind: 'checking' } as ServerStatus)
@@ -57,19 +60,24 @@ export function Containers({ server }: { server: Server }) {
     if (containers && problems === 0) setOnly(false)
   }, [containers, problems])
 
-  // 고른 것을 따라간다
+  // 고른 것을 따라간다. 다시 만들어져 번호가 바뀌면 이름으로
+  const next = picked && containers && follow(picked, containers)
+  const found = next && containers.find((c) => c.id === next.id)
+  if (found) lastSeen.set(server.id, found)
+  /** 잠깐 없어진 것. 닫는 것은 사용자가 */
+  const gone = picked && containers && !found && lastSeen.get(server.id)?.id === picked.id ? lastSeen.get(server.id) : undefined
+  const chosen = found || gone
   useEffect(() => {
     if (!containers || !picked) return
-    const next = follow(picked, containers)
+    // 한 번도 못 본 것(개요에서 누른 사이에 없어짐)은 고른 것에서 뺀다
     if (!next) {
-      pick(server.id, undefined)
-      notify({ tag: `container-gone:${server.id}`, tone: 'warning', title: `${shortName(revealed(picked.name))} 컨테이너가 없어졌어요` })
+      if (!gone) pick(server.id, undefined)
     } else if (next.id !== picked.id || next.name !== picked.name) pick(server.id, next)
   }, [containers, picked, server.id])
 
-  const all = stacksOf(containers ?? [])
-  const stacks = only && problems > 0 ? onlyProblems(all) : all
-  const chosen = picked && containers?.find((c) => c.id === picked.id)
+  const all = stacksOf(gone ? [...containers!, gone] : (containers ?? []))
+  const stacks = only && problems > 0 ? onlyProblems(all, chosen?.id) : all
+  const faded = stale || Boolean(gone)
   const split = Boolean(chosen) && layout === 'list' && wide
 
   const main = useRef<HTMLDivElement>(null)
@@ -78,10 +86,23 @@ export function Containers({ server }: { server: Server }) {
   useEffect(() => {
     const id = chosen?.id ?? back.current
     if (!id) return
-    main.current?.querySelector<HTMLElement>(chosen ? '[data-detail-focus]' : `[data-container="${id}"]`)?.focus()
+    // 돌아갈 줄이 없으면(없어진 것, 문제만 보기에서 빠진 것) 탭의 제목으로
+    ;(main.current?.querySelector<HTMLElement>(chosen ? '[data-detail-focus]' : `[data-container="${id}"]`) ?? title.current)?.focus()
     if (!chosen) back.current = undefined
     // 고른 것이 바뀔 때만. 읽을 때마다 포커스를 가져오지 않는다
   }, [chosen?.id, split])
+
+  // 누른 것([다시 확인], 비밀번호 입력, [컨테이너 열기])이 사라져 포커스를 잃었으면 탭의 제목으로
+  const title = useRef<HTMLHeadingElement>(null)
+  const listed = Boolean(containers)
+  useEffect(() => {
+    if (!listed || stale) return
+    // 비밀번호 창이 닫히며 포커스를 돌려줄 곳을 찾은 뒤에
+    const timer = setTimeout(() => {
+      if ((!document.activeElement || document.activeElement === document.body) && !dialogOpen()) title.current?.focus()
+    }, 100)
+    return () => clearTimeout(timer)
+  }, [listed, stale])
 
   const close = (): void => {
     back.current = chosen?.id
@@ -106,25 +127,26 @@ export function Containers({ server }: { server: Server }) {
 
   let body: ReactNode
   if (!containers) {
-    body = problem && connected ? <Center server={server} notice={noticeOf(problem, server, mac)} /> : offline ? <Center server={server} notice={{ title: offline }} /> : <Ghost />
-  } else if (containers.length === 0) {
+    body = problem && connected ? <Center server={server} notice={noticeOf(problem, server, mac)} lost={problem.state === 'failed' && problem.why === 'lost'} /> : offline ? <Center server={server} notice={{ title: offline }} /> : <Ghost />
+  } else if (containers.length === 0 && !chosen) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
   } else if (!chosen) {
     body = <div className="@container relative min-h-0 flex-1 overflow-auto">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
   } else if (split) {
     body = (
       <div className="flex min-h-0 flex-1">
-        <Side stacks={stacks} view={view!} chosen={chosen} stale={stale} onPick={onPick} />
+        <Side stacks={stacks} view={view!} chosen={chosen!} gone={gone?.id} stale={stale} onPick={onPick} />
         <section aria-label={revealed(chosen.name)} className="flex min-w-0 flex-1 flex-col bg-surface">
           <div className="flex h-13 flex-none items-center gap-2 border-b border-line pr-3 pl-5">
-            <Dot container={chosen} stale={stale} />
+            <Dot container={chosen} stale={faded} />
             <h2 className="flex min-w-0 text-heading">
               <Name container={chosen} />
             </h2>
-            <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />
+            {gone ? <span className="flex-1" /> : <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />}
             <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />
           </div>
-          <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} connected={connected} readAt={view?.readAt} mac={mac} />
+          {gone && <GoneLine />}
+          <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={faded} gone={Boolean(gone)} connected={connected} readAt={view?.readAt} mac={mac} />
         </section>
       </div>
     )
@@ -136,12 +158,13 @@ export function Containers({ server }: { server: Server }) {
           <Button size="sm" variant="ghost" icon={<ArrowLeft />} data-detail-focus onClick={close}>
             컨테이너
           </Button>
-          <Dot container={chosen} stale={stale} />
+          <Dot container={chosen} stale={faded} />
           <h2 className="flex min-w-0 text-heading">
             <Name container={chosen} />
           </h2>
-          <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />
+          {!gone && <State container={chosen} now={now} stale={stale} className="flex-1 text-small" />}
         </div>
+        {gone && <GoneLine />}
         {siblings && siblings.containers.length > 1 && (
           <nav aria-label="같은 스택" className="relative flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
             <span title={revealed(siblings.title)} className="mr-1 max-w-40 truncate text-small text-ink-muted">
@@ -149,13 +172,13 @@ export function Containers({ server }: { server: Server }) {
             </span>
             {siblings.containers.map((one) => (
               <button key={one.id} type="button" aria-current={one.id === chosen.id ? 'true' : undefined} onClick={() => onPick(one)} className={cx('flex h-control-sm max-w-52 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-body', one.id === chosen.id ? 'bg-surface-selected font-semibold' : 'text-ink-secondary hover:bg-surface-hover')}>
-                <Dot container={one} stale={stale} />
+                <Dot container={one} stale={stale || one.id === gone?.id} />
                 <Name container={one} />
               </button>
             ))}
           </nav>
         )}
-        <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={stale} connected={connected} readAt={view?.readAt} mac={mac} />
+        <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={faded} gone={Boolean(gone)} connected={connected} readAt={view?.readAt} mac={mac} />
       </div>
     )
   }
@@ -166,7 +189,7 @@ export function Containers({ server }: { server: Server }) {
       root(element)
     }} className="flex h-full min-w-0 flex-col" onKeyDown={onKeyDown}>
       <header className="flex min-h-13 flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-5 py-2">
-        <h1 className="text-heading">컨테이너</h1>
+        <h1 ref={title} tabIndex={-1} className="text-heading">컨테이너</h1>
         {containers && containers.length > 0 && (
           <span className="text-small text-ink-muted tabular-nums">
             실행 {runningCount(containers)} / {containers.length}
@@ -186,7 +209,11 @@ export function Containers({ server }: { server: Server }) {
             </span>
           </Button>
         )}
-        {view?.capped && <span className="text-small text-ink-muted">200개까지만 보여요</span>}
+        {view?.total !== undefined && containers && (
+          <span className="text-small text-ink-muted tabular-nums">
+            {view.total}개 중 {containers.length}개만 보여요
+          </span>
+        )}
         {layout && (
           <div className="ml-auto">
             <SegmentedControl label="보는 방식" value={layout} onValueChange={(next) => changeSettings(() => ({ containers: { view: next } }))} options={[...VIEWS]} />
@@ -214,7 +241,7 @@ function useWide(): [boolean, (element: HTMLElement | null) => void] {
   return [wide, setElement]
 }
 
-function Side({ stacks, view, chosen, stale, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; stale: boolean; onPick: (c: Container) => void }) {
+function Side({ stacks, view, chosen, gone, stale, onPick }: { stacks: Stack[]; view: ContainersView; chosen: Container; gone: string | undefined; stale: boolean; onPick: (c: Container) => void }) {
   return (
     <nav data-side aria-label="컨테이너 목록" className="relative w-58 flex-none overflow-y-auto border-r border-line bg-surface-sunken p-2">
       {stacks.map((stack) => (
@@ -225,14 +252,18 @@ function Side({ stacks, view, chosen, stale, onPick }: { stacks: Stack[]; view: 
           <ul>
             {stack.containers.map((one) => {
               const on = one.id === chosen.id
-              const why = shortWhy(one)
+              const missing = one.id === gone
+              const why = missing ? undefined : shortWhy(one)
               return (
                 <li key={one.id}>
                   <button type="button" aria-current={on ? 'true' : undefined} tabIndex={on ? 0 : -1} {...(on && { 'data-detail-focus': true })} onClick={() => onPick(one)} className={cx('flex h-control-md w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-body -outline-offset-2', on ? 'bg-surface-selected font-semibold' : 'hover:bg-surface-hover')}>
-                    <Dot container={one} stale={stale} />
+                    <Dot container={one} stale={stale || missing} />
                     <Name container={one} className="flex-1" />
                     <OneOff container={one} />
-                    <span className={cx('flex-none text-small font-normal tabular-nums', why && !stale ? 'text-warning' : 'text-ink-muted')}>{why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : '멈춤')}</span>
+                    <span className={cx('relative flex-none text-small font-normal tabular-nums', why && !stale ? 'text-warning' : 'text-ink-muted')}>
+                      {why === undefined && !missing && one.state === 'running' && <span className="sr-only">CPU </span>}
+                      {missing ? '없음' : (why ?? (one.state === 'running' ? cpuText(view.usage?.[one.id]) : idleText(one)))}
+                    </span>
                   </button>
                 </li>
               )
@@ -244,8 +275,20 @@ function Side({ stacks, view, chosen, stale, onPick }: { stacks: Stack[]; view: 
   )
 }
 
+const GoneLine = () => (
+  <p role="status" className="flex-none border-b border-line bg-surface-sunken px-5 py-1 text-small text-ink-secondary">
+    지금은 없는 컨테이너예요
+  </p>
+)
+
+/** 연결이 없으면 다시 읽을 수 없어 개요의 [지금 다시 확인]과 같은 길로 연결부터 확인한다 */
+async function retry(id: string, lost: boolean): Promise<void> {
+  if (lost || useData.getState().statuses[id]?.kind !== 'connected') await recheck(id)
+  await api.containers.refresh(id)
+}
+
 /** [다시 확인]과 [비밀번호 입력] */
-function Act({ server, action }: { server: Server; action: Notice['action'] }) {
+function Act({ server, action, lost = false }: { server: Server; action: Notice['action']; lost?: boolean }) {
   const [busy, setBusy] = useState(false)
   if (action === 'password')
     return (
@@ -261,7 +304,7 @@ function Act({ server, action }: { server: Server; action: Notice['action'] }) {
       icon={busy ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined}
       onClick={() => {
         setBusy(true)
-        void api.containers.refresh(server.id).finally(() => setBusy(false))
+        void retry(server.id, lost).finally(() => setBusy(false))
       }}
     >
       다시 확인
@@ -269,7 +312,7 @@ function Act({ server, action }: { server: Server; action: Notice['action'] }) {
   )
 }
 
-function Center({ server, notice }: { server: Server; notice: Notice }) {
+function Center({ server, notice, lost }: { server: Server; notice: Notice; lost?: boolean }) {
   return (
     <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-auto p-8 text-center">
       <Tip text={notice.tip}>
@@ -279,7 +322,7 @@ function Center({ server, notice }: { server: Server; notice: Notice }) {
       </Tip>
       {notice.detail && <p className={cx('text-small break-keep text-ink-muted', notice.detail.startsWith('sudo ') && 'font-mono select-text')}>{notice.detail}</p>}
       <div className="mt-1">
-        <Act server={server} action={notice.action} />
+        <Act server={server} action={notice.action} lost={lost} />
       </div>
     </div>
   )
@@ -295,7 +338,7 @@ function StaleLine({ server, view, offline, mac }: { server: Server; view: Conta
         {view.readAt !== undefined && `${clock(view.readAt)}에 읽은 값이에요 · `}
         {why}
       </p>
-      <Act server={server} action={action} />
+      <Act server={server} action={action} lost={view.problem?.state === 'failed' && view.problem.why === 'lost'} />
     </div>
   )
 }

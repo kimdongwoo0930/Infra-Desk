@@ -203,7 +203,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       containers: list.containers,
       readAt: clock.now(),
       root: list.root,
-      ...(list.capped && { capped: true }),
+      ...(list.total !== undefined && { total: list.total }),
       ...(kept && { usage, usageAt: entry.view.usageAt })
     }
   }
@@ -276,7 +276,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     }
   }
 
-  /** 사용자가 방금 눌렀다(main이 본 것). 화면을 쓰고 있으니 잠금이 풀린 소식을 놓쳤어도 푼다. 저절로 오는 것으로는 풀지 않는다 */
+  /** 화면 잠금이 풀렸다. 풀린 소식을 놓치면 main이 창에서 진짜 누름을 봤을 때 부른다(index.ts) */
   function used(): void {
     if (!locked) return
     locked = false
@@ -284,8 +284,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   }
 
   /** 지금 읽어 둔 목록에 있는 컨테이너의 reader. 없으면 그 까닭 */
-  function holding(id: string, containerId: string, pressed: boolean): { reader: ContainerReader; compose: boolean } | ContainerReadProblem {
-    if (pressed) used()
+  function holding(id: string, containerId: string): { reader: ContainerReader; compose: boolean } | ContainerReadProblem {
     const entry = ready(id)
     if (!entry || paused()) return { state: 'failed', why: 'lost' }
     const found = entry.view.containers?.find((c) => c.id === containerId)
@@ -294,17 +293,18 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
 
   return {
     /** 목록에 있는 컨테이너의 로그를 연다 */
-    async logs(id: string, containerId: string, request: LogScriptRequest, sink: LogSink, wanted: () => boolean, pressed: boolean): Promise<LogChannel | ContainerReadProblem> {
-      const at = holding(id, containerId, pressed)
+    async logs(id: string, containerId: string, request: LogScriptRequest, sink: LogSink, wanted: () => boolean): Promise<LogChannel | ContainerReadProblem> {
+      const at = holding(id, containerId)
       return 'state' in at ? at : at.reader.logs({ ...request, id: containerId }, sink, wanted)
     },
 
     /** 목록에 있는 컨테이너의 환경변수. 값은 기록하지 않는다 */
-    async env(id: string, containerId: string, pressed: boolean): Promise<{ state: 'ok'; env: [string, string][]; image: [string, string][]; compose: boolean } | ContainerReadProblem> {
-      const at = holding(id, containerId, pressed)
+    async env(id: string, containerId: string): Promise<{ state: 'ok'; env: [string, string][]; image: [string, string][]; compose: boolean } | ContainerReadProblem> {
+      const at = holding(id, containerId)
       if ('state' in at) return at
       const server = serverOf(id)
-      if (pressed && server) admin.touch(server)
+      // 사용자가 탭을 연 것
+      if (server) admin.touch(server)
       const got = await at.reader.env(containerId)
       return got.state === 'ok' ? { ...got, compose: at.compose } : got
     },
@@ -343,9 +343,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       }
     },
 
-    /** [다시 확인]. 사용자가 한 일이라 기억한 비밀번호의 시간을 다시 센다. pressed는 main이 방금 누른 것을 직접 봤다는 것 */
-    async refresh(id: string, pressed = false): Promise<void> {
-      if (pressed) used()
+    /** [다시 확인]. 사용자가 한 일이라 기억한 비밀번호의 시간을 다시 센다 */
+    async refresh(id: string): Promise<void> {
       const server = serverOf(id)
       const entry = ready(id)
       if (!server || !entry || paused()) return
@@ -357,8 +356,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     },
 
     /** 창에서 받은 비밀번호로 통로를 열고 바로 목록을 읽어 돌려준다. password는 여기서 지운다 */
-    async unlock(id: string, password: Buffer, pressed = false): Promise<Result<ContainersView>> {
-      if (pressed) used()
+    async unlock(id: string, password: Buffer): Promise<Result<ContainersView>> {
       const mine = Symbol()
       asking.set(id, mine)
       const server = serverOf(id)

@@ -52,8 +52,7 @@ import { defaultAgentSocket } from '../ssh/connection/agent'
 import { createData, type DataService } from '../store/dataService'
 import { testCipher } from '../store/testCipher'
 
-/** pressed: 그 창에 포커스가 있고 사용자가 방금 눌렀는지(main이 본 입력) */
-export function createServices(onSettings: () => void, pressed: (owner: number) => boolean) {
+export function createServices(onSettings: () => void) {
   /** 화면이 아직 안 가져간 것 */
   let problems: Problem[] = []
   if (useTestCipher()) console.warn('시험용 암호화를 써요. 키체인은 쓰지 않아요')
@@ -249,7 +248,6 @@ export function createServices(onSettings: () => void, pressed: (owner: number) 
       return Boolean(window && window.isVisible() && !window.isMinimized())
     },
     send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload),
-    pressed,
     logs: () => logStreams,
     env: () => envViews,
     save: async (container, text) => {

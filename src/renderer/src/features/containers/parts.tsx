@@ -1,4 +1,5 @@
 // 목록, 카드, 상세가 같이 쓰는 작은 것
+import { Globe } from 'lucide-react'
 import type { Container } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { cx } from '../../components/ui/cx'
@@ -32,13 +33,17 @@ export const Name = ({ container, className }: { container: Container; className
 export const OneOff = ({ container }: { container: Container }) =>
   container.compose?.oneoff ? <span className="flex-none rounded-sm border border-line px-1 text-caption font-normal text-ink-muted">한 번 실행</span> : null
 
+/** 밖에서 접속할 수 있는 것 앞에 붙인다. 회색 글끼리 눈으로 갈리게 */
+export const Outside = () => <Globe aria-hidden="true" className="mr-1 inline-block size-3 align-[-1px]" />
+
 /** 두 줄: 번호, 아래에 어디에서 접속할 수 있는지. 전부는 말풍선 */
 export function Ports({ container, inline }: { container: Container; inline?: boolean }) {
   const ports = portsText(container)
   if (!ports.main && !ports.inner && !ports.reach) return null
   return (
     <Tip text={ports.all || undefined}>
-      <span className={cx('min-w-0 text-small', inline ? 'truncate' : 'flex flex-col leading-4')}>
+      {/* 말풍선의 글이 전부를 읽어 주므로 보이는 글은 두 번 읽지 않는다 */}
+      <span aria-hidden={ports.all ? true : undefined} className={cx('min-w-0 text-small', inline ? 'truncate' : 'flex flex-col leading-4')}>
         {(ports.main || ports.inner) && (
           <span className="min-w-0 truncate tabular-nums">
             {ports.main}
@@ -46,7 +51,13 @@ export function Ports({ container, inline }: { container: Container; inline?: bo
             {ports.inner && <span className="text-ink-muted">{ports.inner}</span>}
           </span>
         )}
-        {ports.reach && <span className="min-w-0 truncate text-ink-muted">{inline && ports.main ? ` · ${ports.reach}` : ports.reach}</span>}
+        {ports.reach && (
+          <span className="min-w-0 truncate text-ink-muted">
+            {inline && ports.main && ' · '}
+            {ports.outside && <Outside />}
+            {ports.reach}
+          </span>
+        )}
       </span>
     </Tip>
   )

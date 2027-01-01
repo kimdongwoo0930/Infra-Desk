@@ -9,6 +9,7 @@ import { cx } from '../../components/ui/cx'
 import { clock } from '../../lib/format'
 import { openFile } from '../../stores/ui'
 import { openable as canShow, showInTree } from './mounts'
+import { Outside } from './parts'
 import { cpuText, lookOf, memoryText, portsText, portItems, REACH, stateText, tilde } from './rules'
 
 const POLICIES: Record<string, string> = { no: '안 함', always: '늘', 'unless-stopped': '직접 멈추기 전까지', 'on-failure': '오류로 꺼지면' }
@@ -120,7 +121,7 @@ export function Info({ container, usage, now, stale, server, mac }: { container:
             <ul>
               {ports.map((port) => (
                 <li key={port.text + port.reach} className={cx('tabular-nums', port.reach === 'inner' && 'text-ink-muted')}>
-                  {port.text} <span className="text-small text-ink-muted">· {REACH[port.reach]}</span>
+                  {port.text} <span className="text-small text-ink-muted">· {port.reach === 'public' && <Outside />}{REACH[port.reach]}</span>
                 </li>
               ))}
             </ul>

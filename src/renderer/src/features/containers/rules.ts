@@ -52,9 +52,9 @@ export const problemCount = (containers: readonly Container[]): number => contai
 
 export const runningCount = (containers: readonly Container[]): number => containers.filter((c) => c.state === 'running').length
 
-/** 문제만 보기: 문제가 없는 스택은 빠진다 */
-export function onlyProblems(stacks: readonly Stack[]): Stack[] {
-  return stacks.map((stack) => ({ ...stack, containers: stack.containers.filter(isProblem) })).filter((stack) => stack.containers.length > 0)
+/** 문제만 보기: 문제가 없는 스택은 빠진다. keep은 보고 있는 것이라 나아도 남긴다 */
+export function onlyProblems(stacks: readonly Stack[], keep?: string): Stack[] {
+  return stacks.map((stack) => ({ ...stack, containers: stack.containers.filter((c) => c.id === keep || isProblem(c)) })).filter((stack) => stack.containers.length > 0)
 }
 
 /** 문제가 있는 것 먼저, 그다음 이름 차례(개요의 카드) */
@@ -88,6 +88,9 @@ export function shortWhy(c: Container): string | undefined {
   return { dead: '망가짐', oom: '메모리 부족', restarting: '재시작 반복', unhealthy: '헬스체크 실패', 'exit-code': '오류' }[verdict.why]
 }
 
+/** 좁은 목록의 값 자리에 서는 상태. 도는 것은 CPU가 선다 */
+export const idleText = (c: Container): string => (c.state === 'paused' ? '일시정지' : c.state === 'created' ? '시작 전' : '멈춤')
+
 export type Look = 'running' | 'problem' | 'off'
 
 export function lookOf(c: Container): Look {
@@ -97,7 +100,7 @@ export function lookOf(c: Container): Look {
 
 export type Reach = 'public' | 'local' | 'inner'
 
-export const REACH: Record<Reach, string> = { public: '밖에서 접속할 수 있음', local: '이 서버만', inner: '내부' }
+export const REACH: Record<Reach, string> = { public: '밖에서 접속할 수 있음', local: '이 서버만', inner: '컨테이너끼리만' }
 
 export interface PortItem {
   /** "80", "9000-9002", "53/udp" */
@@ -126,11 +129,13 @@ export function portItems(ports: readonly ContainerPort[]): PortItem[] {
 }
 
 export interface PortsText {
-  /** 앞의 몇 개. 넘치면 "외 2개". 안쪽 것은 "5432 내부"라고 inner에 */
+  /** 앞의 몇 개. 넘치면 "외 2개". 안쪽 것은 "5432 컨테이너끼리만"이라고 inner에 */
   main: string
   inner: string
   /** 밖에서·이 서버만 */
   reach: string
+  /** 밖에서 접속할 수 있는 것이 있다 */
+  outside?: true
   /** 전부. 말풍선 */
   all: string
 }
@@ -149,6 +154,7 @@ export function portsText(c: Pick<Container, 'ports' | 'manyPorts' | 'hostNetwor
   return {
     main: inner ? main : main + tail,
     inner: inner ? inner + tail : '',
+    ...(reaches.has('public') && { outside: true as const }),
     reach: reaches.size === 2 ? '일부는 밖에서 접속할 수 있음' : reaches.has('public') ? REACH.public : reaches.has('local') ? REACH.local : '',
     all: items.map((p) => `${p.text} · ${REACH[p.reach]}`).join('\n')
   }

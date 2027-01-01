@@ -28,11 +28,11 @@ export function createEnvViews({ read, mask }: EnvViewDeps) {
   }
 
   return {
-    async open(owner: number, serverId: string, containerId: string, pressed: boolean): Promise<EnvOpened> {
+    async open(owner: number, serverId: string, containerId: string): Promise<EnvOpened> {
       close(owner)
       const mine: Held = { serverId, containerId, values: new Map() }
       held.set(owner, mine)
-      const got = await read(serverId, containerId, pressed)
+      const got = await read(serverId, containerId)
       // 읽는 사이에 닫았거나 잠갔다
       if (held.get(owner) !== mine) return { state: 'failed', why: 'lost' }
       if (got.state !== 'ok') {

@@ -20,12 +20,14 @@ interface Props {
   usage: ContainerUsage | undefined
   now: number
   stale: boolean
+  /** 목록에서 없어져 마지막 값을 보여주는 중 */
+  gone: boolean
   connected: boolean
   readAt: number | undefined
   mac: boolean
 }
 
-export function Detail({ server, container, usage, now, stale, connected, readAt, mac }: Props) {
+export function Detail({ server, container, usage, now, stale, gone, connected, readAt, mac }: Props) {
   const tab = useContainersUi((s) => s.tab)
   /** 로그의 도구가 탭 옆에 선다 */
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -51,9 +53,9 @@ export function Detail({ server, container, usage, now, stale, connected, readAt
       </div>
       <div role="tabpanel" aria-label={TABS.find(([id]) => id === tab)![1]} className="flex min-h-0 flex-1 flex-col">
         {tab === 'logs' ? (
-          <Logs key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} readAt={readAt} mac={mac} toolbar={toolbar} />
+          <Logs key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} readAt={readAt} mac={mac} toolbar={toolbar} />
         ) : tab === 'env' ? (
-          <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} mac={mac} />
+          <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} mac={mac} />
         ) : (
           <div className="relative min-h-0 flex-1 overflow-auto">
             <Info container={container} usage={usage} now={now} stale={stale} server={server} mac={mac} />

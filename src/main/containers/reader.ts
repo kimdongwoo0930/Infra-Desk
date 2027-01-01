@@ -344,7 +344,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (listed.problem) return why(listed.problem)
       rest.fine()
       const { client, server: version, root } = at
-      return { state: 'ok', client, server: version, root, containers: listed.containers, ...(listed.count > containersMax && { capped: true as const }) }
+      return { state: 'ok', client, server: version, root, containers: listed.containers, ...(listed.count > containersMax && { total: listed.count }) }
     }),
 
     usage: once(async (): Promise<ContainerUsages> => {

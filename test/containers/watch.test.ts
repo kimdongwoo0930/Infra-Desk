@@ -259,28 +259,25 @@ test('비밀번호: 되면 목록을 읽어 돌려주고, 틀리면 까닭을 �
   assert.ok(!locked.ok && locked.message.includes('잠겨서'), JSON.stringify(locked))
 })
 
-test('잠금이 풀린 소식을 놓쳐도 [다시 확인]이나 비밀번호가 오면 푼다. 저절로 오는 것으로는 풀지 않는다', async () => {
-  for (const act of ['refresh', 'unlock'] as const) {
-    const { pass, want, watch, took } = setup()
-    want('tab')
-    await pass(0)
-    watch.lockScreen()
-    took()
-    watch.poke('a')
-    watch.sync()
-    want('summary')
-    await pass(60_000)
-    assert.deepEqual(reads(took()), [])
-    // main이 방금 누른 것을 보지 못했으면 아무것도 하지 않는다
-    if (act === 'refresh') await watch.refresh('a')
-    else assert.ok(!(await watch.unlock('a', Buffer.from('x'))).ok)
-    await pass(5000)
-    assert.deepEqual(reads(took()), [])
-    if (act === 'refresh') await watch.refresh('a', true)
-    else assert.ok((await watch.unlock('a', Buffer.from('x'), true)).ok)
-    await pass(5000)
-    assert.ok(reads(took()).length >= 2)
-  }
+test('잠금이 풀린 소식을 놓쳐도 main이 누름을 보면 푼다. 그 전의 [다시 확인]과 비밀번호는 아무것도 읽지 않는다', async () => {
+  const { pass, want, watch, took } = setup()
+  want('tab')
+  await pass(0)
+  watch.lockScreen()
+  took()
+  watch.poke('a')
+  watch.sync()
+  want('summary')
+  await pass(60_000)
+  assert.deepEqual(reads(took()), [])
+  await watch.refresh('a')
+  assert.ok(!(await watch.unlock('a', Buffer.from('x'))).ok)
+  await pass(5000)
+  assert.deepEqual(reads(took()), [])
+  // 포커스가 있는 창의 진짜 누름(index.ts)
+  watch.unlockScreen()
+  await pass(5000)
+  assert.ok(reads(took()).length >= 2)
 })
 
 test('[다시 확인]은 쉬는 중에도 해 보고, 도는 것이 있으면 겹쳐 하지 않는다', async () => {

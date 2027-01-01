@@ -20,7 +20,7 @@ const MASKED = '••••••••••'
 const WHY = '비밀값일 수 있어서 가려요. 터미널에서 볼 수 있어요'
 const COLUMNS = 'grid grid-cols-[170px_minmax(0,1fr)_70px_28px] items-center gap-3 px-5'
 
-export function Env({ server, container, connected, mac }: { server: Server; container: Container; connected: boolean; mac: boolean }) {
+export function Env({ server, container, connected, gone: missing, mac }: { server: Server; container: Container; connected: boolean; gone: boolean; mac: boolean }) {
   const mask = useData((s) => s.settings?.containers.maskEnv)
   const [got, setGot] = useState<EnvOpened>()
   const [attempt, setAttempt] = useState(0)
@@ -28,7 +28,7 @@ export function Env({ server, container, connected, mac }: { server: Server; con
   const shown = useShown(root)
   // 가린 화면으로 돌아오면 main이 지웠을 수 있어 다시 읽는다
   useEffect(() => {
-    if (!shown || !connected) return
+    if (!shown || !connected || missing) return
     let gone = false
     void api.containers.openEnv(server.id, container.id).then((next) => !gone && setGot(next))
     return () => {
@@ -36,10 +36,12 @@ export function Env({ server, container, connected, mac }: { server: Server; con
       setGot(undefined)
       void api.containers.closeEnv()
     }
-  }, [server.id, container.id, container.startedAt, connected, shown, mask, attempt])
+  }, [server.id, container.id, container.startedAt, connected, missing, shown, mask, attempt])
 
   let body
-  if (!got) {
+  if (missing) {
+    body = <p className="p-8 text-center text-body text-ink-muted">지금은 읽을 수 없어요</p>
+  } else if (!got) {
     body = (
       <div role="status" aria-label="환경변수를 읽는 중" className="flex flex-col gap-4 px-5 py-4">
         {[0, 1, 2, 3].map((row) => (

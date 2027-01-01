@@ -96,8 +96,8 @@ export type DockerUnavailable =
 export type ContainersFailure = { state: 'failed'; why: 'timeout' | 'resting' | 'lost' | 'too-big' | 'no-timeout' | 'failed' }
 
 export type ContainerList =
-  /** capped: 컨테이너가 상한보다 많아 다 읽지 않았다. root: 관리자 권한으로 읽었다 */
-  { state: 'ok'; client: string; server: string; root: boolean; containers: Container[]; capped?: true } | DockerUnavailable | ContainersFailure
+  /** total: 컨테이너가 상한보다 많아 다 읽지 않았을 때의 전체 수. root: 관리자 권한으로 읽었다 */
+  { state: 'ok'; client: string; server: string; root: boolean; containers: Container[]; total?: number } | DockerUnavailable | ContainersFailure
 
 export type ContainerUsages = { state: 'ok'; usage: ContainerUsage[] } | DockerUnavailable | ContainersFailure
 
@@ -107,8 +107,8 @@ export interface ContainersView {
   containers?: Container[]
   /** containers를 읽은 때(ms) */
   readAt?: number
-  /** 컨테이너가 상한보다 많아 일부만 */
-  capped?: true
+  /** 컨테이너가 상한보다 많아 일부만일 때의 전체 수 */
+  total?: number
   /** 컨테이너 번호마다. 목록에 있고 도는 것만 */
   usage?: Record<string, ContainerUsage>
   usageAt?: number

@@ -5,7 +5,7 @@ import type { Container } from '../../src/shared/models/containers'
 
 const load = (name: string): Promise<unknown> => import(`../../src/renderer/src/features/containers/${name}.ts`)
 type Rules = typeof import('../../src/renderer/src/features/containers/rules')
-const { ALONE, follow, noticeOf, onlyProblems, portsText, problemCount, problemsFirst, runningCount, shortWhy, stacksOf, staleWhy, stateText, step, tilde } = (await load('rules')) as Rules
+const { ALONE, follow, noticeOf, onlyProblems, portsText, problemCount, problemsFirst, runningCount, shortWhy, stacksOf, staleWhy, stateText, step, tilde, idleText } = (await load('rules')) as Rules
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
@@ -69,14 +69,14 @@ const words = (ports: Container['ports'], over: Partial<Container> = {}): unknow
 test('포트 글: 서버 쪽 번호, 어디에서 접속하는지, 안쪽만, 셋이 넘으면, 많음', () => {
   assert.deepEqual(words([port(80, 8080), port(80, 8080, '::')]), ['8080', '', '밖에서 접속할 수 있음'])
   assert.deepEqual(words([port(6379, 6379, '127.0.0.1')]), ['6379', '', '이 서버만'])
-  assert.deepEqual(words([port(5432)]), ['', '5432 내부', ''])
+  assert.deepEqual(words([port(5432)]), ['', '5432 컨테이너끼리만', ''])
   assert.deepEqual(words([port(80, 80), port(90, 90, '127.0.0.1')]), ['80, 90', '', '일부는 밖에서 접속할 수 있음'])
   assert.deepEqual(words([port(1, 1), port(2, 2), port(3, 3), port(4, 4), port(5)]), ['1, 2, 3 외 2개', '', '밖에서 접속할 수 있음'])
-  assert.deepEqual(words([port(1, 1), port(5432), port(53, undefined, '', 'udp'), port(9)]), ['1', '5432 내부, 53/udp 내부 외 1개', '밖에서 접속할 수 있음'])
+  assert.deepEqual(words([port(1, 1), port(5432), port(53, undefined, '', 'udp'), port(9)]), ['1', '5432 컨테이너끼리만, 53/udp 컨테이너끼리만 외 1개', '밖에서 접속할 수 있음'])
   assert.deepEqual(words([{ container: 9000, containerTo: 9002, proto: 'tcp', host: { ip: '', port: 19000 } }]), ['19000-19002', '', '밖에서 접속할 수 있음'])
   assert.deepEqual(words([], { manyPorts: true }), ['포트 많음', '', ''])
   assert.deepEqual(words([], { hostNetwork: true }), ['', '', '호스트 네트워크'])
-  assert.equal(portsText(box('a', { ports: [port(1, 1), port(2)] })).all, '1 · 밖에서 접속할 수 있음\n2 · 내부')
+  assert.equal(portsText(box('a', { ports: [port(1, 1), port(2)] })).all, '1 · 밖에서 접속할 수 있음\n2 · 컨테이너끼리만')
 })
 
 test('홈은 ~로', () => {
@@ -107,4 +107,16 @@ test('읽지 못할 때의 글', () => {
   assert.equal(noticeOf({ state: 'none', searched: ['PATH'] }, server, false).tip, '찾아본 곳\nPATH')
   assert.equal(noticeOf({ state: 'failed', why: 'resting' }, server, false).detail, noticeOf({ state: 'failed', why: 'timeout' }, server, false).detail)
   assert.equal(staleWhy({ state: 'failed', why: 'no-timeout' }, server, false), '이 서버에는 timeout 명령이 없어서 관리자 권한으로 읽지 못해요')
+})
+
+test('좁은 목록의 멈춘 것은 까닭이 아니면 일시정지·시작 전·멈춤으로 나눈다', () => {
+  assert.equal(idleText(box('a', { state: 'paused' })), '일시정지')
+  assert.equal(idleText(box('a', { state: 'created' })), '시작 전')
+  assert.equal(idleText(box('a', { state: 'exited', exitCode: 0 })), '멈춤')
+})
+
+test('문제만 보기에서 보고 있는 것은 나아도 남긴다', () => {
+  const stacks = stacksOf([box('a'), box('b', { state: 'exited', exitCode: 1 })])
+  assert.deepEqual(onlyProblems(stacks).flatMap((one) => one.containers.map((c) => c.id)), ['b'])
+  assert.deepEqual(onlyProblems(stacks, 'a').flatMap((one) => one.containers.map((c) => c.id)), ['a', 'b'])
 })

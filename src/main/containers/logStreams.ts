@@ -73,7 +73,7 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
   }
 
   return {
-    async open(owner: number, serverId: string, containerId: string, request: LogRequest, wanted: () => boolean, pressed: boolean): Promise<LogOpened> {
+    async open(owner: number, serverId: string, containerId: string, request: LogRequest, wanted: () => boolean): Promise<LogOpened> {
       stop(owner)
       const stream: Stream = { key: request.key, over: false, pending: [], unacked: 0 }
       streams.set(owner, stream)
@@ -136,8 +136,7 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
             later(owner, stream)
           }
         },
-        () => !stream.over && wanted(),
-        pressed
+        () => !stream.over && wanted()
       )
       if (got.state !== 'ok') {
         if (streams.get(owner) === stream) stop(owner)

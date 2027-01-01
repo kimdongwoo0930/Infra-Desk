@@ -5,6 +5,8 @@ import { pasteAfterInputMs } from '../config/app'
 /** 누른 것. 마우스를 움직이거나 휠을 돌리는 것은 아니다 */
 const PRESSES = new Set(['rawKeyDown', 'keyDown', 'mouseDown', 'mouseUp', 'gestureTap', 'touchEnd'])
 
+export const isPress = (type: string): boolean => PRESSES.has(type)
+
 export function createPasteGate(now: () => number = () => performance.now(), withinMs = pasteAfterInputMs) {
   let pressed = -Infinity
   return {

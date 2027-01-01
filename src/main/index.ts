@@ -7,7 +7,6 @@ import {
   ipcMain,
   nativeTheme,
   session,
-  webContents,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type WebContents
@@ -17,7 +16,7 @@ import { installAppMenu } from './app/appMenu'
 import { closeDebugging } from './app/debugGuard'
 import { APP_INDEX, isAppUrl } from './app/appPath'
 import { registerAppScheme, serveApp } from './app/appProtocol'
-import { createPasteGate } from './app/pasteGate'
+import { createPasteGate, isPress } from './app/pasteGate'
 import { watchRenderer } from './app/rendererGuard'
 import { quitChannels } from './quit/channels'
 import { askSilent, blocksAppQuit, busyFor, createWindowless, type ShowQuestion } from './quit/ask'
@@ -79,7 +78,7 @@ app.on('second-instance', () => {
 })
 
 // 창을 만들기 전에 읽는다
-const services = createServices(() => applyTheme(savedTheme()), (owner) => justPressed(owner))
+const services = createServices(() => applyTheme(savedTheme()))
 const savedTheme = (): ThemeName => services.data.settings.get().general.theme ?? 'dark'
 
 const RENDERER_DIR = join(__dirname, '../renderer')
@@ -122,16 +121,6 @@ function handleZoom(): void {
 }
 
 const pasteGates = new WeakMap<WebContents, ReturnType<typeof createPasteGate>>()
-// 붙여넣기와 같은 문지기를 따로 둔다. 여기서 본 것이 붙여넣기의 한 번을 쓰지 않게
-const pressGates = new WeakMap<WebContents, ReturnType<typeof createPasteGate>>()
-
-/** 그 창에 포커스가 있고 사용자가 방금 눌렀다 */
-function justPressed(owner: number): boolean {
-  const contents = webContents.fromId(owner)
-  if (!contents) return false
-  const focused = BrowserWindow.fromWebContents(contents)?.isFocused() === true
-  return pressGates.get(contents)?.take(focused) === true
-}
 
 function handleEdit(): void {
   ipcMain.on(IPC.edit, (event, command: unknown) => {
@@ -269,11 +258,10 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('will-attach-webview', (event) => event.preventDefault())
   const gate = createPasteGate()
   pasteGates.set(contents, gate)
-  const pressGate = createPasteGate()
-  pressGates.set(contents, pressGate)
   contents.on('input-event', (_input, { type }) => {
     gate.saw(type)
-    pressGate.saw(type)
+    // 잠긴 동안에는 앱 창에 입력이 오지 않는다. 포커스가 있는 창에 진짜 누름이 왔으면 풀린 것이다(풀린 소식을 놓쳐도)
+    if (isPress(type) && BrowserWindow.fromWebContents(contents)?.isFocused() === true) services.monitorPower.unlockScreen()
   })
   // 새로 고치거나 창을 닫으면 그 화면이 시작한 확인과 키 추가는 볼 사람이 없다
   const { id } = contents

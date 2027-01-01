@@ -74,7 +74,7 @@ async function streaming(t: TestContext, options: Setup = {}, deps: Partial<LogS
       await delay(20)
     }
   }
-  const open = (request: Partial<LogRequest> = {}) => streams.open(1, 'a', ID(1), { key: 1, follow: true, ...request }, () => true, true)
+  const open = (request: Partial<LogRequest> = {}) => streams.open(1, 'a', ID(1), { key: 1, follow: true, ...request }, () => true)
   return { ...made, streams, batches, failures, lines, until, open, hold: () => (ack = false), release: () => (ack = true) }
 }
 

@@ -66,8 +66,14 @@ export function ListView({ stacks, view, now, stale, user, onPick }: ViewProps) 
                     </span>
                   </span>
                   <State container={container} now={now} stale={stale} />
-                  <span className="text-right tabular-nums">{cpuText(view.usage?.[container.id])}</span>
-                  <span className={`${MEMORY} text-right whitespace-nowrap tabular-nums`}>{memoryText(view.usage?.[container.id])}</span>
+                  <span className="relative text-right tabular-nums">
+                    <span className="sr-only">CPU </span>
+                    {cpuText(view.usage?.[container.id])}
+                  </span>
+                  <span className={`${MEMORY} relative text-right whitespace-nowrap tabular-nums`}>
+                    <span className="sr-only">메모리 </span>
+                    {memoryText(view.usage?.[container.id])}
+                  </span>
                   <span className={PORTS}>
                     <Ports container={container} />
                   </span>

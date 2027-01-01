@@ -303,7 +303,7 @@ for (const user of ['iddocker', 'idnopass']) {
       assert.ok(ready(), JSON.stringify(batches))
     }
 
-    assert.deepEqual(await streams.open(1, 'a', talk.id, { key: 1, follow: true }, () => true, true), { state: 'ok' })
+    assert.deepEqual(await streams.open(1, 'a', talk.id, { key: 1, follow: true }, () => true), { state: 'ok' })
     await until(() => lines(1).length >= 2)
     assert.deepEqual(lines(1).map((l) => l.text).sort(), ['idr-log-one', 'idr-log-two'])
     assert.ok(lines(1).every((l) => l.at))
@@ -314,12 +314,12 @@ for (const user of ['iddocker', 'idnopass']) {
 
     // --since는 같은 때의 줄도 준다
     const last = lines(1).map((l) => l.at!).sort().at(-1)!
-    await streams.open(1, 'a', talk.id, { key: 2, follow: false, since: last }, () => true, true)
+    await streams.open(1, 'a', talk.id, { key: 2, follow: false, since: last }, () => true)
     await until(() => batches.some((b) => b.key === 2 && b.ended))
     assert.ok(lines(2).some((l) => l.at === last), JSON.stringify(lines(2)))
 
     // logging driver가 none이면 시각 없는 줄 하나와 실패한 끝
-    await streams.open(1, 'a', byName(list, 'idr-mute').id, { key: 3, follow: true }, () => true, true)
+    await streams.open(1, 'a', byName(list, 'idr-mute').id, { key: 3, follow: true }, () => true)
     await until(() => batches.some((b) => b.key === 3 && b.ended))
     console.log(JSON.stringify(lines(3)))
     assert.ok(lines(3).length > 0 && lines(3).every((l) => l.at === undefined))
@@ -332,13 +332,13 @@ for (const user of ['iddocker', 'idnopass']) {
       },
       mask: () => true
     })
-    const env = await views.open(1, 'a', talk.id, true)
+    const env = await views.open(1, 'a', talk.id)
     assert.ok(env.state === 'ok', JSON.stringify(env))
     const by = Object.fromEntries(env.rows.map((row) => [row.name, row]))
     assert.equal(by['GREETING']!.source, 'run')
     assert.equal(by['PATH']!.source, 'image')
     assert.equal(views.reveal(1, 'a', talk.id, 'GREETING'), 'hello')
-    const secret = await views.open(1, 'a', byName(list, 'idr-run').id, true)
+    const secret = await views.open(1, 'a', byName(list, 'idr-run').id)
     assert.ok(secret.state === 'ok' && secret.rows.some((row) => row.name === 'API_TOKEN' && !row.revealable && row.value === undefined))
     quiet(secret, env, logged)
     assert.ok(!JSON.stringify(logged).includes('idr-log-one'))

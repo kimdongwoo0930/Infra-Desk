@@ -17,8 +17,6 @@ export interface ContainerViewDeps {
   /** 창이 화면에 보인다(숨기거나 접지 않았다) */
   visible: (owner: number) => boolean
   send: (owner: number, channel: string, payload: unknown) => void
-  /** 그 창에 포커스가 있고 사용자가 방금 눌렀다. main이 직접 본 입력으로만 */
-  pressed: (owner: number) => boolean
   logs?: () => LogStreams | undefined
   env?: () => EnvViews | undefined
   /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
@@ -39,7 +37,7 @@ function logRequest(value: unknown): LogRequest | undefined {
 
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
 
-export function createContainerViews({ containers, servers, visible, send, pressed, logs, env, save }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, logs, env, save }: ContainerViewDeps) {
   const asks = createAsks((id) => containers()?.cancel(id))
   /** 창 → "서버 id 종류" → 구독 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
@@ -113,15 +111,15 @@ export function createContainerViews({ containers, servers, visible, send, press
       for (const owner of watching.keys()) if (watched(owner).has(id)) push(owner, id)
     },
 
-    async refresh(owner: number, id: unknown): Promise<void> {
-      if (known(id)) await containers()?.refresh(id, pressed(owner))
+    async refresh(id: unknown): Promise<void> {
+      if (known(id)) await containers()?.refresh(id)
     },
 
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock(owner: number, id: unknown, password: unknown) {
       const found = containers()
       return found && known(id) && typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password)
-        ? asks.track(owner, id, () => found.unlock(id, Buffer.from(password, 'utf8'), pressed(owner)))
+        ? asks.track(owner, id, () => found.unlock(id, Buffer.from(password, 'utf8')))
         : { ok: false as const, code: 'failed', message: '할 수 없어요' }
     },
 
@@ -133,7 +131,7 @@ export function createContainerViews({ containers, servers, visible, send, press
       const streams = logs?.()
       const asked = logRequest(request)
       if (!streams || !known(id) || !isContainerId(containerId) || !asked || !visible(owner)) return { state: 'failed', why: 'failed' }
-      return streams.open(owner, id, containerId, asked, () => visible(owner), pressed(owner))
+      return streams.open(owner, id, containerId, asked, () => visible(owner))
     },
 
     ackLog(owner: number, key: unknown): void {
@@ -157,7 +155,7 @@ export function createContainerViews({ containers, servers, visible, send, press
 
     async openEnv(owner: number, id: unknown, containerId: unknown): Promise<EnvOpened> {
       const views = env?.()
-      return views && known(id) && isContainerId(containerId) && visible(owner) ? views.open(owner, id, containerId, pressed(owner)) : { state: 'failed', why: 'failed' }
+      return views && known(id) && isContainerId(containerId) && visible(owner) ? views.open(owner, id, containerId) : { state: 'failed', why: 'failed' }
     },
 
     revealEnv(owner: number, id: unknown, containerId: unknown, name: unknown): string | undefined {
@@ -177,7 +175,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
   ({
     [INVOKE.containersWatch]: (id: unknown, kind: unknown) => views.watch(owner, id, kind),
     [INVOKE.containersUnwatch]: (id: unknown, kind: unknown) => views.unwatch(owner, id, kind),
-    [INVOKE.containersRefresh]: (id: unknown) => views.refresh(owner, id),
+    [INVOKE.containersRefresh]: (id: unknown) => views.refresh(id),
     [INVOKE.containersUnlock]: (id: unknown, password: unknown) => views.unlock(owner, id, password),
     [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),

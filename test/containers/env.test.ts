@@ -40,7 +40,7 @@ for (const mode of ['user', 'root'] as const) {
       },
       mask: () => mask
     })
-    const got = await views.open(1, 'a', ID(1), true)
+    const got = await views.open(1, 'a', ID(1))
     assert.equal(got.state, 'ok')
     if (got.state !== 'ok') return
     const by = Object.fromEntries(got.rows.map((row) => [row.name, row]))
@@ -63,7 +63,7 @@ for (const mode of ['user', 'root'] as const) {
     assert.equal(views.reveal(1, 'a', ID(1), 'PATH'), undefined)
     // 가리기를 끄면 늘 가리는 것 말고는 처음부터
     mask = false
-    const open = await views.open(1, 'a', ID(1), true)
+    const open = await views.open(1, 'a', ID(1))
     assert.ok(open.state === 'ok' && open.rows.find((r) => r.name === 'NODE_ENV')!.value === 'production')
     assert.ok(!JSON.stringify(open).includes('SECRETVALUE'))
     // 기록에는 글만 있고 값이 없다. docker의 말도 없다
@@ -77,10 +77,10 @@ test('없어진 컨테이너는 gone, 읽는 사이에 닫으면 버린다', { s
   const s = await setup(t, { mode: 'nopasswd' })
   s.docker.install()
   const views = createEnvViews({ read: async (_server, id) => ((await s.reader.env(id)) as never), mask: () => true })
-  assert.deepEqual(await views.open(1, 'a', ID(1), true), { state: 'gone' })
+  assert.deepEqual(await views.open(1, 'a', ID(1)), { state: 'gone' })
   s.docker.put('image-id', `sha256:${'a'.repeat(64)}\n`)
   s.docker.put('env', `e ${JSON.stringify(ENV)}\n`)
-  const pending = views.open(1, 'a', ID(1), true)
+  const pending = views.open(1, 'a', ID(1))
   views.close(1)
   assert.deepEqual(await pending, { state: 'failed', why: 'lost' })
   assert.equal(views.reveal(1, 'a', ID(1), 'PATH'), undefined)
@@ -103,12 +103,12 @@ test('목록에 없는 번호는 로그도 환경변수도 서버에 보내지 �
   })
   t.after(() => watch.stop())
   watch.want('a', 'tab', () => true)
-  await watch.refresh('a', true)
+  await watch.refresh('a')
   assert.equal(watch.view('a').containers?.length, 1)
   const sink = { data: () => {}, closed: () => {} }
   const before = s.docker.calls().length
-  assert.deepEqual(await watch.logs('a', ID(2), { id: ID(2), tail: 10, follow: false }, sink, () => true, false), { state: 'gone' })
-  assert.deepEqual(await watch.env('a', ID(2), false), { state: 'gone' })
+  assert.deepEqual(await watch.logs('a', ID(2), { id: ID(2), tail: 10, follow: false }, sink, () => true), { state: 'gone' })
+  assert.deepEqual(await watch.env('a', ID(2)), { state: 'gone' })
   assert.equal(s.docker.calls().length, before)
 })
 
@@ -119,7 +119,6 @@ test('IPC: 모양이 아닌 번호·때·글은 아무 데도 넘기지 않는�
     servers: () => ['a'],
     visible: () => true,
     send: () => {},
-    pressed: () => false,
     logs: () => ({ open: async (...args: unknown[]) => (passed.push(args), { state: 'ok' }), ack: () => {}, stop: () => {} }) as never,
     env: () => ({ open: async () => (passed.push('env'), { state: 'ok', rows: [] }), reveal: () => 'v', close: () => {} }) as never,
     save: async (name) => (passed.push(name), `${name}.log`)

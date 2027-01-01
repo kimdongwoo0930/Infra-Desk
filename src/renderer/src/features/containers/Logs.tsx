@@ -34,7 +34,7 @@ let kept: { of: string; rows: Row[] } | undefined
 
 const lastStamp = (rows: readonly Row[]): string | undefined => rows.findLast((row) => row.at !== undefined)?.at
 
-export function Logs({ server, container, connected, readAt, mac, toolbar }: { server: Server; container: Container; connected: boolean; readAt: number | undefined; mac: boolean; toolbar: HTMLElement | null }) {
+export function Logs({ server, container, connected, gone: missing, readAt, mac, toolbar }: { server: Server; container: Container; connected: boolean; gone: boolean; readAt: number | undefined; mac: boolean; toolbar: HTMLElement | null }) {
   const of = `${server.id} ${container.id}`
   const [rows, setRows] = useState<Row[]>(() => (kept?.of === of ? kept.rows : []))
   const held = useRef(rows)
@@ -57,7 +57,8 @@ export function Logs({ server, container, connected, readAt, mac, toolbar }: { s
   }
 
   useEffect(() => {
-    if (!shown || !connected) return
+    // 없어진 것은 받아 둔 줄만 둔다
+    if (!shown || !connected || missing) return
     // 끄면 그 자리에서 멈춘다. 처음이면 한 번은 읽는다
     if (!live && held.current.length > 0) return
     let stream: ReturnType<typeof api.containers.logs> | undefined
@@ -92,7 +93,7 @@ export function Logs({ server, container, connected, readAt, mac, toolbar }: { s
       stream?.close()
     }
     // 다시 시작했으면(startedAt) 이어서 받는다
-  }, [server.id, container.id, container.startedAt, live, shown, connected, attempt])
+  }, [server.id, container.id, container.startedAt, live, shown, connected, missing, attempt])
 
   // 끊겼거나 권한이 없던 것은 목록을 다시 읽었을 때 한 번 더 해 본다. main은 안 될 것에 sudo를 띄우지 않는다
   useEffect(() => {
@@ -231,9 +232,9 @@ export function Logs({ server, container, connected, readAt, mac, toolbar }: { s
       </Note>
     )
   } else if (refused) center = <Note title="로그를 읽을 수 없어요" detail={rows.map((row) => row.text).join('\n') || undefined} />
-  else if (rows.length === 0) center = <Note title={state.kind === 'opening' ? '로그를 읽는 중' : '로그가 없어요'} />
+  else if (rows.length === 0) center = <Note title={state.kind === 'opening' && !missing ? '로그를 읽는 중' : '로그가 없어요'} />
 
-  const strip = state.kind === 'stopped' && live && !refused ? '여기서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
+  const strip = (state.kind === 'stopped' || missing) && live && !refused && rows.length > 0 ? '여기서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
 
   return (
     <div ref={setRoot} className="relative flex min-h-0 flex-1 flex-col">
