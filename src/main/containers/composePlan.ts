@@ -72,6 +72,8 @@ export function readInspect(stdout: string, project: string): Inspected {
   if (services.length === 0) return { refused: 'gone' }
   // 이미지를 만든 사람이 라벨로 스택에 끼어들 수 있다
   if (imageLabeled) return { refused: 'image-labels' }
+  // v1은 경로를 상대로 적기도 한다. 경로를 보기 전에 알린다
+  if (services.some((one) => one['version']?.startsWith('1.'))) return { refused: 'v1' }
   const first = services[0]!
   if (services.some((one) => one['project'] !== project || one['files'] !== first['files'] || one['dir'] !== first['dir'] || one['env'] !== first['env'])) return { refused: 'differs' }
   const files = first['files'] ? first['files'].split(',') : []
@@ -87,7 +89,7 @@ export function readInspect(stdout: string, project: string): Inspected {
 
 export type Checked = 'ok' | ComposeRefusal | 'failed'
 
-const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted']
+const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted', 'busy']
 
 export function readChecked(stdout: string): Checked {
   const lines = answerLines(stdout)
@@ -99,6 +101,8 @@ export interface Hashes {
   home: string
   /** "서비스 해시" 줄. 차례대로. 미리 볼 수 없으면 없다 */
   lines?: string[]
+  /** 서버에 값이 없는 변수의 이름 */
+  unset?: string[]
   refused?: ComposeRefusal
 }
 
@@ -110,7 +114,8 @@ export function readHashes(stdout: string): Hashes | undefined {
   if (refused) return { home, refused }
   const at = lines.indexOf('hashes')
   const hashes = at < 0 ? [] : lines.slice(at + 1).filter((line) => /^[A-Za-z0-9._-]+ [0-9a-f]{64}$/.test(line))
-  return hashes.length ? { home, lines: hashes } : { home }
+  const unset = at < 0 ? [] : lines.slice(at + 1).flatMap((line) => /^unset ([A-Za-z_][A-Za-z0-9_]{0,63})$/.exec(line)?.[1] ?? [])
+  return hashes.length ? { home, lines: hashes, ...(unset.length && { unset }) } : { home }
 }
 
 const LIVE: readonly string[] = ['running', 'restarting', 'paused']

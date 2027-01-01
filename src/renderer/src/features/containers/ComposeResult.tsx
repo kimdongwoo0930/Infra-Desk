@@ -1,15 +1,23 @@
 // 상세 자리의 재배포 결과. 닫기 전까지 남고, 도는 중에 닫아도 계속 간다
-import { ArrowLeft, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, Check, CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposeRun, ComposeStatus } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { Button } from '../../components/ui/Button'
 import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
+import { Command } from './Command'
 import { closeResult, runKey, useCompose } from './compose'
-import { composeSummary, runTime, tildeAll } from './rules'
+import { composeDoing, composeSummary, runTime, tildeAll } from './rules'
 
 const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '끝났는지 아직 몰라요' }
+
+const MARKS: Record<ComposeStatus, ReactNode> = {
+  running: <LoaderCircle className="text-ink-muted motion-safe:animate-spin" />,
+  done: <Check className="text-success" />,
+  failed: <CircleAlert className="text-danger" />,
+  unknown: <TriangleAlert className="text-warning" />
+}
 
 export function ComposeResult({ serverId, project, user, split }: { serverId: string; project: string; user: string; split: boolean }) {
   const run = useCompose((s) => s.runs[runKey(serverId, project)])
@@ -36,7 +44,8 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
     if (bottom.current && output.current) output.current.scrollTop = output.current.scrollHeight
   }, [run.lines.length, run.dropped])
   const took = runTime(run.ms ?? Math.max(0, now - run.startedAt), running)
-  const summary = composeSummary(run.services)
+  // 한 일은 끝난 뒤에만 말한다
+  const summary = run.status === 'done' ? composeSummary(run.services) : running ? composeDoing(run.services) : ''
   return (
     <>
       <div className={cx('flex min-h-13 flex-none items-center gap-2 border-b border-line py-1.5', split ? 'pr-3 pl-5' : 'px-3')}>
@@ -45,6 +54,9 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
             컨테이너
           </Button>
         )}
+        <span aria-hidden="true" className="flex-none [&_svg]:size-4">
+          {MARKS[run.status]}
+        </span>
         <div className="min-w-0 flex-1">
           <h2 tabIndex={-1} data-result-title className="truncate text-heading">
             {title}
@@ -58,7 +70,9 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
       </div>
       {run.message && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-danger">{run.message}</p>}
       {run.exited && <p role="status" className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-warning">{revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요</p>}
-      <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small break-all select-text">$ {revealed(tildeAll(run.command, user))}</p>
+      <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small text-ink-muted select-text">
+        <Command text={revealed(tildeAll(run.command, user))} />
+      </p>
       <div
         ref={output}
         tabIndex={0}

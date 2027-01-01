@@ -4,6 +4,7 @@ import type { ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeS
 import { cleanLine } from '../../shared/rules/logs'
 import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
 import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePushMs, containerStartRecheckMs } from '../config/containers'
+import { StringDecoder } from 'node:string_decoder'
 import type { Clock } from '../monitoring/monitor'
 import type { ComposeEnd } from './composeFollow'
 import { commandOf, readChecked, readHashes, readInspect, servicesOf } from './composePlan'
@@ -37,6 +38,7 @@ const ROOT_DIFFERS = '관리자 권한으로 읽으면 내용이 달라서 실�
 
 /** 실행 직전에 글이 멈춘 까닭 */
 const STOPPED: Record<string, string> = {
+  busy: '이 서버에서 아직 재배포하고 있어요',
   changed: '그사이 파일이 바뀌었어요. 다시 확인해 주세요',
   notfile: 'compose 파일을 찾지 못했어요',
   unsafe: 'compose 파일을 남이 바꿀 수 있는 자리라 실행하지 않았어요',
@@ -80,12 +82,16 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     if (hashed.refused) return refused(hashed.refused)
     const services = servicesOf(containers, hashed.lines)
     plans.set(key, { stack, home: hashed.home, services, ...(hashed.lines && { expected: hashed.lines.join('\n') }) })
-    return { state: 'ok', plan: { project, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }) } }
+    // 다시 만들거나 새로 만드는 것이 없으면 처음에도 비어 있던 것이다
+    const empty = hashed.unset && services.some((s) => s.action === 'config' || s.action === 'create') ? hashed.unset : undefined
+    return { state: 'ok', plan: { project, command: commandOf(stack), services, ...(!hashed.lines && { blind: true as const }), ...(empty && { unset: empty }) } }
   }
 
   /** 출력을 줄로 모아 run에 담고, 가끔 화면에 보낸다 */
   function collector(id: string, run: ComposeRun) {
     let rest = ''
+    // 조각 사이에서 한글이 깨지지 않게
+    const decoder = new StringDecoder('utf8')
     let waiting: (() => void) | undefined
     const push = (): void => {
       waiting?.()
@@ -94,8 +100,8 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     }
     const add = (line: string): void => {
       // 같은 줄을 덮어 쓴 것은 마지막만
-      const shown = cleanLine(line.slice(line.lastIndexOf('\r', line.length - 2) + 1).replace(/\r$/, ''), containerComposeLineMaxChars).text
-      if (!shown.trim()) return
+      const shown = cleanLine(line.slice(line.lastIndexOf('\r', line.length - 2) + 1).replace(/\r$/, ''), containerComposeLineMaxChars).text.trimStart()
+      if (!shown) return
       run.lines.push(shown)
       if (run.lines.length > containerComposeLinesMax) {
         run.lines.shift()
@@ -105,11 +111,12 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     }
     return {
       data(chunk: Buffer): void {
-        const parts = (rest + chunk.toString('utf8')).split('\n')
+        const parts = (rest + decoder.write(chunk)).split('\n')
         rest = parts.pop()!.slice(-containerComposeLineMaxChars * 2)
         for (const line of parts) add(line)
       },
       end(): void {
+        rest += decoder.end()
         if (rest) add(rest)
         rest = ''
         push()

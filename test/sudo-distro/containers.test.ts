@@ -468,14 +468,16 @@ interface StackOptions {
   extra?: boolean
   volumeLabel?: string
   stubborn?: boolean
+  /** 띄운 셸의 변수로만 주는 값 */
+  shellVar?: boolean
 }
 
-function writeStack({ extra, volumeLabel, stubborn }: StackOptions = {}): void {
+function writeStack({ extra, volumeLabel, stubborn, shellVar }: StackOptions = {}): void {
   const common = `    labels: ['${LABEL}']\n`
   const web = stubborn ? `    command: ['sh', '-c', 'trap "" TERM; sleep 900']\n    stop_grace_period: 5s\n` : '    command: sleep 900\n'
   put(
     `${STACK}/compose.yml`,
-    `services:\n  web:\n    image: idr-compose-img:latest\n${web}${common}    environment:\n      GREETING: \${GREETING:-none}\n    volumes: ['data:/data']\n` +
+    `services:\n  web:\n    image: idr-compose-img:latest\n${web}${common}    environment:\n      GREETING: \${GREETING:-none}\n${shellVar ? '      FROM_SHELL: ${IDR_FROM_SHELL}\\n' : ''}    volumes: ['data:/data']\n` +
       `  db:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` +
       (extra ? `  extra:\n    image: ${IMAGE}\n    command: sleep 900\n${common}` : '') +
       `volumes:\n  data:${volumeLabel ? `\n    labels: ['${volumeLabel}']` : ' {}'}\n`
@@ -612,3 +614,17 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
     assert.ok(await untilTrue(() => temps() === '', 20_000), temps())
   })
 }
+
+test('셸의 변수로 띄운 스택은 그 이름을 알리고 값은 어디에도 없다', { skip: off }, async (t) => {
+  if (!composeV2()) return t.skip('compose v2가 없어요')
+  freshStack({ shellVar: true })
+  root(`cd ${STACK} && IDR_FROM_SHELL=idr-secret-shell docker compose -p idrstack up -d 2>&1`)
+  for (const user of ['iddocker', 'idadmin']) {
+    const { redeploys, logged } = await redeploying(t, user)
+    const got = await redeploys.check('a', 'idrstack')
+    assert.ok(got.state === 'ok', JSON.stringify(got))
+    assert.deepEqual(got.plan.unset, ['IDR_FROM_SHELL'])
+    assert.equal(got.plan.services.find((s) => s.name === 'web')?.action, 'config')
+    assert.ok(!JSON.stringify([got, logged]).includes('idr-secret-shell'))
+  }
+})

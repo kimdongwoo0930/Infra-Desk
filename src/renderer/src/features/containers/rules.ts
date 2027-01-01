@@ -290,6 +290,15 @@ export function composeSummary(services: readonly ComposeService[]): string {
   return [...said].map(([label, names]) => `${someNames(names)} ${label}`).join(' · ')
 }
 
+/** 도는 동안의 말: 다시 만들거나 새로 만들거나 시작하는 것만 */
+export function composeDoing(services: readonly ComposeService[]): string {
+  const doing = (actions: readonly ComposeService['action'][], verb: string): string[] => {
+    const names = services.filter((s) => actions.includes(s.action)).map((s) => s.name)
+    return names.length ? [`${someNames(names)} ${verb}`] : []
+  }
+  return [...doing(['config', 'image'], '다시 만드는 중'), ...doing(['create'], '새로 만드는 중'), ...doing(['start'], '시작하는 중')].join(' · ')
+}
+
 export const runTime = (ms: number, running: boolean): string => (ms >= 60_000 ? duration(ms) : running ? `${Math.floor(ms / 1000)}초` : `${(ms / 1000).toFixed(1)}초`)
 
 /** 다시 만드는(잠깐 꺼지는) 컨테이너의 밖에 연 포트와, 접속하는 길이 있는지 */

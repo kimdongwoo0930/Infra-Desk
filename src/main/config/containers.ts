@@ -98,3 +98,6 @@ export const containerComposeKeepSec = 60
 
 /** 끊긴 뒤 남은 셸을 끝내는 exec를 기다리는 초 */
 export const containerShellEndSec = 20
+
+/** 미리 보기에서 알리는 '값이 없는 변수'의 이름 수 */
+export const containerComposeVarsMax = 10

@@ -36,6 +36,8 @@ export const useCompose = create<State>()(() => ({ open: {}, runs: {}, working: 
 export const runKey = (serverId: string, project: string): string => `${serverId}\n${project}`
 
 export const REFUSED: Record<ComposeRefusal, string> = {
+  busy: '이 서버에서 아직 재배포하고 있어요',
+  v1: 'compose v1로 만든 스택이라 여기서 재배포할 수 없어요',
   gone: '이 스택의 컨테이너를 찾지 못했어요',
   differs: '서비스끼리 compose 파일이나 폴더가 달라요',
   path: 'compose 파일 경로를 쓸 수 없어요',
@@ -129,11 +131,11 @@ export async function redeploy(serverId: string, project: string, containers: re
       if (!(await askContainers(serverId, redeployAsk(project)))) return
       got = await api.containers.composeCheck(serverId, project)
     }
-    if (got.state === 'refused') return void cannot(REFUSED[got.why], got.why === 'nocompose')
+    if (got.state === 'refused') return void cannot(REFUSED[got.why], got.why === 'nocompose' || got.why === 'v1')
     if (got.state !== 'ok') return void cannot(got.state === 'busy' ? '재배포하는 중이에요' : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
     const { ports, access } = redeployRisk(got.plan, containers)
-    // 접속하는 길이 끊길 수 있으면 설정을 꺼도 묻는다
-    if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access } })
+    // 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없으면 설정을 꺼도 묻는다
+    if ((useData.getState().settings?.confirm.composeRedeploy ?? true) || access || got.plan.unset || got.plan.blind) useCompose.setState({ asking: { serverId, plan: got.plan, ports, access } })
     else await run(serverId, project)
   } finally {
     working(key, false)

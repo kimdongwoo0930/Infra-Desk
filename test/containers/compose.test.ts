@@ -31,6 +31,7 @@ test('파일이 아닌 경로, 다른 라벨, 이미지에서 온 라벨은 받�
   }
   assert.equal(why(label({ files: '/srv/app/compose.yml,relative.yml' })), 'path')
   assert.equal(why(label({ files: '' })), 'path')
+  assert.equal(why(label({ files: 'docker-compose.yml', version: '1.29.2' })), 'v1')
   const others: Record<string, string>[] = [{ files: '/tmp/evil.yml' }, { dir: '/tmp' }, { env: '/tmp/.env' }, { project: 'other' }]
   for (const other of others) assert.equal(why(label(), label({ id: ID(2), ...other })), 'differs')
   assert.equal(why(label(), 'l {"files":"/tmp/evil.yml","dir":""}'), 'image-labels')
@@ -67,6 +68,8 @@ test('라벨에서 온 값은 따옴표로 감싸 넣고, 이상한 것은 글�
   assert.equal(commandOf(stack({ workingDir: '/other dir', envFiles: ['/srv/app/prod.env'] })), "docker compose -p app --project-directory '/other dir' -f /srv/app/compose.yml --env-file /srv/app/prod.env up -d")
 })
 
+// 서버의 프로세스를 이름으로 찾는 일이 있어, 이 Mac에서 나란히 도는 같은 시험과 겹치지 않는 project를 쓴다
+const APP = `app${process.pid}`
 const temps = (): string[] => readdirSync('/tmp').filter((name) => name.startsWith('infradesk-compose.'))
 const sleep = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
 async function until(check: () => boolean, what: string, ms = 15_000): Promise<void> {
@@ -84,7 +87,7 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   writeFileSync(file, 'services:\n  web:\n    image: app-image\n', { mode: 0o644 })
   mkdirSync(s.docker.at('plugins'), { mode: 0o755 })
   fakeCommand(s.docker.at('plugins/docker-compose'), 'exit 0\n')
-  const inspected = (over: Record<string, string> = {}): string => `${label({ files: file, dir: work, ...over })}\n`
+  const inspected = (over: Record<string, string> = {}): string => `${label({ project: APP, files: file, dir: work, ...over })}\n`
   s.docker.put('ids', `${ID(1)}\n`)
   s.docker.put(`compose-${ID(1)}`, inspected())
   s.docker.put('hashes', `web ${HASH('b')}\n`)
@@ -96,8 +99,8 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   const ups = (): string[] => (existsSync(join(s.docker.top, 'box/ups')) ? readFileSync(join(s.docker.top, 'box/ups'), 'utf8').split('\n').filter(Boolean) : [])
   const upDone = (): boolean => existsSync(join(s.docker.top, 'box/up-done'))
   const ended = async (): Promise<ComposeRun> => {
-    await until(() => redeploys.run('a', 'app')?.status !== 'running', '끝나지 않았어요')
-    return redeploys.run('a', 'app')!
+    await until(() => redeploys.run('a', APP)?.status !== 'running', '끝나지 않았어요')
+    return redeploys.run('a', APP)!
   }
   const before = new Set(temps())
   const left = (): string[] => temps().filter((name) => !before.has(name))
@@ -107,16 +110,16 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
 for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
   test(`${name}: 미리 보고 재배포한다. 오류 글과 출력은 기록에 남지 않고 임시 파일은 지운다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
-    const checked = await s.redeploys.check('a', 'app')
+    const checked = await s.redeploys.check('a', APP)
     assert.equal(checked.state, 'ok', JSON.stringify(checked))
     assert.deepEqual(checked.state === 'ok' && checked.plan.services, [{ name: 'web', action: 'config' }])
     assert.equal(s.ups().length, 0)
-    assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+    assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
     const run = await s.ended()
     assert.equal(run.status, 'done', JSON.stringify(run))
-    assert.deepEqual(run.lines, [' Container app-web-1  Recreate', ' Container app-web-1  Started'])
+    assert.deepEqual(run.lines, ['Container app-web-1  Recreate', 'Container app-web-1  Started'])
     assert.equal(s.ups().length, 1)
-    assert.match(s.ups()[0]!, /compose --ansi never --progress plain -p app --project-directory \S+ -f \S+ up -d$/)
+    assert.match(s.ups()[0]!, /compose --ansi never --progress plain -p app\d+ --project-directory \S+ -f \S+ up -d$/)
     assert.deepEqual(s.left(), [])
     const recorded = s.logged.filter((e) => e.risk === 'danger')
     assert.equal(recorded.length, 1)
@@ -134,16 +137,16 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
 
 test('확인한 뒤에 파일이 바뀌면 아무것도 하지 않는다', { skip }, async (t) => {
   const s = await ready(t)
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
   s.docker.put('hashes', `web ${HASH('c')}\n`)
-  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   const run = await s.ended()
   assert.equal(run.status, 'failed')
   assert.match(run.message!, /그사이 파일이 바뀌었어요/)
   assert.equal(s.ups().length, 0)
   assert.deepEqual(s.left(), [])
   // 한 번 확인한 것은 다시 쓰지 않는다
-  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'failed' })
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'failed' })
 })
 
 test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, async (t) => {
@@ -152,9 +155,9 @@ test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, asyn
   const path = s.docker.at('system/docker')
   const body = readFileSync(path, 'utf8').replace('if has hashes; then', `if [ -n "\${IDR_FAKE_ROOT:-}" ] && has root-hashes; then cat "$box/root-hashes"; elif has hashes; then`)
   writeFileSync(path, body)
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
   s.docker.put('root-hashes', `web ${HASH('d')}\n`)
-  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   const run = await s.ended()
   assert.match(run.message!, /관리자 권한으로 읽으면 내용이 달라/)
   assert.equal(s.ups().length, 0)
@@ -163,16 +166,16 @@ test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, asyn
 test('두 번 눌러도 한 번만 돌고, 도는 동안은 다시 확인하지 않는다. 닫아도 지우지 않는다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
-  const both = await Promise.all([s.redeploys.start('a', 'app'), s.redeploys.start('a', 'app')])
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  const both = await Promise.all([s.redeploys.start('a', APP), s.redeploys.start('a', APP)])
   assert.deepEqual(both.map((one) => one.state).sort(), ['busy', 'started'])
-  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'busy' })
-  s.redeploys.dismiss('a', 'app')
-  assert.equal(s.redeploys.run('a', 'app')?.status, 'running')
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'busy' })
+  s.redeploys.dismiss('a', APP)
+  assert.equal(s.redeploys.run('a', APP)?.status, 'running')
   assert.equal((await s.ended()).status, 'done')
   assert.equal(s.ups().length, 1)
-  s.redeploys.dismiss('a', 'app')
-  assert.equal(s.redeploys.run('a', 'app'), undefined)
+  s.redeploys.dismiss('a', APP)
+  assert.equal(s.redeploys.run('a', APP), undefined)
   assert.equal(s.marks.at(-1), undefined)
 })
 
@@ -180,8 +183,8 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
   test(`${name}: 도는 중에 연결이 끊겨도 서버에서 끝까지 하고 임시 파일을 지운다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
     s.docker.put('up-sleep', '2')
-    assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
-    assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     assert.equal(s.upDone(), false)
     s.connection.close()
@@ -195,8 +198,8 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
 test('오래 걸리면 끝을 모른다고 하고 서버의 일은 간다', { skip }, async (t) => {
   const s = await ready(t, { timeoutMs: 700 })
   s.docker.put('up-sleep', '2')
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
-  await s.redeploys.start('a', 'app')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
   assert.equal((await s.ended()).status, 'unknown')
   await until(s.upDone, '서버의 일이 멈췄어요')
   await until(() => s.left().length === 0, '임시 파일이 남았어요')
@@ -206,8 +209,8 @@ test('출력이 많으면 뒤의 것만 남기고, 실패한 종료 코드는 �
   const s = await ready(t)
   s.docker.put('up-many')
   s.docker.put('up-rc', '1')
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
-  await s.redeploys.start('a', 'app')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
   const run = await s.ended()
   assert.equal(run.status, 'failed')
   assert.equal(run.lines.length, 500)
@@ -219,31 +222,65 @@ test('출력이 많으면 뒤의 것만 남기고, 실패한 종료 코드는 �
 test('compose v2가 없거나, root가 읽을 파일을 남이 바꿀 수 있으면 확인에서 멈춘다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('compose-version', '1.29.2')
-  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'nocompose' })
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'nocompose' })
+  // 파일이 없어도 compose v2가 없다는 것이 먼저다
+  s.docker.put(`compose-${ID(1)}`, s.inspected({ files: `${s.work}/none.yml` }))
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'nocompose' })
   s.docker.remove('compose-version')
   s.docker.put(`compose-${ID(1)}`, s.inspected({ files: `${s.work}/none.yml` }))
-  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'notfile' })
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'notfile' })
   assert.equal(s.ups().length, 0)
 })
 
 test('sudo: 남이 쓸 수 있는 compose 파일은 root로 돌리지 않는다', { skip }, async (t) => {
   const s = await ready(t, { denied: true })
   chmodSync(s.file, 0o666)
-  assert.deepEqual(await s.redeploys.check('a', 'app'), { state: 'refused', why: 'unsafe' })
+  assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'unsafe' })
   chmodSync(s.file, 0o644)
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
 })
 
 test('sudo: 도는 중에 화면을 잠가도 끝까지 따라 읽는다', { skip }, async (t) => {
   const s = await ready(t, { denied: true, mode: 'password' })
   assert.equal((await s.reader.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', 'app')).state, 'ok')
-  assert.deepEqual(await s.redeploys.start('a', 'app'), { state: 'started' })
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   s.reader.close('화면 잠금')
   s.admin.forgetAll()
   const run = await s.ended()
   assert.equal(run.status, 'done', JSON.stringify(run))
   assert.deepEqual(s.left(), [])
   assert.doesNotMatch(JSON.stringify([s.logged, run, s.sent]), /sudo-pass/)
+})
+
+test('값이 없는 변수는 이름만 알리고, 다시 만드는 것이 없으면 말하지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  // 파이프로 받으면 따옴표 앞에 \\가 붙고, 터미널이면 없다
+  s.docker.put(
+    'warn',
+    'time="2027-01-01T00:00:00Z" level=warning msg="The \\"TAG\\" variable is not set. Defaulting to a blank string."\nWARN[0000] The "DB_PASSWORD" variable is not set. Defaulting to a blank string.\nWARN[0000] The "a;b" variable is not set.\nerror: PASSWORD=hunter2\n'
+  )
+  const got = await s.redeploys.check('a', APP)
+  assert.ok(got.state === 'ok', JSON.stringify(got))
+  assert.deepEqual(got.plan.unset, ['DB_PASSWORD', 'TAG'])
+  assert.doesNotMatch(JSON.stringify([got, s.logged]), /hunter2|SECRET|Defaulting/)
+  s.docker.put('hashes', `web ${HASH('a')}\n`)
+  const same = await s.redeploys.check('a', APP)
+  assert.ok(same.state === 'ok' && same.plan.unset === undefined, JSON.stringify(same))
+})
+
+test('끊긴 뒤 서버에서 아직 도는 중이면 겹쳐 돌리지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('up-sleep', '3')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
+  await until(() => s.ups().length === 1, '시작하지 않았어요')
+  // 앱을 다시 켠 것처럼 아무것도 모르는 새 것으로 묻는다
+  const watch = { compose: () => s.reader, busyIn: () => false, mark: () => {} } as unknown as ContainersWatch
+  const again = createRedeploys({ watch: () => watch, changed: () => {} })
+  assert.deepEqual(await again.check('a', APP), { state: 'refused', why: 'busy' })
+  await s.ended()
+  // 끝난 뒤 지우기를 기다리는 셸은 도는 것이 아니다
+  assert.equal((await again.check('a', APP)).state, 'ok')
 })

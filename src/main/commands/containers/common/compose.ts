@@ -2,7 +2,7 @@
 // 구하고(hash), 확인한 뒤에 `up -d`를 돌린다(up). 라벨에서 온 값은 모두 shQuoted로만 넣는다.
 // compose의 `config`는 비밀값이 든 전체를 찍을 수 있어서 `--hash`의 줄만 받고, 오류 글은 받지 않는다
 import { randomBytes } from 'node:crypto'
-import { containerComposeKeepSec, containersMax } from '../../../config/containers'
+import { containerComposeKeepSec, containerComposeVarsMax, containersMax } from '../../../config/containers'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import type { DockerPlaces } from '../places'
@@ -81,7 +81,7 @@ export function composeInspectScript(docker: string, host: string, places: Docke
  * compose 파일·env 파일·작업 폴더를 지금의 권한으로 확인하는 함수. 안 되면 까닭 낱말을 적고 실패한다.
  * root로 돌 때는 파일과 그 윗폴더가 root나 로그인한 계정의 것이고 남이 쓸 수 없어야 하고, compose 플러그인도 시스템의 믿을 수 있는 것만
  */
-function checks(places: DockerPlaces, { workingDir, files, envFiles }: ComposeStack): string[] {
+function checks(places: DockerPlaces, { project, workingDir, files, envFiles }: ComposeStack): string[] {
   const dot = shQuoted(`${workingDir}/.env`)
   const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
   return [
@@ -89,6 +89,7 @@ function checks(places: DockerPlaces, { workingDir, files, envFiles }: ComposeSt
     ...trusted(places, { name: 'mine', also: '"$me"', last: '[ -f "$cur" ]' }),
     ...trusted(places, { name: 'folder', also: '"$me"', last: '[ -d "$cur" ]' }),
     'checked() {',
+    `if ${alive(project)}; then echo busy; return 1; fi`,
     `for f in ${[...files, ...envFiles].map(shQuoted).join(' ')}; do`,
     '[ -f "$f" ] || { echo notfile; return 1; }',
     '[ -z "$root" ] || mine "$f" || { echo unsafe; return 1; }',
@@ -98,11 +99,16 @@ function checks(places: DockerPlaces, { workingDir, files, envFiles }: ComposeSt
     `folder ${shQuoted(workingDir)} || { echo unsafe; return 1; }`,
     // compose가 저절로 읽는 것
     `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe; return 1; }`,
+    'plugin || return 1',
+    'fi',
+    '}',
+    // root는 플러그인을 부르기 전에 믿을 수 있는지 본다
+    'plugin() {',
+    '[ -n "$root" ] || return 0',
     'p=',
     plugins ? `for f in ${plugins}; do [ -e "$f" ] && { p=$f; break; }; done` : ':',
     '[ -n "$p" ] || { echo nocompose; return 1; }',
     'trusted "$p" || { echo unsafe; return 1; }',
-    'fi',
     '}'
   ]
 }
@@ -119,7 +125,15 @@ function composeWords(places: DockerPlaces, { project, workingDir, files, envFil
   return words
 }
 
-const HASHES = `hashes() { limited "$@" config --hash '*' 2>/dev/null </dev/null | grep -E '^[A-Za-z0-9._-]+ [0-9a-f]{64}$' | sort; }`
+const HASH_LINES = `grep -E '^[A-Za-z0-9._-]+ [0-9a-f]{64}$' | sort`
+const HASHES = `hashes() { limited "$@" config --hash '*' 2>/dev/null </dev/null | ${HASH_LINES}; }`
+
+// 값이 없는 변수는 compose가 빈 값으로 채우고 경고만 한다. 오류 글에서 변수의 이름만 꺼낸다(파이프면 따옴표 앞에 \가 붙는다)
+const UNSET = `grep -oE 'The \\\\?"[A-Za-z_][A-Za-z0-9_]{0,63}\\\\?" variable is not set' | sed 's/^[^"]*"//; s/[\\\\"].*//' | sort -u | head -n ${containerComposeVarsMax}`
+
+/** 우리 project의 compose가 서버에서 아직 도는지. 끝난 뒤 지우기를 기다리는 셸(infradesk-compose.)은 아니다 */
+const alive = (project: string): string =>
+  `ps -A -ww -o args= 2>/dev/null | grep -F -e ${shQuoted(`compose --ansi never --progress plain -p ${project} `)} | grep -F -e ' up -d' | grep -v -F -e infradesk-compose. >/dev/null`
 
 /** 파일 검사와 compose v2가 있는지. 실행할 권한으로 */
 export function composeFilesScript(docker: string, host: string, places: DockerPlaces, stack: ComposeStack): Script {
@@ -129,10 +143,10 @@ export function composeFilesScript(docker: string, host: string, places: DockerP
     script: scriptOf(places, [
       ...use(docker, host, places),
       ...checks(places, stack),
-      'if [ -n "$d" ] && checked; then',
-      // 플러그인이 없으면 실패한다. v1(docker-compose)은 쓰지 않는다
+      'if [ -n "$d" ] && plugin; then',
+      // compose v2가 없으면 파일을 볼 것도 없다. 플러그인이 없으면 실패한다. v1(docker-compose)은 쓰지 않는다
       'v=$(env -i PATH=/usr/bin:/bin ${root:+DOCKER_CONFIG=/var/empty/infradesk-none} HOME="$HOME" "$d" compose version --short 2>/dev/null </dev/null)',
-      'case ${v#v} in [2-9].*|[1-9][0-9].*) echo ok ;; *) echo nocompose ;; esac',
+      'case ${v#v} in [2-9].*|[1-9][0-9].*) checked && echo ok ;; *) echo nocompose ;; esac',
       'fi'
     ]),
     requester: 'user',
@@ -156,8 +170,12 @@ export function composeHashScript(docker: string, host: string, places: DockerPl
       'if [ -z "$read_all" ]; then echo unreadable; else',
       ...composeWords(places, stack),
       HASHES,
-      'out=$(hashes "$@")',
-      'if [ -n "$out" ]; then echo hashes; printf \'%s\\n\' "$out"; else echo failed; fi',
+      // 두 글을 한 번에 받아 정한 모양의 줄과 이름만 내보낸다
+      `all=$(limited "$@" config --hash '*' 2>&1 </dev/null)`,
+      `out=$(printf '%s\\n' "$all" | ${HASH_LINES})`,
+      `vars=$(printf '%s\\n' "$all" | ${UNSET})`,
+      'all=',
+      'if [ -n "$out" ]; then echo hashes; printf \'%s\\n\' "$out"; for v in $vars; do echo "unset $v"; done; else echo failed; fi',
       'fi',
       'fi'
     ]),

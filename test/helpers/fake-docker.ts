@@ -25,6 +25,7 @@ case $1 in
       *' config --hash '*)
         # 진짜처럼 오류 글에는 파일의 값이 섞일 수 있다
         echo 'SECRET-ERROR interpolating DB_PASSWORD=hunter2' >&2
+        if has warn; then cat "$box/warn" >&2; fi
         if has hashes; then cat "$box/hashes"; else exit 1; fi ;;
       *' up -d '*)
         echo "up $*" >> "$box/ups"

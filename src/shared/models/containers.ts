@@ -148,10 +148,16 @@ export interface ComposePlan {
   services: ComposeService[]
   /** 파일을 읽지 못해 고친 내용을 미리 볼 수 없다 */
   blind?: true
+  /** 서버에 값이 없어 빈 값이 되는 변수의 이름. 다시 만들거나 새로 만드는 것이 있을 때만 */
+  unset?: string[]
 }
 
 /** 재배포할 수 없는 까닭 */
 export type ComposeRefusal =
+  /** compose v1로 만든 스택 */
+  | 'v1'
+  /** 앞의 재배포가 서버에서 아직 돈다 */
+  | 'busy'
   /** 컨테이너가 없어졌거나 라벨이 서비스끼리 다르다 */
   | 'gone'
   | 'differs'

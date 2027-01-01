@@ -31,7 +31,7 @@ export function composeMock(refresh: () => void, wait: () => Promise<unknown>): 
       if (runs.get(key)?.status === 'running') return { state: 'busy' }
       const run: ComposeRun = { project, status: 'running', startedAt: Date.now(), command: command(project), services: servicesOf(project), lines: [], dropped: 0 }
       runs.set(key, run)
-      const lines = project === 'app' ? [' Container app-redis-1  Running', ' Container app-postgres-1  Running', ' Container app-nginx-1  Recreate', ' Container app-nginx-1  Recreated', ' Container app-nginx-1  Starting', ' Container app-nginx-1  Started'] : [` Container ${project}-grafana-1  Running`]
+      const lines = project === 'app' ? ['Container app-redis-1  Running', 'Container app-postgres-1  Running', 'Container app-nginx-1  Recreate', 'Container app-nginx-1  Recreated', 'Container app-nginx-1  Starting', 'Container app-nginx-1  Started'] : [`Container ${project}-grafana-1  Running`]
       lines.forEach((line, i) =>
         window.setTimeout(() => {
           run.lines.push(line)
