@@ -2,7 +2,8 @@
 // 견본 컨테이너는 러너에서 띄우고 끝나면 지운다. 리눅스의 GitHub에서만: 다른 곳에서는 docker를 부르지 않는다
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
@@ -18,7 +19,6 @@ import { openVerified } from '../../src/main/ssh/connection/client'
 import type { Container, ContainerList } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
-import { tempDir } from '../helpers/temp'
 import { linux, SERVER_KEY, SERVER_PORT, skip } from './at'
 
 const off = skip || !linux
@@ -29,6 +29,8 @@ const SECRETS = ['idr-secret-env', 'idr-secret-arg', 'idr-secret-health']
 
 const docker = (...args: string[]): string => execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim()
 const run = (name: string, options: string[], ...command: string[]): string => docker('run', '-d', '--name', name, '--label', LABEL, ...options, IMAGE, ...command)
+// helpers/temp의 것은 여기의 after보다 먼저 지워진다. 뒷정리가 끝난 뒤에 지우게 직접 만든다
+let composeDir = ''
 let composeFile = ''
 
 before(async () => {
@@ -39,7 +41,8 @@ before(async () => {
   run('idr-failed', [], 'sh', '-c', 'exit 3')
   run('idr-stopped', [], 'sleep', '900')
   docker('stop', '-t', '1', 'idr-stopped')
-  composeFile = join(tempDir(), 'compose.yml')
+  composeDir = mkdtempSync(join(tmpdir(), 'infradesk-test-'))
+  composeFile = join(composeDir, 'compose.yml')
   const service = `    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n`
   writeFileSync(composeFile, `services:\n  redis:\n${service}  bot:\n${service}    depends_on:\n      redis:\n        condition: service_started\n`)
   docker('compose', '-p', 'idrshop', '-f', composeFile, 'up', '-d')
@@ -50,9 +53,22 @@ before(async () => {
 
 after(() => {
   if (off) return
-  docker('compose', '-p', 'idrshop', '-f', composeFile, 'down', '-t', '1')
-  const left = docker('ps', '-aq', '--filter', `label=${LABEL}`).split('\n').filter(Boolean)
-  if (left.length > 0) docker('rm', '-f', ...left)
+  // 하나가 실패해도 나머지는 치운다. compose로 띄운 것도 같은 라벨이라 파일 없이 지운다
+  const failed: unknown[] = []
+  const tidy = (work: () => void): void => {
+    try {
+      work()
+    } catch (error) {
+      failed.push(error)
+    }
+  }
+  tidy(() => {
+    const left = docker('ps', '-aq', '--filter', `label=${LABEL}`).split('\n').filter(Boolean)
+    if (left.length > 0) docker('rm', '-f', ...left)
+  })
+  tidy(() => void docker('network', 'rm', 'idrshop_default'))
+  tidy(() => rmSync(composeDir, { recursive: true, force: true }))
+  assert.deepEqual(failed, [])
 })
 
 async function ready(t: TestContext, user: string) {

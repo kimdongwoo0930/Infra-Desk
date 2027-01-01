@@ -582,7 +582,7 @@ export function createData({ dir, home, cipher, report, write, moved }: DataOpti
           server.hostKey = { type: hostKey.type, fingerprint: hostKey.fingerprint, trustedAt: Date.now() }
           delete server.previousKey
           await servers.save(next)
-          // 돌려주기 바로 앞에 알린다. 새 연결이 기록을 읽기 전이다
+          // 새 연결은 이미 맺은 뒤다. 표시를 먼저 세우고 돌려주면, 부른 쪽이 그다음에 sync(serversChanged)한다
           for (const changed of replaced) moved?.(changed)
           return { ok: true, value: true }
         }),
