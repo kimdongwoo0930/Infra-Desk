@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ContainersView, ContainersWatchKind } from '../models/containers'
+import type { ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -91,6 +91,13 @@ export const INVOKE = {
   containersRefresh: 'containers:refresh',
   containersUnlock: 'containers:unlock',
   containersCancel: 'containers:cancel',
+  containersLogOpen: 'containers:log-open',
+  containersLogAck: 'containers:log-ack',
+  containersLogClose: 'containers:log-close',
+  containersLogSave: 'containers:log-save',
+  containersEnvOpen: 'containers:env-open',
+  containersEnvReveal: 'containers:env-reveal',
+  containersEnvClose: 'containers:env-close',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -162,6 +169,7 @@ export const EVENTS = {
   summaryChanged: 'overview:summary-changed',
   cardChanged: 'overview:card-changed',
   containersChanged: 'containers:changed',
+  containersLog: 'containers:log',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
   /** 그 확인을 시작한 창에만 */
@@ -360,6 +368,18 @@ export interface ContainersBridge {
   unlock(serverId: string, password: string): Promise<Result<ContainersView>>
   cancel(serverId: string): Promise<void>
   onChanged(cb: (changed: { id: string; view: ContainersView }) => void): Unsubscribe
+  /** 로그를 연다. 창마다 하나라 앞의 것은 닫힌다. 글은 onLog로 온다 */
+  openLog(serverId: string, containerId: string, request: LogRequest): Promise<LogOpened>
+  /** 묶음 하나를 받았다 */
+  ackLog(key: number): Promise<void>
+  closeLog(key: number): Promise<void>
+  onLog(cb: (batch: LogBatch) => void): Unsubscribe
+  /** 받는 폴더에 저장. 돌려주는 것은 파일 이름 */
+  saveLog(serverId: string, containerId: string, text: string): Promise<Result<string>>
+  openEnv(serverId: string, containerId: string): Promise<EnvOpened>
+  /** 눈 단추를 누르고 있는 동안만 */
+  revealEnv(serverId: string, containerId: string, name: string): Promise<string | undefined>
+  closeEnv(): Promise<void>
 }
 
 export interface LeftoverBridge {

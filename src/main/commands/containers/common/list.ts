@@ -1,6 +1,6 @@
 // 컨테이너 목록과 사용량. docker ps의 글은 해석하지 않고 번호만 얻어 inspect에서 필요한 칸만 받는다.
-// 환경변수(.Config.Env), 명령과 인자(.Config.Cmd, .Args, .Path), 헬스체크의 출력(.State.Health.Log)은 받지 않는다
-import { containerExposedPortsMax, containerLabelMaxChars, containerNameMaxChars, containersMax } from '../../../config/containers'
+// 환경변수(.Config.Env, 상세에서 따로 읽는다: env.ts), 명령과 인자(.Config.Cmd, .Args, .Path), 헬스체크의 출력(.State.Health.Log)은 받지 않는다
+import { containerExposedPortsMax, containerLabelMaxChars, containerMountPathMaxChars, containerMountsMax, containerNameMaxChars, containersMax } from '../../../config/containers'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import type { DockerPlaces } from '../places'
@@ -10,6 +10,10 @@ import { FAILED, scriptOf, use } from './frame'
 const text = (value: string, max: number): string => `{{with ${value}}}{{json (printf "%.${max + 1}s" .)}}{{else}}null{{end}}`
 const name = (value: string): string => text(value, containerNameMaxChars)
 const label = (key: string, max = containerNameMaxChars): string => text(`index .Config.Labels "com.docker.compose.${key}"`, max)
+
+const path = (value: string): string => text(value, containerMountPathMaxChars)
+// 아주 많으면 "many"만(포트와 같다). 끝의 null은 마지막 쉼표 뒤를 채운다
+const MOUNTS = `{{if gt (len .Mounts) ${containerMountsMax}}}"many"{{else}}[{{range .Mounts}}{"t":${text('.Type', 16)},"s":${path('.Source')},"d":${path('.Destination')},"w":{{json .RW}},"n":${name('.Name')}},{{end}}null]{{end}}`
 
 const FIELDS: readonly (readonly [string, string])[] = [
   ['id', '{{json .ID}}'],
@@ -29,6 +33,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ['networks', '[{{range $key, $value := .NetworkSettings.Networks}}{{json (printf "%.201s" $key)}},{{end}}null]'],
   // 아주 많으면 "many"만. 그러지 않으면 컨테이너 몇 개로 답이 상한을 넘는다
   ['ports', `{{if gt (len .NetworkSettings.Ports) ${containerExposedPortsMax}}}"many"{{else}}{{json .NetworkSettings.Ports}}{{end}}`],
+  ['mounts', MOUNTS],
   ['project', label('project')],
   ['service', label('service')],
   ['dir', label('project.working_dir', containerLabelMaxChars)],

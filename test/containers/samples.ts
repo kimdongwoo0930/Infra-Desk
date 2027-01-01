@@ -18,6 +18,7 @@ export const line = (n: number, over: Record<string, unknown> = {}): string =>
     mode: 'bridge',
     networks: ['bridge', null],
     ports: {},
+    mounts: [null],
     project: null,
     service: null,
     dir: null,

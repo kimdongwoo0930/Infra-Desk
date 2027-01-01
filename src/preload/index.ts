@@ -109,7 +109,15 @@ const containers: ContainersBridge = {
   refresh: call(INVOKE.containersRefresh),
   unlock: call(INVOKE.containersUnlock),
   cancel: call(INVOKE.containersCancel),
-  onChanged: (cb) => listen(EVENTS.containersChanged, cb)
+  onChanged: (cb) => listen(EVENTS.containersChanged, cb),
+  openLog: call(INVOKE.containersLogOpen),
+  ackLog: call(INVOKE.containersLogAck),
+  closeLog: call(INVOKE.containersLogClose),
+  onLog: (cb) => listen(EVENTS.containersLog, cb),
+  saveLog: call(INVOKE.containersLogSave),
+  openEnv: call(INVOKE.containersEnvOpen),
+  revealEnv: call(INVOKE.containersEnvReveal),
+  closeEnv: call(INVOKE.containersEnvClose)
 }
 
 // 첫 그림 전에 필요해서 동기로 묻는다

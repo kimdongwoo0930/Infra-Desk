@@ -11,7 +11,7 @@ const DAY = 86_400_000
 const HOUR = 3_600_000
 const NOW = 100 * DAY
 
-const box = (name: string, over: Partial<Container> = {}): Container => ({ id: name, name, image: 'i', state: 'running', exitCode: 0, oomKilled: false, restarts: 0, restartPolicy: '', hostNetwork: false, networks: [], ports: [], ...over })
+const box = (name: string, over: Partial<Container> = {}): Container => ({ id: name, name, image: 'i', state: 'running', exitCode: 0, oomKilled: false, restarts: 0, restartPolicy: '', hostNetwork: false, networks: [], ports: [], mounts: [], ...over })
 const inStack = (project: string, name: string, over: Partial<Container> = {}, oneoff = false): Container =>
   box(name, { compose: { project, service: name, configFiles: [`/home/me/${project}/compose.yml`], dependsOn: [], oneoff }, ...over })
 

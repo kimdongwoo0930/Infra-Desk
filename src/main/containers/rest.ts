@@ -1,7 +1,8 @@
 // 시간을 넘긴 서버는 쉬었다 읽는다. 매달린 dockerd에 다시 보내면 서버에 멈춘 docker가 쌓인다(디스크 읽기와 같은 까닭).
 // 연결이 바뀌어도 데몬은 그대로라 서버마다 하나를 두고 이어 쓴다
+import { minuteMs } from '../../shared/config/time'
 import type { ContainersFailure, DockerUnavailable } from '../../shared/models/containers'
-import { containerPipeDropForgetMs, containerRestAfterTimeoutMs, containerRestMaxMs, containerRootRetryMaxMs, containerRootRetryMs } from '../config/containers'
+import { containerLogRootPerMinute, containerPipeDropForgetMs, containerRestAfterTimeoutMs, containerRestMaxMs, containerRootRetryMaxMs, containerRootRetryMs } from '../config/containers'
 
 export function createRest(now: () => number = () => performance.now()) {
   let until = 0
@@ -15,7 +16,18 @@ export function createRest(now: () => number = () => performance.now()) {
   let rootUntil = 0
   let rootProblem: DockerUnavailable | ContainersFailure | undefined
   let heldBack = false
+  /** root로 로그를 연 때(앞으로 잡아 둔 것 포함) */
+  let opens: number[] = []
   return {
+    /** root로 글 하나를 띄우기 전에: 1분에 정한 수를 넘지 않게 기다릴 시간(ms)을 주고 그 차례를 잡는다 */
+    rootOpen(): number {
+      const at = now()
+      opens = opens.filter((then) => then > at - minuteMs)
+      const from = opens.at(-containerLogRootPerMinute)
+      const when = from === undefined ? at : Math.max(at, from + minuteMs)
+      opens.push(when)
+      return when - at
+    },
     resting: (): boolean => now() < until,
     slow(): void {
       // 같이 가던 읽기가 함께 넘긴 것은 한 번으로

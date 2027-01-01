@@ -1,8 +1,8 @@
 // inspect의 한 줄(JSON)을 컨테이너 하나로. 이름·이미지·라벨은 컨테이너를 만든 사람이 정하는 것이라
 // 글자를 거르고 길이와 수를 자른다. 깨진 줄은 그 컨테이너만 빠진다
-import type { ComposeInfo, Container, ContainerPort, ContainerState } from '../../../shared/models/containers'
+import type { ComposeInfo, Container, ContainerMount, ContainerPort, ContainerState } from '../../../shared/models/containers'
 import { printable } from '../../../shared/rules/text'
-import { containerItemsMax, containerLabelMaxChars, containerNameMaxChars, containerPortsMax, containersMax } from '../../config/containers'
+import { containerItemsMax, containerLabelMaxChars, containerMountPathMaxChars, containerMountsMax, containerNameMaxChars, containerPortsMax, containersMax } from '../../config/containers'
 import type { Listed } from '../tool'
 import { body } from './answer'
 
@@ -73,6 +73,26 @@ function portsOf(value: unknown, cut: () => void): ContainerPort[] {
   return some(joined, containerPortsMax, cut)
 }
 
+function mountsOf(value: unknown): ContainerMount[] {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, containerMountsMax).flatMap((one): ContainerMount[] => {
+    if (!isRecord(one)) return []
+    const found = { inexact: false }
+    /** 거른 글자가 있어도 서버의 경로와 다르다 */
+    const read = (key: string, max: number): string => {
+      const got = clean(one[key], () => (found.inexact = true), max)
+      if (typeof one[key] === 'string' && got !== one[key]) found.inexact = true
+      return got
+    }
+    const type = (['bind', 'volume', 'tmpfs'] as const).find((known) => known === one['t']) ?? 'other'
+    const source = read('s', containerMountPathMaxChars)
+    const target = read('d', containerMountPathMaxChars)
+    const name = clean(one['n'], () => {})
+    if (!target) return []
+    return [{ type, source, target, rw: one['w'] === true, ...(name && { name }), ...(found.inexact && { inexact: true as const }) }]
+  }).sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
+}
+
 function composeOf(fields: Fields, cut: () => void): ComposeInfo | undefined {
   const label = (key: string, max = containerNameMaxChars): string => clean(fields[key], cut, max)
   const project = label('project')
@@ -135,6 +155,8 @@ function containerOf(line: string): Container | undefined {
     networks: some(networks.map((name) => clean(name, cut)).filter(Boolean), containerItemsMax, cut),
     ports: portsOf(fields['ports'], cut),
     ...(fields['ports'] === 'many' && { manyPorts: true as const }),
+    mounts: mountsOf(fields['mounts']),
+    ...(fields['mounts'] === 'many' && { manyMounts: true as const }),
     ...(compose && { compose })
   }
   return long ? { ...container, cut: true } : container

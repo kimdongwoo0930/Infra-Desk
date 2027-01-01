@@ -16,6 +16,36 @@ export const containerRestMaxMs = 10 * 60_000
 export const containerRootRetryMs = 2 * 60_000
 export const containerRootRetryMaxMs = 30 * 60_000
 
+/** 로그를 서버에서 덜어 내는 속도(byte/초). 넘치면 오래된 줄부터 버린다. 느린 선에서도 다른 읽기가 밀리지 않게 */
+export const containerLogRateBytes = 500_000
+/** 쉬다가 한 번에 보낼 수 있는 양(byte). 처음의 마지막 몇 줄이 들어간다 */
+export const containerLogBurstBytes = 1_000_000
+/** 이 PC가 채널에서 읽는 속도의 상한(byte/초). 서버에 perl이 없어 덜어 내지 못할 때의 것이라 위보다 크다 */
+export const containerLogReadBytes = 750_000
+/** 한 번에 화면으로 보내는 줄 수 */
+export const containerLogBatchLines = 1000
+/** 화면으로 보내는 간격(ms) */
+export const containerLogFlushMs = 150
+/** 화면이 받았다고 하기 전에 더 보내는 묶음의 수 */
+export const containerLogUnackedMax = 2
+/** 로그 한 줄의 글자 수 */
+export const containerLogLineMaxChars = 4000
+/** 로그를 여는 것을 기다리는 시간(ms) */
+export const containerLogOpenTimeoutMs = 15_000
+/** 서버마다 1분에 root로 로그를 여는 수. 넘으면 기다린다(띄울 때마다 sudo 기록에 남는다) */
+export const containerLogRootPerMinute = 8
+
+/** 환경변수의 답 상한(byte) */
+export const containerEnvMaxBytes = 512 * 1024
+/** 화면에 보이는 환경변수의 수 */
+export const containerEnvMax = 500
+/** 값 하나의 글자 수 */
+export const containerEnvValueMaxChars = 4000
+
+/** 컨테이너 하나의 마운트 수와 경로의 글자 수 */
+export const containerMountsMax = 12
+export const containerMountPathMaxChars = 400
+
 /** 읽는 컨테이너의 수 */
 export const containersMax = 200
 /** 목록과 사용량 하나의 출력 상한(byte). 포트를 수천 개 연 컨테이너가 있어도 들어간다 */

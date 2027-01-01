@@ -1,7 +1,7 @@
 // 컨테이너를 언제 읽을지. 보고 있는 서버만: 탭이 보이면 refreshSec마다 목록과 사용량을, 개요의 카드만 보이면
 // 평소 간격으로 목록만. 창을 가리거나 화면을 잠그면 멈추고, 아무도 안 본 지 오래면 관리자 통로를 닫는다.
 // 읽는 것은 reader.ts가 한다. Electron을 가져오지 않는다
-import type { ContainerList, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
+import type { ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import type { Server } from '../../shared/models/server'
 import type { ServerInfo } from '../../shared/models/status'
@@ -14,7 +14,8 @@ import type { Admin } from '../ssh/admin/admin'
 import { sudoMessage } from '../ssh/admin/say'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { boundTo, sameBound, type Bound } from '../ssh/files/bound'
-import type { ContainerReader } from './reader'
+import type { LogScriptRequest } from '../commands/containers/common/logs'
+import type { ContainerReader, LogChannel, LogSink } from './reader'
 import { createRest, type Rest } from './rest'
 
 export interface ContainersWatchOptions {
@@ -28,6 +29,8 @@ export interface ContainersWatchOptions {
   refreshSec: () => number
   normalMin: () => number
   changed: (id: string) => void
+  /** 그 서버의 reader를 버렸다(끊김, 잠금, 서버의 바뀜) */
+  dropped?: (id: string) => void
   clock?: Clock
 }
 
@@ -65,7 +68,7 @@ const realClock: Clock = {
 const fail = (message: string): Result<never> => ({ ok: false, code: 'failed', message })
 const DISCONNECTED = '연결이 끊겼어요'
 
-export function createContainersWatch({ servers, server: serverOf, connection, info, admin, reader: makeReader, refreshSec, normalMin, changed, clock = realClock }: ContainersWatchOptions) {
+export function createContainersWatch({ servers, server: serverOf, connection, info, admin, reader: makeReader, refreshSec, normalMin, changed, dropped, clock = realClock }: ContainersWatchOptions) {
   const entries = new Map<string, Entry>()
   const wants = new Map<string, Set<{ kind: ContainersWatchKind; visible: () => boolean }>>()
   /** 비밀번호를 확인하는 중. 창을 닫으면 지운다 */
@@ -82,7 +85,8 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   }
 
   /** 하던 것을 그만두고 reader를 버린다. 읽어 둔 것은 남는다 */
-  function drop(entry: Entry, to: VerifiedConnection | undefined, reason: string): void {
+  function drop(id: string, entry: Entry, to: VerifiedConnection | undefined, reason: string): void {
+    if (entry.reader) dropped?.(id)
     entry.stop.abort()
     entry.stop = new AbortController()
     entry.cancel?.()
@@ -104,7 +108,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     const server = serverOf(id)
     let entry = entries.get(id)
     if (entry && (!server || !sameBound(entry.bound, boundTo(server)))) {
-      drop(entry, undefined, '서버가 지워졌거나 바뀜')
+      drop(id, entry, undefined, '서버가 지워졌거나 바뀜')
       entries.delete(id)
       entry = undefined
       changed(id)
@@ -118,7 +122,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     const now = connection(id)
     if (now !== entry.connection) {
       const had = entry.connection
-      drop(entry, now, '연결이 바뀜')
+      drop(id, entry, now, '연결이 바뀜')
       // 앞의 목록은 두고 마지막 값인 것을 알린다
       if (had && !now && entry.view.containers) {
         entry.view = { ...entry.view, problem: { state: 'failed', why: 'lost' } }
@@ -257,7 +261,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   }
 
   function pause(): void {
-    for (const entry of entries.values()) drop(entry, undefined, '화면 잠금·잠자기·끄기')
+    for (const [id, entry] of entries) drop(id, entry, undefined, '화면 잠금·잠자기·끄기')
   }
 
   function resume(delay: number): void {
@@ -279,7 +283,32 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     resume(0)
   }
 
+  /** 지금 읽어 둔 목록에 있는 컨테이너의 reader. 없으면 그 까닭 */
+  function holding(id: string, containerId: string, pressed: boolean): { reader: ContainerReader; compose: boolean } | ContainerReadProblem {
+    if (pressed) used()
+    const entry = ready(id)
+    if (!entry || paused()) return { state: 'failed', why: 'lost' }
+    const found = entry.view.containers?.find((c) => c.id === containerId)
+    return found ? { reader: readerOf(id, entry), compose: found.compose !== undefined } : { state: 'gone' }
+  }
+
   return {
+    /** 목록에 있는 컨테이너의 로그를 연다 */
+    async logs(id: string, containerId: string, request: LogScriptRequest, sink: LogSink, wanted: () => boolean, pressed: boolean): Promise<LogChannel | ContainerReadProblem> {
+      const at = holding(id, containerId, pressed)
+      return 'state' in at ? at : at.reader.logs({ ...request, id: containerId }, sink, wanted)
+    },
+
+    /** 목록에 있는 컨테이너의 환경변수. 값은 기록하지 않는다 */
+    async env(id: string, containerId: string, pressed: boolean): Promise<{ state: 'ok'; env: [string, string][]; image: [string, string][]; compose: boolean } | ContainerReadProblem> {
+      const at = holding(id, containerId, pressed)
+      if ('state' in at) return at
+      const server = serverOf(id)
+      if (pressed && server) admin.touch(server)
+      const got = await at.reader.env(containerId)
+      return got.state === 'ok' ? { ...got, compose: at.compose } : got
+    },
+
     view: (id: string): ContainersView => entries.get(id)?.view ?? {},
 
     /** 보기 시작. visible은 그 창이 지금 보이는지. 돌려준 함수를 부르면 그만 본다 */
@@ -306,7 +335,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       for (const id of new Set([...entries.keys(), ...wants.keys()])) {
         if (!known.has(id)) {
           const entry = entries.get(id)
-          if (entry) drop(entry, undefined, '서버가 지워졌거나 바뀜')
+          if (entry) drop(id, entry, undefined, '서버가 지워졌거나 바뀜')
           entries.delete(id)
           wants.delete(id)
           asking.delete(id)

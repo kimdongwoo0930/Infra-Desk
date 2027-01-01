@@ -2,29 +2,36 @@
 // 일반 권한으로 하고, 권한이 없으면 열린 포트의 이름과 같은 규칙이다: 묻지 않는 sudo나 기억한 비밀번호가 있으면 그것으로,
 // 없으면 비밀번호가 필요하다고만 알린다. 관리자 권한으로는 root의 글 하나를 열어 두고 낱말만 보낸다(서버의 sudo 기록에 한 줄).
 // 읽는 간격은 부르는 쪽(watch.ts)이 정한다. Electron을 가져오지 않는다
+import { setTimeout as delay } from 'node:timers/promises'
 import type { ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
 import type { Server } from '../../shared/models/server'
+import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
-import { runScript, type Script } from '../commands/run'
-import { containerListTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containersMax, containerStatsTimeoutMs } from '../config/containers'
+import { openStdinScript, runScript, type Script } from '../commands/run'
+import { containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containersMax, containerStatsTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
 import type { VerifiedConnection } from '../ssh/connection/client'
+import type { ClientChannel } from 'ssh2'
 import { docker } from './docker/tool'
 import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
-import type { ContainerTool, Probe } from './tool'
+import type { ContainerTool, Env, Probe } from './tool'
 
 export interface ContainerReaderOptions {
   server: Server
   connection: VerifiedConnection
   /** 기본값이 없다. 앱은 dockerPlaces(), 시험은 늘 가짜의 자리를 준다 */
   places: DockerPlaces
-  admin: Pick<Admin, 'pipe' | 'probe' | 'hasPassword'>
+  admin: Pick<Admin, 'pipe' | 'probe' | 'hasPassword' | 'script'>
   /** failuresOnly로 감싼 것을 준다. 관리자 권한의 통로를 연 것은 admin이 늘 적는다 */
   log: Recorder
+  /** 로그와 환경변수처럼 사용자가 여는 것은 된 것도 적는다. 출력은 적지 않는다. 없으면 log */
+  record?: Recorder
+  /** 시험만 작은 값 */
+  logLimits?: LogLimits
   /** 서버마다 하나. 다시 붙을 때 같은 것을 준다 */
   rest?: Rest
   tool?: ContainerTool
@@ -33,7 +40,21 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs }
+
+/** 흐르는 로그를 받는 곳 */
+export interface LogSink {
+  data(chunk: Buffer): void
+  /** 채널이 닫혔다. 우리가 닫은 것이면 부르지 않는다 */
+  closed(): void
+}
+
+export interface LogChannel {
+  state: 'ok'
+  /** 읽는 속도를 늦추는 데에만 쓴다 */
+  channel: Pick<ClientChannel, 'pause' | 'resume'>
+  close(reason?: string): void
+}
 
 interface Found {
   state: 'ok'
@@ -50,7 +71,7 @@ type Problem = DockerUnavailable | ContainersFailure
 
 const failed = (why: ContainersFailure['why'] = 'failed'): ContainersFailure => ({ state: 'failed', why })
 
-export function createContainerReader({ server, connection, places, admin, log, rest = createRest(), tool = docker, timeouts, pipeLimits }: ContainerReaderOptions) {
+export function createContainerReader({ server, connection, places, admin, log, record = log, logLimits, rest = createRest(), tool = docker, timeouts, pipeLimits }: ContainerReaderOptions) {
   // 빠뜨리고 켜면 이 컴퓨터의 docker를 찾는 일이 생긴다
   if (!places?.dirs.length || !places.system.length) throw new TypeError('docker를 찾을 곳이 필요해요')
   const stop = new AbortController()
@@ -65,6 +86,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   let reopening: Promise<Found | Problem> | undefined
   /** 이 연결에서 마지막으로 안 된 관리자 권한의 결과. 있으면 여는 것을 적지 않고, 다른 결과일 때만 적는다 */
   let failedAs: string | undefined
+  /** 열어 둔 로그. 닫는 것 */
+  const streams = new Set<(reason?: string) => void>()
   /** 연결이 끊겼다. 그래서 안 된 것은 서버의 sudo 탓이 아니다 */
   let gone = false
   connection.onClose(() => (gone = true))
@@ -87,8 +110,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   }
 
   /** 글 하나를 일반 권한으로 보낸다(root로 로그인한 것도 여기) */
-  async function send(script: Script, timeoutMs: number): Promise<string | Problem> {
-    const result = await runScript(target, script, { signal: stop.signal, timeoutMs, maxBytes: containerOutputMaxBytes })
+  async function send(script: Script, timeoutMs: number, { log: to = log, maxBytes = containerOutputMaxBytes } = {}): Promise<string | Problem> {
+    const result = await runScript({ ...target, log: to }, script, { signal: stop.signal, timeoutMs, maxBytes })
     if (stop.signal.aborted) return failed('lost')
     if (!result.ok && result.code === 'timeout') {
       rest.slow()
@@ -210,8 +233,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
     return restAfter(failed())
   }
 
-  /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
-  async function elevate(): Promise<Found | Problem> {
+  /** 비밀번호를 묻지 않고 root로 할 수 있는지. 아니면 그 까닭 */
+  async function barred(): Promise<Problem | undefined> {
     if (rest.passwordHeldBack()) return needsPassword()
     const blocked = rest.rootBlocked()
     if (blocked) return blocked
@@ -221,6 +244,13 @@ export function createContainerReader({ server, connection, places, admin, log, 
     if (!able) return broke(undefined)
     if (able.uid === 0 || able.sudo === 'none') return { state: 'denied', sudo: 'none' }
     if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'denied', sudo: 'password' }
+    return undefined
+  }
+
+  /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
+  async function elevate(): Promise<Found | Problem> {
+    const no = await barred()
+    if (no) return no
     if (rest.cut()) return failed('resting')
     try {
       return await openPipe({ passive: true })
@@ -330,6 +360,102 @@ export function createContainerReader({ server, connection, places, admin, log, 
     }),
 
     /**
+     * 컨테이너 하나의 로그를 연다. id는 부른 쪽이 목록에 있는 것인지 본 것. 되면 state가 'ok'이고 글은 sink로 온다.
+     * root로 읽는 서버에서는 목록의 통로와 따로 글 하나를 띄운다
+     */
+    async logs(request: LogScriptRequest, sink: LogSink, wanted: () => boolean = () => true): Promise<LogChannel | Problem> {
+      const at = await detect()
+      if (at.state !== 'ok') return at
+      const script = tool.logs(at.path, at.host, places, request, logLimits)
+      let channel: ClientChannel | undefined
+      let mine = false
+      /** reader를 버릴 때(끊김, 잠금): 닫고, 받는 쪽에도 알린다 */
+      const lost = (reason?: string): void => {
+        close(reason)
+        sink.closed()
+      }
+      /** 우리가 닫는다. 멈춰 둔 채로는 채널이 닫히지 않는다 */
+      const shut = (end: () => void): void => {
+        if (mine) return
+        mine = true
+        channel?.resume()
+        end()
+      }
+      const attach = (opened: ClientChannel, first: Buffer): void => {
+        channel = opened
+        if (first.length) sink.data(first)
+        opened
+          .on('data', (data: Buffer) => !mine && sink.data(data))
+          .on('error', () => {})
+          .on('close', () => {
+            streams.delete(lost)
+            if (!mine) sink.closed()
+          })
+        opened.stderr.on('data', () => {}).on('error', () => {})
+      }
+      let end: (reason?: string) => void
+      let close: (reason?: string) => void = () => {}
+      const alive = (): boolean => !stop.signal.aborted && wanted()
+      if (at.sudo) {
+        const no = await barred()
+        if (no) return no
+        const wait = rest.rootOpen()
+        if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {})
+        if (!alive()) return failed('lost')
+        try {
+          const pipe = await admin.pipe(server, connection, script(true), attach, { passive: true, wanted: alive })
+          end = (reason) => pipe.close(reason)
+        } catch (error) {
+          return alive() ? broke(error) : failed('lost')
+        }
+      } else {
+        const opened = await openStdinScript({ ...target, log: record }, script(false), wait.logMs)
+        if (typeof opened === 'string') return failed(opened === 'refused' ? 'failed' : opened)
+        attach(opened, Buffer.alloc(0))
+        end = () => {
+          // 입력이 닫히는 것을 보고 서버의 글이 docker를 끝낸다
+          opened.end()
+          opened.close()
+        }
+      }
+      close = (reason) => {
+        streams.delete(lost)
+        shut(() => end(reason))
+      }
+      if (!alive()) {
+        close('그만둠')
+        return failed('lost')
+      }
+      streams.add(lost)
+      return { state: 'ok', channel: channel!, close }
+    },
+
+    /** 컨테이너 하나의 환경변수. 값은 비밀값일 수 있어 부른 쪽이 기록하지 않는다 */
+    async env(id: string): Promise<({ state: 'ok' } & Pick<Env, 'env' | 'image'>) | { state: 'gone' } | Problem> {
+      const at = await detect()
+      if (at.state !== 'ok') return at
+      const script = tool.env(at.path, at.host, places, id)
+      let stdout: string | Problem
+      if (at.sudo) {
+        const no = await barred()
+        if (no) return no
+        try {
+          const ran = await admin.script(server, connection, script, { signal: stop.signal, timeoutMs: wait.listMs }, { maxBytes: containerEnvMaxBytes })
+          stdout = !ran.ok ? failed(ran.code === 'timeout' ? 'timeout' : ran.code === 'too-big' ? 'too-big' : ran.code === 'refused' ? 'failed' : 'lost') : ran.exit === 0 ? ran.stdout : failed()
+        } catch (error) {
+          return broke(error)
+        }
+      } else stdout = await send(script, wait.listMs, { log: record, maxBytes: containerEnvMaxBytes })
+      if (stop.signal.aborted) return failed('lost')
+      if (typeof stdout !== 'string') return stdout
+      const read = tool.readEnv(stdout)
+      if (!read) return failed()
+      if (read.problem === 'gone') return { state: 'gone' }
+      if (read.problem) return why(read.problem)
+      return { state: 'ok', env: read.env, image: read.image }
+    },
+
+    /**
      * 창에서 받은 비밀번호로 통로를 연다. 일반 권한으로 되면 비밀번호를 쓰지 않는다. 시작하지 못하면 SudoError.
      * password는 부른 쪽이 지운다. 되면 state가 'ok'
      */
@@ -349,6 +475,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     /** 연결을 버릴 때. 도는 읽기를 그만둔다 */
     close(reason?: string): void {
       stop.abort()
+      for (const lost of [...streams]) lost(reason)
       release(reason)
     }
   }

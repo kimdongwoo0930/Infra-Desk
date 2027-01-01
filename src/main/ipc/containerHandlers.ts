@@ -1,8 +1,12 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ContainersView, ContainersWatchKind } from '../../shared/models/containers'
+import type { ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
+import type { Result } from '../../shared/models/result'
+import { containerNameMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
+import type { EnvViews } from '../containers/envViews'
+import type { LogStreams } from '../containers/logStreams'
 import type { ContainersWatch } from '../containers/watch'
 import { createAsks } from './asks'
 import { isId } from './validate'
@@ -15,11 +19,27 @@ export interface ContainerViewDeps {
   send: (owner: number, channel: string, payload: unknown) => void
   /** 그 창에 포커스가 있고 사용자가 방금 눌렀다. main이 직접 본 입력으로만 */
   pressed: (owner: number) => boolean
+  logs?: () => LogStreams | undefined
+  env?: () => EnvViews | undefined
+  /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
+  save?: (container: string, text: string) => Promise<string>
+}
+
+/** 화면이 갖는 줄(5000)이 모두 가장 길어도 들어간다 */
+const SAVE_MAX_CHARS = 25_000_000
+const isContainerId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id)
+const isKey = (key: unknown): key is number => typeof key === 'number' && Number.isSafeInteger(key) && key > 0
+
+function logRequest(value: unknown): LogRequest | undefined {
+  const { key, follow, since } = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof LogRequest, unknown>>
+  if (!isKey(key) || typeof follow !== 'boolean') return undefined
+  if (since === undefined) return { key, follow }
+  return typeof since === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?(Z|[+-]\d\d:\d\d)$/.test(since) ? { key, follow, since } : undefined
 }
 
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
 
-export function createContainerViews({ containers, servers, visible, send, pressed }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, pressed, logs, env, save }: ContainerViewDeps) {
   const asks = createAsks((id) => containers()?.cancel(id))
   /** 창 → "서버 id 종류" → 구독 */
   const watching = new Map<number, Map<string, { id: string; count: number; release: () => void }>>()
@@ -75,6 +95,8 @@ export function createContainerViews({ containers, servers, visible, send, press
       for (const { release } of watching.get(owner)?.values() ?? []) release()
       watching.delete(owner)
       sent.delete(owner)
+      logs?.()?.stop(owner)
+      env?.()?.close(owner)
       asks.closeOwner(owner)
     },
 
@@ -105,6 +127,45 @@ export function createContainerViews({ containers, servers, visible, send, press
 
     cancel(id: unknown): void {
       if (known(id)) containers()?.cancel(id)
+    },
+
+    async openLog(owner: number, id: unknown, containerId: unknown, request: unknown): Promise<LogOpened> {
+      const streams = logs?.()
+      const asked = logRequest(request)
+      if (!streams || !known(id) || !isContainerId(containerId) || !asked || !visible(owner)) return { state: 'failed', why: 'failed' }
+      return streams.open(owner, id, containerId, asked, () => visible(owner), pressed(owner))
+    },
+
+    ackLog(owner: number, key: unknown): void {
+      if (isKey(key)) logs?.()?.ack(owner, key)
+    },
+
+    closeLog(owner: number, key: unknown): void {
+      if (isKey(key)) logs?.()?.stop(owner, key)
+    },
+
+    /** 파일 이름의 컨테이너 이름은 main이 읽어 둔 것으로 */
+    async saveLog(id: unknown, containerId: unknown, text: unknown): Promise<Result<string>> {
+      const name = known(id) ? containers()?.view(id).containers?.find((c) => c.id === containerId)?.name : undefined
+      if (!save || name === undefined || typeof text !== 'string' || text.length === 0 || text.length > SAVE_MAX_CHARS) return { ok: false, code: 'failed', message: '저장할 수 없어요' }
+      try {
+        return { ok: true, value: await save(name.slice(0, containerNameMaxChars), text) }
+      } catch {
+        return { ok: false, code: 'failed', message: '다운로드 폴더에 저장하지 못했어요. 설정에서 폴더를 확인해 주세요' }
+      }
+    },
+
+    async openEnv(owner: number, id: unknown, containerId: unknown): Promise<EnvOpened> {
+      const views = env?.()
+      return views && known(id) && isContainerId(containerId) && visible(owner) ? views.open(owner, id, containerId, pressed(owner)) : { state: 'failed', why: 'failed' }
+    },
+
+    revealEnv(owner: number, id: unknown, containerId: unknown, name: unknown): string | undefined {
+      return known(id) && isContainerId(containerId) && typeof name === 'string' && visible(owner) ? env?.()?.reveal(owner, id, containerId, name) : undefined
+    },
+
+    closeEnv(owner: number): void {
+      env?.()?.close(owner)
     }
   }
 }
@@ -118,5 +179,12 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersUnwatch]: (id: unknown, kind: unknown) => views.unwatch(owner, id, kind),
     [INVOKE.containersRefresh]: (id: unknown) => views.refresh(owner, id),
     [INVOKE.containersUnlock]: (id: unknown, password: unknown) => views.unlock(owner, id, password),
-    [INVOKE.containersCancel]: (id: unknown) => views.cancel(id)
+    [INVOKE.containersCancel]: (id: unknown) => views.cancel(id),
+    [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
+    [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),
+    [INVOKE.containersLogClose]: (key: unknown) => views.closeLog(owner, key),
+    [INVOKE.containersLogSave]: (id: unknown, containerId: unknown, text: unknown) => views.saveLog(id, containerId, text),
+    [INVOKE.containersEnvOpen]: (id: unknown, containerId: unknown) => views.openEnv(owner, id, containerId),
+    [INVOKE.containersEnvReveal]: (id: unknown, containerId: unknown, name: unknown) => views.revealEnv(owner, id, containerId, name),
+    [INVOKE.containersEnvClose]: () => views.closeEnv(owner)
   }) satisfies Record<string, (...args: never[]) => unknown>

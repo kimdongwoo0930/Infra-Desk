@@ -2,6 +2,7 @@
 // 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
 import type { Container, ContainerUsage } from '../../shared/models/containers'
 import type { DockerPlaces } from '../commands/containers/places'
+import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
 import type { PipeLimits } from '../commands/containers/common/session'
 import type { Script } from '../commands/run'
 
@@ -33,12 +34,23 @@ export interface Used {
   problem?: 'gone' | 'slow' | 'untrusted' | 'failed'
 }
 
+export interface Env {
+  /** [이름, 값]. 값은 비밀값일 수 있다 */
+  env: [string, string][]
+  image: [string, string][]
+  problem?: 'gone' | 'slow' | 'untrusted' | 'failed'
+}
+
 export interface ContainerTool {
   probe(places: DockerPlaces, host?: string): Script
   list(path: string, host: string, places: DockerPlaces): Script
   stats(path: string, host: string, places: DockerPlaces): Script
   /** root로 열어 두는 통로의 글. 첫 답은 probe의 것이고, 그 뒤는 낱말마다 list·stats의 것 */
   pipe(places: DockerPlaces, limits?: PipeLimits): Script
+  /** root에 따라 글의 모양이 조금 다르다(stoppable) */
+  logs(path: string, host: string, places: DockerPlaces, request: LogScriptRequest, limits?: LogLimits): (root: boolean) => Script
+  env(path: string, host: string, places: DockerPlaces, id: string): Script
+  readEnv(stdout: string): Env | undefined
   /** 답이 끝까지 오지 않았으면 undefined */
   readProbe(stdout: string): Probe | undefined
   readList(stdout: string): Listed | undefined

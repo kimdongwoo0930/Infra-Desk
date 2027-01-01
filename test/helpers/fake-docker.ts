@@ -26,8 +26,22 @@ case $1 in
     # 낱말을 받는 3이 열려 있으면 여기서 낱말을 먹는다
     has peek && head -c 1 <&3 > /dev/null 2>&1 && echo 'fd3|' >> "$box/calls"
     has hang && sleep 3; has gone && exit 1; if has ids; then cat "$box/ids"; fi ;;
-  inspect) if has inspect; then cat "$box/inspect"; fi; if has inspect-rc; then exit 1; fi ;;
+  inspect)
+    case "$*" in
+      *'{{.Image}}'*) if has image-id; then cat "$box/image-id"; exit; else exit 1; fi ;;
+      *'e {{json .Config.Env}}'*) if has env; then cat "$box/env"; exit; else exit 1; fi ;;
+    esac
+    if has inspect; then cat "$box/inspect"; fi; if has inspect-rc; then exit 1; fi ;;
   stats) if has stats; then cat "$box/stats"; fi ;;
+  image) if has image-env; then cat "$box/image-env"; else echo 'SECRET-ERROR no such image' >&2; exit 1; fi ;;
+  logs)
+    # 남았는지 볼 수 있게 끝까지 이 pid 하나로
+    echo $$ >> "$box/logs-pid"
+    has flood && exec /usr/bin/perl "$box/flood"
+    if has logs; then cat "$box/logs"; fi
+    if has logs-err; then cat "$box/logs-err" >&2; fi
+    case " $* " in *' --follow '*) has logs-follow && exec sleep 30 ;; esac
+    if has logs-rc; then exit 1; fi ;;
 esac
 `
 
@@ -67,6 +81,8 @@ export function fakeDocker() {
       mkdirSync(at(dir), { recursive: true })
       return fakeCommand(at(`${dir}/${name}`), DOCKER.replace('__BOX__', `'${box}'`))
     },
+    /** logs가 불린 pid들 */
+    logPids: (): number[] => (existsSync(join(box, 'logs-pid')) ? readFileSync(join(box, 'logs-pid'), 'utf8').split('\n').filter(Boolean).map(Number) : []),
     stuck: (): number | undefined => (existsSync(join(box, 'stuck-pid')) ? Number(readFileSync(join(box, 'stuck-pid'), 'utf8')) : undefined),
     calls: (): string[] => (existsSync(join(box, 'calls')) ? readFileSync(join(box, 'calls'), 'utf8').split('\n').slice(0, -1) : [])
   }

@@ -25,6 +25,19 @@ export interface ComposeInfo {
   version?: string
 }
 
+export interface ContainerMount {
+  type: 'bind' | 'volume' | 'tmpfs' | 'other'
+  /** 서버 쪽 자리. tmpfs는 빈 글 */
+  source: string
+  /** 컨테이너 쪽 자리 */
+  target: string
+  rw: boolean
+  /** 볼륨의 이름 */
+  name?: string
+  /** 거르거나 자른 글이 있어 서버의 경로와 다를 수 있다 */
+  inexact?: true
+}
+
 export interface Container {
   /** 16진수 64자 */
   id: string
@@ -47,6 +60,9 @@ export interface Container {
   ports: ContainerPort[]
   /** 연 포트가 아주 많아 받지 않았다. ports는 빈다 */
   manyPorts?: true
+  mounts: ContainerMount[]
+  /** 마운트가 아주 많아 받지 않았다. mounts는 빈다 */
+  manyMounts?: true
   compose?: ComposeInfo
   /** 상한을 넘겨 자른 것이 있다 */
   cut?: true
@@ -104,3 +120,51 @@ export interface ContainersView {
 
 /** 보는 곳. tab은 컨테이너 탭(자주 읽고 사용량도), summary는 개요의 카드(평소 간격으로 목록만) */
 export type ContainersWatchKind = 'tab' | 'summary'
+
+/** 로그 한 줄 */
+export interface LogLine {
+  /** docker가 적은 때(RFC3339, 나노초까지). 없으면 docker가 한 말 */
+  at?: string
+  /** 색과 안 보이는 글자를 거른 글 */
+  text: string
+  /** 너무 길어 잘랐다 */
+  cut?: true
+  /** 줄이 아니라, 너무 빨라 여기서 버린 줄 수 */
+  skipped?: number
+}
+
+export interface LogBatch {
+  /** 화면이 연 때 정한 번호 */
+  key: number
+  lines: LogLine[]
+  /** 더 오지 않는다. stopped: 컨테이너가 멈췄거나 따라가지 않기로 한 끝, lost: 연결이 끊겼거나 잠겼다 */
+  ended?: 'stopped' | 'lost'
+  /** ended일 때 docker의 종료 코드 */
+  exit?: number
+}
+
+/** 로그나 환경변수를 읽지 못한 것. gone은 그 컨테이너가 목록에 없다 */
+export type ContainerReadProblem = DockerUnavailable | ContainersFailure | { state: 'gone' }
+
+export type LogOpened = { state: 'ok' } | ContainerReadProblem
+
+export interface LogRequest {
+  key: number
+  follow: boolean
+  /** 이 때부터(같은 때 포함). 없으면 마지막 몇 줄 */
+  since?: string
+}
+
+/** 환경변수 하나. 가린 것의 값은 담지 않는다 */
+export interface EnvRow {
+  name: string
+  source: 'image' | 'compose' | 'run'
+  /** 가리지 않은 것만 */
+  value?: string
+  /** 눈 단추로 볼 수 있다. value가 있거나 비밀값이면 false */
+  revealable: boolean
+  /** 값이 길어 잘랐다 */
+  cut?: true
+}
+
+export type EnvOpened = { state: 'ok'; rows: EnvRow[]; capped?: true } | ContainerReadProblem

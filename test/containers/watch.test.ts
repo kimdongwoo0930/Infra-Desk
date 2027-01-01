@@ -9,7 +9,7 @@ import type { VerifiedConnection } from '../../src/main/ssh/connection/client'
 import type { Container, ContainerList, ContainerUsages } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 
-const box = (id: string, state: Container['state'] = 'running'): Container => ({ id, name: id, image: 'i', state, exitCode: 0, oomKilled: false, restarts: 0, restartPolicy: '', hostNetwork: false, networks: [], ports: [] })
+const box = (id: string, state: Container['state'] = 'running'): Container => ({ id, name: id, image: 'i', state, exitCode: 0, oomKilled: false, restarts: 0, restartPolicy: '', hostNetwork: false, networks: [], ports: [], mounts: [] })
 const listOf = (...containers: Container[]): ContainerList => ({ state: 'ok', client: '29', server: '29', root: false, containers })
 
 function setup() {
@@ -45,6 +45,8 @@ function setup() {
         },
         usage: async () => (calls.push(`usage@${time}`), state.usage),
         unlock: (password: Buffer, wanted: () => boolean) => state.unlock(password, wanted),
+        logs: async () => ({ state: 'gone' as const }) as never,
+        env: async () => ({ state: 'gone' as const }),
         release: (why?: string) => void calls.push(`release:${why}`),
         close: (why?: string) => void calls.push(`close:${why}`)
       } satisfies ContainerReader

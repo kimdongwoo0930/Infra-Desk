@@ -1,5 +1,5 @@
 // 저장소와 연결 확인 서비스를 만들고 화면에 연다
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell, webContents, type IpcMainInvokeEvent } from 'electron'
 import { EVENTS, type InvokeChannel } from '../../shared/bridge/bridge'
 import type { Problem } from '../../shared/models/app'
@@ -33,6 +33,9 @@ import { createAsks } from './asks'
 import { createContainerViews, containerChannels } from './containerHandlers'
 import { createContainersWatch, type ContainersWatch } from '../containers/watch'
 import { createContainerReader } from '../containers/reader'
+import { createEnvViews, type EnvViews } from '../containers/envViews'
+import { createLogStreams, type LogStreams } from '../containers/logStreams'
+import { saveLog } from '../containers/saveLog'
 import { dockerPlaces } from '../commands/containers/places'
 import { createProgramsWatch, type ProgramsWatch } from '../monitoring/programs/watch'
 import { isId } from './validate'
@@ -246,8 +249,17 @@ export function createServices(onSettings: () => void, pressed: (owner: number) 
       return Boolean(window && window.isVisible() && !window.isMinimized())
     },
     send: (owner, channel, payload) => sendTo(webContents.fromId(owner), channel, payload),
-    pressed
+    pressed,
+    logs: () => logStreams,
+    env: () => envViews,
+    save: async (container, text) => {
+      const folder = expandPath(data.settings.get().files.downloadDir, homeDir())
+      if (!folder) throw new Error('다운로드 폴더가 없어요')
+      return basename(await saveLog(folder, container, text, platform().os))
+    }
   })
+  let logStreams: LogStreams | undefined
+  let envViews: EnvViews | undefined
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
     containers = createContainersWatch({
@@ -256,11 +268,25 @@ export function createServices(onSettings: () => void, pressed: (owner: number) 
       connection: (id) => pool.connection(id),
       info: (id) => pool.infos()[id],
       admin,
-      reader: (server, connection, mac, rest) => createContainerReader({ server, connection, places: dockerPlaces(mac), admin, log, rest }),
+      reader: (server, connection, mac, rest) => createContainerReader({ server, connection, places: dockerPlaces(mac), admin, log, record: commandLog, rest }),
       refreshSec: () => data.settings.get().containers.refreshSec,
       normalMin: () => data.settings.get().monitoring.normalMin,
-      changed: containerViews.changed
+      changed: containerViews.changed,
+      // 끊겼거나 잠갔으면 그 서버의 환경변수 값을 지운다
+      dropped: (id) => envViews?.clear(id)
     })
+    const watch = containers
+    logStreams = createLogStreams({
+      open: watch.logs,
+      lines: () => data.settings.get().containers.logLines,
+      send: (owner, batch) => sendTo(webContents.fromId(owner), EVENTS.containersLog, batch),
+      failed: (serverId, exit) => {
+        const server = data.servers.get(serverId)
+        // 로그의 글과 docker의 말은 적지 않는다
+        if (server) commandLog.record({ server: { id: server.id, name: server.name }, requester: 'user', risk: 'read', label: '컨테이너 로그 읽기', command: `docker: 종료 코드 ${exit}`, result: 'refused', ms: 0 })
+      }
+    })
+    envViews = createEnvViews({ read: watch.env, mask: () => data.settings.get().containers.maskEnv })
   }
 
   const files = createServerFiles({

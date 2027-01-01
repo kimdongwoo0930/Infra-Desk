@@ -34,7 +34,8 @@ test('컨테이너 하나의 칸', () => {
     restartPolicy: 'unless-stopped',
     hostNetwork: true,
     networks: ['host'],
-    ports: []
+    ports: [],
+    mounts: []
   })
 })
 
@@ -203,4 +204,20 @@ test('시간을 넘기면 쉬고, 또 넘기면 두 배, 되면 처음부터', (
     now += 10 * 60_000
     assert.equal(rest.resting(), false)
   }
+})
+
+test('마운트: 컨테이너 쪽 자리의 차례로, 거른 경로는 표시, 아주 많으면 "many"', () => {
+  const mount = (over: Record<string, unknown>) => ({ t: 'bind', s: '/srv/a', d: '/a', w: true, n: null, ...over })
+  const got = readList(answer('ids 1', line(1, { mounts: [mount({ d: '/z' }), mount({ t: 'volume', s: '/var/lib/docker/volumes/db/_data', d: '/data', w: false, n: 'db' }), mount({ t: 'tmpfs', s: null, d: '/run' }), mount({ s: '/srv/a\u202eb', d: '/hidden' }), mount({ s: `/${'x'.repeat(401)}`, d: '/long' }), mount({ d: null }), null] }), 'rc 0'))!.containers[0]!
+  assert.deepEqual(got.mounts.map((m) => [m.type, m.target, m.rw, m.inexact ?? false]), [
+    ['volume', '/data', false, false],
+    ['bind', '/hidden', true, true],
+    ['bind', '/long', true, true],
+    ['tmpfs', '/run', true, false],
+    ['bind', '/z', true, false]
+  ])
+  assert.equal(got.mounts[0]!.name, 'db')
+  assert.equal(got.mounts[3]!.source, '')
+  const many = readList(answer('ids 1', line(1, { mounts: 'many' }), 'rc 0'))!.containers[0]!
+  assert.deepEqual([many.mounts, many.manyMounts], [[], true])
 })

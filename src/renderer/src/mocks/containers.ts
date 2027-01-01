@@ -42,6 +42,7 @@ function build(specs: Spec[], bornAt: number, readAt: number, more: Partial<Cont
       hostNetwork: false,
       networks: [project ? `${project}_default` : 'bridge'],
       ports: [],
+      mounts: [],
       ...(project && { compose: { project, service: name, configFiles: [STACK_FILES[project] ?? `/home/ubuntu/${project}/compose.yaml`], dependsOn: [], oneoff: false } }),
       ...over
     }
