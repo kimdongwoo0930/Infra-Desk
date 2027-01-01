@@ -91,6 +91,8 @@ export function Containers({ server }: { server: Server }) {
   useEffect(() => {
     const id = chosen?.id ?? back.current
     if (!id) return
+    // 배치만 바뀌었고 상세 안에서 쓰는 중(찾는 칸)이면 옮기지 않는다
+    if (chosen && document.activeElement?.closest('[role="tabpanel"], [role="tablist"], input')) return
     // 돌아갈 줄이 없으면(없어진 것, 문제만 보기에서 빠진 것) 탭의 제목으로
     ;(main.current?.querySelector<HTMLElement>(chosen ? '[data-detail-focus]' : `[data-container="${id}"]`) ?? title.current)?.focus()
     if (!chosen) back.current = undefined
@@ -100,14 +102,16 @@ export function Containers({ server }: { server: Server }) {
   // 누른 것([다시 확인], 비밀번호 입력, [컨테이너 열기])이 사라져 포커스를 잃었으면 탭의 제목으로
   const title = useRef<HTMLHeadingElement>(null)
   const listed = Boolean(containers)
+  // 비밀번호가 필요하다는 안내만 있는 때도
+  const settled = listed ? !stale : Boolean(problem) && connected
   useEffect(() => {
-    if (!listed || stale) return
+    if (!settled) return
     // 비밀번호 창이 닫히며 포커스를 돌려줄 곳을 찾은 뒤에
     const timer = setTimeout(() => {
       if ((!document.activeElement || document.activeElement === document.body) && !dialogOpen()) title.current?.focus()
     }, 100)
     return () => clearTimeout(timer)
-  }, [listed, stale])
+  }, [settled])
 
   const close = (): void => {
     back.current = chosen?.id
@@ -143,59 +147,43 @@ export function Containers({ server }: { server: Server }) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
   } else if (!chosen) {
     body = <div className="@container relative min-h-0 flex-1 overflow-auto">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
-  } else if (split) {
+  } else {
+    // 폭이 바뀌어 배치가 달라져도 상세를 새로 만들지 않는다(찾는 글과 읽던 자리). 자식의 차례를 같게 둔다
+    const siblings = all.find((stack) => stack.project === chosen.compose?.project)
     body = (
       <div className="flex min-h-0 flex-1">
-        <Side stacks={stacks} view={view!} chosen={chosen!} gone={gone?.id} stale={stale} menu={menu} onPick={onPick} />
+        {split && <Side stacks={stacks} view={view!} chosen={chosen} gone={gone?.id} stale={stale} menu={menu} onPick={onPick} />}
         <section aria-label={revealed(chosen.name)} className="flex min-w-0 flex-1 flex-col bg-surface">
-          <div className="@container flex h-13 flex-none items-center gap-2 border-b border-line pr-3 pl-5">
+          <div className={cx('@container flex h-13 flex-none items-center gap-2 border-b border-line', split ? 'pr-3 pl-5' : 'px-3')}>
+            {!split && (
+              <Button size="sm" variant="ghost" icon={<ArrowLeft />} data-detail-focus onClick={close}>
+                컨테이너
+              </Button>
+            )}
             <Dot container={chosen} stale={faded} busy={busy?.[chosen.id]} />
             <h2 className="flex min-w-0 text-heading">
               <Name container={chosen} />
             </h2>
-            {gone ? <span className="flex-1" /> : <State container={chosen} now={now} stale={stale} busy={busy?.[chosen.id]} className="flex-1 text-small" />}
+            {gone ? split && <span className="flex-1" /> : <State container={chosen} now={now} stale={stale} busy={busy?.[chosen.id]} className="flex-1 text-small" />}
             {!gone && <Acts {...actsOf(chosen)} />}
-            <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />
+            {split && <IconButton label="닫기" size="sm" icon={<X />} onClick={close} />}
           </div>
           {gone && <GoneLine />}
-          <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={faded} gone={Boolean(gone)} connected={connected} readAt={view?.readAt} mac={mac} />
-        </section>
-      </div>
-    )
-  } else {
-    const siblings = all.find((stack) => stack.project === chosen.compose?.project)
-    body = (
-      <div className="flex min-h-0 flex-1 flex-col bg-surface">
-        <div className="@container flex h-13 flex-none items-center gap-2 border-b border-line px-3">
-          <Button size="sm" variant="ghost" icon={<ArrowLeft />} data-detail-focus onClick={close}>
-            컨테이너
-          </Button>
-          <Dot container={chosen} stale={faded} busy={busy?.[chosen.id]} />
-          <h2 className="flex min-w-0 text-heading">
-            <Name container={chosen} />
-          </h2>
-          {!gone && (
-            <>
-              <State container={chosen} now={now} stale={stale} busy={busy?.[chosen.id]} className="flex-1 text-small" />
-              <Acts {...actsOf(chosen)} />
-            </>
+          {!split && siblings && siblings.containers.length > 1 && (
+            <nav aria-label="같은 스택" className="relative flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
+              <span title={revealed(siblings.title)} className="mr-1 max-w-40 truncate text-small text-ink-muted">
+                {revealed(siblings.title)}
+              </span>
+              {siblings.containers.map((one) => (
+                <button key={one.id} type="button" aria-current={one.id === chosen.id ? 'true' : undefined} onClick={() => onPick(one)} className={cx('flex h-control-sm max-w-52 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-body', one.id === chosen.id ? 'bg-surface-selected font-semibold' : 'text-ink-secondary hover:bg-surface-hover')}>
+                  <Dot container={one} stale={stale || one.id === gone?.id} busy={busy?.[one.id]} />
+                  <Name container={one} />
+                </button>
+              ))}
+            </nav>
           )}
-        </div>
-        {gone && <GoneLine />}
-        {siblings && siblings.containers.length > 1 && (
-          <nav aria-label="같은 스택" className="relative flex max-h-22 flex-none flex-wrap items-center gap-1 overflow-y-auto border-b border-line bg-surface-sunken px-3.5 py-2">
-            <span title={revealed(siblings.title)} className="mr-1 max-w-40 truncate text-small text-ink-muted">
-              {revealed(siblings.title)}
-            </span>
-            {siblings.containers.map((one) => (
-              <button key={one.id} type="button" aria-current={one.id === chosen.id ? 'true' : undefined} onClick={() => onPick(one)} className={cx('flex h-control-sm max-w-52 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-body', one.id === chosen.id ? 'bg-surface-selected font-semibold' : 'text-ink-secondary hover:bg-surface-hover')}>
-                <Dot container={one} stale={stale || one.id === gone?.id} busy={busy?.[one.id]} />
-                <Name container={one} />
-              </button>
-            ))}
-          </nav>
-        )}
-        <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={faded} gone={Boolean(gone)} connected={connected} readAt={view?.readAt} mac={mac} />
+          <Detail server={server} container={chosen} usage={view?.usage?.[chosen.id]} now={now} stale={faded} gone={Boolean(gone)} connected={connected} readAt={view?.readAt} mac={mac} denied={problem?.state === 'denied' && problem.sudo === 'password'} />
+        </section>
       </div>
     )
   }

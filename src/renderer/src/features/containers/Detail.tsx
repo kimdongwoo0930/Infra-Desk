@@ -25,9 +25,11 @@ interface Props {
   connected: boolean
   readAt: number | undefined
   mac: boolean
+  /** 관리자 비밀번호가 필요해 읽지 못하는 중 */
+  denied: boolean
 }
 
-export function Detail({ server, container, usage, now, stale, gone, connected, readAt, mac }: Props) {
+export function Detail({ server, container, usage, now, stale, gone, connected, readAt, mac, denied }: Props) {
   const tab = useContainersUi((s) => s.tab)
   /** 로그의 도구가 탭 옆에 선다 */
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -53,7 +55,7 @@ export function Detail({ server, container, usage, now, stale, gone, connected, 
       </div>
       <div role="tabpanel" aria-label={TABS.find(([id]) => id === tab)![1]} className="flex min-h-0 flex-1 flex-col">
         {tab === 'logs' ? (
-          <Logs key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} readAt={readAt} mac={mac} toolbar={toolbar} />
+          <Logs key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} readAt={readAt} mac={mac} toolbar={toolbar} denied={denied} />
         ) : tab === 'env' ? (
           <Env key={`${server.id} ${container.id}`} server={server} container={container} connected={connected} gone={gone} mac={mac} />
         ) : (

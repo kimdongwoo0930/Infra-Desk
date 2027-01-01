@@ -34,6 +34,9 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 
 const None = () => <span className="text-ink-muted">없음</span>
 
+/** 마운트의 두 줄이 어느 쪽인지 */
+const SIDE = 'text-small text-ink-muted'
+
 export function Info({ container, usage, now, stale, server, mac }: { container: Container; usage: ContainerUsage | undefined; now: number; stale: boolean; server: Server; mac: boolean }) {
   const { compose } = container
   const ports = portItems(container.ports)
@@ -92,9 +95,11 @@ export function Info({ container, usage, now, stale, server, mac }: { container:
           <dd className="border-t border-line py-2 text-body text-ink-muted">없음</dd>
         ) : (
           container.mounts.map((mount) => (
-            <div key={mount.target} className="border-t border-line py-2 text-body">
-              <dt className="font-mono text-small break-all">{revealed(mount.target)}</dt>
-              <dd className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-ink-muted">
+            <div key={mount.target} className="grid grid-cols-[52px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-0.5 border-t border-line py-2 text-body">
+              <dt className={SIDE}>컨테이너</dt>
+              <dd className="min-w-0 font-mono text-small break-all">{revealed(mount.target)}</dd>
+              <dt className={SIDE}>서버</dt>
+              <dd className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-small text-ink-muted">
                 {mount.type === 'tmpfs' ? (
                   <span>메모리(tmpfs)</span>
                 ) : features.files && canShow(mount, mac) ? (

@@ -18,7 +18,7 @@ import { dialogOpen } from '../../lib/focus'
 import { monthDay, sameDay } from '../../lib/format'
 import { notify } from '../../stores/notices'
 import { askContainers } from '../sudo/ask'
-import { append, fileText, find, pieces, skippedText, type Row } from './logsModel'
+import { fileText, find, heldOf, pieces, receive, release, skippedText, type Held, type Row } from './logsModel'
 import { noticeOf } from './rules'
 import { useContainersUi } from './store'
 import { useShown } from './useShown'
@@ -31,15 +31,15 @@ type State =
   | { kind: 'lost'; at: number }
   | { kind: 'problem'; problem: ContainerReadProblem; at: number }
 
-/** 탭을 바꿨다 돌아와도 이어 받게 마지막으로 본 것 하나 */
-let kept: { of: string; rows: Row[] } | undefined
+/** 탭을 바꿨다 돌아와도 이어 받게 마지막으로 본 것 하나. at은 위를 읽던 자리: 맨 위에 보이던 줄과 그 줄에서의 거리 */
+let kept: { of: string; held: Held; at?: { seq: number; offset: number } } | undefined
 
 const lastStamp = (rows: readonly Row[]): string | undefined => rows.findLast((row) => row.at !== undefined)?.at
 
-export function Logs({ server, container, connected, gone: missing, readAt, mac, toolbar }: { server: Server; container: Container; connected: boolean; gone: boolean; readAt: number | undefined; mac: boolean; toolbar: HTMLElement | null }) {
+export function Logs({ server, container, connected, gone: missing, readAt, mac, toolbar, denied }: { server: Server; container: Container; connected: boolean; gone: boolean; readAt: number | undefined; mac: boolean; toolbar: HTMLElement | null; denied: boolean }) {
   const of = `${server.id} ${container.id}`
-  const [rows, setRows] = useState<Row[]>(() => (kept?.of === of ? kept.rows : []))
-  const held = useRef(rows)
+  const [rows, setRows] = useState<Row[]>(() => (kept?.of === of ? kept.held.rows : []))
+  const held = useRef<Held>(kept?.of === of ? kept.held : heldOf())
   const [state, setState] = useState<State>({ kind: 'opening' })
   const [attempt, setAttempt] = useState(0)
   const live = useContainersUi((s) => s.live)
@@ -48,36 +48,38 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const shown = useShown(root)
   const box = useRef<HTMLDivElement>(null)
-  const atBottom = useRef(true)
+  const atBottom = useRef(!(kept?.of === of && kept.at))
   /** 위를 읽는 동안 새로 온 줄 */
   const [fresh, setFresh] = useState(0)
 
-  const put = (next: Row[]): void => {
+  const put = (next: Held): void => {
     held.current = next
-    kept = { of, rows: next }
-    setRows(next)
+    kept = { of, held: next, ...(kept?.of === of && kept.at && { at: kept.at }) }
+    setRows(next.rows)
   }
+  /** 받은 줄 모두(화면에 아직 올리지 않은 것까지) */
+  const newest = (): Row[] => (held.current.later.length ? held.current.later : held.current.rows)
 
   useEffect(() => {
     // 없어진 것은 받아 둔 줄만 둔다
     if (!shown || !connected || missing) return
     // 끄면 그 자리에서 멈춘다. 처음이면 한 번은 읽는다
-    if (!live && held.current.length > 0) return
+    if (!live && held.current.rows.length > 0) return
     let stream: ReturnType<typeof api.containers.logs> | undefined
     let gone = false
     const timer = setTimeout(
       () => {
-        const since = lastStamp(held.current)
+        const since = lastStamp(newest())
         // 때가 적힌 줄이 없으면 처음부터 다시 받는다
-        if (!since) put([])
-        const seen = since ? overlapOf(held.current) : undefined
+        if (!since) put(heldOf())
+        const seen = since ? overlapOf(newest()) : undefined
         setState({ kind: 'opening' })
         stream = api.containers.logs(server.id, container.id, { follow: live, ...(since && { since }) }, (batch) => {
           if (gone) return
           if (batch.waitMs !== undefined) return setState({ kind: 'waiting', until: Date.now() + batch.waitMs })
-          const next = append(held.current, batch.lines, seen)
+          const next = receive(held.current, batch.lines, seen, !atBottom.current)
           if (next.added > 0 && !atBottom.current) setFresh((n) => n + next.added)
-          if (next.rows !== held.current) put(next.rows)
+          if (next.added > 0 || batch.lines.length > 0) put(next.held)
           if (batch.ended === 'stopped') setState({ kind: 'stopped', ...(batch.exit !== undefined && { exit: batch.exit }) })
           else if (batch.ended === 'lost') setState({ kind: 'lost', at: Date.now() })
           else setState({ kind: 'open' })
@@ -88,7 +90,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
           else setState((now) => (now.kind === 'opening' || now.kind === 'waiting' ? { kind: 'open' } : now))
         })
       },
-      held.current.length > 0 ? 0 : logDwellMs
+      held.current.rows.length > 0 ? 0 : logDwellMs
     )
     return () => {
       gone = true
@@ -105,12 +107,30 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
     if (again && readAt > (state as { at: number }).at) setAttempt((n) => n + 1)
   }, [readAt])
 
-  const toBottom = (): void => {
-    const element = box.current
-    if (element) element.scrollTop = element.scrollHeight
+  /** 맨 아래에 왔다: 모아 둔 새 줄을 올린다 */
+  const arrived = (): void => {
     atBottom.current = true
     setFresh(0)
+    if (kept?.of === of) delete kept.at
+    if (held.current.later.length) put(release(held.current))
   }
+  const toBottom = (): void => {
+    arrived()
+    const element = box.current
+    if (element) element.scrollTop = element.scrollHeight
+  }
+  // 위를 읽다 다녀온 자리로
+  const restored = useRef(false)
+  useLayoutEffect(() => {
+    const element = box.current
+    if (restored.current || !element) return
+    restored.current = true
+    const at = kept?.of === of ? kept.at : undefined
+    const line = at && element.querySelector<HTMLElement>(`[data-seq="${at.seq}"]`)
+    if (!at || !line) return
+    line.scrollIntoView({ block: 'start' })
+    element.scrollTop += at.offset
+  })
   useLayoutEffect(() => {
     if (atBottom.current && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [rows, stamps, wrap, state.kind, shown])
@@ -128,8 +148,22 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
 
   const onScroll = (): void => {
     const element = box.current!
-    atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8
-    if (atBottom.current) setFresh(0)
+    // 가려진 것은 재지 않는다
+    if (element.clientHeight === 0) return
+    if (element.scrollHeight - element.scrollTop - element.clientHeight < 8) return arrived()
+    atBottom.current = false
+    // 맨 위에 보이는 줄을 반씩 좁혀 찾는다
+    const lines = element.querySelectorAll<HTMLElement>('[data-seq]')
+    const top = element.getBoundingClientRect().top
+    let from = 0
+    let to = lines.length - 1
+    while (from < to) {
+      const middle = (from + to) >> 1
+      if (lines[middle]!.getBoundingClientRect().bottom > top) to = middle
+      else from = middle + 1
+    }
+    const line = lines[from]
+    if (line && kept?.of === of) kept.at = { seq: Number(line.dataset['seq']), offset: top - line.getBoundingClientRect().top }
   }
 
   // 찾기. 지금 것은 줄과 그 줄에서의 차례로 기억한다. 처음에는 가장 새 것
@@ -169,7 +203,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
   }, [shown])
 
   const save = async (): Promise<void> => {
-    const result = await api.containers.saveLog(server.id, container.id, fileText(held.current, stamps))
+    const result = await api.containers.saveLog(server.id, container.id, fileText(held.current.rows, stamps))
     notify(result.ok ? { tag: 'log-saved', tone: 'success', title: '로그를 저장했어요', body: result.value } : { tag: 'log-saved', tone: 'warning', title: result.message })
   }
 
@@ -186,7 +220,8 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
           value={query}
           onChange={(event) => {
             setQuery(event.target.value)
-            setCurrent(undefined)
+            // 처음 찾은 때의 것을 붙든다. 새 줄에 맞는 것이 와도 보던 것이 그대로
+            setCurrent(find(held.current.rows, event.target.value).found.at(-1))
             setJump((n) => n + 1)
           }}
           onKeyDown={(event) => {
@@ -249,7 +284,9 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
   else if (refused) center = <Note title="로그를 읽을 수 없어요" detail={rows.map((row) => row.text).join('\n') || undefined} />
   else if (rows.length === 0) center = <Note title={state.kind === 'opening' && !missing ? '로그를 읽는 중' : '로그가 없어요'} />
 
-  const strip = (state.kind === 'stopped' || missing) && live && !refused && rows.length > 0 ? '여기서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
+  // 잠금, 시간이 지나 잊은 비밀번호로 멈춘 것은 끊긴 것이 아니다
+  const locked = (denied || (state.kind === 'problem' && state.problem.state === 'denied')) && (state.kind === 'lost' || state.kind === 'problem') && rows.length > 0 && live
+  const strip = (state.kind === 'stopped' || missing) && live && !refused && rows.length > 0 ? '여기서 멈췄어요' : locked ? '관리자 권한이 필요해서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
 
   return (
     <div ref={setRoot} className="relative flex min-h-0 flex-1 flex-col">
@@ -271,9 +308,14 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
         </div>
       )}
       {strip && (
-        <p role="status" className="flex-none border-t border-line bg-surface-sunken px-5 py-1 text-small text-ink-muted">
-          {strip}
-        </p>
+        <div role="status" className="flex flex-none items-center gap-2 border-t border-line bg-surface-sunken px-5 py-1 text-small text-ink-muted">
+          <span className="min-w-0 flex-1">{strip}</span>
+          {locked && (
+            <Button size="sm" onClick={() => void askContainers(server.id).then((ok) => ok && setAttempt((n) => n + 1))}>
+              비밀번호 입력
+            </Button>
+          )}
+        </div>
       )}
       {fresh > 0 && (
         <Button size="sm" icon={<ArrowDown />} onClick={toBottom} className="absolute bottom-9 left-1/2 -translate-x-1/2 bg-surface shadow-pop">
@@ -292,11 +334,11 @@ const timeOf = (at: string): string => {
 }
 
 const Line = memo(function Line({ row, stamps, wrap, query, current }: { row: Row; stamps: boolean; wrap: boolean; query: string; current: number | undefined }) {
-  if (row.skipped !== undefined) return <div className="px-5 py-0.5 text-center font-sans text-caption text-warning">{skippedText(row.skipped)}</div>
+  if (row.skipped !== undefined) return <div data-seq={row.seq} className="px-5 py-0.5 text-center font-sans text-caption text-warning">{skippedText(row.skipped)}</div>
   return (
     // 줄을 바꿀 때는 화면 밖의 줄을 배치하지 않는다. 5,000줄이 모두 길고 색칠이 많아도 멎지 않게.
     // 줄을 안 바꿀 때 하면 가로 스크롤의 폭이 보이는 줄만 따라 흔들린다
-    <div className={cx('flex gap-3 px-5 leading-5', wrap && '[contain-intrinsic-block-size:auto_20px] [content-visibility:auto]')}>
+    <div data-seq={row.seq} className={cx('flex gap-3 px-5 leading-5', wrap && '[contain-intrinsic-block-size:auto_20px] [content-visibility:auto]')}>
       {stamps && row.at && (
         <span title={row.at} className="flex-none text-ink-muted tabular-nums">
           {timeOf(row.at)}

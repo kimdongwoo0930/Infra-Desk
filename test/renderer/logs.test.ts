@@ -1,7 +1,7 @@
 // 화면의 로그 줄: 붙이기와 상한, 겹침, 찾기, 낱말의 색, 저장할 글
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { append, fileText, find, pieces } from '../../src/renderer/src/features/containers/logsModel'
+import { append, fileText, find, heldOf, pieces, receive, release } from '../../src/renderer/src/features/containers/logsModel'
 import { overlapOf } from '../../src/shared/rules/logs'
 
 const at = (n: number): string => `2027-01-01T10:00:00.${String(n).padStart(9, '0')}Z`
@@ -47,4 +47,20 @@ test('색칠과 찾은 것에는 상한이 있고, 전체는 새 줄의 것부�
   assert.ok(got.more)
   assert.deepEqual(got.found.at(-1), { seq: 3, nth: 39 })
   assert.deepEqual(got.found[0], { seq: 2, nth: 30 })
+})
+
+test('위를 읽는 동안에는 보던 줄을 버리지 않고, 맨 아래로 가면 새 것으로 바꾼다', () => {
+  const lines = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ at: at(from + i), text: String(from + i) }))
+  const texts = (rows: readonly { text: string; skipped?: number }[]) => rows.map((row) => row.skipped !== undefined ? `-${row.skipped}` : row.text)
+  let held = receive(heldOf(), lines(1, 4), undefined, false, 5).held
+  // 상한까지는 뒤에 붙고, 넘는 것은 따로 모은다
+  held = receive(held, lines(5, 3), undefined, true, 5).held
+  assert.deepEqual([texts(held.rows), texts(held.later)], [['1', '2', '3', '4', '5'], ['6', '7']])
+  held = receive(held, lines(8, 2), undefined, true, 5).held
+  assert.deepEqual(texts(release(held, 5).rows), ['5', '6', '7', '8', '9'])
+  const many = receive(held, lines(10, 20), undefined, true, 5)
+  assert.equal(many.added, 20)
+  assert.deepEqual(texts(many.held.rows), ['1', '2', '3', '4', '5'])
+  assert.deepEqual(texts(release(many.held, 5).rows), ['-20', '26', '27', '28', '29'])
+  assert.deepEqual(texts(receive(heldOf(), lines(1, 9), undefined, false, 5).held.rows), ['5', '6', '7', '8', '9'])
 })

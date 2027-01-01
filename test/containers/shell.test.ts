@@ -117,3 +117,16 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.match(calls()[1]!, new RegExp(`exec ${ID(1)} sh -c for p in /proc/.*IDR_SHELL=${mark}`))
   })
 }
+
+test('비밀번호를 받은 지 오래되면 열려 있는 로그도 닫는다', { skip }, async (t) => {
+  const { reader, sudo, docker } = await ready(t, { mode: 'password', admin: { maxMs: 1500 } }, true)
+  docker.put('logs', '2027-01-01T10:00:00.000000001Z a\n')
+  docker.put('logs-follow')
+  assert.equal((await reader.unlock(Buffer.from(sudo.password), () => true)).state, 'ok')
+  let closed = false
+  const got = await reader.logs({ id: ID(1), tail: 10, follow: true }, { data: () => {}, closed: () => (closed = true) })
+  assert.equal(got.state, 'ok')
+  assert.equal(closed, false)
+  for (let i = 0; i < 300 && !closed; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(closed)
+})
