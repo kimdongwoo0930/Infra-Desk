@@ -1,4 +1,4 @@
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -135,6 +135,11 @@ export interface InfraDeskApi {
     openEnv(serverId: string, containerId: string): Promise<EnvOpened>
     revealEnv(serverId: string, containerId: string, at: number): Promise<string | undefined>
     closeEnv(): Promise<void>
+    /** 잠긴 값을 보기 전에 무엇을 물을지. openEnv로 연 컨테이너만 */
+    askSecrets(serverId: string, containerId: string): Promise<SecretsAsk>
+    /** 확인하고 잠긴 줄을 연다. 값은 revealEnv로 하나씩. password는 main이 sudo에만 주고 기억하지 않는다 */
+    unlockSecrets(serverId: string, containerId: string, password?: string): Promise<SecretsOpened>
+    cancelSecrets(): Promise<void>
     /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다. password면 비밀번호를 받은 뒤 다시 */
     change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
     composeCheck(serverId: string, project: string): Promise<ComposeCheck>

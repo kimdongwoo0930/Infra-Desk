@@ -53,6 +53,8 @@ function setup() {
         composeUp: async () => ({ state: 'failed' as const }),
         shell: async () => ({ state: 'gone' as const }) as never,
     env: async () => ({ state: 'gone' as const }),
+        proofKind: async () => 'confirm' as const,
+        prove: async () => 'ok' as const,
         release: (why?: string) => void calls.push(`release:${why}`),
         close: (why?: string) => void calls.push(`close:${why}`)
       } satisfies ContainerReader

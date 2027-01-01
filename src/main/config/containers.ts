@@ -103,3 +103,6 @@ export const containerShellEndSec = 20
 export const containerComposeVarsMax = 10
 /** 확인한 계획으로 재배포를 시작할 수 있는 시간 */
 export const containerComposePlanMs = 10 * 60_000
+
+/** 확인을 통과한 뒤 잠긴 비밀값을 볼 수 있는 시간 */
+export const containerSecretsMs = 5 * 60_000

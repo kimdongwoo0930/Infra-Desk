@@ -279,8 +279,20 @@ export interface EnvRow {
   value?: string
   /** 눈 단추로 볼 수 있다. value가 있거나 비밀값이면 false */
   revealable: boolean
+  /** 늘 가리는 것. 확인을 통과하기 전에는 눈 단추가 없다 */
+  locked?: true
   /** 값이 길어 잘랐다 */
   cut?: true
 }
 
 export type EnvOpened = { state: 'ok'; rows: EnvRow[]; capped?: true } | ContainerReadProblem
+
+/** 잠긴 값을 보기 전에 물을 것 */
+export type SecretsAsk = 'password' | 'confirm' | 'failed'
+
+export type SecretsOpened =
+  /** ms 뒤에 다시 잠긴다 */
+  | { state: 'ok'; rows: EnvRow[]; ms: number }
+  /** 물을 비밀번호가 없다. 확인 창으로 */
+  | { state: 'confirm' }
+  | { state: 'failed'; message: string }

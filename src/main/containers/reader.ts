@@ -30,7 +30,7 @@ export interface ContainerReaderOptions {
   connection: VerifiedConnection
   /** 기본값이 없다. 앱은 dockerPlaces(), 시험은 늘 가짜의 자리를 준다 */
   places: DockerPlaces
-  admin: Pick<Admin, 'pipe' | 'probe' | 'hasPassword' | 'script' | 'follow'>
+  admin: Pick<Admin, 'pipe' | 'probe' | 'hasPassword' | 'script' | 'follow' | 'verify'>
   /** failuresOnly로 감싼 것을 준다. 관리자 권한의 통로를 연 것은 admin이 늘 적는다 */
   log: Recorder
   /** 로그와 환경변수처럼 사용자가 여는 것은 된 것도 적는다. 출력은 적지 않는다. 없으면 log */
@@ -126,6 +126,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   const streams = new Set<(reason?: string) => void>()
   /** 연결이 끊겼다. 그래서 안 된 것은 서버의 sudo 탓이 아니다 */
   let gone = false
+  /** 알아볼 때와 달리 sudo가 묻지 않았다 */
+  let silentSudo = false
   connection.onClose(() => (gone = true))
 
   /** 센 통로는 다시 세지 않는다 */
@@ -510,7 +512,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
     },
 
     /** 컨테이너 하나의 환경변수. 값은 비밀값일 수 있어 부른 쪽이 기록하지 않는다 */
-    async env(id: string, wanted: () => boolean = () => true): Promise<({ state: 'ok' } & Pick<Env, 'env' | 'image'>) | { state: 'gone' } | Problem> {
+    /** quiet: 명령 기록에 남기지 않는다(비밀값 보기가 한 줄로 적는다) */
+    async env(id: string, wanted: () => boolean = () => true, quiet = false): Promise<({ state: 'ok' } & Pick<Env, 'env' | 'image'>) | { state: 'gone' } | Problem> {
       const at = await detect()
       if (at.state !== 'ok') return at
       const script = tool.env(at.path, at.host, places, id)
@@ -520,12 +523,12 @@ export function createContainerReader({ server, connection, places, admin, log, 
         if (no) return no
         if (!(await turnToOpen(() => !stop.signal.aborted && wanted()))) return failed('lost')
         try {
-          const ran = await admin.script(server, connection, script, { signal: stop.signal, timeoutMs: wait.listMs }, { maxBytes: containerEnvMaxBytes })
+          const ran = await admin.script(server, connection, script, { signal: stop.signal, timeoutMs: wait.listMs }, { quiet, maxBytes: containerEnvMaxBytes })
           stdout = !ran.ok ? failed(ran.code === 'timeout' ? 'timeout' : ran.code === 'too-big' ? 'too-big' : ran.code === 'refused' ? 'failed' : 'lost') : ran.exit === 0 ? ran.stdout : failed()
         } catch (error) {
           return broke(error)
         }
-      } else stdout = await send(script, wait.listMs, { log: record, maxBytes: containerEnvMaxBytes })
+      } else stdout = await send(script, wait.listMs, { log: quiet ? { record: () => {} } : record, maxBytes: containerEnvMaxBytes })
       if (stop.signal.aborted) return failed('lost')
       if (typeof stdout !== 'string') return stdout
       const read = tool.readEnv(stdout)
@@ -533,6 +536,22 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (read.problem === 'gone') return { state: 'gone' }
       if (read.problem) return why(read.problem)
       return { state: 'ok', env: read.env, image: read.image }
+    },
+
+    /**
+     * 비밀값을 보여 주기 전에 무엇을 확인할지. sudo가 비밀번호를 묻는 계정이면 그 비밀번호,
+     * root 로그인·NOPASSWD·sudo 없음이면 물을 것이 없어 확인 창만
+     */
+    async proofKind(): Promise<'password' | 'confirm'> {
+      const able = await admin.probe(server, connection)
+      return able.uid !== 0 && able.sudo === 'password' && !silentSudo ? 'password' : 'confirm'
+    },
+
+    /** 창에서 받은 비밀번호가 맞는지. 기억하지 않는다. 틀리면 SudoError */
+    async prove(password: Buffer, wanted: () => boolean): Promise<'ok' | 'noask'> {
+      const got = await admin.verify(server, connection, password, wanted)
+      if (got === 'noask') silentSudo = true
+      return got
     },
 
     /**

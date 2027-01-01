@@ -9,7 +9,7 @@
 import type { ClientChannel } from 'ssh2'
 import type { Server } from '../../../shared/models/server'
 import { adminChannelIdleMs, adminIdleMs, adminMaxMs, sftpRequestTimeoutMs, sudoNoiseMaxBytes, sudoWaitMs } from '../../config/serverFiles'
-import { adminScript, adminSftpScript, probeScript, rootInput, SFTP_SERVERS, type Marks } from '../../commands/files/common/admin'
+import { adminScript, adminSftpScript, asRoot, probeScript, rootInput, SFTP_SERVERS, type Marks } from '../../commands/files/common/admin'
 import { runScript, type CommandResult, type Requester, type Script, type Target } from '../../commands/run'
 import type { Recorder } from '../../log/record'
 import type { VerifiedConnection } from '../connection/client'
@@ -629,6 +629,39 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         throw error
       } finally {
         password?.fill(0)
+      }
+    },
+    /**
+     * 받은 비밀번호가 맞는지만 sudo로 해 본다(비밀값 보기). 기억한 비밀번호를 쓰지도 바꾸지도 않고, 받은 것을 기억하지 않는다.
+     * sudo의 서버 쪽 기억도 쓰지 않는다(-k). 'noask'는 sudo가 묻지 않아서 확인한 것이 없다. 틀리면 SudoError.
+     * 권한이 없는 계정도 비밀번호가 맞으면 'ok'. password는 부른 쪽이 지운다
+     */
+    async verify(server: Server, connection: VerifiedConnection, password: Buffer, wanted: () => boolean = () => true): Promise<'ok' | 'noask'> {
+      const copy = Buffer.from(password)
+      try {
+        const { asked } = await launch(
+          {
+            target: targetOf(server, connection, { record: () => {} }),
+            sudo,
+            password: copy,
+            allowed: wanted,
+            waitMs,
+            noiseMaxBytes,
+            // sudo의 말을 알아볼 수 있게 C 로캘로
+            script: (program, marks) => ({ label: '비밀번호 확인', script: `LC_ALL=C; export LC_ALL\n${asRoot(program, marks, 'exit 0')}`, requester: 'user', risk: 'read' })
+          },
+          (channel) => {
+            channel.on('error', () => {})
+            channel.resume()
+            channel.end()
+          }
+        )
+        return asked ? 'ok' : 'noask'
+      } catch (error) {
+        if (error instanceof SudoError && error.unauthorized) return 'ok'
+        throw error
+      } finally {
+        copy.fill(0)
       }
     },
     /**

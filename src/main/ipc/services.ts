@@ -296,7 +296,16 @@ export function createServices(onSettings: () => void) {
         if (server) commandLog.record({ server: { id: server.id, name: server.name }, requester: 'user', risk: 'read', label: '컨테이너 로그 읽기', command: `docker: 종료 코드 ${exit}`, result: 'refused', ms: 0 })
       }
     })
-    envViews = createEnvViews({ read: watch.env, mask: () => data.settings.get().containers.maskEnv })
+    envViews = createEnvViews({
+      read: watch.env,
+      mask: () => data.settings.get().containers.maskEnv,
+      proof: watch.proof,
+      note: (serverId, name, passed) => {
+        const server = data.servers.get(serverId)
+        // 변수의 이름과 값은 적지 않는다
+        if (server) commandLog.record({ server: { id: server.id, name: server.name }, requester: 'user', risk: 'read', label: `컨테이너의 비밀값 보기: ${name}`, command: '', result: passed ? 'ok' : 'refused', ms: 0 })
+      }
+    })
   }
 
   const files = createServerFiles({
@@ -451,13 +460,17 @@ export function createServices(onSettings: () => void) {
     /** 잠자기, 끄기 */
   const monitorPower = {
     sleep: (): void => {
+      envViews?.clear()
       monitor?.sleep()
       checkList?.sleep()
       ports?.sleep()
       programs?.sleep()
       containers?.sleep()
     },
-    lockScreen: (): void => containers?.lockScreen(),
+    lockScreen: (): void => {
+      envViews?.clear()
+      containers?.lockScreen()
+    },
     unlockScreen: (): void => containers?.unlockScreen(),
     wake: (): void => {
       monitor?.wake()

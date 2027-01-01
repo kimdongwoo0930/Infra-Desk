@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogBatch, LogOpened, LogRequest, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -98,6 +98,9 @@ export const INVOKE = {
   containersEnvOpen: 'containers:env-open',
   containersEnvReveal: 'containers:env-reveal',
   containersEnvClose: 'containers:env-close',
+  containersSecretsAsk: 'containers:secrets-ask',
+  containersSecretsUnlock: 'containers:secrets-unlock',
+  containersSecretsCancel: 'containers:secrets-cancel',
   containersChange: 'containers:change',
   containersComposeCheck: 'containers:compose-check',
   containersComposeStart: 'containers:compose-start',
@@ -388,6 +391,11 @@ export interface ContainersBridge {
   /** 눈 단추를 누르고 있는 동안만 */
   revealEnv(serverId: string, containerId: string, at: number): Promise<string | undefined>
   closeEnv(): Promise<void>
+  /** 잠긴 값을 보기 전에 무엇을 물을지. openEnv로 연 컨테이너만 */
+  askSecrets(serverId: string, containerId: string): Promise<SecretsAsk>
+  /** 확인하고 잠긴 줄을 연다. 값은 revealEnv로 하나씩. password는 main이 sudo에만 주고 기억하지 않는다 */
+  unlockSecrets(serverId: string, containerId: string, password?: string): Promise<SecretsOpened>
+  cancelSecrets(): Promise<void>
   /** compose 재배포: 라벨을 다시 읽고 무엇이 바뀌는지 본다 */
   composeCheck(serverId: string, project: string): Promise<ComposeCheck>
   /** 방금 확인한 것을 돌린다 */

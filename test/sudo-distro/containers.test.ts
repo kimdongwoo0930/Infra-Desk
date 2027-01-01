@@ -342,7 +342,9 @@ for (const user of ['iddocker', 'idnopass']) {
         const got = await reader.env(id)
         return got.state === 'ok' ? { ...got, compose: false } : got
       },
-      mask: () => true
+      mask: () => true,
+      proof: () => ({ state: 'gone' }),
+      note: () => {}
     })
     const env = await views.open(1, 'a', talk.id)
     assert.ok(env.state === 'ok', JSON.stringify(env))

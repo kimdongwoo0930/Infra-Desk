@@ -34,7 +34,7 @@ const titleOf = (ask: SudoAsk | null): string => {
 }
 
 function bodyOf({ work, save, transfer, words }: SudoAsk): string {
-  if (words) return '일반 권한으로는 Docker를 쓸 수 없어요.'
+  if (words) return words.body ?? '일반 권한으로는 Docker를 쓸 수 없어요.'
   if (transfer?.denied) return `고른 것 가운데 ${transfer.denied.toLocaleString('ko-KR')}개는 일반 권한으로 읽을 수 없어요. 관리자 권한으로 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
   if (transfer?.retry && work === 'upload') return '일반 권한으로는 쓸 수 없는 곳이 있어요. 새로 올린 것은 root 소유가 돼요.'
   if (work === 'download') return `일반 권한으로는 읽을 수 없어요. 받은 것은 이 ${computerName(window.api.os)}에서 나만 읽을 수 있어요.`
@@ -127,7 +127,7 @@ function Body({ ask, cancel, password, confirm }: { ask: SudoAsk; cancel: React.
           ref={password}
           label={`${revealed(name)}의 sudo 비밀번호`}
           revealLabel="비밀번호 보기"
-          hint={`마지막으로 쓴 뒤 ${Math.round(adminIdleMs / minuteMs)}분, 길어도 ${Math.round(adminMaxMs / (60 * minuteMs))}시간만 기억해요`}
+          hint={ask.words?.hint ?? `마지막으로 쓴 뒤 ${Math.round(adminIdleMs / minuteMs)}분, 길어도 ${Math.round(adminMaxMs / (60 * minuteMs))}시간만 기억해요`}
           error={error}
           readOnly={busy}
           onChange={(event) => setTyped(event.currentTarget.value !== '')}

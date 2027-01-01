@@ -27,6 +27,9 @@ test('늘 가리는 것: 이름의 낱말과 주소에 넣은 비밀번호', () 
 
 const ENV = ['PATH=/usr/bin', 'NODE_ENV=production', 'API_TOKEN=tok-SECRETVALUE', 'DB=postgres://u:SECRETVALUE2@h/db', 'EMPTY=', 'BARE', 'TWICE=1', 'TWICE=2', 'LONG=' + 'a'.repeat(5000), 'MULTI=a\nb']
 
+/** 잠긴 값을 열지 않는 시험 */
+const noProof = { proof: () => ({ state: 'gone' as const }), note: () => {} }
+
 for (const mode of ['user', 'root'] as const) {
   test(`${mode}: 가린 것의 값은 화면으로도 기록으로도 가지 않는다`, { skip }, async (t) => {
     const s = await setup(t, { mode: 'nopasswd' })
@@ -41,7 +44,8 @@ for (const mode of ['user', 'root'] as const) {
         const got = await s.reader.env(id)
         return got.state === 'ok' ? { ...got, compose: true } : got
       },
-      mask: () => mask
+      mask: () => mask,
+      ...noProof
     })
     const got = await views.open(1, 'a', ID(1))
     assert.equal(got.state, 'ok')
@@ -51,8 +55,8 @@ for (const mode of ['user', 'root'] as const) {
     assert.deepEqual(by['PATH'], { at: at('PATH'), name: 'PATH', source: 'image', revealable: true })
     // 이름은 같고 값이 다르면 이미지의 것이 아니다
     assert.equal(by['NODE_ENV']!.source, 'compose')
-    assert.deepEqual(by['API_TOKEN'], { at: at('API_TOKEN'), name: 'API_TOKEN', source: 'compose', revealable: false })
-    assert.deepEqual(by['DB'], { at: at('DB'), name: 'DB', source: 'compose', revealable: false })
+    assert.deepEqual(by['API_TOKEN'], { at: at('API_TOKEN'), name: 'API_TOKEN', source: 'compose', revealable: false, locked: true })
+    assert.deepEqual(by['DB'], { at: at('DB'), name: 'DB', source: 'compose', revealable: false, locked: true })
     assert.equal(got.rows.filter((row) => row.name === 'TWICE').length, 1)
     assert.ok(!JSON.stringify(got).includes('SECRETVALUE'))
     assert.ok(!JSON.stringify(got).includes('production'))
@@ -80,7 +84,7 @@ for (const mode of ['user', 'root'] as const) {
 test('없어진 컨테이너는 gone, 읽는 사이에 닫으면 버린다', { skip }, async (t) => {
   const s = await setup(t, { mode: 'nopasswd' })
   s.docker.install()
-  const views = createEnvViews({ read: async (_server, id) => ((await s.reader.env(id)) as never), mask: () => true })
+  const views = createEnvViews({ read: async (_server, id) => ((await s.reader.env(id)) as never), mask: () => true, ...noProof })
   assert.deepEqual(await views.open(1, 'a', ID(1)), { state: 'gone' })
   s.docker.put('image-id', `sha256:${'a'.repeat(64)}\n`)
   s.docker.put('env', `e ${JSON.stringify(ENV)}\n`)
@@ -164,7 +168,7 @@ test('저장: <이름>-<날짜>-<시각>.log, 같은 이름이면 번호, 있는
 
 
 test('안 보이는 글자로 이름을 겹쳐도 다른 값이 보이지 않고, 끼운 이름도 가린다', async () => {
-  const views = createEnvViews({ read: async () => ({ state: 'ok', env: [['A\u200b', '첫째'], ['A', '둘째'], ['TO\u200bKEN', '숨김']], image: [], compose: false }), mask: () => true })
+  const views = createEnvViews({ read: async () => ({ state: 'ok', env: [['A\u200b', '첫째'], ['A', '둘째'], ['TO\u200bKEN', '숨김']], image: [], compose: false }), mask: () => true, ...noProof })
   const got = await views.open(1, 'a', ID(1))
   assert.ok(got.state === 'ok')
   assert.deepEqual(got.rows.map((row) => [row.name, row.revealable]), [['A', true], ['A', true], ['TOKEN', false]])

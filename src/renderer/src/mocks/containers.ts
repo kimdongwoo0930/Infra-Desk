@@ -194,10 +194,10 @@ export const MOCK_ENV: EnvRow[] = [
   { at: 1, name: 'PORT', source: 'compose', revealable: true },
   { at: 2, name: 'PATH', source: 'image', revealable: true },
   { at: 3, name: 'NODE_VERSION', source: 'image', revealable: true },
-  { at: 4, name: 'DATABASE_URL', source: 'compose', revealable: false },
+  { at: 4, name: 'DATABASE_URL', source: 'compose', revealable: false, locked: true },
   { at: 5, name: 'REDIS_HOST', source: 'compose', revealable: true },
-  { at: 6, name: 'JWT_SECRET', source: 'compose', revealable: false },
-  { at: 7, name: 'DISCORD_BOT_TOKEN', source: 'compose', revealable: false },
+  { at: 6, name: 'JWT_SECRET', source: 'compose', revealable: false, locked: true },
+  { at: 7, name: 'DISCORD_BOT_TOKEN', source: 'compose', revealable: false, locked: true },
   { at: 8, name: 'TZ', source: 'run', revealable: true }
 ]
 

@@ -1,7 +1,7 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
@@ -209,6 +209,28 @@ export function createContainerViews({ containers, servers, visible, send, logs,
 
     closeEnv(owner: number): void {
       env?.()?.close(owner)
+    },
+
+    async askSecrets(owner: number, id: unknown, containerId: unknown): Promise<SecretsAsk> {
+      const views = env?.()
+      return views && known(id) && isContainerId(containerId) && visible(owner) ? views.ask(owner, id, containerId) : 'failed'
+    },
+
+    /** password는 비밀번호 창에서 온 것. 없으면 확인 창에서 누른 것이고, main이 그래도 되는 서버인지 본다 */
+    async unlockSecrets(owner: number, id: unknown, containerId: unknown, password: unknown): Promise<SecretsOpened> {
+      const views = env?.()
+      const typed = typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password)
+      if (!views || !known(id) || !isContainerId(containerId) || !visible(owner) || (password !== undefined && !typed)) return { state: 'failed', message: '할 수 없어요' }
+      const bytes = typed ? Buffer.from(password as string, 'utf8') : undefined
+      try {
+        return await views.unlock(owner, id, containerId, bytes)
+      } finally {
+        bytes?.fill(0)
+      }
+    },
+
+    cancelSecrets(owner: number): void {
+      env?.()?.cancel(owner)
     }
   }
 }
@@ -234,5 +256,8 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersLogSave]: (id: unknown, containerId: unknown, text: unknown) => views.saveLog(id, containerId, text),
     [INVOKE.containersEnvOpen]: (id: unknown, containerId: unknown) => views.openEnv(owner, id, containerId),
     [INVOKE.containersEnvReveal]: (id: unknown, containerId: unknown, at: unknown) => views.revealEnv(owner, id, containerId, at),
-    [INVOKE.containersEnvClose]: () => views.closeEnv(owner)
+    [INVOKE.containersEnvClose]: () => views.closeEnv(owner),
+    [INVOKE.containersSecretsAsk]: (id: unknown, containerId: unknown) => views.askSecrets(owner, id, containerId),
+    [INVOKE.containersSecretsUnlock]: (id: unknown, containerId: unknown, password: unknown) => views.unlockSecrets(owner, id, containerId, password),
+    [INVOKE.containersSecretsCancel]: () => views.cancelSecrets(owner)
   }) satisfies Record<string, (...args: never[]) => unknown>

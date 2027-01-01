@@ -33,6 +33,10 @@ export type TransferChoice = 'admin' | 'without' | 'closed' | 'failed'
 export interface ContainerAsk {
   title: string
   button: string
+  /** 안 주면 "일반 권한으로는 Docker를 쓸 수 없어요" */
+  body?: string
+  /** 비밀번호 칸 아래의 말. 안 주면 얼마 동안 기억하는지 */
+  hint?: string
 }
 
 export type SudoAsk = {
@@ -165,7 +169,12 @@ export function askPorts(serverId: string): Promise<void> {
 }
 
 /** 컨테이너 탭의 [비밀번호 입력]. 끝나면(닫으면) 돌아온다 */
-export function askContainers(serverId: string, words?: ContainerAsk): Promise<boolean> {
+export function askContainers(
+  serverId: string,
+  words?: ContainerAsk,
+  unlock: (password: string) => Promise<Result<unknown>> = (password) => api.containers.unlock(serverId, password),
+  cancel: () => Promise<void> = () => api.containers.cancel(serverId)
+): Promise<boolean> {
   const mine = line.then(
     () =>
       new Promise<boolean>((resolve) => {
@@ -176,10 +185,10 @@ export function askContainers(serverId: string, words?: ContainerAsk): Promise<b
             needsPassword: true,
             work: 'containers',
             ...(words && { words }),
-            unlock: (password) => api.containers.unlock(serverId, password),
+            unlock,
             done: (ok) => {
               useSudo.setState({ asking: null })
-              if (!ok) void api.containers.cancel(serverId).catch(() => {})
+              if (!ok) void cancel().catch(() => {})
               resolve(ok)
             }
           }

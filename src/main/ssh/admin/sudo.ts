@@ -18,12 +18,18 @@ export class SudoError extends Error {
   readonly kind: SudoFailure
   /** 비밀번호를 보낸 뒤에 안 됐다 */
   readonly sent: boolean
-  constructor(kind: SudoFailure, sent = false) {
+  /** 비밀번호는 통과했는데 이 계정에 그 명령의 권한이 없다고 sudo가 말했다 */
+  readonly unauthorized: boolean
+  constructor(kind: SudoFailure, sent = false, unauthorized = false) {
     super(kind)
     this.kind = kind
     this.sent = sent
+    this.unauthorized = unauthorized
   }
 }
+
+/** sudo와 sudo-rs가 비밀번호를 확인한 뒤에 하는 말(LC_ALL=C). 틀린 비밀번호에는 나오지 않는다 */
+const UNAUTHORIZED = /not in the sudoers|is not allowed to (execute|run)|may not run sudo|afraid I can't do that/
 
 export interface Launch {
   target: Target
@@ -82,7 +88,7 @@ export async function launch<T>(
       } catch {
         // 이미 끊긴 연결
       }
-      reject(new SudoError(kind, sent))
+      reject(new SudoError(kind, sent, sent && UNAUTHORIZED.test(err.toString('utf8'))))
     }
     const onErr = (data: Buffer): void => {
       if (done) return

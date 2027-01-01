@@ -64,6 +64,8 @@ export function startTicking(): void {
 /** 비밀번호를 넣은 서버 */
 const unlocked = new Set<string>()
 
+const containerSecretsMockMs = 5 * 60_000
+
 export const containers: InfraDeskApi['containers'] = {
   ...composeMock(() => overviewWatchers.forEach((send) => send()), () => delay(600)),
   watch(serverId, _kind, cb) {
@@ -118,7 +120,15 @@ export const containers: InfraDeskApi['containers'] = {
     return { state: 'ok', rows: MOCK_ENV.map((row) => (!mask && row.revealable ? { ...row, revealable: false, value: MOCK_ENV_VALUES[row.at] } : row)) }
   },
   revealEnv: async (_serverId, _containerId, at) => MOCK_ENV_VALUES[at],
-  closeEnv: async () => {}
+  closeEnv: async () => {},
+  // 컨테이너 경우의 서버는 비밀번호 없는 sudo, 나머지는 비밀번호를 묻는 sudo. 'wrong'만 틀린 비밀번호다
+  askSecrets: async (serverId) => (serverId.startsWith('ct-') ? 'confirm' : 'password'),
+  async unlockSecrets(_serverId, _containerId, password) {
+    await delay()
+    if (password === 'wrong') return { state: 'failed', message: '비밀번호가 틀렸거나 sudo를 쓸 수 없는 계정이에요' }
+    return { state: 'ok', rows: MOCK_ENV.map((row) => (row.locked ? { ...row, revealable: true } : row)), ms: containerSecretsMockMs }
+  },
+  cancelSecrets: async () => {}
 }
 
 export const monitoring: InfraDeskApi['monitoring'] = {
