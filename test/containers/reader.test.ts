@@ -236,3 +236,19 @@ test('답이 상한을 넘으면 바로 다시 읽지 않는다', { skip }, asyn
   assert.deepEqual(await reader.list(), { state: 'failed', why: 'too-big' })
   assert.deepEqual(await reader.list(), { state: 'failed', why: 'resting' })
 })
+
+test('root로 여는 차례는 미리 잡지 않는다: 20개를 훑고 떠나도 마지막 것은 1분 안에 열린다', () => {
+  // r38의 순서: 0.9초마다 하나씩 20개. 앞의 것을 떠나며 새 것을 연다
+  let now = 0
+  const rest = createRest(() => now)
+  let opened = 0
+  for (let i = 0; i < 20; i++) {
+    now = i * 900
+    if (rest.rootOpen() === 0) opened++
+  }
+  assert.equal(opened, 8)
+  const wait = rest.rootOpen()
+  assert.ok(wait > 0 && now + wait <= 60_000, String(wait))
+  now += wait
+  assert.equal(rest.rootOpen(), 0)
+})

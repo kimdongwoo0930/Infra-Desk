@@ -25,6 +25,8 @@ import { useShown } from './useShown'
 
 type State =
   | { kind: 'opening' | 'open' }
+  /** root로 여는 차례를 기다린다. until에 연다 */
+  | { kind: 'waiting'; until: number }
   | { kind: 'stopped'; exit?: number }
   | { kind: 'lost'; at: number }
   | { kind: 'problem'; problem: ContainerReadProblem; at: number }
@@ -72,6 +74,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
         setState({ kind: 'opening' })
         stream = api.containers.logs(server.id, container.id, { follow: live, ...(since && { since }) }, (batch) => {
           if (gone) return
+          if (batch.waitMs !== undefined) return setState({ kind: 'waiting', until: Date.now() + batch.waitMs })
           const next = append(held.current, batch.lines, seen)
           if (next.added > 0 && !atBottom.current) setFresh((n) => n + next.added)
           if (next.rows !== held.current) put(next.rows)
@@ -82,7 +85,7 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
         void stream.opened.then((got) => {
           if (gone) return
           if (got.state !== 'ok') setState({ kind: 'problem', problem: got, at: Date.now() })
-          else setState((now) => (now.kind === 'opening' ? { kind: 'open' } : now))
+          else setState((now) => (now.kind === 'opening' || now.kind === 'waiting' ? { kind: 'open' } : now))
         })
       },
       held.current.length > 0 ? 0 : logDwellMs
@@ -242,7 +245,8 @@ export function Logs({ server, container, connected, gone: missing, readAt, mac,
         )}
       </Note>
     )
-  } else if (refused) center = <Note title="로그를 읽을 수 없어요" detail={rows.map((row) => row.text).join('\n') || undefined} />
+  } else if (state.kind === 'waiting' && rows.length === 0) center = <Waiting until={state.until} />
+  else if (refused) center = <Note title="로그를 읽을 수 없어요" detail={rows.map((row) => row.text).join('\n') || undefined} />
   else if (rows.length === 0) center = <Note title={state.kind === 'opening' && !missing ? '로그를 읽는 중' : '로그가 없어요'} />
 
   const strip = (state.kind === 'stopped' || missing) && live && !refused && rows.length > 0 ? '여기서 멈췄어요' : (state.kind === 'lost' || (state.kind === 'problem' && rows.length > 0)) && live ? '연결이 끊겨 멈췄어요' : undefined
@@ -316,6 +320,16 @@ const Line = memo(function Line({ row, stamps, wrap, query, current }: { row: Ro
     </div>
   )
 })
+
+/** 1분에 여는 수를 넘겨 기다린다는 것과 남은 시간 */
+function Waiting({ until }: { until: number }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <Note title="잠깐 기다리는 중이에요" detail={`${Math.max(1, Math.ceil((until - Date.now()) / 1000))}초 뒤에 열어요`} />
+}
 
 function Note({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
   return (

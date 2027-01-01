@@ -146,6 +146,9 @@ export function createLogStreams({ open, lines, send, failed, readBytes = contai
             pace(chunk.length)
             later(owner, stream)
           },
+          waiting: (waitMs) => {
+            if (!stream.over) send(owner, { key: stream.key, lines: [], waitMs })
+          },
           closed: (cut) => {
             const last = split.rest()
             if (last !== undefined) take(last)

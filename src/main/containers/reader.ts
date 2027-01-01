@@ -10,7 +10,7 @@ import type { LogLimits, LogScriptRequest } from '../commands/containers/common/
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerChangeTimeoutMs, containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
@@ -48,6 +48,8 @@ const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeou
 export interface LogSink {
   data(chunk: Buffer): void
   /** 채널이 닫혔다. 우리가 닫은 것이면 부르지 않는다 */
+  /** root로 여는 차례를 기다린다. ms 뒤에 연다 */
+  waiting?(ms: number): void
   /** cut: 우리가 버린 것이 아니라 서버 쪽에서 닫혔다 */
   closed(cut?: boolean): void
 }
@@ -261,12 +263,16 @@ export function createContainerReader({ server, connection, places, admin, log, 
     return undefined
   }
 
-  /** root로 글 하나를 띄울 차례를 기다린다(로그와 환경변수가 같이 쓴다). 그사이 그만뒀으면 차례를 돌려주고 false */
-  async function turnToOpen(alive: () => boolean): Promise<boolean> {
-    const wait = rest.rootOpen()
-    if (wait > 0) await delay(wait, undefined, { signal: stop.signal }).catch(() => {})
-    if (alive()) return true
-    rest.rootBack()
+  /** root로 글 하나를 띄울 차례를 기다린다(로그와 환경변수가 같이 쓴다). 그만뒀으면 곧 false. waiting은 얼마나 기다리는지 */
+  async function turnToOpen(alive: () => boolean, waiting?: (ms: number) => void): Promise<boolean> {
+    let told = false
+    while (alive()) {
+      const wait = rest.rootOpen()
+      if (wait === 0) return true
+      if (!told) waiting?.(wait)
+      told = true
+      await delay(Math.min(wait, containerRootTurnCheckMs), undefined, { signal: stop.signal }).catch(() => {})
+    }
     return false
   }
 
@@ -422,7 +428,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       if (at.sudo) {
         const no = await barred()
         if (no) return no
-        if (!(await turnToOpen(alive))) return failed('lost')
+        if (!(await turnToOpen(alive, sink.waiting))) return failed('lost')
         try {
           const pipe = await admin.pipe(server, connection, script(true), attach, { passive: true, wanted: alive })
           end = (reason) => pipe.close(reason)

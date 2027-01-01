@@ -34,6 +34,8 @@ export const containerLogLineMaxChars = 4000
 export const containerLogOpenTimeoutMs = 15_000
 /** 서버마다 1분에 root로 로그를 여는 수. 넘으면 기다린다(띄울 때마다 sudo 기록에 남는다) */
 export const containerLogRootPerMinute = 8
+/** 차례를 기다리는 동안 아직 보고 있는지 보는 간격(ms) */
+export const containerRootTurnCheckMs = 250
 
 /** 환경변수의 답 상한(byte) */
 export const containerEnvMaxBytes = 512 * 1024

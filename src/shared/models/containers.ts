@@ -160,6 +160,8 @@ export interface LogBatch {
   ended?: 'stopped' | 'lost'
   /** ended일 때 docker의 종료 코드 */
   exit?: number
+  /** root로 여는 차례를 기다린다. 이만큼 뒤에 연다(ms) */
+  waitMs?: number
 }
 
 /** 로그나 환경변수를 읽지 못한 것. gone은 그 컨테이너가 목록에 없다 */

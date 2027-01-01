@@ -16,21 +16,19 @@ export function createRest(now: () => number = () => performance.now()) {
   let rootUntil = 0
   let rootProblem: DockerUnavailable | ContainersFailure | undefined
   let heldBack = false
-  /** root로 로그를 연 때(앞으로 잡아 둔 것 포함) */
+  /** root로 로그를 연 때 */
   let opens: number[] = []
   return {
-    /** root로 글 하나를 띄우기 전에: 1분에 정한 수를 넘지 않게 기다릴 시간(ms)을 주고 그 차례를 잡는다 */
+    /**
+     * root로 글 하나를 띄우기 전에. 1분에 정한 수 안이면 차례를 쓰고 0, 아니면 자리가 날 때까지의 ms.
+     * 미리 잡아 두지 않는다: 기다리다 떠난 것이 뒤의 것을 밀지 않게
+     */
     rootOpen(): number {
       const at = now()
       opens = opens.filter((then) => then > at - minuteMs)
-      const from = opens.at(-containerLogRootPerMinute)
-      const when = from === undefined ? at : Math.max(at, from + minuteMs)
-      opens.push(when)
-      return when - at
-    },
-    /** 띄우기 전에 그만둔 차례를 돌려준다 */
-    rootBack(): void {
-      opens.pop()
+      if (opens.length >= containerLogRootPerMinute) return opens.at(-containerLogRootPerMinute)! + minuteMs - at
+      opens.push(at)
+      return 0
     },
     resting: (): boolean => now() < until,
     slow(): void {
