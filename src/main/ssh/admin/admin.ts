@@ -70,6 +70,8 @@ export interface Pipe<T> {
   dropped(): boolean
   /** reason은 이 PC의 기록에 남는다 */
   close(reason?: string): void
+  /** quiet로 연 것이 됐다. 연 것을 적고, 닫는 것도 적는다 */
+  loud(): void
 }
 
 /** 붙든 통로. 전송이 쓴다 */
@@ -127,6 +129,13 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       sudo: kind === 'nopass' || kind === 'password' ? kind : 'none',
       ...(index && /^\d+$/.test(index) && { sftpServer: SFTP_SERVERS[Number(index)] })
     }
+  }
+
+  /** sudo가 이제는 비밀번호를 묻는다. 아는 값을 바꿔 답 없는 sudo를 더 띄우지 않는다(계정이 잠길 수 있다) */
+  function asksNow(serverId: string): void {
+    const known = seen.get(serverId)
+    if (known) known.probe.sudo = 'password'
+    nopass.delete(serverId)
   }
 
   function probe(server: Server, connection: VerifiedConnection): Promise<Probe> {
@@ -327,6 +336,11 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       (channel: ClientChannel, rest: Buffer) =>
         new Promise<CommandResult>((resolve) => {
           sent()
+          // 시작하는 사이에 그만뒀다. root에게 글을 보내지 않는다(이미 그만둔 신호는 아래에서 듣지 못한다)
+          if (signal.aborted) {
+            channel.close()
+            return resolve({ ok: false, code: 'cancelled' })
+          }
           let exit: number | null = null
           let out = Buffer.from(rest)
           let size = out.length
@@ -393,7 +407,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       connection: VerifiedConnection,
       script: Script,
       attach: (channel: ClientChannel, rest: Buffer) => T,
-      { password, wanted = () => true, passive = false }: { password?: Buffer; wanted?: () => boolean; passive?: boolean } = {}
+      { password, wanted = () => true, passive = false, quiet = false }: { password?: Buffer; wanted?: () => boolean; passive?: boolean; quiet?: boolean } = {}
     ): Promise<Pipe<T>> {
       if (password) forget(server.id)
       const grant = grantOf(server)
@@ -419,7 +433,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
         } catch {
           // 이미 끊긴 연결
         }
-        if (opened === undefined) return
+        if (opened === undefined || quiet) return
         const entryOf = { server: { id: server.id, name: server.name }, requester: 'app' as const, risk: 'read' as const }
         log.record({ ...entryOf, label: '관리자 권한 통로 닫기', command: reason, result: 'ok', exit: 0, ms: Math.round(performance.now() - opened) })
       }
@@ -431,7 +445,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
       try {
         const { value, asked } = await launch(
           {
-            target: targetOf(server, connection, log),
+            target: targetOf(server, connection, quiet ? { record: () => {} } : log),
             sudo,
             password: copy,
             allowed: () => !shut && wanted() && (Boolean(password) || grants.get(server.id) === grant),
@@ -477,9 +491,16 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
             return shut
           },
           dropped: () => dropped,
+          loud() {
+            if (!quiet) return
+            quiet = false
+            log.record({ server: { id: server.id, name: server.name }, requester: 'app', risk: 'read', label: `관리자 권한으로 ${script.label}`, command: '', result: 'ok', exit: 0, ms: 0 })
+          },
           close
         }
       } catch (error) {
+        // 비밀번호 없이 되던 sudo가 이제는 묻는다. 우리가 그만둔 것이 아닐 때만
+        if (!copy && !shut && wanted() && error instanceof SudoError && error.kind === 'need-password') asksNow(server.id)
         close()
         if (error instanceof SudoError && error.kind === 'wrong' && grants.get(server.id) === grant) forget(server.id)
         throw error

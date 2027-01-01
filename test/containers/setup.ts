@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import ssh2 from 'ssh2'
 import { createContainerReader, type ContainerReaderOptions } from '../../src/main/containers/reader'
+import { createRest } from '../../src/main/containers/rest'
 import { failuresOnly } from '../../src/main/log/failuresOnly'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createAdmin, type AdminOptions } from '../../src/main/ssh/admin/admin'
@@ -22,9 +23,9 @@ import { ID } from './samples'
 
 export const skip = skipSshd || process.platform === 'win32'
 
-type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string } & Partial<Omit<ContainerReaderOptions, 'admin'>>
+type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string; sudoDelay?: number; plain?: boolean; now?: () => number } & Partial<Omit<ContainerReaderOptions, 'admin'>>
 
-export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, ...more }: Options = {}) {
+export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, ...more }: Options = {}) {
   const docker = fakeDocker()
   const server = await practiceSshd(t)
   const socket = connect(server.port, '127.0.0.1')
@@ -38,13 +39,13 @@ export async function setup(t: TestContext, { mode = 'password', admin: adminOpt
   const sudo = fakeSudo(mode)
   // 가짜 sudo 뒤에서는 가짜 id가 0이라고 답한다. 가짜 sudo는 권한을 올리지 않는다. pid는 exec를 지나도 같아서 root의 글의 것이다
   const pids = join(docker.top, 'pids')
-  const raised = fakeCommand(join(docker.top, 'raised-sudo'), `case " $* " in *" -S "*) echo $$ >> '${pids}' ;; esac\nIDR_FAKE_ROOT=1; export IDR_FAKE_ROOT\nexec '${sudo.path}' "$@"\n`)
+  const raised = fakeCommand(join(docker.top, 'raised-sudo'), `case " $* " in *" -S "*) echo $$ >> '${pids}'${sudoDelay ? `; sleep ${sudoDelay}` : ''} ;; esac\n${plain ? '' : 'IDR_FAKE_ROOT=1; export IDR_FAKE_ROOT\n'}exec '${sudo.path}' "$@"\n`)
   const logged: CommandEntry[] = []
   const log = { record: (entry: CommandEntry) => void logged.push(entry) }
   const admin = createAdmin({ sudo: raised, log, waitMs: 5000, ...adminOptions })
   t.after(() => admin.forgetAll())
   const saved = { id: 'a', name: 'practice', host: '127.0.0.1', port: server.port, user: userInfo().username } as Server
-  const reader = createContainerReader({ server: saved, connection: opened.connection, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...more })
+  const reader = createContainerReader({ server: saved, connection: opened.connection, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...(now && { rest: createRest(now) }), ...more })
   t.after(() => reader.close())
   /** root의 글을 띄운 횟수만큼의 pid */
   const launched = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])

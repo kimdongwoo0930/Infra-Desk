@@ -74,6 +74,13 @@ test('포트: 안쪽만, IPv4와 IPv6, 127.0.0.1만, 이어진 범위, udp', () 
   assert.deepEqual(wide.ports, [{ container: 10000, containerTo: 14999, proto: 'tcp' }])
 })
 
+test('포트가 아주 많으면 "많음"만 받는다', () => {
+  assert.ok(INSPECT_FORMAT.includes('{{if gt (len .NetworkSettings.Ports) 200}}"many"{{else}}{{json .NetworkSettings.Ports}}{{end}}'))
+  const got = one({ ports: 'many' })
+  assert.deepEqual([got.ports, got.manyPorts], [[], true])
+  assert.equal(one({}).manyPorts, undefined)
+})
+
 test('compose v2와 v1, 라벨이 없는 것', () => {
   const v2 = one({
     project: 'shop',

@@ -22,7 +22,7 @@ export interface ContainerReaderOptions {
   connection: VerifiedConnection
   /** 기본값이 없다. 앱은 dockerPlaces(), 시험은 늘 가짜의 자리를 준다 */
   places: DockerPlaces
-  admin: Pick<Admin, 'pipe' | 'probe' | 'known' | 'hasPassword'>
+  admin: Pick<Admin, 'pipe' | 'probe' | 'hasPassword'>
   /** failuresOnly로 감싼 것을 준다. 관리자 권한의 통로를 연 것은 admin이 늘 적는다 */
   log: Recorder
   /** 서버마다 하나. 다시 붙을 때 같은 것을 준다 */
@@ -63,6 +63,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   /** 열어 둔 관리자 통로 */
   let held: Pipe<WordPipe> | undefined
   let reopening: Promise<Found | Problem> | undefined
+  /** 이 연결에서 마지막으로 안 된 관리자 권한의 결과. 있으면 여는 것을 적지 않고, 다른 결과일 때만 적는다 */
+  let failedAs: string | undefined
 
   /** 센 통로는 다시 세지 않는다 */
   const counted = new WeakSet<Pipe<WordPipe>>()
@@ -89,6 +91,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
       rest.slow()
       return failed('timeout')
     }
+    // 같은 답이 또 온다. 바로 다시 읽지 않는다
+    if (!result.ok && result.code === 'too-big') rest.slow()
     if (!result.ok) return failed(result.code === 'lost' || result.code === 'cancelled' ? 'lost' : result.code === 'too-big' ? 'too-big' : 'failed')
     return result.exit === 0 ? result.stdout : failed()
   }
@@ -108,6 +112,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   }
 
   function judge(probe: Probe, sudo: boolean): Found | Problem {
+    // sudo로 돌았는데 root가 아니면 아무것도 믿지 않는다
+    if (sudo && !probe.root) return failed()
     if (probe.podman) return { state: 'podman' }
     if (!probe.path) {
       // 있는데 root로 돌리기에는 믿을 수 없다
@@ -134,11 +140,27 @@ export function createContainerReader({ server, connection, places, admin, log, 
   /** 관리자 통로를 열고 첫 답(알아본 것)을 읽는다. 시작하지 못하면 SudoError */
   async function openPipe(how: Parameters<Admin['pipe']>[4]): Promise<Found | Problem> {
     release()
-    const opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, wanted: () => !stop.signal.aborted && (how?.wanted?.() ?? true) })
+    const quiet = failedAs !== undefined
+    const began = performance.now()
+    const opened = await admin.pipe(server, connection, tool.pipe(places, pipeLimits), createWordPipe, { ...how, quiet, wanted: () => !stop.signal.aborted && (how?.wanted?.() ?? true) })
     const got = await greet(opened.value)
     // 여는 사이에 이 reader를 닫았으면 남기지 않는다
-    if (got.state === 'ok' && !stop.signal.aborted) held = opened
-    else opened.close('읽을 수 없음')
+    if (stop.signal.aborted) {
+      opened.close('그만둠')
+      return failed('lost')
+    }
+    if (got.state === 'ok') {
+      held = opened
+      opened.loud()
+      failedAs = undefined
+      rest.rootWorked()
+      return got
+    }
+    const outcome = got.state === 'failed' ? got.why : got.state
+    if (quiet && outcome !== failedAs) log.record({ server: target.server, requester: 'app', risk: 'read', label: '관리자 권한으로 컨테이너 읽기', command: outcome, result: 'refused', ms: Math.round(performance.now() - began) })
+    failedAs = outcome
+    rest.rootFailed(got)
+    opened.close('읽을 수 없음')
     return got
   }
 
@@ -154,17 +176,22 @@ export function createContainerReader({ server, connection, places, admin, log, 
 
   /** 비밀번호를 묻지 않고 할 수 있으면 통로를 연다 */
   async function elevate(): Promise<Found | Problem> {
-    const able = admin.known(server) ?? (await admin.probe(server, connection).catch(() => undefined))
+    // 연결마다 한 번 본다. 앞의 연결에서 본 것으로 시작하지 않는다
+    const able = await admin.probe(server, connection).catch(() => undefined)
+    if (stop.signal.aborted) return failed('lost')
     if (!able) return failed()
     if (able.uid === 0 || able.sudo === 'none') return { state: 'denied', sudo: 'none' }
     if (able.sudo === 'password' && !admin.hasPassword(server)) return { state: 'denied', sudo: 'password' }
     if (rest.cut()) return failed('resting')
+    const blocked = rest.rootBlocked()
+    if (blocked) return blocked
     try {
       return await openPipe({ passive: true })
     } catch (error) {
+      if (stop.signal.aborted) return failed('lost')
       // 기억한 것이 틀렸거나 이제는 묻는다
       if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'denied', sudo: 'password' }
-      return failed(stop.signal.aborted ? 'lost' : 'failed')
+      return failed()
     }
   }
 
@@ -234,7 +261,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     if (answer.ok) return stop.signal.aborted ? failed('lost') : answer.text
     if (answer.why === 'lost') check(pipe)
     release(answer.why === 'timeout' ? '답이 늦음' : answer.why === 'too-big' ? '답이 너무 큼' : '끊김')
-    if (answer.why === 'timeout') rest.slow()
+    if (answer.why !== 'lost') rest.slow()
     return failed(answer.why)
   }
 

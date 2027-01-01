@@ -1,6 +1,6 @@
 // 컨테이너 목록과 사용량. docker ps의 글은 해석하지 않고 번호만 얻어 inspect에서 필요한 칸만 받는다.
 // 환경변수(.Config.Env), 명령과 인자(.Config.Cmd, .Args, .Path), 헬스체크의 출력(.State.Health.Log)은 받지 않는다
-import { containerLabelMaxChars, containerNameMaxChars, containersMax } from '../../../config/containers'
+import { containerExposedPortsMax, containerLabelMaxChars, containerNameMaxChars, containersMax } from '../../../config/containers'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import type { DockerPlaces } from '../places'
@@ -27,7 +27,8 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ['mode', name('.HostConfig.NetworkMode')],
   // 이름만. 끝의 null은 마지막 쉼표 뒤를 채운다
   ['networks', '[{{range $key, $value := .NetworkSettings.Networks}}{{json (printf "%.201s" $key)}},{{end}}null]'],
-  ['ports', '{{json .NetworkSettings.Ports}}'],
+  // 아주 많으면 "many"만. 그러지 않으면 컨테이너 몇 개로 답이 상한을 넘는다
+  ['ports', `{{if gt (len .NetworkSettings.Ports) ${containerExposedPortsMax}}}"many"{{else}}{{json .NetworkSettings.Ports}}{{end}}`],
   ['project', label('project')],
   ['service', label('service')],
   ['dir', label('project.working_dir', containerLabelMaxChars)],

@@ -1,6 +1,7 @@
 // 시간을 넘긴 서버는 쉬었다 읽는다. 매달린 dockerd에 다시 보내면 서버에 멈춘 docker가 쌓인다(디스크 읽기와 같은 까닭).
 // 연결이 바뀌어도 데몬은 그대로라 서버마다 하나를 두고 이어 쓴다
-import { containerPipeDropForgetMs, containerRestAfterTimeoutMs, containerRestMaxMs } from '../config/containers'
+import type { ContainersFailure, DockerUnavailable } from '../../shared/models/containers'
+import { containerPipeDropForgetMs, containerRestAfterTimeoutMs, containerRestMaxMs, containerRootRetryMaxMs, containerRootRetryMs } from '../config/containers'
 
 export function createRest(now: () => number = () => performance.now()) {
   let until = 0
@@ -9,6 +10,10 @@ export function createRest(now: () => number = () => performance.now()) {
   let drops = 0
   let droppedAt = -Infinity
   let cutUntil = 0
+  // 관리자 권한으로 알아봤는데 안 된 것
+  let fails = 0
+  let rootUntil = 0
+  let rootProblem: DockerUnavailable | ContainersFailure | undefined
   return {
     resting: (): boolean => now() < until,
     slow(): void {
@@ -27,9 +32,21 @@ export function createRest(now: () => number = () => performance.now()) {
     },
     /** 통로를 아직 다시 열지 않는다 */
     cut: (): boolean => now() < cutUntil,
-    /** 사용자가 [다시 확인]을 눌렀다. 통로는 바로 다시 열어 본다(시간을 넘긴 쉬기는 그대로) */
+    /** 관리자 권한으로 알아봤는데 안 됐다. 되풀이되면 더 오래 쉰다 */
+    rootFailed(problem: DockerUnavailable | ContainersFailure): void {
+      rootProblem = problem
+      rootUntil = now() + Math.min(containerRootRetryMaxMs, containerRootRetryMs * 2 ** fails++)
+    },
+    rootWorked(): void {
+      fails = 0
+      rootUntil = 0
+    },
+    /** 아직 다시 알아보지 않을 때의 앞의 결과 */
+    rootBlocked: () => (now() < rootUntil ? rootProblem : undefined),
+    /** 사용자가 [다시 확인]을 눌렀다. 관리자 권한으로 바로 다시 해 본다(시간을 넘긴 쉬기는 그대로) */
     retry(): void {
       cutUntil = 0
+      rootUntil = 0
     }
   }
 }

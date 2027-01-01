@@ -48,6 +48,7 @@ export const scriptOf = (places: DockerPlaces, lines: readonly string[]): string
 
 /**
  * trusted 경로: 그 파일과 거쳐 가는 폴더·바로 가기를 하나씩 따라가며, 정한 계정의 것이고 남이 쓸 수 없는지 본다.
+ * 맥의 ACL은 보지 않는다: ACL을 줄 수 있는 것은 주인이나 root라 우리가 믿는 계정이 일부러 연 경우뿐이다.
  * 마지막이 실행할 수 있는 파일이어야 한다. '..'은 바로 가기를 풀고 난 자리에서 올라간다
  */
 export function trusted({ owners, above }: DockerPlaces): string[] {

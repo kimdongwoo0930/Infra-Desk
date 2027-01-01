@@ -46,6 +46,8 @@ before(async () => {
   const service = `    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n`
   writeFileSync(composeFile, `services:\n  redis:\n${service}  bot:\n${service}    depends_on:\n      redis:\n        condition: service_started\n`)
   docker('compose', '-p', 'idrshop', '-f', composeFile, 'up', '-d')
+  // 포트를 아주 많이 연 것: 틀의 len이 진짜 docker에서 도는지
+  run('idr-manyports', ['--expose', '1000-1500'], 'sleep', '900')
   // 사용량을 잴 때 열 개쯤 돌게
   for (let i = 0; i < 6; i++) run(`idr-idle-${i}`, [], 'sleep', '900')
   await sleep(5000)
@@ -108,6 +110,9 @@ function same(list: ContainerList, root: boolean): void {
   assert.ok(running.startedAt! > Date.now() - 600_000 && running.createdAt! <= running.startedAt! && running.finishedAt === undefined, JSON.stringify(running))
   const ports = running.ports.map((p) => `${p.container}/${p.proto}${p.host ? ` ${p.host.ip}:${p.host.port}` : ''}`)
   assert.ok(ports.includes('80/tcp 127.0.0.1:18080') && ports.includes('81/udp 0.0.0.0:18081') && ports.includes('82/tcp'), String(ports))
+
+  const many = byName(list, 'idr-manyports')
+  assert.deepEqual([many.ports, many.manyPorts], [[], true])
 
   const sick = byName(list, 'idr-sick')
   assert.equal(sick.health, 'unhealthy')

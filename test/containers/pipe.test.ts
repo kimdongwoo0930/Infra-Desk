@@ -4,6 +4,7 @@ import { chmodSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { containerPipeScript } from '../../src/main/commands/containers/common/session'
+import { createRest } from '../../src/main/containers/rest'
 import { createWordPipe } from '../../src/main/containers/pipe'
 import { SudoError } from '../../src/main/ssh/admin/sudo'
 import { until } from '../helpers/pool'
@@ -220,4 +221,82 @@ test('비밀번호를 받은 때부터 정한 시간이 지나면 닫는다', { 
   assert.equal((await reader.list()).state, 'ok')
   await gone(pids, 5000)
   assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'password' })
+})
+
+const MINUTE = 60_000
+
+test('root로 알아본 것이 안 됐으면 쉬고, 되풀이되면 더 길게. 같은 결과는 한 번만 적는다', { skip }, async (t) => {
+  let time = 0
+  const { docker, reader, logged, launched } = await refused(t, { mode: 'nopasswd', now: () => time })
+  docker.put('error', 'Cannot connect to the Docker daemon')
+  // 일반 권한은 거절, root는 꺼짐
+  for (let i = 0; i < 10; i++) assert.deepEqual(await reader.list(), { state: 'down' })
+  assert.equal(launched().length, 1)
+  const lines = logged.length
+  time += 2 * MINUTE
+  await reader.list()
+  assert.equal(launched().length, 2)
+  assert.equal(logged.length, lines)
+  // 두 번째부터는 두 배
+  time += 2 * MINUTE
+  await reader.list()
+  assert.equal(launched().length, 2)
+  time += 2 * MINUTE
+  await reader.list()
+  assert.equal(launched().length, 3)
+  assert.equal(logged.length, lines)
+
+  // 다른 결과는 적는다
+  chmodSync(docker.at('system'), 0o775)
+  time += 60 * MINUTE
+  assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'none' })
+  assert.deepEqual([logged.length, logged.at(-1)!.command], [lines + 1, 'denied'])
+
+  // 되면 연 것을 적고, 닫는 것도 적는다
+  chmodSync(docker.at('system'), 0o755)
+  docker.remove('error')
+  time += 60 * MINUTE
+  assert.equal((await reader.list()).state, 'ok')
+  reader.release('시험')
+  assert.deepEqual(logged.slice(lines + 1).map((entry) => entry.label), ['관리자 권한으로 컨테이너 읽는 통로 열기', '관리자 권한 통로 닫기'])
+})
+
+test('[다시 확인]은 쉬는 중에도 바로 해 본다', { skip }, async (t) => {
+  const rest = createRest(() => 0)
+  const { docker, reader, launched } = await refused(t, { mode: 'nopasswd', rest })
+  docker.put('error', 'x')
+  await reader.list()
+  await reader.list()
+  assert.equal(launched().length, 1)
+  docker.remove('error')
+  rest.retry()
+  assert.equal((await reader.list()).state, 'ok')
+  assert.equal(launched().length, 2)
+})
+
+test('비밀번호 없이 되던 sudo가 묻기 시작하면 한 번 뒤로는 띄우지 않는다', { skip }, async (t) => {
+  const { sudo, reader, admin, server, launched } = await refused(t)
+  assert.equal((await reader.list()).state, 'ok')
+  reader.release()
+  sudo.set('password')
+  for (let i = 0; i < 5; i++) assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'password' })
+  assert.equal(launched().length, 2)
+  assert.deepEqual(sudo.received(), [])
+  assert.equal(admin.known(server)?.sudo, 'password')
+})
+
+test('sudo가 여는 동안 닫으면 root에게 글을 보내지 않는다', { skip }, async (t) => {
+  const { docker, reader, launched } = await refused(t, { mode: 'nopasswd', sudoDelay: 0.5 })
+  const got = reader.list()
+  await until(() => launched().length === 1, 'sudo', 5000)
+  reader.close()
+  assert.equal((await got).state, 'failed')
+  await sleep(1500)
+  assert.deepEqual(asRoot(docker.calls()), [])
+})
+
+test('sudo가 root가 아니면 실패로', { skip }, async (t) => {
+  const { docker, reader } = await refused(t, { mode: 'nopasswd', plain: true })
+  assert.deepEqual(await reader.list(), { state: 'failed', why: 'lost' })
+  assert.ok(!docker.calls().some((call) => call.includes(' ps ')))
 })

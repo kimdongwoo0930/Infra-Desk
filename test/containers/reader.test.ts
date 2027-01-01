@@ -150,13 +150,17 @@ test('묻지 않는 sudo: 정한 자리의 docker를 root 소켓으로, 사용�
 })
 
 test('root로는 남이 바꿀 수 있는 자리의 docker를 돌리지 않는다', { skip }, async (t) => {
-  const { docker, reader } = await setup(t, { mode: 'nopasswd' })
+  let time = 0
+  const { docker, reader } = await setup(t, { mode: 'nopasswd', now: () => time })
   docker.install('system')
   docker.put('denied')
   chmodSync(docker.at('system'), 0o775)
   assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'none' })
   assert.deepEqual(docker.calls().filter((call) => call.startsWith('1|')), [])
   chmodSync(docker.at('system'), 0o755)
+  // 안 된 것은 한동안 기억한다
+  assert.deepEqual(await reader.list(), { state: 'denied', sudo: 'none' })
+  time += 3 * 60_000
   assert.equal((await reader.list()).state, 'ok')
 })
 
@@ -223,4 +227,12 @@ test('답이 늦으면 쉬고, 겹친 읽기는 하나다', { skip }, async (t) 
   assert.equal((await reader.list()).state, 'ok')
   assert.ok(docker.calls().length > sent)
   assert.deepEqual(logged.map((entry) => entry.result), ['timeout'])
+})
+
+test('답이 상한을 넘으면 바로 다시 읽지 않는다', { skip }, async (t) => {
+  const { docker, reader } = await setup(t, { mode: 'nopasswd' })
+  docker.install()
+  listed(docker, 'c ' + 'x'.repeat(5 * 1024 * 1024))
+  assert.deepEqual(await reader.list(), { state: 'failed', why: 'too-big' })
+  assert.deepEqual(await reader.list(), { state: 'failed', why: 'resting' })
 })

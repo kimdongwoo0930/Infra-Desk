@@ -12,6 +12,10 @@ export const containerServerTimeoutSec = 12
 export const containerRestAfterTimeoutMs = 60_000
 export const containerRestMaxMs = 10 * 60_000
 
+/** 관리자 권한으로 알아본 것이 안 됐으면 이만큼은 다시 띄우지 않고(ms), 또 안 되면 두 배씩. 띄울 때마다 서버의 sudo 기록에 남는다 */
+export const containerRootRetryMs = 2 * 60_000
+export const containerRootRetryMaxMs = 30 * 60_000
+
 /** 읽는 컨테이너의 수 */
 export const containersMax = 200
 /** 목록과 사용량 하나의 출력 상한(byte). 포트를 수천 개 연 컨테이너가 있어도 들어간다 */
@@ -22,6 +26,8 @@ export const containerNameMaxChars = 200
 export const containerLabelMaxChars = 1000
 /** 컨테이너 하나의 네트워크, compose 파일, 기대는 서비스의 수 */
 export const containerItemsMax = 16
+/** 컨테이너 하나의 안쪽 포트가 이보다 많으면 포트를 받지 않고 "많음"만. 1-65535를 열어 둔 이미지 하나로 답이 상한을 넘는다 */
+export const containerExposedPortsMax = 200
 /** 컨테이너 하나의 포트 줄 수(이어진 번호는 한 줄) */
 export const containerPortsMax = 64
 

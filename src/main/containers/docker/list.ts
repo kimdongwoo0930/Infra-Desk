@@ -134,6 +134,7 @@ function containerOf(line: string): Container | undefined {
     hostNetwork: fields['mode'] === 'host',
     networks: some(networks.map((name) => clean(name, cut)).filter(Boolean), containerItemsMax, cut),
     ports: portsOf(fields['ports'], cut),
+    ...(fields['ports'] === 'many' && { manyPorts: true as const }),
     ...(compose && { compose })
   }
   return long ? { ...container, cut: true } : container

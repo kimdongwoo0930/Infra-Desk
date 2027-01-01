@@ -45,6 +45,8 @@ export interface Container {
   hostNetwork: boolean
   networks: string[]
   ports: ContainerPort[]
+  /** 연 포트가 아주 많아 받지 않았다. ports는 빈다 */
+  manyPorts?: true
   compose?: ComposeInfo
   /** 상한을 넘겨 자른 것이 있다 */
   cut?: true
