@@ -8,6 +8,8 @@ import { outsidePorts } from './graph'
 export interface CardLine {
   text: string
   tone: 'warning' | 'secondary' | 'muted'
+  /** 줄여 적은 것의 전부 */
+  title?: string
 }
 
 /** 둘째 줄: 하는 중인 일, 문제나 멈춤, "이 서버만"인 포트, 아니면 사용량 */
@@ -19,7 +21,7 @@ export function cardLine(c: Container, usage: ContainerUsage | undefined, now: n
   const local = portItems(c.ports).filter((one) => one.reach === 'local')
   if (local.length > 0) return { text: `${local.map((one) => one.text).join(', ')} · ${REACH.local}`, tone: 'secondary' }
   if (c.manyPorts) return { text: '포트 많음', tone: 'secondary' }
-  if (c.hostNetwork) return { text: '서버의 네트워크를 그대로 써요', tone: 'secondary' }
+  if (c.hostNetwork) return { text: '서버 네트워크 그대로', title: '서버의 네트워크를 그대로 써요', tone: 'secondary' }
   return { text: `${cpuText(usage)} · ${memoryText(usage)}`, tone: 'muted' }
 }
 

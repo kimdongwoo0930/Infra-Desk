@@ -337,13 +337,20 @@ export type Route = {
 }
 
 
+/**
+ * 선의 종류마다 칸에 닿는 높이와 통로를 나눠 한 선으로 읽히지 않게 한다. depends_on은 가운데(라이브러리가 그린다),
+ * 포트는 위, 네트워크와 볼륨(join)은 아래. beside는 통로에서 왼쪽으로 비키는 만큼
+ */
+const ENTRY = { port: { at: -12, beside: 6 }, join: { at: 12, beside: -6 } }
+
 /** 왼쪽 줄기의 칸은 왼쪽에서 곧장, 그 밖은 줄 사이의 통로로 가서 칸 왼쪽의 틈에서 들어간다 */
-function entry(card: Rect, area: Rect): Point[] {
-  const lane = area.x - LANE
-  const middle = card.y + card.h / 2
+function entry(card: Rect, area: Rect, kind: 'port' | 'join'): Point[] {
+  const { at, beside } = ENTRY[kind]
+  const lane = area.x - LANE - beside
+  const middle = card.y + card.h / 2 + at
   if (card.x <= area.x + AREA.pad) return [[lane, middle], [card.x, middle]]
-  const under = card.y + card.h + GAP.row / 2
-  const before = card.x - GAP.col / 2
+  const under = card.y + card.h + GAP.row / 2 - beside / 3
+  const before = card.x - GAP.col / 2 - beside
   return [[lane, under], [before, under], [before, middle], [card.x, middle]]
 }
 
@@ -359,7 +366,7 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
   const homes = new Map<string, Rect>()
   for (const [area, hubs] of ownersOf(graph)) for (const hub of hubs) homes.set(hub, layout.areas.get(area)!)
   /** 같은 단이면 곧장, 다른 단이면 맨 위의 통로로 */
-  const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane], [to, topLane]])
+  const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane + ENTRY.join.beside * -1], [to, topLane - ENTRY.join.beside]])
 
   for (const edge of graph.edges) {
     if (edge.kind === 'depends') continue
@@ -367,12 +374,12 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
       const external = layout.hubs.get(EXTERNAL)!
       const card = layout.cards.get(edge.to)!
       const area = areaOf(edge.to)
-      const into = entry(card, area)
+      const into = entry(card, area, 'port')
       const start: Point = [external.x + external.w, external.y + external.h / 2]
       const turn = start[0] + LANE
       const points: Point[] = [start, [turn, start[1]]]
       if (area.x === left) points.push([turn, into[0]![1]])
-      else points.push([turn, topLane], [into[0]![0], topLane])
+      else points.push([turn, topLane - ENTRY.port.beside], [into[0]![0], topLane - ENTRY.port.beside])
       points.push(...into)
       const end = into.at(-1)!
       // 왼쪽 줄기는 영역 밖의 선 아래, 그 밖은 칸 앞의 좁은 틈이라 선 위
@@ -383,8 +390,8 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
     const hub = layout.hubs.get(hubKey)!
     const card = layout.cards.get(cardKey)!
     const area = areaOf(cardKey)
-    const into = entry(card, area)
-    const lane = homes.get(hubKey)!.x - LANE
+    const into = entry(card, area, 'join')
+    const lane = homes.get(hubKey)!.x - LANE - ENTRY.join.beside
     const above = hub.y - GAP.block / 2
     const points: Point[] = [[hub.x + hub.w / 2, hub.y], [hub.x + hub.w / 2, above], [lane, above], ...across(lane, into[0]![0]), ...into]
     // 선의 방향(from → to)대로

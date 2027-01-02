@@ -88,7 +88,7 @@ function Card({ data }: NodeProps<CardNode>) {
             <Name container={container} className="min-w-0 flex-1 text-body font-semibold" />
             <OneOff container={container} />
           </span>
-          <span title={data.line.text} className={cx('w-full truncate pl-4 text-small tabular-nums', data.line.tone === 'warning' && !data.stale ? 'text-warning' : data.line.tone === 'secondary' ? 'text-ink-secondary' : 'text-ink-muted')}>
+          <span title={data.line.title ?? data.line.text} className={cx('w-full truncate pl-4 text-small tabular-nums', data.line.tone === 'warning' && !data.stale ? 'text-warning' : data.line.tone === 'secondary' ? 'text-ink-secondary' : 'text-ink-muted')}>
             {data.line.text}
           </span>
         </button>
