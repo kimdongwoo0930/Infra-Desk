@@ -1,5 +1,7 @@
 // 컨테이너 화면의 규칙: 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import type { Container } from '../../src/shared/models/containers'
 
@@ -119,4 +121,66 @@ test('문제만 보기에서 보고 있는 것은 나아도 남긴다', () => {
   const stacks = stacksOf([box('a'), box('b', { state: 'exited', exitCode: 1 })])
   assert.deepEqual(onlyProblems(stacks).flatMap((one) => one.containers.map((c) => c.id)), ['b'])
   assert.deepEqual(onlyProblems(stacks, 'a').flatMap((one) => one.containers.map((c) => c.id)), ['a', 'b'])
+})
+
+// 여는 것은 화면의 상태를 그대로 쓰고 api만 가짜. Card는 JSX라서 여기서 옮겨 읽는다
+const compiler = 'rolldown/utils'
+const { transformSync } = (await import(compiler)) as { transformSync(file: string, source: string): { code: string } }
+registerHooks({
+  resolve: (specifier, context, next) => (specifier === '@api-impl' ? { url: 'data:text/javascript,export const api = {}; export const terminalSupport = null; export const features = {}', shortCircuit: true } : next(specifier, context)),
+  load: (url, context, next) => (url.endsWith('.tsx') ? { format: 'module', shortCircuit: true, source: transformSync(new URL(url).pathname, readFileSync(new URL(url), 'utf8')).code } : next(url, context))
+})
+
+interface Opening {
+  useContainersUi: { getState(): { picked: Record<string, unknown> } }
+  openContainer(serverId: string, picked?: { id: string; name: string }): void
+  openContainerList(serverId: string): void
+}
+const src = (path: string): Promise<unknown> => import(`../../src/renderer/src/${path}`)
+
+test('개요에서 열기: 머리는 목록, 한 줄은 그 컨테이너의 상세', async () => {
+  const { useContainersUi, openContainer, openContainerList } = (await src('features/containers/store.ts')) as Opening
+  const { useCompose } = (await src('features/containers/compose.ts')) as { useCompose: { getState(): { open: Record<string, string | undefined> }; setState(next: object): void } }
+  const { useUi } = (await src('stores/ui.ts')) as { useUi: { getState(): { view: unknown; tabs: Record<string, { activeId: string }> } } }
+  const shows = (id: string): void => {
+    assert.equal(useUi.getState().tabs[id]?.activeId, 'containers')
+    assert.deepEqual(useUi.getState().view, { kind: 'server', serverId: id })
+  }
+
+  openContainerList('a')
+  shows('a')
+  assert.equal(useContainersUi.getState().picked['a'], undefined)
+
+  openContainer('b', { id: 'c1', name: 'web' })
+  shows('b')
+  assert.deepEqual(useContainersUi.getState().picked['b'], { id: 'c1', name: 'web' })
+
+  // 상세나 재배포 결과를 보던 서버에서도 목록. 다른 서버의 것은 그대로
+  openContainer('a', { id: 'c2', name: 'db' })
+  useCompose.setState({ open: { a: 'web', b: 'web' } })
+  openContainerList('a')
+  shows('a')
+  assert.equal(useContainersUi.getState().picked['a'], undefined)
+  assert.equal(useCompose.getState().open['a'], undefined)
+  assert.equal(useCompose.getState().open['b'], 'web')
+  assert.ok(useContainersUi.getState().picked['b'])
+})
+
+test('카드의 머리는 onOpen이 있을 때만 단추고, 단추 안에 단추가 없다', async () => {
+  const { Card } = (await src('components/ui/Card.tsx')) as { Card: (props: object) => never }
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const html = (props: object): string => renderToStaticMarkup(createElement(Card, { title: '컨테이너', sub: '실행 10 / 11', children: '본문', ...props } as object))
+  const action = createElement('button', { type: 'button' }, '자세히')
+
+  const plain = html({})
+  assert.doesNotMatch(plain, /<button|<svg/)
+  assert.match(plain, /<h2 class="truncate text-body font-bold">컨테이너<\/h2>/)
+
+  for (const props of [{}, { action }]) {
+    const opening = html({ onOpen: () => {}, openLabel: '컨테이너 목록 열기, 실행 10 / 11', ...props })
+    assert.match(opening, /<h2[^>]*><button type="button" aria-label="컨테이너 목록 열기, 실행 10 \/ 11"/)
+    assert.doesNotMatch(opening, /<button(?:(?!<\/button>).)*<button/)
+    assert.equal(opening.match(/<button/g)?.length, 'action' in props ? 2 : 1)
+  }
 })

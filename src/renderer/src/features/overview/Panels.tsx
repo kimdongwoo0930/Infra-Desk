@@ -19,7 +19,7 @@ import { recoverFocus } from '../../lib/focus'
 import { askPorts } from '../sudo/ask'
 import { Dot, Name, State } from '../containers/parts'
 import { noticeOf, problemsFirst, runningCount } from '../containers/rules'
-import { openContainer } from '../containers/store'
+import { openContainer, openContainerList } from '../containers/store'
 import { portsFoldRows } from '../../config/lists'
 import { inodeNoteOver } from '../../config/metrics'
 
@@ -184,9 +184,10 @@ export function ContainersCard({ server, view, stale: offline }: { server: Serve
   const problem = view?.problem
   const readAt = view?.readAt ?? 0
   const mac = /^mac/i.test(useData((s) => s.infos[server.id]?.os) ?? '')
+  const open = (): void => openContainerList(server.id)
   if (!containers)
     return (
-      <Card title="컨테이너">
+      <Card title="컨테이너" onOpen={open} openLabel="컨테이너 목록 열기">
         {!problem ? (
           <Unread />
         ) : problem.state === 'denied' && problem.sudo === 'password' ? (
@@ -205,7 +206,7 @@ export function ContainersCard({ server, view, stale: offline }: { server: Serve
   const stale = offline || Boolean(problem)
   const sub = stale ? '마지막 값' : containers.length > 0 ? `실행 ${runningCount(containers)} / ${containers.length}` : undefined
   return (
-    <Card title="컨테이너" sub={sub}>
+    <Card title="컨테이너" sub={sub} onOpen={open} openLabel={sub ? `컨테이너 목록 열기, ${sub}` : '컨테이너 목록 열기'}>
       {containers.length === 0 ? (
         <Empty>컨테이너가 없어요</Empty>
       ) : (

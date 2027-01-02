@@ -1,6 +1,7 @@
 // 앱이 켜진 동안만 기억하는 것: 서버마다 고른 컨테이너, 상세의 탭과 로그 보기. 저장하지 않는다
 import { create } from 'zustand'
 import { openTab } from '../../stores/ui'
+import { hideResult } from './compose'
 import type { Picked } from './rules'
 
 export type DetailTab = 'logs' | 'info' | 'env'
@@ -36,5 +37,12 @@ export function markRemoval(serverId: string, containerId: string, removal: Remo
 /** 개요의 카드에서 누른 것: 컨테이너 탭을 그것을 고른 채 연다 */
 export function openContainer(serverId: string, picked?: Picked): void {
   if (picked) pick(serverId, picked)
+  openTab(serverId, 'containers')
+}
+
+/** 개요의 카드 머리: 전에 고른 것과 보던 재배포 결과를 닫고 목록을 연다 */
+export function openContainerList(serverId: string): void {
+  pick(serverId, undefined)
+  hideResult(serverId)
   openTab(serverId, 'containers')
 }
