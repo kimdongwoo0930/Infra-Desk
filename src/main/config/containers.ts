@@ -99,7 +99,7 @@ export const containerComposeBuildTimeoutMs = 60 * 60_000
 export const containerDetachedKeepSec = 30 * 60
 /** 끊긴 일에 다시 붙어 보는 간격(ms). 연결이 돌아오면 바로도 한다 */
 export const containerReattachMs = 10_000
-/** 관리자 권한으로 다시 붙는 것이 이만큼 안 되면 저절로는 그만한다 */
+/** 붙어 있는데 다시 붙는 것이 이만큼 안 되면 저절로는 그만한다 */
 export const containerReattachTries = 3
 /** 받았다고 답한 뒤 서버의 글이 스스로 끝나기를 기다리는 시간(ms) */
 export const containerFollowEndMs = 3_000

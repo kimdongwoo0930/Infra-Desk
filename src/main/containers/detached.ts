@@ -3,7 +3,7 @@
 import { StringDecoder } from 'node:string_decoder'
 import type { Lost, Resumed } from '../../shared/models/containers'
 import { cleanLine } from '../../shared/rules/logs'
-import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePushMs, containerReattachMs, containerReattachTries } from '../config/containers'
+import { containerComposeLineMaxChars, containerComposeLinesMax, containerComposePushMs, containerDetachedKeepSec, containerReattachMs, containerReattachTries } from '../config/containers'
 import type { Clock } from '../monitoring/monitor'
 import type { ComposeEnd } from './composeFollow'
 import type { ComposeRunning, Place } from './reader'
@@ -95,7 +95,11 @@ interface Waiting {
   /** 붙는 중 */
   trying?: true
   fails: number
-  /** 비밀번호를 넣어야 한다. 저절로 하지 않는다 */
+  /** 끊긴 때 */
+  lostAt: number
+  /** 붙어 있는데 안 됐던 연결의 reader. 다른 것이 되면 새로 붙은 것이다 */
+  tried?: object
+  /** 비밀번호를 넣어야 하거나 여러 번 안 됐다. 저절로 하지 않는다 */
   held?: true
   cancel?: () => void
 }
@@ -109,7 +113,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
         const place = running.place()
         out.end()
         if (end === undefined && place) {
-          const one: Waiting = { job, place, fails: 0 }
+          const one: Waiting = { job, place, fails: 0, lostAt: clock.now() }
           waiting.set(key, one)
           job.lost('waiting')
           return later(key, one)
@@ -135,8 +139,17 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       job.finish(undefined, place.root)
       return { state: 'failed' }
     }
-    if (passive && one.held) return { state: 'password' }
     const reader = watch()?.compose(job.serverId, passive)
+    // 연결이 새로 붙으면 일반 권한의 것은 처음부터 센다. root는 할 때마다 sudo 기록이 남아 그대로
+    if (one.tried && one.tried !== reader && !place.root) {
+      one.fails = 0
+      delete one.tried
+      if (one.held) {
+        delete one.held
+        job.lost('waiting')
+      }
+    }
+    if (passive && one.held) return { state: 'password' }
     // 아직 붙지 않았다
     if (!reader) {
       later(key, one)
@@ -157,8 +170,19 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       follow(key, job, got, out, true)
       return { state: 'started' }
     }
-    // 여러 번 안 되면 저절로는 그만한다(root면 할 때마다 sudo 기록이 남는다)
-    const held = got.state === 'password' || (place.root && ++one.fails >= containerReattachTries)
+    if (got.state === 'failed') {
+      one.tried = reader
+      // 서버가 결과를 두는 시간이 지났으면 더 해도 알 수 없다
+      if (clock.now() - one.lostAt > containerDetachedKeepSec * 1000) {
+        one.cancel?.()
+        waiting.delete(key)
+        job.finish(undefined, place.root)
+        // 끝을 모른다고 화면에 보냈다. 다시 눌러 달라고 하지 않게
+        return { state: 'started' }
+      }
+    }
+    // 여러 번 안 되면 저절로는 그만한다(할 때마다 명령 기록이, root면 sudo 기록도 남는다)
+    const held = got.state === 'password' || ++one.fails >= containerReattachTries
     if (held) one.held = true
     else delete one.held
     job.lost(held ? 'password' : 'waiting')

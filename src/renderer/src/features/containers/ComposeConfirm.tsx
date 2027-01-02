@@ -4,7 +4,7 @@ import { revealed, revealedLine } from '../../../../shared/rules/text'
 import { upFlags, withOptions } from '../../../../shared/rules/upOptions'
 import { Checkbox } from '../../components/ui/Checkbox'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { changeSettings } from '../../stores/data'
+import { changeSettings, useData } from '../../stores/data'
 import { dialogName } from '../../lib/midName'
 import { Command } from './Command'
 import { cancelRedeploy, choose, confirmRedeploy, useCompose, verbOf } from './compose'
@@ -12,6 +12,7 @@ import { buildsText, composeGroups, objectMark, redeployRisk, tildeAll } from '.
 
 export function ComposeConfirm({ user }: { user: string }) {
   const asking = useCompose((s) => s.asking)
+  const confirms = useData((s) => s.settings?.confirm.composeRedeploy ?? true)
   if (!asking) return null
   const { plan, options, containers, unsaved } = asking
   const services = withOptions(plan.services, plan.builds ?? [], options)
@@ -76,7 +77,7 @@ export function ComposeConfirm({ user }: { user: string }) {
       }
       cancelLabel="취소"
       confirmLabel={verbOf(plan.fresh).name}
-      {...(!access && !plan.fresh && { dontAskLabel: '다음부터 묻지 않기' })}
+      {...(confirms && !access && !plan.fresh && { dontAskLabel: '다음부터 묻지 않기' })}
       onConfirm={(dontAsk) => {
         if (dontAsk) changeSettings(() => ({ confirm: { composeRedeploy: false } }))
         void confirmRedeploy(asking)

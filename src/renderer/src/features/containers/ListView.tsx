@@ -7,7 +7,7 @@ import { Tip } from '../../components/ui/Tip'
 import type { MenuEntry } from '../../components/ui/menuEntries'
 import type { ComposeStatus, Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
-import { Ellipsis, LoaderCircle } from 'lucide-react'
+import { ChevronDown, Ellipsis, LoaderCircle } from 'lucide-react'
 import { verbOf } from './compose'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { Mid } from '../../components/ui/Mid'
@@ -29,6 +29,8 @@ export interface StackCompose {
   /** 누를 수 없는 까닭 */
   off?: string
   onRedeploy?: () => void
+  /** 재배포 확인을 끈 사람이 옵션을 고르는 길 */
+  onChoose?: () => void
   onOpen: () => void
 }
 
@@ -70,6 +72,9 @@ export function StackHead({ stack, user, count, compose }: { stack: Stack; user:
             </Button>
           </span>
         </Tip>
+      )}
+      {compose?.onChoose && compose.status !== 'running' && (
+        <IconButton label="고르고 재배포" size="sm" className="-ml-1.5 flex-none" icon={<ChevronDown />} disabled={Boolean(compose.off) || compose.working} onClick={compose.onChoose} />
       )}
     </>
   )

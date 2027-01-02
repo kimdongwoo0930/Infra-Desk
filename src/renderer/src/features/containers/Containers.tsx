@@ -87,6 +87,7 @@ export function Containers({ server }: { server: Server }) {
   const working = useCompose((s) => s.working)
   const redeploys = view?.redeploys
   const runs = useCompose((s) => s.runs)
+  const confirms = useData((s) => s.settings?.confirm.composeRedeploy ?? true)
   const reviving = Boolean(useRevive((s) => s.open[server.id]))
   // 돌고 있거나 닫지 않은 것이 있으면(창을 새로 고친 뒤에도) 결과를 받는다
   const deploying = Object.keys(redeploys ?? {})
@@ -223,7 +224,7 @@ export function Containers({ server }: { server: Server }) {
     const differs = stack.differs && !stack.inexact
     if (!known && !status && !differs) return undefined
     const off = differs ? '서비스끼리 compose 파일이 달라요' : !connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : stack.containers.some((c) => busy?.[c.id]) ? '이 스택에 하는 중인 일이 있어요' : undefined
-    return { status, fresh: runs[runKey(server.id, project)]?.fresh, off, working: Boolean(working[runKey(server.id, project)]), ...((known || differs) && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
+    return { status, fresh: runs[runKey(server.id, project)]?.fresh, off, working: Boolean(working[runKey(server.id, project)]), ...((known || differs) && { onRedeploy: () => void redeploy(server.id, project, containers ?? []), ...(!confirms && { onChoose: () => void redeploy(server.id, project, containers ?? [], true) }) }), onOpen: () => openResult(server.id, project) }
   }
   const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu, compose }
 

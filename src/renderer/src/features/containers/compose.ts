@@ -170,8 +170,8 @@ export async function resumeRedeploy(serverId: string, project: string): Promise
 }
 
 /** [compose 재배포]: 라벨을 다시 읽고 확인한 뒤 묻는다 */
-export async function redeploy(serverId: string, project: string, containers: readonly Container[]): Promise<void> {
-  await check(serverId, { key: runKey(serverId, project), tag: tagOf(serverId, project), name: project, containers, ask: () => api.containers.composeCheck(serverId, project) })
+export async function redeploy(serverId: string, project: string, containers: readonly Container[], always = false): Promise<void> {
+  await check(serverId, { key: runKey(serverId, project), tag: tagOf(serverId, project), name: project, containers, always, ask: () => api.containers.composeCheck(serverId, project) })
 }
 
 /** [다시 켜기]의 줄(번호)이나 파일 트리에서 고른 파일(경로). name은 아직 스택 이름을 모를 때 부를 말 */
@@ -198,10 +198,12 @@ interface Checking {
   name: string
   fresh?: boolean
   containers: readonly Container[]
+  /** 설정을 껐어도 묻는다 */
+  always?: boolean
   ask: () => Promise<ComposeCheck>
 }
 
-async function check(serverId: string, { key, tag, name, fresh, containers, ask }: Checking): Promise<void> {
+async function check(serverId: string, { key, tag, name, fresh, containers, always, ask }: Checking): Promise<void> {
   if (useCompose.getState().working[key]) return
   listenCompose()
   // 누른 버튼은 확인하는 동안 꺼져 창이 포커스를 돌려줄 곳을 모른다
@@ -230,7 +232,7 @@ async function check(serverId: string, { key, tag, name, fresh, containers, ask 
     const { docs } = useDocs.getState()
     const unsaved = [...composeReads(plan.command, plan.project, containers)].filter((path) => docs[docKey(serverId, path)]?.dirty).map((path) => path.slice(path.lastIndexOf('/') + 1))
     // 컨테이너가 없는 것을 띄우는 것은 늘 묻는다. 재배포는 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없거나, 저장하지 않은 파일이 있으면 설정을 꺼도 묻는다
-    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || plan.writableBy || unsaved.length || options.pull || options.build) useCompose.setState({ asking: { serverId, plan, options, containers, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
+    if (always || plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || plan.writableBy || unsaved.length || options.pull || options.build) useCompose.setState({ asking: { serverId, plan, options, containers, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
     else await run(serverId, plan.project, plan.ticket)
   } finally {
     working(key, false)
