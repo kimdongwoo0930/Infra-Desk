@@ -186,11 +186,18 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     return path === undefined ? undefined : merged(id, mine!).files.find((row) => row.files[0] === path)?.entry
   }
 
+  /** [이미지 받기]: 번호의 줄(이미지, 지운 컨테이너)이 쓰는 이름 */
+  function imageAt(id: string, at: number): string | undefined {
+    const mine = of(id)
+    return mine && filled(id, mine, at)?.image
+  }
+
   return {
     list,
     target,
     form,
     start,
+    imageAt,
     /** 서버의 이미지를 읽는다. 읽는 중이면 그 답을 같이 받는다 */
     images(id: string): Promise<ImageList> {
       const mine = of(id)

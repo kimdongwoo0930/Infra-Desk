@@ -698,7 +698,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
      * 글 하나를 root로 띄워 출력을 흘려 받는다(compose 재배포의 따라 읽기). 비밀번호는 기억한 것만.
      * 통로(pipe)와 달리 잊는 때(잠금, 시간)에 닫지 않는다. attach는 시작한 그 자리에서 불려 채널의 'data'를 붙인다
      */
-    async follow<T>(server: Server, connection: VerifiedConnection, script: Script, attach: (channel: ClientChannel, rest: Buffer) => T, wanted: () => boolean = () => true): Promise<T> {
+    async follow<T>(server: Server, connection: VerifiedConnection, script: Script, attach: (channel: ClientChannel, rest: Buffer) => T, wanted: () => boolean = () => true, passive = false): Promise<T> {
       const grant = current(server)
       const copy = grant?.password && Buffer.from(grant.password)
       let started = ''
@@ -707,11 +707,13 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
           { target: targetOf(server, connection, { record: () => {} }), sudo, password: copy, allowed: () => wanted() && (!copy || grants.get(server.id) === grant), waitMs, noiseMaxBytes, script: (program, marks) => adminScript(program, marks, ((started = marks.started), script), 'user') },
           (channel, rest) => {
             const attached = attach(channel, rest)
-            channel.end(rootInput(started, script.script))
+            // 입력은 열어 둔다: 끝까지 받았다는 답을 보낸다(followCompose가 닫는다)
+            channel.write(rootInput(started, script.script, true))
             return attached
           }
         )
-        if (grant && grants.get(server.id) === grant) grant.used = Date.now()
+        // passive: 저절로 다시 붙은 것은 기억한 비밀번호의 쓴 때를 미루지 않는다
+        if (!passive && grant && grants.get(server.id) === grant) grant.used = Date.now()
         return value
       } catch (error) {
         if (error instanceof SudoError && error.kind === 'wrong' && grant && grants.get(server.id) === grant) forget(server.id)

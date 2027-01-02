@@ -1,5 +1,6 @@
 // compose 재배포의 판단. 서버가 준 글(거르지 않은 라벨)을 읽어 받지 않을 것을 가리고, 해시와 견줘 서비스마다
 // 어떻게 되는지 정한다. 순수한 함수만
+import { upFlags, type UpOptions } from '../../shared/rules/upOptions'
 import type { ComposeAction, ComposeRefusal, ComposeService } from '../../shared/models/containers'
 import { BEGIN, END } from '../commands/containers/common/frame'
 import { PROJECT, type ComposeStack } from '../commands/containers/common/compose'
@@ -153,6 +154,9 @@ export interface Hashes {
   unset?: string[]
   unsetMore?: true
   refused?: ComposeRefusal
+  /** build:가 있는 서비스 */
+  builds?: string[]
+  canPull?: true
   /** refused가 가리키는 자리 */
   at?: number
   depth?: number
@@ -165,14 +169,16 @@ export function readHashes(stdout: string): Hashes | undefined {
   const refused = refusalOf(lines)
   if (refused) return { home, ...refused }
   const at = lines.indexOf('hashes')
+  const builds = lines.slice(0, Math.max(0, at)).flatMap((line) => /^build ([A-Za-z0-9._-]{1,200})$/.exec(line)?.[1] ?? [])
+  const can = { ...(builds.length && { builds }), ...(lines.includes('canpull') && { canPull: true as const }) }
   const hashes = at < 0 ? [] : lines.slice(at + 1).filter((line) => /^[A-Za-z0-9._-]+ [0-9a-f]{64}$/.test(line))
   const unset = at < 0 ? [] : lines.slice(at + 1).flatMap((line) => /^unset ([A-Za-z_][A-Za-z0-9_]{0,63})$/.exec(line)?.[1] ?? [])
-  if (!hashes.length) return { home, ...(lines.includes('unreadable') && { unreadable: true as const }) }
-  return { home, lines: hashes, ...(unset.length && { unset: unset.slice(0, containerComposeVarsMax) }), ...(unset.length > containerComposeVarsMax && { unsetMore: true as const }) }
+  if (!hashes.length) return { home, ...can, ...(lines.includes('unreadable') && { unreadable: true as const }) }
+  return { home, ...can, lines: hashes, ...(unset.length && { unset: unset.slice(0, containerComposeVarsMax) }), ...(unset.length > containerComposeVarsMax && { unsetMore: true as const }) }
 }
 
 const LIVE: readonly string[] = ['running', 'restarting', 'paused']
-const ORDER: readonly ComposeAction[] = ['config', 'image', 'create', 'start', 'orphan', 'same', 'unknown']
+const ORDER: readonly ComposeAction[] = ['config', 'image', 'create', 'start', 'newer', 'orphan', 'same', 'unknown']
 
 /** hashes가 없으면(미리 볼 수 없음) 있는 서비스만, 모두 'unknown' */
 export function servicesOf(containers: readonly ComposeContainer[], hashes: readonly string[] | undefined): ComposeService[] {
@@ -196,7 +202,7 @@ export function servicesOf(containers: readonly ComposeContainer[], hashes: read
 const word = (path: string): string => (/^[A-Za-z0-9_@%+=:,./~-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`)
 
 /** 화면과 기록에 보이는 한 줄. 실제로 보내는 것과 같은 뜻 */
-export function commandOf({ project, workingDir, files, envFiles }: ComposeStack): string {
+export function commandOf({ project, workingDir, files, envFiles }: ComposeStack, options?: UpOptions): string {
   const own = files[0]!.slice(0, files[0]!.lastIndexOf('/')) || '/'
   return [
     'docker compose',
@@ -204,7 +210,7 @@ export function commandOf({ project, workingDir, files, envFiles }: ComposeStack
     ...(workingDir === own ? [] : [`--project-directory ${word(workingDir)}`]),
     ...files.map((file) => `-f ${word(file)}`),
     ...envFiles.map((file) => `--env-file ${word(file)}`),
-    'up -d'
+    `up -d${options ? upFlags(options) : ''}`
   ].join(' ')
 }
 

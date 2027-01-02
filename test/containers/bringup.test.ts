@@ -181,7 +181,8 @@ test('이름을 아는 파일은 묻지 않고, 파일 옆의 override는 docker
   const s = await ready(t)
   const known = s.plan(await s.redeploys.checkFile('a', { ...s.target, project: APP }))
   assert.equal(known.project, APP)
-  assert.ok(!s.docker.calls().some((call) => call.endsWith(' config')))
+  // `config`는 build: 서비스를 보려고 부른다. 이름을 묻는 것(-p 없이)은 없다
+  assert.ok(!s.docker.calls().some((call) => call.endsWith(' config') && !call.includes(' -p ')))
   const override = join(s.work, 'compose.override.yml')
   writeFileSync(override, 'services: {}\n', { mode: 0o644 })
   const found = s.plan(await s.redeploys.checkFile('a', { ...s.target, plain: true }))
@@ -195,7 +196,8 @@ test('도는 중에 끊겨도 서버에서 끝까지 띄운다', { skip }, async
   assert.deepEqual(await s.redeploys.start('a', APP, plan.ticket), { state: 'started' })
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   s.connection.close()
-  assert.equal((await s.ended()).status, 'unknown')
+  await until(() => s.redeploys.run('a', APP)?.lost === 'waiting', '끊긴 것을 몰라요')
+  assert.equal(s.redeploys.run('a', APP)?.status, 'running')
   await until(() => existsSync(join(s.docker.top, 'box/up-done')), '서버에서 끝까지 하지 않았어요')
 })
 

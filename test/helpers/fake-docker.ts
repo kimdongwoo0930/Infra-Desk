@@ -33,6 +33,7 @@ case $1 in
         # 진짜의 config는 파일의 비밀값까지 찍는다
         echo 'SECRET-ERROR DB_PASSWORD=hunter2' >&2
         if has config; then cat "$box/config"; else exit 1; fi ;;
+      *' up --help ') if ! has no-pull; then echo '      --pull string   Pull image before running'; fi ;;
       *' up -d '*)
         # 이 up을 돌리는 글. 시험이 자기가 만든 임시 폴더만 세는 데 쓴다
         ps -ww -o args= -p "$PPID" >> "$box/up-parent"
@@ -44,6 +45,14 @@ case $1 in
         echo done >> "$box/up-done"
         if has up-rc; then exit "$(cat "$box/up-rc")"; fi ;;
     esac ;;
+  pull)
+    # 받기. 불린 이름과 환경을 남긴다
+    echo "$2" >> "$box/pulls"; env | sort > "$box/pull-env"
+    echo 'abc123: Pulling fs layer'
+    if has pull-sleep; then sleep "$(cat "$box/pull-sleep")"; fi
+    echo done >> "$box/pull-done"
+    if has pull-err; then cat "$box/pull-err" >&2; exit 1; fi
+    echo "Status: Downloaded newer image for $2" ;;
   version)
     if has denied && [ -z "\${IDR_FAKE_ROOT:-}" ]; then echo 'SECRET-ERROR permission denied while trying to connect to the docker API' >&2; exit 1; fi
     if has error; then cat "$box/error" >&2; exit 1; fi

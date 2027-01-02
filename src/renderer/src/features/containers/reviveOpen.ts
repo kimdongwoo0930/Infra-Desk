@@ -139,6 +139,16 @@ export async function openForm(serverId: string, at: number, from: RunForm['from
   }
 }
 
+/** 받기가 끝났다. 그 이미지의 칸이 열려 있으면 확인을 다시 읽는다(채운 칸은 그대로). 칸을 보고 있으면 true */
+export async function recheckForm(serverId: string, image: string): Promise<boolean> {
+  const form = formOf(serverId)
+  if (!form || form.draft.image !== image) return false
+  const got = await api.containers.reviveForm(serverId, form.draft.at)
+  const here = formOf(serverId)
+  if (got.state === 'ok' && here && here.draft === form.draft) setForm(serverId, { ...here, draft: { ...here.draft, check: got.draft.check } })
+  return here !== undefined && watching(serverId)
+}
+
 /** 그 서버의 [다시 켜기]를 보고 있다 */
 function watching(serverId: string): boolean {
   const { view, tabs } = useUi.getState()

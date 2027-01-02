@@ -1,5 +1,5 @@
 // [다시 켜기]: 앱에서 지운 컨테이너와 서버의 compose 파일. 고르면 확인 창을 띄운다
-import { ArrowLeft, Ellipsis, LoaderCircle } from 'lucide-react'
+import { ArrowLeft, Ellipsis, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { Server } from '../../../../shared/models'
 import type { ContainersView, ImageRow, ReviveFile, ReviveRemoved, ReviveRun } from '../../../../shared/models/containers'
@@ -16,9 +16,10 @@ import { fileTabsMax } from '../../../../shared/config/limits'
 import { notify } from '../../stores/notices'
 import { openFile } from '../../stores/ui'
 import { bringKey, bringUp, openResult, runKey, useCompose, verbOf } from './compose'
+import { listenPulls, loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
 import { closeRevive, findRevive, openForm, reloadRevive, useRevive } from './reviveOpen'
 import { RunForm } from './RunForm'
-import { madeAgo, removedWhen, retryFind, reviveRow, tilde, usedByText } from './rules'
+import { LOST_WORDS, madeAgo, removedWhen, retryFind, reviveRow, tilde, usedByText } from './rules'
 import { size } from '../../lib/format'
 
 const ROW = 'grid min-h-12 grid-cols-[minmax(0,1fr)_auto_minmax(72px,auto)_28px] items-center gap-3 border-t border-line py-1 pr-3 pl-4'
@@ -41,6 +42,10 @@ function List({ server, view, off }: Props) {
   const list = useRevive((s) => s.lists[server.id])
   const searching = Boolean(useRevive((s) => s.searching[server.id]))
   const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    listenPulls()
+    void loadPulls(server.id)
+  }, [server.id])
   useEffect(() => {
     // 메뉴가 닫히며 포커스를 돌려줄 곳을 찾은 뒤에
     const timer = setTimeout(() => title.current?.focus(), 50)
@@ -208,14 +213,32 @@ function Run({ server, off, row, now, forget }: { server: Server; off: string | 
 function Image({ server, off, row, now }: { server: Server; off: string | undefined; row: ImageRow; now: number }) {
   const facts = [size(row.size), row.createdAt !== undefined && madeAgo(row.createdAt, now)].filter(Boolean).join(' · ')
   const used = usedByText(row.usedBy)
+  const pull = usePulls((s) => s.runs[pullKey(server.id, row.name)])
+  const starting = Boolean(usePulls((s) => s.starting[pullKey(server.id, row.name)]))
+  const pulling = starting || pull?.status === 'running'
   return (
     <li className={ROW}>
       <Label name={row.name} path={facts} all={facts} />
-      <span title={row.usedBy.map(revealed).join('\n') || undefined} className="max-w-48 truncate text-small text-ink-secondary">
-        {revealed(used)}
-      </span>
-      <Open server={server} off={off} at={row.at} from="image" name={row.name} label="띄우기" />
-      <span />
+      {pulling ? (
+        <Tip text={pull?.lost ? LOST_WORDS : pull?.line && revealed(pull.line)}>
+          <span tabIndex={0} role="status" className="flex items-center gap-1.5 text-small whitespace-nowrap text-ink-secondary">
+            {pull?.lost ? <TriangleAlert aria-hidden="true" className="size-4 text-warning" /> : <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
+            {pull?.lost ? '연결 끊김' : '받는 중'}
+          </span>
+        </Tip>
+      ) : (
+        <span title={row.usedBy.map(revealed).join('\n') || undefined} className="max-w-48 truncate text-small text-ink-secondary">
+          {revealed(used)}
+        </span>
+      )}
+      {pull?.lost === 'password' ? (
+        <Button size="sm" onClick={() => void resumePull(server.id, row.name)}>
+          결과 보기
+        </Button>
+      ) : (
+        <Open server={server} off={off} at={row.at} from="image" name={row.name} label="띄우기" />
+      )}
+      <More name={row.name} entries={[{ ...item('새로 받기', () => void startPull(server.id, row.at, row.name)), ...((off || pulling) && { disabled: true, tip: off ?? '받는 중이에요' }) }]} />
     </li>
   )
 }

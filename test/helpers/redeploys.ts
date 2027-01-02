@@ -10,6 +10,6 @@ export function remembering(made: Redeploys) {
       if (got.state === 'ok') tickets.set(project, got.plan.ticket)
       return got
     },
-    start: (id: string, project: string) => made.start(id, project, tickets.get(project) ?? '')
+    start: (id: string, project: string, options?: Parameters<Redeploys['start']>[3]) => made.start(id, project, tickets.get(project) ?? '', options)
   }
 }

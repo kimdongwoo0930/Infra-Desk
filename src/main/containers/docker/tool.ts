@@ -1,3 +1,5 @@
+import { reattachScript } from '../../commands/containers/common/detach'
+import { pullScript } from '../../commands/containers/common/pull'
 import { containerChangeScript, readChange } from '../../commands/containers/common/change'
 import { composeFilesScript, composeHashScript, composeInspectScript, composeNameScript, composeUpScript } from '../../commands/containers/common/compose'
 import { containerEnvScript } from '../../commands/containers/common/env'
@@ -30,6 +32,8 @@ export const docker: ContainerTool = {
   composeFiles: composeFilesScript,
   composeHash: composeHashScript,
   composeUp: composeUpScript,
+  pull: pullScript,
+  reattach: reattachScript,
   composeName: composeNameScript,
   images: imageListScript,
   readImages,

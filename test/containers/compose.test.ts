@@ -96,7 +96,9 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   const marks: (ComposeStatus | undefined)[] = []
   const sent: ComposeRun[] = []
   const reader = timeoutMs ? { ...s.reader, composeUp: (request: Parameters<typeof s.reader.composeUp>[0], output: (chunk: Buffer) => void) => s.reader.composeUp(request, output, timeoutMs) } : s.reader
-  const watch = { compose: () => reader, busyIn: () => false, mark: (_: string, __: string, status: ComposeStatus | undefined) => void marks.push(status), view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  /** 끊긴 뒤에 바꿔 끼운다. 없으면 아직 붙지 않은 것 */
+  const live: { reader: typeof reader | undefined } = { reader }
+  const watch = { compose: () => live.reader, busyIn: () => false, mark: (_: string, __: string, status: ComposeStatus | undefined) => void marks.push(status), view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
   const server = { key: 'one' }
   const time = { ahead: 0 }
   const clock = { now: Date.now, mono: () => performance.now() + time.ahead, after: (ms: number, work: () => void) => { const timer = setTimeout(work, ms); return () => clearTimeout(timer) } }
@@ -112,7 +114,7 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   // 이 시험의 up이 쓴 폴더 중 남은 것. /tmp를 통째로 세면 나란히 도는 시험의 것이 섞인다
   const parents = join(s.docker.top, 'box/up-parent')
   const left = (): string[] => [...new Set((existsSync(parents) ? readFileSync(parents, 'utf8') : '').match(/infradesk-compose\.[A-Za-z0-9]+/g))].filter((name) => existsSync(join('/tmp', name)))
-  return { ...s, work, file, inspected, redeploys, made, server, time, marks, sent, ups, upDone, ended, left }
+  return { ...s, live, work, file, inspected, redeploys, made, server, time, marks, sent, ups, upDone, ended, left }
 }
 
 for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
@@ -196,8 +198,8 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     assert.equal(s.upDone(), false)
     s.connection.close()
-    const cut = await s.ended()
-    assert.deepEqual([cut.status, cut.unseen], ['unknown', undefined])
+    await until(() => s.redeploys.run('a', APP)?.lost === 'waiting', '끊긴 것을 몰라요')
+    assert.equal(s.redeploys.run('a', APP)?.status, 'running')
     await until(s.upDone, '서버의 일이 멈췄어요')
     assert.equal(s.ups().length, 1)
     await until(() => s.left().length === 0, `남았어요: ${s.left().join()}`)
@@ -256,6 +258,83 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.deepEqual(readdirSync(dir).sort(), ['out', 'rc', 'rc.tmp'])
   })
 }
+
+for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
+  test(`${name}: 끊긴 뒤 다시 붙으면 남은 출력과 결과를 이어 본다`, { skip }, async (t) => {
+    const s = await ready(t, { denied })
+    s.docker.put('up-sleep', '2')
+    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await s.redeploys.start('a', APP)
+    await until(() => s.ups().length === 1, '시작하지 않았어요')
+    s.connection.close()
+    s.live.reader = undefined
+    await until(() => s.redeploys.run('a', APP)?.lost === 'waiting', '끊긴 것을 몰라요')
+    // 아직 붙지 않았으면 그대로
+    s.redeploys.sync()
+    assert.equal(s.redeploys.run('a', APP)?.lost, 'waiting')
+    s.live.reader = await s.reconnect()
+    s.redeploys.sync()
+    const run = await s.ended()
+    assert.deepEqual([run.status, run.lost], ['done', undefined], JSON.stringify(run))
+    // 처음부터 다시 읽어도 겹치지 않는다
+    assert.deepEqual(run.lines, ['Container app-web-1  Recreate', 'Container app-web-1  Started'])
+    assert.equal(s.ups().length, 1)
+    await until(() => s.left().length === 0, `남았어요: ${s.left().join()}`)
+    assert.doesNotMatch(JSON.stringify([s.logged, run, s.sent]), /hunter2|sudo-pass/)
+  })
+}
+
+test('서버의 주소·계정·호스트 키가 달라졌으면 이어 붙지 않는다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('up-sleep', '1')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
+  await until(() => s.ups().length === 1, '시작하지 않았어요')
+  s.connection.close()
+  await until(() => s.redeploys.run('a', APP)?.lost === 'waiting', '끊긴 것을 몰라요')
+  s.live.reader = await s.reconnect()
+  s.server.key = 'two'
+  const before = s.docker.calls().length
+  s.redeploys.sync()
+  assert.equal((await s.ended()).status, 'unknown')
+  assert.equal(s.docker.calls().length, before)
+})
+
+test('서버의 결과가 지워진 뒤에 붙으면 끝을 모른다', { skip }, async (t) => {
+  const s = await ready(t)
+  s.docker.put('up-sleep', '1')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
+  await until(() => s.ups().length === 1, '시작하지 않았어요')
+  s.connection.close()
+  await until(() => s.left().length === 0, '결과를 지우지 않았어요')
+  s.live.reader = await s.reconnect()
+  s.redeploys.sync()
+  const run = await s.ended()
+  assert.deepEqual([run.status, run.lost], ['unknown', undefined], JSON.stringify(run))
+})
+
+test('sudo: 비밀번호를 잊었으면 저절로 묻지 않고, 다시 넣은 뒤 [결과 보기]로 이어 본다', { skip }, async (t) => {
+  const s = await ready(t, { denied: true, mode: 'password' })
+  assert.equal((await s.reader.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
+  s.docker.put('up-sleep', '1')
+  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await s.redeploys.start('a', APP)
+  await until(() => s.ups().length === 1, '시작하지 않았어요')
+  s.connection.close()
+  s.admin.forgetAll()
+  await until(() => s.redeploys.run('a', APP)?.lost === 'waiting', '끊긴 것을 몰라요')
+  const again = await s.reconnect()
+  s.live.reader = again
+  s.redeploys.sync()
+  await until(() => s.redeploys.run('a', APP)?.lost === 'password', '비밀번호가 필요한 것을 몰라요')
+  assert.deepEqual(await s.redeploys.resume('a', APP), { state: 'password' })
+  assert.equal((await again.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
+  assert.deepEqual(await s.redeploys.resume('a', APP), { state: 'started' })
+  const run = await s.ended()
+  assert.equal(run.status, 'done', JSON.stringify(run))
+  assert.doesNotMatch(JSON.stringify([s.logged, run, s.sent]), /sudo-pass/)
+})
 
 test('오래 걸리면 끝을 모른다고 하고 서버의 일은 간다', { skip }, async (t) => {
   const s = await ready(t, { timeoutMs: 700 })

@@ -28,13 +28,17 @@ type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: numb
 export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, recording, home, ...more }: Options = {}) {
   const docker = fakeDocker()
   const server = await practiceSshd(t, { ...(home && { home }) })
-  const socket = connect(server.port, '127.0.0.1')
-  await new Promise((resolve) => socket.once('connect', resolve))
-  const opened = await openVerified({ socket, username: userInfo().username, algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(5000) })
-  assert.ok(opened.ok)
-  t.after(() => opened.connection.close())
-  const key = ssh2.utils.parseKey(server.key.private) as ssh2.ParsedKey
-  assert.ok((await opened.connection.login({ want: 'publickey', provide: async () => ({ type: 'publickey', key }), signal: AbortSignal.timeout(5000) })).ok)
+  const dial = async () => {
+    const socket = connect(server.port, '127.0.0.1')
+    await new Promise((resolve) => socket.once('connect', resolve))
+    const opened = await openVerified({ socket, username: userInfo().username, algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(5000) })
+    assert.ok(opened.ok)
+    t.after(() => opened.connection.close())
+    const key = ssh2.utils.parseKey(server.key.private) as ssh2.ParsedKey
+    assert.ok((await opened.connection.login({ want: 'publickey', provide: async () => ({ type: 'publickey', key }), signal: AbortSignal.timeout(5000) })).ok)
+    return opened.connection
+  }
+  const connection = await dial()
 
   const sudo = fakeSudo(mode)
   // 가짜 sudo 뒤에서는 가짜 id가 0이라고 답한다. 가짜 sudo는 권한을 올리지 않는다. pid는 exec를 지나도 같아서 root의 글의 것이다
@@ -45,11 +49,17 @@ export async function setup(t: TestContext, { mode = 'password', admin: adminOpt
   const admin = createAdmin({ sudo: raised, log, waitMs: 5000, ...adminOptions })
   t.after(() => admin.forgetAll())
   const saved = { id: 'a', name: 'practice', host: '127.0.0.1', port: server.port, user: userInfo().username } as Server
-  const reader = createContainerReader({ server: saved, connection: opened.connection, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...(recording && { record: log }), ...(now && { rest: createRest(now) }), ...more })
-  t.after(() => reader.close())
+  const reading = (over: typeof connection) => {
+    const made = createContainerReader({ server: saved, connection: over, places: { ...docker.places, ...(limitSec && { limitSec }), ...(timeout && { timeout }) }, admin, log: failuresOnly(log), ...(recording && { record: log }), ...(now && { rest: createRest(now) }), ...more })
+    t.after(() => made.close())
+    return made
+  }
+  const reader = reading(connection)
+  /** 끊긴 뒤에 다시 붙은 것 */
+  const reconnect = async () => reading(await dial())
   /** root의 글을 띄운 횟수만큼의 pid */
   const launched = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
-  return { docker, sudo, reader, logged, admin, server: saved, connection: opened.connection, launched }
+  return { docker, sudo, reader, logged, admin, server: saved, connection, launched, reconnect }
 }
 
 export const listed = (docker: ReturnType<typeof fakeDocker>, ...lines: string[]): void => {

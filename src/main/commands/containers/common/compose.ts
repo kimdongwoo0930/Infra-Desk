@@ -1,12 +1,13 @@
 // compose 재배포의 글. 누를 때 라벨을 거르지 않고 다시 읽고(inspect), 파일을 확인하고(files), 일반 권한으로 해시를
 // 구하고(hash), 확인한 뒤에 `up -d`를 돌린다(up). 라벨에서 온 값은 모두 shQuoted로만 넣는다.
 // compose의 `config`는 비밀값이 든 전체를 찍을 수 있어서 `--hash`의 줄만 받고, 오류 글은 받지 않는다
-import { randomBytes } from 'node:crypto'
-import { containerComposeKeepSec, containerComposeVarsMax, containersMax } from '../../../config/containers'
+import { containerComposeVarsMax, containersMax } from '../../../config/containers'
 import { OVERRIDE_NAMES } from '../../../../shared/rules/composeNames'
 import { shQuoted } from '../../quote'
+import { upFlags, type UpOptions } from '../../../../shared/rules/upOptions'
 import type { Script } from '../../run'
 import type { DockerPlaces } from '../places'
+import { keepInput, newMark, say as said, startDetached } from './detach'
 import { FAILED, scriptOf, setup, trusted, use } from './frame'
 
 const label = (key: string): string => `{{json (index .Config.Labels "com.docker.compose.${key}")}}`
@@ -149,7 +150,9 @@ function checks(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed): str
   const dirAt = files.length + envFiles.length
   /** 새로 띄우는 것: 남의 것이면 owner, 내 것인데 남이 고칠 수 있으면 unsafe */
   const strict = (check: 'mine' | 'folder', path: string, at: string | number): string => `${check} ${path} || { b=$bad; if ${check}_any ${path}; then echo unsafe ${at} $b; else echo owner ${at} $bad; fi; return 1; }`
-  const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
+  const pluginsNamed = (name: string): string => (places.plugins ?? []).map((dir) => shQuoted(`${dir}/${name}`)).join(' ')
+  const plugins = pluginsNamed('docker-compose')
+  const buildx = pluginsNamed('docker-buildx')
   return [
     'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
     ...OWN_GROUP,
@@ -193,7 +196,26 @@ function checks(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed): str
     plugins ? `for f in ${plugins}; do [ -e "$f" ] && { p=$f; break; }; done` : ':',
     '[ -n "$p" ] || { echo nocompose; return 1; }',
     'trusted "$p" || { echo unsafe; return 1; }',
+    // compose가 빌드할 때 부른다. 있으면 같이 본다
+    ...(buildx ? ['p=', `for f in ${buildx}; do [ -e "$f" ] && { p=$f; break; }; done`, '[ -z "$p" ] || trusted "$p" || { echo unsafe; return 1; }'] : []),
     '}'
+  ]
+}
+
+/**
+ * "$@"를 비운 환경의 docker 명령으로 둔다($d, $h, $home). 일반 권한이면 docker를 찾는 곳을 PATH 뒤에 붙인다:
+ * ~/.docker/config.json의 credsStore가 부르는 docker-credential-…이 거기 있다. root는 믿는 자리만
+ */
+export function cleanWords(places: DockerPlaces): string[] {
+  const keep = (places.keep ?? []).map((name) => `\${${name}:+"${name}=$${name}"}`).join(' ')
+  const more = places.dirs.map((dir) => (dir.startsWith('~/') ? `":$home"${shQuoted(dir.slice(1))}` : `:${shQuoted(dir)}`)).join('')
+  return [
+    'u=${SUDO_USER:-$(id -un)}',
+    'pth=/usr/bin:/bin:/usr/sbin:/sbin',
+    `[ -n "$root" ] || pth="$pth"${more}`,
+    `set -- env -i "HOME=$home" "USER=$u" "LOGNAME=$u" "PATH=$pth" LC_ALL=C ${keep}`,
+    '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none',
+    'set -- "$@" "$d" -H "$h"'
   ]
 }
 
@@ -202,14 +224,7 @@ function composeWords(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed
   const { workingDir, files, envFiles } = stack
   // 이름을 묻을 때는 -p를 주지 않아야 compose가 파일과 폴더에서 정한다
   const named = 'project' in stack ? ` -p ${shQuoted(stack.project)}` : ''
-  const keep = (places.keep ?? []).map((name) => `\${${name}:+"${name}=$${name}"}`).join(' ')
-  const words = [
-    'u=${SUDO_USER:-$(id -un)}',
-    `set -- env -i "HOME=$home" "USER=$u" "LOGNAME=$u" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C ${keep}`,
-    '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none',
-    `set -- "$@" "$d" -H "$h" compose --ansi never --progress plain${named} --project-directory ${shQuoted(workingDir)}${files.map((f) => ` -f ${shQuoted(f)}`).join('')}${envFiles.map((f) => ` --env-file ${shQuoted(f)}`).join('')}`
-  ]
-  return words
+  return [...cleanWords(places), `set -- "$@" compose --ansi never --progress plain${named} --project-directory ${shQuoted(workingDir)}${files.map((f) => ` -f ${shQuoted(f)}`).join('')}${envFiles.map((f) => ` --env-file ${shQuoted(f)}`).join('')}`]
 }
 
 const HASH_LINES = `grep -E '^[A-Za-z0-9._-]+ [0-9a-f]{64}$' | sort`
@@ -227,6 +242,9 @@ const COMMANDS = `if [ -d /proc/self ]; then ( set +f; for f in /proc/[0-9]*/cmd
 /** 우리 project의 compose가 서버에서 아직 도는지. 끝난 뒤 지우기를 기다리는 셸(infradesk-compose.)은 아니다 */
 const alive = (project: string): string =>
   `{ ${COMMANDS}; } 2>/dev/null | grep -F -e ${shQuoted(`compose --ansi never --progress plain -p ${project} `)} | grep -F -e ' up -d' | grep -v -F -e infradesk-compose. >/dev/null`
+
+/** `config`의 정리된 글에서 build:가 있는 서비스의 이름만. 나머지에는 비밀값이 있어 내보내지 않는다 */
+const BUILDS = `awk '/^[^ ]/{on=($0=="services:");next} on&&/^  [^ ]/{name=$1;sub(/:$/,"",name);next} on&&/^    build:/{if(name~/^[A-Za-z0-9._-]+$/)print "build " name}'`
 
 const VERSION = 'v=$(env -i PATH=/usr/bin:/bin ${root:+DOCKER_CONFIG=/var/empty/infradesk-none} HOME="$HOME" "$d" compose version --short 2>/dev/null </dev/null)'
 
@@ -301,17 +319,19 @@ export function composeHashScript(docker: string, host: string, places: DockerPl
       'home=$HOME',
       'printf \'home %s\\n\' "$home"',
       `if [ -n "$d" ] && { ${stack.owned ? 'checked' : '[ -z "$root" ] || checked'}; }; then`,
+      ...composeWords(places, stack),
+      // 파일을 읽지 않고 알 수 있다
+      `limited "$@" up --help 2>/dev/null </dev/null | grep -q -e '--pull ' && echo canpull`,
       'read_all=1',
       `for f in ${[...stack.files, ...stack.envFiles].map(shQuoted).join(' ')}; do [ -r "$f" ] || read_all=; done`,
       'if [ -z "$read_all" ]; then echo unreadable; else',
-      ...composeWords(places, stack),
       HASHES,
       // 두 글을 한 번에 받아 정한 모양의 줄과 이름만 내보낸다
       `all=$(limited "$@" config --hash '*' 2>&1 </dev/null)`,
       `out=$(printf '%s\\n' "$all" | ${HASH_LINES})`,
       `vars=$(printf '%s\\n' "$all" | ${UNSET})`,
       'all=',
-      'if [ -n "$out" ]; then echo hashes; printf \'%s\\n\' "$out"; for v in $vars; do echo "unset $v"; done; else echo failed; fi',
+      `if [ -n "$out" ]; then limited "$@" config 2>/dev/null </dev/null | ${BUILDS}; echo hashes; printf '%s\\n' "$out"; for v in $vars; do echo "unset $v"; done; else echo failed; fi`,
       'fi',
       'fi'
     ]),
@@ -326,6 +346,10 @@ export interface ComposeUpRequest {
   home: string
   /** 확인 창에 보인 해시("서비스 해시" 줄, 차례대로). 미리 볼 수 없었으면 없다 */
   expected?: string
+  /** 확인 창의 체크 */
+  options?: UpOptions
+  /** root로 돌린다(답을 받는 자리가 다르다) */
+  root?: boolean
 }
 
 export interface ComposeUp {
@@ -333,39 +357,6 @@ export interface ComposeUp {
   /** 답의 표시. 출력이 흉내 낼 수 없게 난수 */
   mark: string
 }
-
-/**
- * 서버에 남아 끝까지 도는 일. 연결이 끊겨도 반쯤 다시 만든 채 멈추지 않게 하려는 것이라, 컨테이너 셸의 지켜보기(남으면 안 되는 것)와
- * 반대다. 출력은 mktemp가 만든 나만 읽는 폴더($1)에 두고, 끝나면 종료 코드를 남긴 뒤 $2초 뒤에 지운다(따라 읽는 쪽이 먼저 지운다).
- * 폴더에는 들어가서 상대 이름으로만 쓴다. root로 도는 동안 그 이름이 남의 폴더로 바뀌어도 따라가지 않는다.
- * compose는 원래 있던 폴더에서 돈다
- */
-const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; w=$PWD; cd "$d" || exit 1; (cd "$w" 2>/dev/null || cd /; exec "$@") >out 2>&1 </dev/null; echo $? >rc.tmp; mv rc.tmp rc; sleep "$k"; rm -f out rc; cd /; rmdir "$d" 2>/dev/null`
-
-const FOLLOW_CHUNK = 256 * 1024
-
-/**
- * 출력 파일의 늘어난 것을 보내고, 끝났으면 종료 코드를 알리고 지운다. 지우는 것은 그 일이 끝난 것(종료 코드나 죽음)을
- * 본 뒤에만: 도는 중에 지우면 같은 이름을 남이 다시 만들 수 있다
- */
-const follow = (mark: string): string[] => [
-  'cd "$dir" || exit 1',
-  'n=0; done_=; rc=',
-  'while :; do',
-  // 종료 코드는 본 그때 읽어 둔다. 보낼 것이 밀리면 그사이 지워질 수 있다
-  '[ -n "$done_" ] || { [ -f rc ] && { done_=1; rc=$(cat rc 2>/dev/null); }; }',
-  'size=$(wc -c 2>/dev/null <out) || size=$n',
-  'size=$((size+0))',
-  // 한 번에 조금씩 보내고 사이에 끝났는지 본다
-  `if [ "$size" -gt "$n" ]; then len=$((size-n)); more=; [ "$len" -le ${FOLLOW_CHUNK} ] || { len=${FOLLOW_CHUNK}; more=1; }; tail -c +$((n+1)) out | head -c "$len" || { [ -n "$done_" ] || exit 1; break; }; n=$((n+len)); [ -z "$more" ] || continue; fi`,
-  '[ -z "$done_" ] || break',
-  // 종료 코드를 남기지 못하고 죽었으면 기다리지 않는다
-  '[ -n "$done_" ] || kill -0 "$job" 2>/dev/null || [ -f rc ] || break',
-  'sleep 1',
-  'done',
-  'rm -f out rc; cd /; rmdir "$dir" 2>/dev/null',
-  `printf '\\n%s done %s\\n' ${shQuoted(mark)} "$rc"`
-]
 
 /** 그 project의 컨테이너가 이미 있으면 모두 같은 기본 파일로 만든 것이어야 한다 */
 function others({ project, files }: ComposeStack): string[] {
@@ -383,11 +374,11 @@ function others({ project, files }: ComposeStack): string[] {
   ]
 }
 
-export function composeUpScript(docker: string, host: string, places: DockerPlaces, { stack, home, expected }: ComposeUpRequest): ComposeUp {
+export function composeUpScript(docker: string, host: string, places: DockerPlaces, { stack, home, expected, options, root = false }: ComposeUpRequest): ComposeUp {
   checkStack(stack)
   if (!home.startsWith('/') || /[\x00-\x1f\x7f]/.test(home)) throw new TypeError('홈 폴더가 아니에요')
-  const mark = `@@infradesk:${randomBytes(12).toString('hex')}`
-  const say = (word: string): string => `printf '%s %s\\n' ${shQuoted(mark)} ${word}`
+  const mark = newMark()
+  const say = (word: string): string => said(mark, word)
   return {
     mark,
     script: {
@@ -400,6 +391,7 @@ export function composeUpScript(docker: string, host: string, places: DockerPlac
           HASHES,
           ...(stack.owned ? others(stack) : []),
           `home=${shQuoted(home)}`,
+          ...keepInput(root),
           'up() {',
           `[ -n "$d" ] || { ${say('untrusted')}; return; }`,
           // checked가 적는 까닭 낱말을 표시 뒤에
@@ -407,13 +399,8 @@ export function composeUpScript(docker: string, host: string, places: DockerPlac
           ...(stack.owned ? [] : [`[ -n "$(limited "$d" -H "$h" ps -aq --filter ${shQuoted(`label=com.docker.compose.project=${stack.project}`)} 2>/dev/null </dev/null)" ] || { ${say('emptied')}; return; }`]),
           ...composeWords(places, stack),
           ...(expected === undefined ? [] : [`[ "$(hashes "$@")" = ${shQuoted(expected)} ] || { ${say('changed')}; return; }`]),
-          `dir=$(mktemp -d /tmp/infradesk-compose.XXXXXX) || { ${say('notemp')}; return; }`,
           // 확인한 뒤에 같은 이름의 다른 스택이 생겼으면 그 컨테이너를 바꾸게 된다
-          ...(stack.owned ? [`why=$(others) || { rmdir "$dir"; ${say('"$why"')}; return; }`] : []),
-          's=; n=; if command -v setsid >/dev/null 2>&1; then s=setsid; else n=nohup; fi',
-          `$s $n /bin/sh -c ${shQuoted(DETACHED)} idr "$dir" ${places.keepSec ?? containerComposeKeepSec} "$@" up -d </dev/null >/dev/null 2>&1 & job=$!`,
-          say('run'),
-          ...follow(mark),
+          ...startDetached(places, 'compose', mark, ` up -d${options ? upFlags(options) : ''}`, stack.owned ? [`why=$(others) || { rmdir "$dir"; ${say('"$why"')}; return; }`] : []),
           '}',
           'up'
         ].join('\n') + '\n',

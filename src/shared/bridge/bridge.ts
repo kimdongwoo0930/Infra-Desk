@@ -1,4 +1,5 @@
 // preload가 화면에 여는 것. Node나 브라우저 API를 쓰지 않는다
+import type { UpOptions } from '../rules/upOptions'
 import type { DataUsage, Problem } from '../models/app'
 import type { ConnectionCheck } from '../models/check'
 import type { FileList, FileState, OpenedFile, PasteLook, PasteMode, Removed, RemoveCount, RemoveLook, Renamed, SaveOutcome, SudoAsks } from '../models/files'
@@ -8,7 +9,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, RunOpened, RunResult, RunSpec, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, RunOpened, RunResult, RunSpec, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -106,6 +107,10 @@ export const INVOKE = {
   containersComposeCheck: 'containers:compose-check',
   containersComposeStart: 'containers:compose-start',
   containersComposeRun: 'containers:compose-run',
+  containersComposeResume: 'containers:compose-resume',
+  containersPullStart: 'containers:pull-start',
+  containersPullList: 'containers:pull-list',
+  containersPullResume: 'containers:pull-resume',
   containersComposeDismiss: 'containers:compose-dismiss',
   containersComposeCheckFile: 'containers:compose-check-file',
   containersComposeCheckPath: 'containers:compose-check-path',
@@ -188,6 +193,7 @@ export const EVENTS = {
   containersChanged: 'containers:changed',
   containersLog: 'containers:log',
   containersCompose: 'containers:compose',
+  containersPull: 'containers:pull',
   containersLocked: 'containers:locked',
   containersEnvCleared: 'containers:env-cleared',
   settingsChanged: 'settings:changed',
@@ -416,7 +422,12 @@ export interface ContainersBridge {
   /** 파일 트리의 [compose로 띄우기]. 경로는 main이 다시 확인한다 */
   composeCheckPath(serverId: string, path: string): Promise<ComposeCheck>
   /** 방금 확인한 것을 돌린다 */
-  composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
+  composeStart(serverId: string, project: string, ticket: string, options: UpOptions): Promise<ComposeStarted>
+  composeResume(serverId: string, project: string): Promise<Resumed>
+  pullStart(serverId: string, at: number): Promise<PullStarted>
+  pullList(serverId: string): Promise<PullRun[]>
+  pullResume(serverId: string, image: string): Promise<Resumed>
+  onPull(cb: (changed: { id: string; run: PullRun }) => void): Unsubscribe
   composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
   /** 끝난 결과를 닫는다 */
   composeDismiss(serverId: string, project: string): Promise<void>

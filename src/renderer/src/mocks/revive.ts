@@ -3,10 +3,10 @@
 // 칸: uptime-kuma(같은 이름, 없는 볼륨, 채우지 못하는 것), legacy-api(0.0.6의 기록), gone-image(이미지 없음).
 // 호스트 포트 80은 겹쳐 실패하고, 이름에 crash가 있으면 바로 꺼진다
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import type { ComposeCheck, ImageList, ReviveFile, ReviveList, ReviveRemoved, ReviveRun, RunDraft } from '../../../shared/models/containers'
+import type { ComposeCheck, ImageList, PullRun, ReviveFile, ReviveList, ReviveRemoved, ReviveRun, RunDraft } from '../../../shared/models/containers'
 import { containerId, mockCreated } from './containers'
 
-type Api = Pick<InfraDeskApi['containers'], 'composeCheckFile' | 'composeCheckPath' | 'reviveList' | 'reviveFind' | 'reviveForget' | 'reviveImages' | 'reviveForm' | 'reviveRun' | 'onLocked'>
+type Api = Pick<InfraDeskApi['containers'], 'composeCheckFile' | 'composeCheckPath' | 'reviveList' | 'reviveFind' | 'reviveForget' | 'reviveImages' | 'reviveForm' | 'reviveRun' | 'onLocked' | 'pullStart' | 'pullList' | 'pullResume' | 'onPull'>
 
 const DAY = 24 * 60 * 60 * 1000
 const LONG = 'a-very-long-folder-name-for-the-weekly-report-service'
@@ -82,6 +82,20 @@ const plan = (project: string, path: string): ComposeCheck => ({
   plan: { project, ticket: 'fresh', fresh: true, command: `docker compose -p ${project} --project-directory ${path.slice(0, path.lastIndexOf('/'))} -f ${path} up -d`, services: [`${project}-web`, `${project}-db`].map((name) => ({ name, action: 'create' })) }
 })
 
+// 받기: gone-image는 되고, 이미지마다 실패가 다르다. 긴 이름은 끊겼다가 [결과 보기]로 이어진다
+const PULL_FAILS: Record<string, string> = {
+  'nginx:1.27-alpine': '받을 수 없는 이미지예요. 로그인이 필요하거나 저장소에 없는 이름이에요',
+  'postgres:16': '맥의 키체인을 ssh에서 열 수 없어요. 서버에서 직접 로그인 정보를 풀어 주세요',
+  'shop-web:latest': '서버의 저장 공간이 모자라요',
+  'shop-web:2026-12-30': '서버에서 저장소에 닿지 못했어요. 네트워크를 확인해 주세요'
+}
+const pulls = new Map<string, PullRun>()
+const pullListeners = new Set<(serverId: string, run: PullRun) => void>()
+const tellPull = (serverId: string, run: PullRun): void => {
+  pulls.set(`${serverId}\n${run.image}`, { ...run })
+  pullListeners.forEach((cb) => cb(serverId, { ...run }))
+}
+
 export function reviveMock(wait: () => Promise<unknown>, send: () => void): Api {
   return {
     async composeCheckFile(serverId, at) {
@@ -136,6 +150,32 @@ export function reviveMock(wait: () => Promise<unknown>, send: () => void): Api 
       await wait()
       return { state: crashed ? 'exited' : 'done', id }
     },
-    onLocked: () => () => {}
+    onLocked: () => () => {},
+    async pullStart(serverId, at) {
+      const image = DRAFTS[at]?.image ?? IMAGES.images.find((one) => one.at === at)?.name
+      if (!image) return { state: 'failed' }
+      tellPull(serverId, { image, status: 'running' })
+      window.setTimeout(() => tellPull(serverId, { image, status: 'running', line: 'a2318d6c47ec: Downloading  18.5MB/41.2MB' }), 600)
+      if (image.startsWith('registry.example.com/clients')) window.setTimeout(() => tellPull(serverId, { image, status: 'running', lost: 'password' }), 1500)
+      else
+        window.setTimeout(() => {
+          const message = PULL_FAILS[image]
+          if (message) return tellPull(serverId, { image, status: 'failed', message })
+          const draft = Object.values(DRAFTS).find((one) => one.image === image)
+          if (draft) draft.check = { ...draft.check, imageMissing: false }
+          tellPull(serverId, { image, status: 'done' })
+        }, 2500)
+      return { state: 'started' }
+    },
+    pullList: async (serverId) => [...pulls].filter(([key]) => key.startsWith(`${serverId}\n`)).map(([, run]) => ({ ...run })),
+    async pullResume(serverId, image) {
+      await wait()
+      tellPull(serverId, { image, status: 'done' })
+      return { state: 'started' }
+    },
+    onPull(cb) {
+      pullListeners.add(cb)
+      return () => void pullListeners.delete(cb)
+    }
   }
 }

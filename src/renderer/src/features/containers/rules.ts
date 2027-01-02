@@ -81,6 +81,14 @@ export function objectMark(word: string): '을' | '를' {
   return /[lmnLMN013678]/.test(last) ? '을' : '를'
 }
 
+/** 은·는 */
+export function topicMark(word: string): '은' | '는' {
+  const last = [...word.replace(/[^0-9A-Za-z가-힣]/g, '')].pop() ?? ''
+  const code = last.charCodeAt(0) - 0xac00
+  if (code >= 0 && code <= 11171) return code % 28 ? '은' : '는'
+  return /[lmnLMN013678]/.test(last) ? '은' : '는'
+}
+
 /** 며칠 전에 지웠는지 */
 export function removedWhen(at: number, now: number): string {
   const day = (time: number): number => new Date(time).setHours(0, 0, 0, 0)
@@ -301,6 +309,12 @@ export function composeReads(command: string, project: string, containers: reado
   return paths
 }
 
+/** [이미지 새로 빌드] 아래의 말 */
+export const buildsText = (names: readonly string[]): string => {
+  const said = names.length > 1 ? `${names[0]} 외 ${names.length - 1}개` : (names[0] ?? '')
+  return `${said}${topicMark(said)} Dockerfile로 만들어요`
+}
+
 const someNames = (names: readonly string[]): string => (names.length > 3 ? `${names.slice(0, 3).join(', ')} 외 ${names.length - 3}개` : names.join(', '))
 
 const COMPOSE_ACTIONS: Record<ComposeService['action'], { label: string; why?: string }> = {
@@ -310,6 +324,7 @@ const COMPOSE_ACTIONS: Record<ComposeService['action'], { label: string; why?: s
   start: { label: '시작함' },
   orphan: { label: '그대로 둠', why: '파일에 없음' },
   same: { label: '그대로' },
+  newer: { label: '새 이미지가 있으면 다시 만듦' },
   unknown: { label: '서비스' }
 }
 
@@ -335,7 +350,8 @@ export function composeGroups(services: readonly ComposeService[]): ComposeGroup
 export function composeSummary(services: readonly ComposeService[]): string {
   const said = new Map<string, string[]>()
   for (const { name, action } of services) {
-    if (action === 'unknown' || action === 'orphan') continue
+    // 'newer'는 정말 다시 만들었는지 모른다
+    if (action === 'unknown' || action === 'orphan' || action === 'newer') continue
     const label = COMPOSE_ACTIONS[action].label
     said.set(label, [...(said.get(label) ?? []), name])
   }
@@ -355,7 +371,7 @@ export const runTime = (ms: number, running: boolean): string => (ms >= 60_000 ?
 
 /** 다시 만드는(잠깐 꺼지는) 컨테이너의 밖에 연 포트와, 접속하는 길이 있는지 */
 export function redeployRisk(plan: ComposePlan, containers: readonly Container[]): { ports: string[]; access: boolean } {
-  const remade = new Set(plan.services.filter((s) => s.action === 'config' || s.action === 'image' || s.action === 'unknown').map((s) => s.name))
+  const remade = new Set(plan.services.filter((s) => s.action === 'config' || s.action === 'image' || s.action === 'newer' || s.action === 'unknown').map((s) => s.name))
   const hit = containers.filter((c) => c.state === 'running' && c.compose?.project === plan.project && !c.compose.oneoff && remade.has(c.compose.service))
   // 미리 볼 수 없으면 포트가 끊긴다고 말하지 않는다
   const ports = plan.blind ? [] : [...new Set(hit.flatMap((c) => portItems(c.ports).filter((p) => p.reach === 'public').map((p) => p.text)))]
@@ -395,6 +411,8 @@ export function madeAgo(at: number, now: number): string {
 }
 
 export const usedByText = (names: readonly string[]): string => (names.length === 0 ? '쓰는 컨테이너 없음' : names.length === 1 ? names[0]! : `${names[0]} 외 ${names.length - 1}개`)
+
+export const LOST_WORDS = '연결이 끊겼어요. 다시 붙으면 이어서 보여요'
 
 /** 앱이 채우지 않는 설정의 이름 */
 const MISSING: Record<string, string> = { memory: '메모리 제한', cpu: 'CPU 제한', user: '사용자 지정', log: '로그 설정', 'add-host': '--add-host', workdir: '작업 폴더', healthcheck: '헬스체크', entrypoint: '--entrypoint', hostname: '호스트 이름', tty: '-it', 'auto-remove': '--rm' }

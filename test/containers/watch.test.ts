@@ -51,7 +51,7 @@ function setup() {
         composeRead: async () => ({ state: 'failed' as const }),
         composeName: async () => ({ state: 'failed' as const }),
         composeOverride: async () => ({ state: 'failed' as const }),
-        images: async () => undefined, imageLabels: async () => undefined, revival: async () => undefined, runLook: async () => ({ state: 'failed' }), create: async () => ({ state: 'failed' }),
+        images: async () => undefined, imageLabels: async () => undefined, revival: async () => undefined, runLook: async () => ({ state: 'failed' }), create: async () => ({ state: 'failed' }), pull: async () => ({ state: 'failed' }), attach: async () => ({ state: 'failed' }),
         composeFiles: async () => ({ state: 'failed' as const }),
         composeHash: async () => ({ state: 'failed' as const }),
         composeUp: async () => ({ state: 'failed' as const }),

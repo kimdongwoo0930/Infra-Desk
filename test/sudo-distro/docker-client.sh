@@ -9,18 +9,20 @@ case $ID in
     apt-get install -y -qq docker.io >/dev/null
     # compose v2 플러그인. 저장소에 없는 배포판(debian:12는 v1뿐)은 "compose v2가 없어요"를 본다
     apt-get install -y -qq docker-compose-v2 >/dev/null 2>&1 || echo 'compose v2 없음'
+    apt-get install -y -qq docker-buildx >/dev/null 2>&1 || echo 'buildx 없음'
     ;;
   rocky)
     # 기본 저장소에 docker가 없다
     dnf install -y -q dnf-plugins-core >/dev/null
     dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo >/dev/null
-    dnf install -y -q docker-ce-cli docker-compose-plugin >/dev/null
+    dnf install -y -q docker-ce-cli docker-compose-plugin docker-buildx-plugin >/dev/null
     ;;
   fedora)
     dnf install -y -q docker-cli >/dev/null || dnf install -y -q moby-engine >/dev/null
     dnf install -y -q docker-compose >/dev/null || echo 'compose v2 없음'
+    dnf install -y -q docker-buildx >/dev/null 2>&1 || echo 'buildx 없음'
     ;;
-  alpine) apk add -q docker-cli docker-cli-compose ;;
+  alpine) apk add -q docker-cli docker-cli-compose docker-cli-buildx ;;
 esac
 # 러너의 docker 그룹과 같은 번호의 그룹. 그 번호가 이미 있으면 그 그룹
 gid=$(stat -c %g /var/run/docker.sock)

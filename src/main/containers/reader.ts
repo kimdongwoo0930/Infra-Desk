@@ -12,7 +12,7 @@ import { composeOverrideScript, type ComposeStack, type ComposeUnnamed, type Com
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs, containerRunTimeoutMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerComposeBuildTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs, containerRunTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
@@ -20,6 +20,7 @@ import type { VerifiedConnection } from '../ssh/connection/client'
 import type { ClientChannel } from 'ssh2'
 import { cleanLine } from '../../shared/rules/logs'
 import { docker } from './docker/tool'
+import type { Following } from '../commands/containers/common/detach'
 import { followCompose, type ComposeEnd, type ComposeFollow } from './composeFollow'
 import { commandOf } from './composePlan'
 import { createWordPipe, type WordPipe } from './pipe'
@@ -46,7 +47,7 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, findMs: containerFindTimeoutMs, runMs: containerRunTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, buildMs: containerComposeBuildTimeoutMs, findMs: containerFindTimeoutMs, runMs: containerRunTimeoutMs }
 
 /** 흐르는 로그를 받는 곳 */
 export interface LogSink {
@@ -96,10 +97,18 @@ export function saidOf(lines: readonly string[], max = containerSaidMaxChars): s
 
 export type ComposeProblem = { state: 'password' } | { state: 'failed' }
 
+/** 끊긴 일이 서버에서 돌던 자리. main의 메모리에만 둔다 */
+export interface Place {
+  dir: string
+  root: boolean
+}
+
 export interface ComposeRunning {
   state: 'started'
   /** 끝을 못 봤으면(시간, 끊김) undefined. 서버에서는 계속 간다 */
   done: Promise<ComposeEnd | undefined>
+  /** 끊긴 뒤 다시 붙을 자리. 서버가 시작을 알리기 전에는 없다 */
+  place(): Place | undefined
 }
 
 export interface ShellTarget {
@@ -161,6 +170,43 @@ export function createContainerReader({ server, connection, places, admin, log, 
     } catch (error) {
       return error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password') ? { state: 'password' } : { state: 'failed' }
     }
+  }
+
+  /** 서버에 따로 띄우는 일을 보내고 따라 읽는다. 끝은 command 한 줄로만 적는다(출력은 적지 않는다) */
+  async function startFollowed(sudo: boolean, { script, mark }: Following, output: (chunk: Buffer) => void, timeoutMs: number, what: { risk: 'change' | 'danger'; label: string; command: string }): Promise<ComposeRunning | ComposeProblem> {
+    const began = performance.now()
+    const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
+      record.record({ server: target.server, requester: 'user', ...what, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+    let follow: ComposeFollow | undefined
+    const attach = (channel: ClientChannel, first: Buffer): ComposeFollow => (follow = followCompose(channel, first, mark, output, timeoutMs))
+    try {
+      if (sudo) {
+        const no = await barred()
+        if (no) return composeProblem(no)
+        await admin.follow(server, connection, script, attach)
+      } else {
+        // 입력은 열어 둔다: 끝까지 받았다는 답을 보낸다
+        const opened = await openStdinScript({ ...target, log: { record: () => {} } }, script, wait.logMs)
+        if (typeof opened === 'string') {
+          note(opened === 'refused' ? 'refused' : 'lost')
+          return { state: 'failed' }
+        }
+        attach(opened, Buffer.alloc(0))
+      }
+    } catch (error) {
+      note('refused')
+      if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'password' }
+      return { state: 'failed' }
+    }
+    const done = follow!.done.then((end) => {
+      if (!end) note('lost')
+      else if ('unseen' in end) note(end.unseen === 'late' ? 'timeout' : 'lost')
+      else if ('word' in end) note('refused')
+      else note('ok', end.code)
+      return end
+    })
+    const dir = follow!.dir
+    return { state: 'started', done, place: () => { const at = dir(); return at === undefined ? undefined : { dir: at, root: sudo } } }
   }
 
   /** 열려 있는 통로 */
@@ -728,43 +774,41 @@ export function createContainerReader({ server, connection, places, admin, log, 
      * 확인한 것을 `up -d`로 돌리고 출력을 따라 읽는다. 서버에서는 따로 띄워 끝까지 가므로, reader를 버려도(잠금, 탭 이동)
      * 그만두지 않는다. 시작하면 done: 종료 코드나 까닭 낱말. 끝을 못 보면 undefined
      */
-    async composeUp(request: ComposeUpRequest, output: (chunk: Buffer) => void, timeoutMs = wait.composeMs): Promise<ComposeRunning | ComposeProblem> {
+    async composeUp(request: ComposeUpRequest, output: (chunk: Buffer) => void, timeoutMs = request.options?.build ? wait.buildMs : wait.composeMs): Promise<ComposeRunning | ComposeProblem> {
       const at = await detect()
       if (at.state !== 'ok') return composeProblem(at)
-      const up = tool.composeUp(at.path, at.host, places, request)
-      const command = commandOf(request.stack)
-      const began = performance.now()
-      const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
-        record.record({ server: target.server, requester: 'user', risk: 'danger', label: `${at.sudo ? '관리자 권한으로 ' : ''}compose ${request.stack.owned ? '띄우기' : '재배포'}: ${request.stack.project}`, command, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+      const up = tool.composeUp(at.path, at.host, places, { ...request, root: at.sudo })
+      const label = `${at.sudo ? '관리자 권한으로 ' : ''}compose ${request.stack.owned ? '띄우기' : '재배포'}: ${request.stack.project}`
+      return startFollowed(at.sudo, up, output, timeoutMs, { risk: 'danger', label, command: commandOf(request.stack, request.options) })
+    },
+
+    /** 이미지를 받는다. compose처럼 서버에서 끝까지 */
+    async pull(image: string, output: (chunk: Buffer) => void, timeoutMs = wait.composeMs): Promise<ComposeRunning | ComposeProblem> {
+      const at = await detect()
+      if (at.state !== 'ok') return composeProblem(at)
+      const pulled = tool.pull(at.path, at.host, places, image, at.sudo)
+      return startFollowed(at.sudo, pulled, output, timeoutMs, { risk: 'change', label: `${at.sudo ? '관리자 권한으로 ' : ''}이미지 받기: ${image}`, command: `docker pull ${image}` })
+    },
+
+    /** 끊긴 일에 다시 붙는다. root로 돈 것은 비밀번호를 기억하고 있을 때만. passive는 저절로 하는 것 */
+    async attach(place: Place, output: (chunk: Buffer) => void, passive: boolean, timeoutMs = wait.composeMs): Promise<ComposeRunning | ComposeProblem> {
+      const again = tool.reattach(places, place.dir, place.root)
       let follow: ComposeFollow | undefined
-      const attach = (channel: ClientChannel, first: Buffer): ComposeFollow => (follow = followCompose(channel, first, up.mark, output, timeoutMs))
+      const attach = (channel: ClientChannel, first: Buffer): ComposeFollow => (follow = followCompose(channel, first, again.mark, output, timeoutMs))
       try {
-        if (at.sudo) {
+        if (place.root) {
           const no = await barred()
           if (no) return composeProblem(no)
-          await admin.follow(server, connection, up.script, attach)
+          await admin.follow(server, connection, again.script, attach, () => true, passive)
         } else {
-          const opened = await openStdinScript({ ...target, log: { record: () => {} } }, up.script, wait.logMs)
-          if (typeof opened === 'string') {
-            note(opened === 'refused' ? 'refused' : 'lost')
-            return { state: 'failed' }
-          }
+          const opened = await openStdinScript({ ...target, log: { record: () => {} } }, again.script, wait.logMs)
+          if (typeof opened === 'string') return { state: 'failed' }
           attach(opened, Buffer.alloc(0))
-          opened.end()
         }
       } catch (error) {
-        note('refused')
-        if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'password' }
-        return { state: 'failed' }
+        return error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password') ? { state: 'password' } : { state: 'failed' }
       }
-      const done = follow!.done.then((end) => {
-        if (!end) note('lost')
-        else if ('unseen' in end) note(end.unseen === 'late' ? 'timeout' : 'lost')
-        else if ('word' in end) note('refused')
-        else note('ok', end.code)
-        return end
-      })
-      return { state: 'started', done }
+      return { state: 'started', done: follow!.done, place: () => place }
     },
 
     /**

@@ -35,6 +35,7 @@ import { createContainersWatch, type ContainersWatch } from '../containers/watch
 import { createContainerReader } from '../containers/reader'
 import { createContainerShells, type ContainerShells } from '../containers/shells'
 import { createEnvViews, type EnvViews } from '../containers/envViews'
+import { createPulls, type Pulls } from '../containers/pulls'
 import { createRedeploys, type Redeploys } from '../containers/redeploys'
 import { containerKnownStacksMax, containerRemovedMax } from '../config/containers'
 import { errorCode } from '../store/jsonDoc'
@@ -106,9 +107,16 @@ export function createServices(onSettings: () => void) {
   let programs: ProgramsWatch | undefined
   let checkList: Checks | undefined
   let containers: ContainersWatch | undefined
+  let redeploys: Redeploys | undefined
+  let pulls: Pulls | undefined
   let shells: ContainerShells | undefined
   const history = createHistory({ dir: join(app.getPath('userData'), 'monitoring'), keepDays: () => data.settings.get().monitoring.keepDays, report })
 
+  /** 끊긴 재배포·이미지 받기에 다시 붙는다(아래에서 만든다) */
+  const reattach = (): void => {
+    redeploys?.sync()
+    pulls?.sync()
+  }
   // 사용자의 확인과 자동 연결이 agent의 차례를 같이 선다
   const signLine = createSignLine()
   const pool = createPool({
@@ -125,6 +133,7 @@ export function createServices(onSettings: () => void) {
       ports?.sync()
       programs?.sync()
       containers?.sync()
+      reattach()
       checkList?.sync()
     },
     infosChanged: (all) => {
@@ -132,6 +141,7 @@ export function createServices(onSettings: () => void) {
       ports?.sync()
       programs?.sync()
       containers?.sync()
+      reattach()
     },
     dataChanged: () => sendToWindows(EVENTS.dataChanged),
     resumed: () => {
@@ -148,6 +158,7 @@ export function createServices(onSettings: () => void) {
       ports?.sync()
       programs?.sync()
       containers?.sync()
+      reattach()
       checkList?.sync()
     },
     attempted: (serverId) => monitorViews.changed(serverId),
@@ -161,6 +172,7 @@ export function createServices(onSettings: () => void) {
       ports?.sync()
       programs?.sync()
       containers?.sync()
+      reattach()
       checkList?.sync()
     }
   })
@@ -267,6 +279,7 @@ export function createServices(onSettings: () => void) {
     logs: () => logStreams,
     env: () => envViews,
     redeploys: () => redeploys,
+    pulls: () => pulls,
     revive: () => revive,
     save: async (container, text) => {
       const folder = expandPath(data.settings.get().files.downloadDir, homeDir())
@@ -276,7 +289,6 @@ export function createServices(onSettings: () => void) {
   })
   let logStreams: LogStreams | undefined
   let envViews: EnvViews | undefined
-  let redeploys: Redeploys | undefined
   let removedContainers: RemovedContainers | undefined
   let knownStacks: KnownStacks | undefined
   let revive: Revive | undefined
@@ -303,6 +315,7 @@ export function createServices(onSettings: () => void) {
     })
     const watch = containers
     redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })
+    pulls = createPulls({ watch: () => containers, changed: containerViews.pullChanged })
     revive = createRevive({ watch: () => containers, known: knownStacks, removed: removedContainers, places: (id) => findPlaces(isMacOs(pool.infos()[id]?.os ?? '')), ran: (id, file) => redeploys?.projectOf(id, file) })
     logStreams = createLogStreams({
       open: watch.logs,
@@ -448,6 +461,7 @@ export function createServices(onSettings: () => void) {
         ports?.sync()
         programs?.sync()
         containers?.sync()
+        reattach()
         checkList?.sync()
         await removedContainers?.forget(id).catch((error: unknown) => console.error('삭제한 컨테이너의 기록을 지우지 못했어요', errorCode(error)))
         await knownStacks?.forget(id).catch((error: unknown) => console.error('기억한 compose 스택을 지우지 못했어요', errorCode(error)))
@@ -457,6 +471,7 @@ export function createServices(onSettings: () => void) {
     settingsChanged: () => {
       monitor?.sync()
       containers?.sync()
+      reattach()
       checkList?.settingsChanged()
       // 보관 기간을 줄였으면 바로 지운다
       if (monitoring) void history.cleanup()
@@ -494,7 +509,10 @@ export function createServices(onSettings: () => void) {
       containerViews.locked()
       containers?.lockScreen()
     },
-    unlockScreen: (): void => containers?.unlockScreen(),
+    unlockScreen: (): void => {
+      containers?.unlockScreen()
+      reattach()
+    },
     wake: (): void => {
       monitor?.wake()
       ports?.wake()

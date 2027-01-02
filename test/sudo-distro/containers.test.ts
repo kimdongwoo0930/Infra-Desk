@@ -13,6 +13,7 @@ import { composeFindScript, readFound } from '../../src/main/commands/containers
 import { containerListScript, containerStatsScript } from '../../src/main/commands/containers/common/list'
 import { dockerPlaces } from '../../src/main/commands/containers/places'
 import { runScript, type Script } from '../../src/main/commands/run'
+import { createPulls } from '../../src/main/containers/pulls'
 import { createContainerReader } from '../../src/main/containers/reader'
 import { createRedeploys } from '../../src/main/containers/redeploys'
 import { createContainerShells } from '../../src/main/containers/shells'
@@ -22,7 +23,7 @@ import { createLogStreams } from '../../src/main/containers/logStreams'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
-import type { ComposeRun, Container, ContainerList, LogBatch, LogLine, RunSpec } from '../../src/shared/models/containers'
+import type { ComposeRun, Container, ContainerList, LogBatch, LogLine, PullRun, RunSpec } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
 import { remembering } from '../helpers/redeploys'
@@ -503,7 +504,9 @@ function freshStack(options?: StackOptions): void {
 async function redeploying(t: TestContext, user: string) {
   const made = await ready(t, user)
   if (user === 'idadmin') assert.equal((await made.reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
-  const watch = { compose: () => made.reader, serverKey: () => 'one', busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  /** 끊긴 뒤에 다시 붙은 reader로 바꿔 끼운다 */
+  const live = { reader: made.reader }
+  const watch = { compose: () => live.reader, serverKey: () => 'one', busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
   const redeploys = remembering(createRedeploys({ watch: () => watch, changed: () => {} }))
   const actions = async (): Promise<Record<string, string>> => {
     const got = await redeploys.check('a', 'idrstack')
@@ -520,7 +523,8 @@ async function redeploying(t: TestContext, user: string) {
     assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
     return ended()
   }
-  return { ...made, redeploys, actions, apply, ended }
+  const cut = async (): Promise<void> => assert.ok(await untilTrue(() => redeploys.run('a', 'idrstack')?.lost !== undefined, 30_000), JSON.stringify(redeploys.run('a', 'idrstack')))
+  return { ...made, live, redeploys, actions, apply, ended, cut }
 }
 
 const temps = (): string => root('ls -d /tmp/infradesk-compose.* 2>/dev/null || true').trim()
@@ -599,17 +603,24 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
   test(`${user}: compose가 도는 중에 연결이 끊겨도 서버에서 끝까지 한다`, { skip: off }, async (t) => {
     if (!composeV2()) return t.skip('compose v2가 없어요')
     freshStack({ stubborn: true })
-    const { actions, redeploys, ended, connection } = await redeploying(t, user)
+    const { actions, redeploys, ended, cut, live, connection } = await redeploying(t, user)
     greet('late')
     assert.equal((await actions())['web'], 'config')
     assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
     // 옛 컨테이너를 멈추는 5초 사이
     await sleep(1000)
     connection.close()
-    assert.equal((await ended()).status, 'unknown')
+    await cut()
+    assert.equal(redeploys.run('a', 'idrstack')?.status, 'running')
     // 다시 붙어 바로 누르면 아직 도는 중이라고 한다
     const again = await redeploying(t, user)
     assert.deepEqual(await again.redeploys.check('a', 'idrstack'), { state: 'refused', why: 'busy' })
+    // 앱은 다시 붙어 남은 출력과 결과를 이어 받는다 (docker 그룹과 root)
+    live.reader = again.reader
+    redeploys.sync()
+    const run = await ended()
+    assert.equal(run.status, 'done', JSON.stringify(run))
+    assert.ok(run.lines.some((line) => /web/.test(line)), run.lines.join('\n'))
     const recreated = (): boolean => {
       try {
         return inspected('idrstack-web-1', '{{.State.Status}} {{json .Config.Env}}').startsWith('running') && inspected('idrstack-web-1', '{{json .Config.Env}}').includes('GREETING=late')
@@ -634,7 +645,7 @@ for (const user of ['idnopass', 'idadmin']) {
     for (const swap of [false, true]) {
       freshStack({ stubborn: true })
       assert.ok(await untilTrue(() => temps() === '', 20_000), temps())
-      const { actions, redeploys, ended, connection } = await redeploying(t, user)
+      const { actions, redeploys, cut, connection } = await redeploying(t, user)
       greet(`cut-${swap}`)
       await actions()
       assert.deepEqual(await redeploys.start('a', 'idrstack'), { state: 'started' })
@@ -642,7 +653,7 @@ for (const user of ['idnopass', 'idadmin']) {
       const dir = temps()
       assert.ok(dir && composing(), `도는 중이 아니에요 ${dir}`)
       connection.close()
-      assert.equal((await ended()).status, 'unknown')
+      await cut()
       if (swap) {
         root(`printf keep > ${victim}; rm -rf ${victim}-dir; mkdir ${victim}-dir`)
         root(`rm -rf ${dir} && mkdir ${dir} && ln -s ${victim} ${dir}/rc.tmp && ln -s ${victim}-dir ${dir}/rc && ln -s ${victim} ${dir}/out`)
@@ -973,5 +984,114 @@ test('지우기 전에 읽는 것: 진짜 docker의 틀에서 환경변수는 �
     assert.deepEqual([...got.missing].sort(), ['add-host', 'cap-add', 'memory'], user)
     assert.deepEqual(got.ports, [{ container: 80, proto: 'tcp', ip: '127.0.0.1', host: '18091' }])
     assert.ok(!JSON.stringify([got, logged]).includes('idr-run-secret'))
+  }
+})
+
+const BUILD = '/srv/idr-build'
+
+for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+  test(`${user}: compose를 새로 빌드해서 띄우고, 저장소에서 새로 받아 띄운다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    const clean = (): void => {
+      const left = ofProject('idrbuild')
+      if (left.length) docker('rm', '-f', ...left)
+      for (const args of [['network', 'rm', 'idrbuild_default'], ['image', 'rm', '-f', 'idr-built:latest']]) {
+        try {
+          docker(...args)
+        } catch {
+          // 없는 것
+        }
+      }
+      root(`rm -rf ${BUILD}`)
+    }
+    clean()
+    t.after(clean)
+    root(`mkdir -p ${BUILD} && chmod 755 ${BUILD}`)
+    const write = (word: string): void => put(`${BUILD}/Dockerfile`, `FROM ${IMAGE}\nRUN echo ${word} > /built\n`)
+    write('one')
+    put(`${BUILD}/compose.yml`, `name: idrbuild\nservices:\n  web:\n    build: .\n    image: idr-built:latest\n    command: sleep 900\n    labels: ['${LABEL}']\n  db:\n    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n`)
+    root(`chmod 644 ${BUILD}/compose.yml ${BUILD}/Dockerfile`)
+    const { redeploys } = await bringing(t, user)
+    const up = async (options: { pull: boolean; build: boolean }): Promise<ComposeRun> => {
+      const got = await redeploys.check('a', 'idrbuild')
+      const plan = got.state === 'ok' ? got : await redeploys.checkFile('a', upTarget(BUILD))
+      assert.ok(plan.state === 'ok', `${user}: ${JSON.stringify([got, plan])}`)
+      assert.deepEqual([plan.plan.builds, plan.plan.canPull], [['web'], true])
+      assert.deepEqual(await redeploys.start('a', 'idrbuild', plan.plan.ticket, options), { state: 'started' })
+      await untilTrue(() => redeploys.run('a', 'idrbuild')?.status !== 'running', 180_000)
+      const run = redeploys.run('a', 'idrbuild')!
+      console.log(user, JSON.stringify(run))
+      redeploys.dismiss('a', 'idrbuild')
+      assert.equal(run.status, 'done', JSON.stringify(run))
+      return run
+    }
+    const built = (): string => docker('exec', 'idrbuild-web-1', 'cat', '/built')
+    await up({ pull: false, build: true })
+    assert.equal(built(), 'one')
+    write('two')
+    await up({ pull: false, build: false })
+    assert.equal(built(), 'one')
+    await up({ pull: false, build: true })
+    assert.equal(built(), 'two')
+    // 받을 수 없는 것을 빌드하는 서비스가 있어도 --pull always가 되는지
+    assert.match((await up({ pull: true, build: true })).command, /up -d --pull always --build$/)
+    assert.equal(temps(), '')
+  })
+}
+
+for (const user of ['iddocker', 'idadmin']) {
+  test(`${user}: 이미지를 받는다. 없는 이름은 까닭을 말한다`, { skip: off }, async (t) => {
+    const { reader, logged } = await bringing(t, user)
+    const watch = { compose: () => reader, serverKey: () => 'one' } as unknown as ContainersWatch
+    const pulls = createPulls({ watch: () => watch, changed: () => {} })
+    const pull = async (image: string): Promise<PullRun> => {
+      assert.deepEqual(await pulls.start('a', image), { state: 'started' })
+      const now = (): PullRun => pulls.list('a').find((one) => one.image === image)!
+      await untilTrue(() => now().status !== 'running', 120_000)
+      console.log(user, JSON.stringify(now()))
+      return now()
+    }
+    assert.equal((await pull(IMAGE)).status, 'done')
+    const missing = await pull('alpine:idr-no-such-tag')
+    assert.equal(missing.status, 'failed')
+    assert.match(missing.message!, /^받을 수 없는 이미지예요/)
+    assert.ok(logged.some((entry) => entry.command === `docker pull ${IMAGE}`))
+  })
+}
+
+test('띄우기가 시작에 실패해도 이름 있는 볼륨과 이름 없는 볼륨(64자)의 내용은 남는다', { skip: off }, async (t) => {
+  let anonymous = ''
+  const tidy = (): void => {
+    for (const args of [['rm', '-f', 'idr-holder', 'idr-keeper'], ['volume', 'rm', 'idr-keep'], ...(anonymous ? [['volume', 'rm', anonymous]] : [])]) {
+      try {
+        docker(...args)
+      } catch {
+        // 없는 것
+      }
+    }
+  }
+  tidy()
+  t.after(tidy)
+  docker('volume', 'create', 'idr-keep')
+  anonymous = docker('volume', 'create')
+  assert.match(anonymous, /^[0-9a-f]{64}$/)
+  const read = (volume: string): string => docker('run', '--rm', '-v', `${volume}:/v`, IMAGE, 'cat', '/v/kept')
+  for (const volume of ['idr-keep', anonymous]) docker('run', '--rm', '-v', `${volume}:/v`, IMAGE, 'sh', '-c', 'echo idr-data > /v/kept')
+  run('idr-holder', ['-p', '127.0.0.1:18092:80'], 'sleep', '900')
+  for (const user of ['iddocker', 'idnopass']) {
+    const { reader } = await ready(t, user)
+    const spec: RunSpec = {
+      name: 'idr-keeper',
+      ports: [{ host: '18092', container: '80', proto: 'tcp', ip: '127.0.0.1' }],
+      mounts: [{ source: 'idr-keep', target: '/named', readonly: false }, { source: anonymous, target: '/anonymous', readonly: false }],
+      env: [],
+      networks: [],
+      restart: 'no',
+      command: 'sleep 900'
+    }
+    const clash = await reader.create({ spec, image: IMAGE }, Buffer.alloc(0), 'docker run idr-keeper')
+    assert.ok(clash.state === 'failed', `${user}: ${JSON.stringify(clash)}`)
+    assert.equal(docker('ps', '-aq', '--filter', 'name=^/idr-keeper$'), '')
+    assert.deepEqual([read('idr-keep'), read(anonymous)], ['idr-data', 'idr-data'])
   }
 })

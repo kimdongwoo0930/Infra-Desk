@@ -1,6 +1,7 @@
 // compose 재배포의 화면 쪽: 확인하는 중, 확인 창, 결과. 결과는 main이 갖고 있고 여기는 받아 보일 뿐이다
 import { create } from 'zustand'
 import type { ComposeCheck, ComposePlan, ComposeRefusal, ComposeRun } from '../../../../shared/models/containers'
+import { NO_OPTIONS, type UpOptions } from '../../../../shared/rules/upOptions'
 import type { Container } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
@@ -25,10 +26,10 @@ const askWords = (name: string, fresh?: boolean) => ({ title: `관리자 권한�
 export interface ComposeAsking {
   serverId: string
   plan: ComposePlan
-  /** 다시 만드는 동안 끊기는 밖의 포트 */
-  ports: string[]
-  /** 이 스택으로 서버에 접속하고 있을 수 있다 */
-  access: boolean
+  /** 확인 창의 체크 둘 */
+  options: UpOptions
+  /** 끊기는 포트와 접속하는 길을 가리는 데 */
+  containers: readonly Container[]
   /** 편집기에 저장하지 않은 채 열린, 재배포가 읽는 파일의 이름 */
   unsaved?: string[]
   /** 눌렀던 버튼. 창을 그냥 닫으면 포커스가 돌아간다 */
@@ -141,7 +142,32 @@ export async function load(serverId: string, project: string): Promise<void> {
   if (run) useCompose.setState((s) => ({ runs: { ...s.runs, [runKey(serverId, project)]: run } }))
 }
 
+/** 체크는 스택마다 이 앱이 켜진 동안만 기억한다 */
+const chosen = new Map<string, UpOptions>()
+
+/** 이 계획에서 고를 수 있는 것만 */
+const optionsFor = (serverId: string, plan: ComposePlan): UpOptions => {
+  const last = chosen.get(runKey(serverId, plan.project)) ?? NO_OPTIONS
+  return { pull: last.pull && Boolean(plan.canPull), build: last.build && Boolean(plan.builds?.length) }
+}
+
+export function choose(asking: ComposeAsking, change: Partial<UpOptions>): void {
+  const options = { ...asking.options, ...change }
+  chosen.set(runKey(asking.serverId, asking.plan.project), options)
+  useCompose.setState({ asking: { ...asking, options } })
+}
+
 const working = (key: string, on: boolean): void => useCompose.setState((s) => ({ working: { ...s.working, [key]: on || undefined } }))
+
+/** 끊긴 재배포의 [결과 보기] */
+export async function resumeRedeploy(serverId: string, project: string): Promise<void> {
+  let got = await api.containers.composeResume(serverId, project)
+  if (got.state === 'password') {
+    if (!(await askContainers(serverId, { title: `관리자 권한으로 ${dialogName(project)}의 결과를 볼까요?`, button: '결과 보기' }))) return
+    got = await api.containers.composeResume(serverId, project)
+  }
+  if (got.state !== 'started') notify({ tag: tagOf(serverId, project), tone: 'warning', title: '아직 이어 보지 못했어요', body: '서버에 다시 붙은 뒤에 눌러 주세요' })
+}
 
 /** [compose 재배포]: 라벨을 다시 읽고 확인한 뒤 묻는다 */
 export async function redeploy(serverId: string, project: string, containers: readonly Container[]): Promise<void> {
@@ -198,23 +224,25 @@ async function check(serverId: string, { key, tag, name, fresh, containers, ask 
     }
     if (got.state !== 'ok') return void cannot(got.state === 'busy' ? (fresh ? '띄우는 중이에요' : verb.busy) : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
     const { plan } = got
-    const { ports, access } = redeployRisk(plan, containers)
+    const options = optionsFor(serverId, plan)
+    // 체크를 켜지 않았을 때의 것
+    const { access } = redeployRisk(plan, containers)
     const { docs } = useDocs.getState()
     const unsaved = [...composeReads(plan.command, plan.project, containers)].filter((path) => docs[docKey(serverId, path)]?.dirty).map((path) => path.slice(path.lastIndexOf('/') + 1))
     // 컨테이너가 없는 것을 띄우는 것은 늘 묻는다. 재배포는 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없거나, 저장하지 않은 파일이 있으면 설정을 꺼도 묻는다
-    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || plan.writableBy || unsaved.length) useCompose.setState({ asking: { serverId, plan, ports, access, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
+    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || plan.writableBy || unsaved.length || options.pull || options.build) useCompose.setState({ asking: { serverId, plan, options, containers, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
     else await run(serverId, plan.project, plan.ticket)
   } finally {
     working(key, false)
   }
 }
 
-async function run(serverId: string, project: string, ticket: string, fresh?: boolean): Promise<void> {
+async function run(serverId: string, project: string, ticket: string, fresh?: boolean, options: UpOptions = NO_OPTIONS): Promise<void> {
   const tag = tagOf(serverId, project)
-  let got = await api.containers.composeStart(serverId, project, ticket)
+  let got = await api.containers.composeStart(serverId, project, ticket, options)
   if (got.state === 'password') {
     if (!(await askContainers(serverId, askWords(project, fresh)))) return
-    got = await api.containers.composeStart(serverId, project, ticket)
+    got = await api.containers.composeStart(serverId, project, ticket, options)
   }
   if (got.state === 'started') {
     // 결과를 닫으면 컨테이너 목록이 보이게
@@ -232,12 +260,12 @@ export function cancelRedeploy({ back }: ComposeAsking): void {
 }
 
 /** 확인 창의 [재배포]·[띄우기] */
-export async function confirmRedeploy({ serverId, plan }: ComposeAsking): Promise<void> {
+export async function confirmRedeploy({ serverId, plan, options }: ComposeAsking): Promise<void> {
   const key = runKey(serverId, plan.project)
   useCompose.setState({ asking: null })
   working(key, true)
   try {
-    await run(serverId, plan.project, plan.ticket, plan.fresh)
+    await run(serverId, plan.project, plan.ticket, plan.fresh, options)
   } finally {
     working(key, false)
   }

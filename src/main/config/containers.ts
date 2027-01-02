@@ -93,8 +93,16 @@ export const containerComposeLinesMax = 500
 export const containerComposeLineMaxChars = 500
 /** 화면에 출력을 다시 보내는 가장 짧은 간격 */
 export const containerComposePushMs = 200
-/** 따라 읽는 쪽이 사라졌을 때 서버가 임시 파일을 지우기까지(초) */
-export const containerComposeKeepSec = 60
+/** [이미지 새로 빌드]를 골랐을 때 기다리는 시간. 넘으면 위와 같다 */
+export const containerComposeBuildTimeoutMs = 60 * 60_000
+/** 따라 읽는 쪽이 사라졌을 때 서버가 결과를 두는 시간(초). 그 안에 다시 붙으면 이어서 보인다 */
+export const containerDetachedKeepSec = 30 * 60
+/** 끊긴 일에 다시 붙어 보는 간격(ms). 연결이 돌아오면 바로도 한다 */
+export const containerReattachMs = 10_000
+/** 관리자 권한으로 다시 붙는 것이 이만큼 안 되면 저절로는 그만한다 */
+export const containerReattachTries = 3
+/** 받았다고 답한 뒤 서버의 글이 스스로 끝나기를 기다리는 시간(ms) */
+export const containerFollowEndMs = 3_000
 
 /** 끊긴 뒤 남은 셸을 끝내는 exec를 기다리는 초 */
 export const containerShellEndSec = 20

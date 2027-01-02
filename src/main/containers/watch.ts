@@ -462,11 +462,11 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     reread,
 
     /** compose 재배포가 쓸 reader. 읽을 수 없는 때(잠금, 끊김)면 없다. 사용자가 한 일이라 비밀번호의 시간을 다시 센다 */
-    compose(id: string): ContainerReader | undefined {
+    compose(id: string, passive = false): ContainerReader | undefined {
       const entry = ready(id)
       if (!entry || paused() || stopped) return undefined
       const server = serverOf(id)
-      if (server) admin.touch(server)
+      if (server && !passive) admin.touch(server)
       return readerOf(id, entry)
     },
 

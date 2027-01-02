@@ -9,8 +9,8 @@ import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
 import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
-import { closeResult, runKey, useCompose, verbOf } from './compose'
-import { composeDoing, composeSummary, composeUnseen, runTime, tildeAll } from './rules'
+import { closeResult, resumeRedeploy, runKey, useCompose, verbOf } from './compose'
+import { composeDoing, composeSummary, composeUnseen, LOST_WORDS, runTime, tildeAll } from './rules'
 
 const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '' }
 
@@ -69,7 +69,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
           </Button>
         )}
         <span aria-hidden="true" className="flex-none [&_svg]:size-4">
-          {MARKS[run.status]}
+          {run.lost ? MARKS.unknown : MARKS[run.status]}
         </span>
         <div className="min-w-0 flex-1">
           <h2 ref={heading} tabIndex={-1} data-result-title title={title} className="flex min-w-0 text-heading">
@@ -77,13 +77,23 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
             <span className="flex-none whitespace-pre"> {verbOf(run.fresh).name}</span>
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
-            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : STATUS[run.status]}</span>
+            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : run.lost ? '연결 끊김' : STATUS[run.status]}</span>
             {summary && ` · ${revealed(summary)}`} · <span className="tabular-nums">{took}</span>
           </p>
         </div>
         {split && <IconButton label="닫기" size="sm" icon={<X />} onClick={() => closeResult(serverId, run)} />}
       </div>
       {run.status === 'unknown' && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-ink-secondary">{composeUnseen(run).next}</p>}
+      {run.lost && (
+        <div role="status" className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-5 py-1.5 text-small break-keep text-ink-secondary">
+          <span>{LOST_WORDS}</span>
+          {run.lost === 'password' && (
+            <Button size="sm" onClick={() => void resumeRedeploy(serverId, run.project)}>
+              결과 보기
+            </Button>
+          )}
+        </div>
+      )}
       {run.message && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-danger">{run.message}</p>}
       {run.exited && <p role="status" className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-warning">{revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요</p>}
       <p className="flex-none border-b border-line bg-surface-sunken px-5 py-2 font-mono text-small text-ink-muted select-text">

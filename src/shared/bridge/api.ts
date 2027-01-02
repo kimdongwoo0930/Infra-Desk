@@ -1,4 +1,5 @@
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, ImageList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { UpOptions } from '../rules/upOptions'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, ImageList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -157,7 +158,16 @@ export interface InfraDeskApi {
     reviveFind(serverId: string): Promise<ReviveList>
     /** 목록에서 삭제. 기록만 지운다. service를 주면 지운 컨테이너의 줄 */
     reviveForget(serverId: string, at: number, service?: string): Promise<void>
-    composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
+    /** options는 확인 창의 체크 둘 */
+    composeStart(serverId: string, project: string, ticket: string, options: UpOptions): Promise<ComposeStarted>
+    /** 끊긴 재배포의 [결과 보기] */
+    composeResume(serverId: string, project: string): Promise<Resumed>
+    /** [다시 켜기]의 이미지 줄이나 지운 컨테이너의 번호의 이미지를 받는다 */
+    pullStart(serverId: string, at: number): Promise<PullStarted>
+    /** 앱이 켜진 동안의 받기. 돌아오면 이어서 보이게 */
+    pullList(serverId: string): Promise<PullRun[]>
+    pullResume(serverId: string, image: string): Promise<Resumed>
+    onPull(cb: (serverId: string, run: PullRun) => void): Unsubscribe
     composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
     composeDismiss(serverId: string, project: string): Promise<void>
     /** 도는 재배포가 바뀔 때마다 */

@@ -1,12 +1,14 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
+import type { Pulls } from '../containers/pulls'
 import type { Revive } from '../containers/revive'
 import { dirOf } from '../containers/reviveList'
+import { IMAGE_REF } from '../../shared/rules/imageRef'
 import { canBringUp } from '../../shared/rules/composeNames'
 import { CHANGES } from '../commands/containers/common/change'
 import { containerNameMaxChars, containerPathMaxChars as pathMaxChars } from '../config/containers'
@@ -27,6 +29,7 @@ export interface ContainerViewDeps {
   logs?: () => LogStreams | undefined
   env?: () => EnvViews | undefined
   redeploys?: () => Redeploys | undefined
+  pulls?: () => Pulls | undefined
   revive?: () => Revive | undefined
   /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
   save?: (container: string, text: string) => Promise<string>
@@ -72,7 +75,7 @@ export function runSpec(value: unknown): RunSpec | undefined {
   return { name, ports, mounts, env, networks: networks as string[], restart: restart as RunSpec['restart'], command }
 }
 
-export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, revive, save }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, pulls, revive, save }: ContainerViewDeps) {
   /** 재배포를 물은 창. 다른 화면에 있어도 끝난 것을 알려야 해서 보기와 따로 둔다 */
   const redeploying = new Set<number>()
   const asks = createAsks((id) => containers()?.cancel(id))
@@ -193,17 +196,51 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return found.checkFile(id, seen ?? { workingDir: dirOf(path), files: [path], envFiles: [], plain: true })
     },
 
-    async composeStart(owner: number, id: unknown, project: unknown, ticket: unknown): Promise<ComposeStarted> {
+    async composeStart(owner: number, id: unknown, project: unknown, ticket: unknown, options: unknown): Promise<ComposeStarted> {
       const found = redeploys?.()
       if (!found || !known(id) || !isProject(project) || typeof ticket !== 'string') return { state: 'failed' }
       redeploying.add(owner)
-      return found.start(id, project, ticket)
+      const asked = options as { pull?: unknown; build?: unknown } | null | undefined
+      return found.start(id, project, ticket, { pull: asked?.pull === true, build: asked?.build === true })
     },
 
     composeRun(owner: number, id: unknown, project: unknown): ComposeRun | undefined {
       if (!known(id) || !isProject(project)) return undefined
       redeploying.add(owner)
       return redeploys?.()?.run(id, project)
+    },
+
+    async composeResume(owner: number, id: unknown, project: unknown): Promise<Resumed> {
+      const found = redeploys?.()
+      if (!found || !known(id) || !isProject(project)) return { state: 'failed' }
+      redeploying.add(owner)
+      return found.resume(id, project)
+    },
+
+    async pullStart(owner: number, id: unknown, at: unknown): Promise<PullStarted> {
+      // 이미지의 이름은 main이 번호로 안다
+      const image = known(id) && isAt(at) ? revive?.()?.imageAt(id, at) : undefined
+      const found = pulls?.()
+      if (!found || !known(id) || image === undefined) return { state: 'failed' }
+      redeploying.add(owner)
+      return found.start(id, image)
+    },
+
+    pullList(owner: number, id: unknown): PullRun[] {
+      if (!known(id)) return []
+      redeploying.add(owner)
+      return pulls?.()?.list(id) ?? []
+    },
+
+    async pullResume(owner: number, id: unknown, image: unknown): Promise<Resumed> {
+      const found = pulls?.()
+      if (!found || !known(id) || typeof image !== 'string' || !IMAGE_REF.test(image)) return { state: 'failed' }
+      redeploying.add(owner)
+      return found.resume(id, image)
+    },
+
+    pullChanged(id: string, run: PullRun): void {
+      for (const owner of redeploying) send(owner, EVENTS.containersPull, { id, run })
     },
 
     composeDismiss(id: unknown, project: unknown): void {
@@ -340,7 +377,11 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersComposeCheck]: (id: unknown, project: unknown) => views.composeCheck(owner, id, project),
     [INVOKE.containersComposeCheckFile]: (id: unknown, at: unknown) => views.composeCheckFile(owner, id, at),
     [INVOKE.containersComposeCheckPath]: (id: unknown, path: unknown) => views.composeCheckPath(owner, id, path),
-    [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown) => views.composeStart(owner, id, project, ticket),
+    [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown, options: unknown) => views.composeStart(owner, id, project, ticket, options),
+    [INVOKE.containersComposeResume]: (id: unknown, project: unknown) => views.composeResume(owner, id, project),
+    [INVOKE.containersPullStart]: (id: unknown, at: unknown) => views.pullStart(owner, id, at),
+    [INVOKE.containersPullList]: (id: unknown) => views.pullList(owner, id),
+    [INVOKE.containersPullResume]: (id: unknown, image: unknown) => views.pullResume(owner, id, image),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
     [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),

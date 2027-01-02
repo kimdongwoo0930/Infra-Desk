@@ -1,19 +1,23 @@
 // compose 재배포와 띄우기의 확인 창
 import { TriangleAlert } from 'lucide-react'
 import { revealed, revealedLine } from '../../../../shared/rules/text'
+import { upFlags, withOptions } from '../../../../shared/rules/upOptions'
+import { Checkbox } from '../../components/ui/Checkbox'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { changeSettings } from '../../stores/data'
 import { dialogName } from '../../lib/midName'
 import { Command } from './Command'
-import { cancelRedeploy, confirmRedeploy, useCompose, verbOf } from './compose'
-import { composeGroups, objectMark, tildeAll } from './rules'
+import { cancelRedeploy, choose, confirmRedeploy, useCompose, verbOf } from './compose'
+import { buildsText, composeGroups, objectMark, redeployRisk, tildeAll } from './rules'
 
 export function ComposeConfirm({ user }: { user: string }) {
   const asking = useCompose((s) => s.asking)
   if (!asking) return null
-  const { plan, ports, access, unsaved } = asking
-  const groups = composeGroups(plan.services)
-  const unchanged = !plan.blind && plan.services.every((s) => s.action === 'same' || s.action === 'orphan')
+  const { plan, options, containers, unsaved } = asking
+  const services = withOptions(plan.services, plan.builds ?? [], options)
+  const { ports, access } = redeployRisk({ ...plan, services }, containers)
+  const groups = composeGroups(services)
+  const unchanged = !plan.blind && services.every((s) => s.action === 'same' || s.action === 'orphan')
   return (
     <ConfirmDialog
       open
@@ -22,7 +26,7 @@ export function ComposeConfirm({ user }: { user: string }) {
       description={
         <>
           <p className="max-h-24 overflow-y-auto rounded-md bg-surface-sunken px-3 py-2 font-mono text-small text-ink select-text">
-            <Command text={revealedLine(tildeAll(plan.command, user))} />
+            <Command text={revealedLine(tildeAll(plan.command + upFlags(options), user))} />
           </p>
           {unsaved && (
             <p className="mt-2 flex gap-2 rounded-md bg-warning-soft px-3 py-2 break-words text-ink">
@@ -54,6 +58,12 @@ export function ComposeConfirm({ user }: { user: string }) {
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
               <span className="min-w-0">서버에 값이 없는 변수가 있어요: {plan.unset.join(', ')}{plan.unsetMore && ' 외 여러 개'}. 빈 값으로 {plan.fresh ? '만들어져요' : '다시 만들어져요'}</span>
             </p>
+          )}
+          {(plan.canPull || plan.builds) && (
+            <div className="mt-2 flex flex-col gap-2 text-ink">
+              {plan.canPull && <Checkbox label="새 이미지 받기" hint="저장소에 새로 올라온 이미지로 띄워요" checked={options.pull} onCheckedChange={(pull) => choose(asking, { pull })} />}
+              {plan.builds && <Checkbox label="이미지 새로 빌드" hint={revealed(buildsText(plan.builds))} checked={options.build} onCheckedChange={(build) => choose(asking, { build })} />}
+            </div>
           )}
           {ports.length > 0 && <p className="mt-2">다시 만드는 동안 {ports.join('·')} 접속이 잠깐 끊겨요</p>}
           {access && (

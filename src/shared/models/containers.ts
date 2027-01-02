@@ -139,6 +139,8 @@ export type ComposeAction =
   /** 파일에 없어 그대로 둠 */
   | 'orphan'
   | 'same'
+  /** 체크를 켜서: 새 이미지가 있으면 다시 만듦 */
+  | 'newer'
   /** 미리 볼 수 없음 */
   | 'unknown'
 
@@ -164,6 +166,10 @@ export interface ComposePlan {
   unsetMore?: true
   /** 컨테이너가 없는 것을 띄운다(재배포가 아니라 띄우기) */
   fresh?: true
+  /** Dockerfile로 만드는(build:) 서비스. 없으면 [이미지 새로 빌드]가 없다 */
+  builds?: string[]
+  /** 그 서버의 compose가 --pull을 안다. 아니면 [새 이미지 받기]가 없다 */
+  canPull?: true
 }
 
 /** 재배포할 수 없는 까닭 */
@@ -207,6 +213,25 @@ export type ComposeStarted =
 
 export type ComposeStatus = 'running' | 'done' | 'failed' | 'unknown'
 
+export type Lost = 'waiting' | 'password'
+
+/** 이미지 받기 하나. 앱이 켜진 동안 main이 갖는다 */
+export interface PullRun {
+  /** 받는 이름 */
+  image: string
+  status: ComposeStatus
+  /** 마지막 줄 */
+  line?: string
+  /** 안 된 까닭 */
+  message?: string
+  lost?: Lost
+}
+
+export type PullStarted = ComposeStarted
+
+/** [결과 보기]: 끊긴 일에 다시 붙은 것 */
+export type Resumed = { state: 'started' } | { state: 'password' } | { state: 'failed' }
+
 /** 재배포 하나. 결과를 닫을 때까지 main이 갖는다 */
 export interface ComposeRun {
   project: string
@@ -227,6 +252,11 @@ export interface ComposeRun {
   unseen?: 'late' | 'noend'
   /** 안 된 까닭(우리 말) */
   message?: string
+  /**
+   * 도는 중에 끊겼다(status는 'running'). waiting: 다시 붙으면 저절로 이어 본다.
+   * password: 관리자 권한으로 돈 것이라 [결과 보기]를 눌러 비밀번호를 넣어야 이어 본다
+   */
+  lost?: Lost
   /** 끝난 뒤 바로 꺼진 서비스 */
   exited?: string[]
 }

@@ -16,7 +16,8 @@ import { TextInput } from '../../components/ui/TextInput'
 import { Tip } from '../../components/ui/Tip'
 import { useContainersUi, openContainer } from './store'
 import { edited, editForm, leaveForm, submitForm, wipeValues, type RunForm as Form } from './reviveOpen'
-import { envLines, mergeEnv, missingText } from './rules'
+import { loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
+import { envLines, LOST_WORDS, mergeEnv, missingText } from './rules'
 
 const RESTART: { value: RestartChoice; label: string }[] = [
   { value: 'no', label: '끄면 그대로' },
@@ -41,6 +42,7 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
   const title = useRef<HTMLHeadingElement>(null)
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    void loadPulls(serverId)
     title.current?.focus()
     // 칸을 떠나면 값을 지운다
     return () => wipeValues(serverId)
@@ -137,7 +139,7 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
           </Row>
           <Row label="이미지">
             <p className="flex min-h-control-md items-center font-mono text-code break-all select-text">{revealed(draft.image)}</p>
-            {draft.check.imageMissing && <p className="text-small text-danger">이미지가 서버에 없어요</p>}
+            <Pull serverId={serverId} at={draft.at} image={draft.image} missing={Boolean(draft.check.imageMissing)} off={off} />
           </Row>
 
           <Row label="포트">
@@ -248,6 +250,41 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
         }}
       />
     </section>
+  )
+}
+
+/** 서버에 없는 이미지: [이미지 받기], 받는 중과 마지막 줄 */
+function Pull({ serverId, at, image, missing, off }: { serverId: string; at: number; image: string; missing: boolean; off: string | undefined }) {
+  const run = usePulls((s) => s.runs[pullKey(serverId, image)])
+  const starting = Boolean(usePulls((s) => s.starting[pullKey(serverId, image)]))
+  if (run?.status === 'running' || starting)
+    return (
+      <div role="status" className="flex flex-col items-start gap-1">
+        <p className="flex items-center gap-1.5 text-small text-ink-secondary">
+          {run?.lost ? <TriangleAlert aria-hidden="true" className="size-4 flex-none text-warning" /> : <LoaderCircle aria-hidden="true" className="size-4 flex-none motion-safe:animate-spin" />}
+          {run?.lost ? LOST_WORDS : '받는 중'}
+        </p>
+        {!run?.lost && run?.line && <p className="max-w-full truncate font-mono text-small text-ink-muted">{revealed(run.line)}</p>}
+        {run?.lost === 'password' && (
+          <Button size="sm" onClick={() => void resumePull(serverId, image)}>
+            결과 보기
+          </Button>
+        )}
+      </div>
+    )
+  if (!missing) return null
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <p className="text-small text-danger">이미지가 서버에 없어요</p>
+      {run && run.status !== 'done' && (
+        <p role="alert" className="text-small break-words text-danger">
+          {revealed(run.message ?? '받지 못했어요')}
+        </p>
+      )}
+      <Button size="sm" disabled={Boolean(off)} onClick={() => void startPull(serverId, at, image)}>
+        이미지 받기
+      </Button>
+    </div>
   )
 }
 
