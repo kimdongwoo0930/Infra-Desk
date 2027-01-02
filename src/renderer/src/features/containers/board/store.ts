@@ -14,6 +14,8 @@ export const toggleVolumes = (serverId: string): void => useBoard.setState((s) =
 
 export const memory = {
   views: new Map<string, View>(),
+  /** 사용자가 밀거나 크기를 바꾼 서버. 처음의 맞춤 그대로면 [볼륨]을 켜고 끌 때 다시 맞춘다 */
+  touched: new Set<string>(),
   /** 처음 열었을 때의 칸의 가로 ÷ 세로. 폭이 바뀌어도 자리가 바뀌지 않게 */
   aspects: new Map<string, number>(),
   /** [자세히]로 나간 마디. 돌아오면 그 칸에 포커스 */

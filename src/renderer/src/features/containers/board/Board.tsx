@@ -256,6 +256,15 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
   // 같은 통로를 지나는 선 가운데 고른 것이 위에 그려지게
   edges.sort((a, b) => Number(lit?.edges.has(a.id) ?? false) - Number(lit?.edges.has(b.id) ?? false))
 
+  // [볼륨]으로 배치가 커지거나 작아지면, 보던 자리를 바꾼 적이 없을 때만 다시 맞춘다. 주기로 읽는 것으로는 움직이지 않는다
+  const shownVolumes = useRef(volumes)
+  useEffect(() => {
+    if (shownVolumes.current === volumes) return
+    shownVolumes.current = volumes
+    if (!memory.touched.has(serverId)) void flow.setViewport(fitted(), { duration: duration() })
+  }, [volumes])
+  const touch = (): void => void memory.touched.add(serverId)
+
   // 누른 뒤 잠깐 기다린다. 바로 밀면 두 번 누르기의 두 번째가 빗나간다
   useEffect(() => {
     if (selected === undefined) return
@@ -294,6 +303,7 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
   const autoArrange = (): void => {
     const before = saved
     keepPlaces(NO_PLACES, null)
+    memory.touched.delete(serverId)
     void flow.setViewport(fitted(place(graph, auto)), { duration: duration() })
     notify({
       tag: noticeTag,
@@ -337,6 +347,9 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
           edgeTypes={EDGE_TYPES}
           defaultViewport={first.current}
           onViewportChange={(next) => memory.views.set(serverId, next)}
+          // 손으로 한 것만 event가 있다. 두 손가락으로 한 번 민 것은 start만 온다
+          onMove={(event) => event && touch()}
+          onMoveStart={(event) => event?.type === 'wheel' && touch()}
           onPaneClick={() => select(serverId, undefined)}
           minZoom={ZOOM.min}
           maxZoom={ZOOM.max}
@@ -367,11 +380,11 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
         </ReactFlow>
         <div role="group" aria-label="크기" className="absolute bottom-[calc(var(--notice-space,0px)+12px)] left-3 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
-          <IconButton label="작게" size="sm" icon={<Minus />} onClick={() => void flow.zoomOut({ duration: duration() })} />
-          <Button size="sm" variant="ghost" onClick={() => void flow.setViewport(fitted(), { duration: duration() })}>
+          <IconButton label="작게" size="sm" icon={<Minus />} onClick={() => (touch(), void flow.zoomOut({ duration: duration() }))} />
+          <Button size="sm" variant="ghost" onClick={() => (memory.touched.delete(serverId), void flow.setViewport(fitted(), { duration: duration() }))}>
             맞춤
           </Button>
-          <IconButton label="크게" size="sm" icon={<Plus />} onClick={() => void flow.zoomIn({ duration: duration() })} />
+          <IconButton label="크게" size="sm" icon={<Plus />} onClick={() => (touch(), void flow.zoomIn({ duration: duration() }))} />
           <Button size="sm" variant="ghost" disabled={!movedAny} onClick={autoArrange}>
             자동 배치
           </Button>
