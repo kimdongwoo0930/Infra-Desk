@@ -5,7 +5,7 @@ import { envLines, madeAgo, mergeEnv, missingText, usedByText } from '../../src/
 
 test('여러 줄 붙여넣기: 값은 = 뒤를 그대로, 빈 줄과 #은 건너뛰고, 같은 이름은 값을 바꾼다', () => {
   const got = envLines('# 주석\r\nA= x=y # z \r\n\nB="q"\n그냥 글\n=값')
-  assert.deepEqual(got, { env: [{ name: 'A', value: ' x=y # z ' }, { name: 'B', value: '"q"' }], bad: [5, 6] })
+  assert.deepEqual(got, { env: [{ name: 'A', value: 'x=y' }, { name: 'B', value: 'q' }], bad: [5, 6] })
   assert.deepEqual(mergeEnv([{ name: 'A', value: '' }, { name: '', value: '' }], got.env), got.env)
 })
 

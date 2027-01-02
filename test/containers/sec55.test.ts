@@ -36,3 +36,18 @@ test('이미지가 지워져 답이 없는 컨테이너는 바뀔 때만 다시 
   await remember('a', [box('1', 'a'), box('3', 'b')], reader, 'k')
   assert.equal(asked, 2)
 })
+
+test('옛 기록: 포트와 환경변수를 모른다고 알린다. 만들기 전에 서버에 없는 폴더면 만들지 않는다', async () => {
+  const old = { name: 'web', image: 'a:1', ports: [], mounts: [], networks: ['bridge'], restartPolicy: 'no', removedAt: 1 }
+  const sent: unknown[] = []
+  const reader = { runLook: async ({ folders }: { folders: string[] }) => ({ volumes: new Map(), folders: new Map(folders.map((path, i) => [i, path !== '/srv/none'])) }), images: async () => undefined }
+  const watch = { serverKey: () => 'k', compose: () => reader, view: () => ({ containers: [] }), run: async (_: string, run: unknown) => (sent.push(run), { state: 'done', id: '9'.repeat(64) }) }
+  const revive = createRevive({ watch: () => watch, known: { list: () => [], remove: async () => {} }, removed: { list: () => [old], remove: async () => {} }, places: () => ({ roots: [], skipHome: [] }) } as unknown as Parameters<typeof createRevive>[0])
+  const at = revive.list('a').runs![0]!.at
+  const opened = await revive.form('a', at)
+  assert.ok(opened.state === 'ok')
+  assert.deepEqual([opened.draft.portsUnknown, opened.draft.envUnknown, opened.draft.partial], [true, true, true])
+  const mounts = [{ source: 'data', target: '/d', readonly: false }, { source: '/srv/none', target: '/c', readonly: false }]
+  assert.deepEqual(await revive.start('a', at, { name: 'web', ports: [], mounts, env: [], networks: [], restart: 'no', command: '' }), { state: 'invalid', errors: { 'mount.1': '서버에 없는 폴더예요' } })
+  assert.deepEqual(sent, [])
+})

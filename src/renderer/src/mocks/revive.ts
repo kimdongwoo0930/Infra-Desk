@@ -55,7 +55,7 @@ const DRAFTS: Record<number, RunDraft> = {
     hadCommand: true,
     check: { nameTaken: true, imageMissing: false, volumes: { 'uptime-kuma-data': true, 'kuma-logs': false }, folders: { '/srv/kuma/certs': false } }
   }),
-  22: draft(22, 'legacy-api', 'registry.example.com/team/legacy-api:2024.11', { ports: [{ host: '80', container: '8080', proto: 'tcp', ip: '192.168.0.20' }], networks: ['blog_default', 'shop_default'], restart: 'always', envUnknown: true }),
+  22: draft(22, 'legacy-api', 'registry.example.com/team/legacy-api:2024.11', { ports: [{ host: '80', container: '8080', proto: 'tcp', ip: '192.168.0.20' }], networks: ['blog_default', 'shop_default'], restart: 'always', envUnknown: true, portsUnknown: true, partial: true }),
   23: draft(23, 'gone-image', 'ghcr.io/example/gone:latest', { check: { nameTaken: false, imageMissing: true, volumes: {}, folders: {} } })
 }
 
@@ -139,7 +139,8 @@ export function reviveMock(wait: () => Promise<unknown>, send: () => void): Api 
     },
     async reviveRun(serverId, _at, spec) {
       await wait()
-      if (spec.ports.some((one) => one.host === '80')) return { state: 'failed', message: '80번 포트를 이미 쓰고 있어요' }
+      const taken = spec.ports.findIndex((one) => one.host === '80')
+      if (taken >= 0) return { state: 'failed', errors: { [`port.${taken}`]: '서버의 80번 포트를 이미 쓰고 있어요' } }
       const crashed = spec.name.includes('crash')
       const list = lists.get(serverId)
       if (list?.runs) lists.set(serverId, { ...list, runs: list.runs.filter((one) => one.name !== spec.name) })

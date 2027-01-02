@@ -29,6 +29,8 @@ export interface RunForm {
   /** [여러 줄 붙여넣기] 칸의 글. 값이라 여기에 두고 잠그면 지운다 */
   paste: string | null
   pasteWiped?: true
+  /** 띄웠는데 바로 꺼진 것. 칸을 두고 지우고 다시 띄운다 */
+  crashed?: string
 }
 
 interface State {
@@ -118,6 +120,12 @@ export function setPaste(serverId: string, paste: string | null): void {
   setForm(serverId, { ...rest, paste })
 }
 
+/** 한 줄 칸에 여러 줄을 붙여 넣었다. 넣지 않고 말한다 */
+export function refuseLines(serverId: string, row: number): void {
+  const form = formOf(serverId)
+  if (form) setForm(serverId, { ...form, errors: { ...form.errors, [`env.${row}`]: '여러 줄 값은 넣을 수 없어요' } })
+}
+
 /** 화면이 잠겼다: 환경변수의 값과 붙여넣기 칸의 글을 지우고, 지운 줄에 표시를 남긴다 */
 export function wipeValues(serverId: string): void {
   const form = formOf(serverId)
@@ -196,14 +204,14 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
   const { name } = form.spec
   let got: RunResult
   try {
-    got = await api.containers.reviveRun(serverId, at, sendable(form.spec))
+    got = await api.containers.reviveRun(serverId, at, sendable(form.spec), form.crashed !== undefined)
     if (got.state === 'password' && (await password(serverId, name))) {
       // 처음 보낸 것을 다시 쓰지 않는다: 그사이 잠겨 지운 값이 남아 있게 된다. 지금의 칸을 다시 보고 보낸다
       const now = formOf(serverId)
       if (now?.id !== form.id) return
       const wrong = checkRun(now.spec)
       if (Object.keys(wrong).length > 0) return setForm(serverId, { ...now, sending: false, errors: wrong, attempt: now.attempt + 1 })
-      got = await api.containers.reviveRun(serverId, at, sendable(now.spec))
+      got = await api.containers.reviveRun(serverId, at, sendable(now.spec), now.crashed !== undefined)
     }
   } catch {
     got = { state: 'unknown' }
@@ -213,16 +221,18 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
   const here = formOf(serverId)
   const mine = here?.id === form.id ? here : undefined
   const tag = `run:${serverId}\n${name}`
-  if (got.state === 'done' || got.state === 'exited') {
+  if (got.state === 'exited') {
+    const id = got.id
+    // 칸을 두고 값도 둔다: 로그를 보고 돌아와 고쳐 다시 띄운다
+    if (mine) setForm(serverId, { ...mine, sending: false, message: undefined, errors: {}, crashed: id })
+    if (!mine || !watching(serverId)) notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너가 시작하자마자 꺼졌어요`, actions: [{ label: '로그 보기', onClick: () => (openTab(serverId, 'containers'), shown(id, name)) }] })
+    return
+  }
+  if (got.state === 'done') {
+    const id = got.id
     const visible = mine !== undefined && watching(serverId)
     if (mine) setForm(serverId, undefined)
-    if (got.state === 'exited') {
-      const id = got.id
-      if (visible) closeRevive(serverId)
-      return void notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너가 시작하자마자 꺼졌어요`, actions: [{ label: '로그 보기', onClick: () => shown(id, name) }] })
-    }
-    if (visible) return shown(got.id, name)
-    const id = got.id
+    if (visible) return shown(id, name)
     return void notify({ tag, tone: 'success', title: `${noticeName(name)} 컨테이너를 띄웠어요`, actions: [{ label: '로그 보기', onClick: () => (openTab(serverId, 'containers'), shown(id, name)) }] })
   }
   const message =
@@ -235,6 +245,8 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
           : got.state === 'unknown'
             ? '띄웠는지 아직 몰라요. 컨테이너 목록에서 확인해 주세요'
             : undefined
-  if (mine) setForm(serverId, { ...mine, sending: false, ...(message !== undefined && { message }), ...(got.state === 'invalid' && { errors: got.errors }) })
+  const fields = got.state === 'invalid' || got.state === 'failed' ? got.errors : undefined
+  // 어느 칸인지 알면 그 칸 아래에만
+  if (mine) setForm(serverId, { ...mine, sending: false, ...(fields ? { errors: fields, message: undefined, attempt: mine.attempt + 1 } : message !== undefined && { message }) })
   if (!mine || !watching(serverId)) notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너를 띄우지 못했어요`, ...(message && { body: message, clamp: true }) })
 }

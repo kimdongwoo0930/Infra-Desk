@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { runTrouble } from '../../src/main/containers/troubles'
 import { readRevival } from '../../src/main/containers/docker/revival'
 import { createRevive } from '../../src/main/containers/revive'
 import { fromImage, fromRemoved, nameFor } from '../../src/main/containers/runForm'
@@ -162,19 +163,19 @@ for (const [mode, sudo] of MODES) {
     // 같은 이름: 만들지 못했으니 아무것도 지우지 않는다
     s.docker.put('create-err', `Error response from daemon: Conflict. The container name "/web" is already in use. TOKEN=${SECRET}\n`)
     const taken = await create(s, {}, env)
-    assert.ok(taken.state === 'failed' && taken.message?.includes('already in use'), JSON.stringify(taken))
+    assert.deepEqual(taken, { state: 'failed', message: '같은 이름의 컨테이너가 있어요', errors: { name: '같은 이름의 컨테이너가 있어요' } })
     assert.ok(!JSON.stringify(taken).includes('S3cr3t'), JSON.stringify(taken))
     assert.deepEqual(removed(), [])
     s.docker.remove('create-err')
 
     s.docker.put('change-err', 'Error response from daemon: driver failed: Bind for 0.0.0.0:8080 failed: port is already allocated\n')
-    assert.deepEqual(await create(s, {}, env), { state: 'failed', message: `8080번 포트를 이미 쓰고 있어요\n만들다 만 컨테이너 web이(가) 남았어요` })
+    assert.deepEqual(await create(s, {}, env), { state: 'failed', message: `서버의 8080번 포트를 이미 쓰고 있어요\n만들다 만 컨테이너 web이(가) 남았어요` })
     assert.deepEqual(removed(), [`rm -f ${ID(9)}`])
     s.docker.remove('change-err')
 
     s.docker.put('network-err', 'Error: network two not found\n')
     const net = await create(s, { networks: ['one', 'two'] })
-    assert.deepEqual(net, { state: 'failed', message: 'Error: network two not found' })
+    assert.deepEqual(net, { state: 'failed', message: '서버에 없는 네트워크예요', errors: { network: '서버에 없는 네트워크예요' } })
     assert.equal(removed().length, 2)
     assert.equal(s.docker.calls().filter((call) => / start /.test(call)).length, 1)
     s.clean('S3cr3t')
@@ -237,4 +238,47 @@ test('r44: 처음 띄우는 파일의 줄은 돌리는 스택의 이름을 갖�
   const revive = createRevive({ watch: () => watch, known: { list: () => [], remove: async () => {} }, removed: { list: () => [], remove: async () => {} }, places: () => ({ roots: [{ path: '/h', depth: 1 }], skipHome: [] }), ran: (_, file) => (file === '/h/new/compose.yml' ? 'given' : undefined) })
   const got = await revive.find('a')
   assert.deepEqual(got.files.map((row) => [row.name, row.project]), [['given', 'given']], JSON.stringify(got))
+})
+
+for (const [mode, sudo] of MODES) {
+  test(`${mode}: 지우고 다시 띄우기 — 켜져 있으면 두고, 꺼졌으면 그 번호만 -f·-v 없이 지운 뒤 만든다`, { skip }, async (t) => {
+    const s = await ready(t, sudo)
+    const again = (): ReturnType<typeof create> => {
+      const full = spec({})
+      return s.reader.create({ spec: full, image: 'nginx:1.27', replace: ID(7) }, Buffer.from(''), runLine(full, 'nginx:1.27'))
+    }
+    s.docker.put('state', 'running')
+    assert.deepEqual(await again(), { state: 'failed', message: '켜져 있어서 지우지 않았어요. 컨테이너 목록에서 정지한 뒤 다시 눌러 주세요' })
+    assert.deepEqual(s.docker.changes(), [])
+    assert.equal(s.read('creates'), '')
+    s.docker.put('state', 'exited')
+    assert.deepEqual(await again(), { state: 'done', id: ID(9) })
+    assert.deepEqual(s.docker.changes().filter((call) => call.startsWith('rm') || call.startsWith('stop')), [`rm ${ID(7)}`])
+    // 다시 시작하기를 되풀이하는 것은 세우고 지운다
+    s.docker.put('state', 'restarting')
+    assert.equal((await again()).state, 'done')
+    assert.deepEqual(s.docker.changes().filter((call) => call.startsWith('rm') || call.startsWith('stop')).slice(1), [`stop ${ID(7)}`, `rm ${ID(7)}`])
+  })
+
+  test(`${mode}: 지우기 전에 읽기는 docker를 두 번만 부른다`, { skip }, async (t) => {
+    const s = await ready(t, sudo)
+    s.docker.put('rev-base', 'p {"ports":{},"network":"bridge"}\n')
+    s.docker.put('rev-cenv', `${JSON.stringify(`A=${SECRET}`)}\n`)
+    s.docker.put('rev-ienv', '')
+    s.docker.put('image-id', `sha256:${ID(5)}\n`)
+    const inspects = (): string[] => s.docker.calls().filter((call) => /(?:image inspect|inspect --type)/.test(call))
+    assert.deepEqual((await s.reader.revival(ID(1)))?.env, ['A'])
+    assert.equal(inspects().length, 2, s.docker.calls().join('\n'))
+    s.clean('S3cr3t')
+  })
+}
+
+test('docker의 말에서 어느 칸인지', () => {
+  const at = (said: string) => runTrouble(said, { ports: [{ host: '8080', container: '80', proto: 'tcp', ip: '' }], mounts: [{ source: 'data', target: '/d', readonly: false }, { source: '/srv/none', target: '/c', readonly: false }] })
+  assert.deepEqual(at('Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /srv/none'), { field: 'mount.1', words: '서버에 없는 폴더예요' })
+  assert.deepEqual(at('Error response from daemon: Conflict. The container name "/web" is already in use by container "…".'), { field: 'name', words: '같은 이름의 컨테이너가 있어요' })
+  assert.equal(at('Error response from daemon: failed to set up container networking: network idr-none not found')?.field, 'network')
+  assert.equal(at('Error response from daemon: No such image: a:1')?.words, '이미지가 서버에 없어요')
+  for (const said of ['Bind for 0.0.0.0:8080 failed: port is already allocated', 'failed to bind host port for 0.0.0.0:8080:172.17.0.2:80/tcp: address already in use', 'failed to bind host port for [::]:8080:[fd00::2]:80/tcp: address already in use', 'listen tcp4 0.0.0.0:8080: bind: address already in use']) assert.deepEqual(at(said), { field: 'port.0', words: '서버의 8080번 포트를 이미 쓰고 있어요' }, said)
+  assert.equal(at('something else'), undefined)
 })

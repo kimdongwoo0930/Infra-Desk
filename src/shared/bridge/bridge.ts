@@ -443,7 +443,7 @@ export interface ContainersBridge {
   /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */
   reviveForm(serverId: string, at: number, again?: boolean): Promise<RunOpened>
   /** 칸대로 띄운다. 환경변수의 값은 서버의 docker까지 표준 입력으로만 간다 */
-  reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
+  reviveRun(serverId: string, at: number, spec: RunSpec, again?: boolean): Promise<RunResult>
   onLocked(cb: () => void): () => void
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>

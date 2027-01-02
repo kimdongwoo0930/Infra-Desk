@@ -1,7 +1,7 @@
 // [띄우기]의 칸. 처음 값은 main이 채워 준다. 환경변수의 값은 이 칸을 떠나면 지운다
 import { ArrowLeft, LoaderCircle, Plus, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { RestartChoice, RunMount, RunPort } from '../../../../shared/models/containers'
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
+import type { Container, RestartChoice, RunMount, RunPort } from '../../../../shared/models/containers'
 import { alwaysMasked } from '../../../../shared/rules/env'
 import { runLine } from '../../../../shared/rules/runSpec'
 import { revealed, revealedLine } from '../../../../shared/rules/text'
@@ -15,7 +15,7 @@ import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
 import { Tip } from '../../components/ui/Tip'
 import { useContainersUi, openContainer } from './store'
-import { edited, editForm, leaveForm, setPaste, submitForm, type RunForm as Form } from './reviveOpen'
+import { edited, editForm, leaveForm, refuseLines, setPaste, submitForm, type RunForm as Form } from './reviveOpen'
 import { loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
 import { envLines, LOST_WORDS, mergeEnv, missingText, skippedText } from './rules'
 
@@ -34,7 +34,7 @@ const ONE_HOST = '127.0.0.1'
 /** 네트워크를 고르는 칸의 값: '-'는 기본, 여럿이면 ' '로 잇는다 */
 const networkValue = (names: readonly string[]): string => (names.length === 0 ? '-' : names.join(' '))
 
-export function RunForm({ serverId, form, off }: { serverId: string; form: Form; off: string | undefined }) {
+export function RunForm({ serverId, form, off, containers }: { serverId: string; form: Form; off: string | undefined; containers: readonly Container[] }) {
   const { draft, spec, errors, sending } = form
   const [leaving, setLeaving] = useState(false)
   const [bad, setBad] = useState<number[]>([])
@@ -42,6 +42,13 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
   const write = (text: string | null): void => setPaste(serverId, text)
   const title = useRef<HTMLHeadingElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  /** 줄을 지우거나 넣은 뒤에 포커스를 줄 것 */
+  const focusNext = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusNext.current) return
+    body.current?.querySelector<HTMLElement>(focusNext.current)?.focus()
+    focusNext.current = null
+  })
   useEffect(() => {
     void loadPulls(serverId)
     title.current?.focus()
@@ -61,10 +68,28 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
   const mount = (i: number, change: Partial<RunMount>): void => edit({ mounts: spec.mounts.map((one, at) => (at === i ? { ...one, ...change } : one)) })
   const variable = (i: number, change: { name?: string; value?: string }): void => edit({ env: spec.env.map((one, at) => (at === i ? { ...one, ...change } : one)) })
   const without = <T,>(all: readonly T[], i: number): T[] => all.filter((_, at) => at !== i)
+  /** 줄을 빼면 그 자리에 온 다음 줄로, 없으면 [+]로 */
+  const remove = <K extends 'ports' | 'mounts' | 'env'>(key: K, row: string, i: number): void => {
+    focusNext.current = i < spec[key].length - 1 ? `[data-row="${row}-${i}"] input` : `[data-add="${row}"] button`
+    edit({ [key]: without<unknown>(spec[key], i) })
+  }
+  /** 한 줄 칸에 붙여 넣거나 끌어 놓은 것에 줄바꿈이 있으면: 끝의 것만이면 떼고 넣고, 아니면 넣지 않는다 */
+  const oneLine = (i: number, event: { preventDefault(): void; currentTarget: EventTarget }, text: string): void => {
+    if (!/[\r\n]/.test(text)) return
+    event.preventDefault()
+    const line = text.replace(/[\r\n]+$/, '')
+    if (/[\r\n]/.test(line)) return refuseLines(serverId, i)
+    const input = event.currentTarget as HTMLInputElement
+    const value = spec.env[i]!.value
+    variable(i, { value: value.slice(0, input.selectionStart ?? value.length) + line + value.slice(input.selectionEnd ?? value.length) })
+  }
 
   const addPasted = (): void => {
     const got = envLines(paste ?? '')
-    edit({ env: mergeEnv(spec.env, got.env) })
+    const merged = mergeEnv(spec.env, got.env)
+    const first = merged.findIndex((one) => one.name === got.env[0]?.name)
+    focusNext.current = first >= 0 ? `[data-row="env-${first}"] input` : '[data-paste]'
+    edit({ env: merged })
     setBad(got.bad)
     write(null)
   }
@@ -89,11 +114,24 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
   const notes = [
     draft.missing.length > 0 && `채우지 않는 설정: ${missingText(draft.missing)}`,
     draft.hadCommand && '띄울 때 준 명령이 있었어요. 직접 넣어 주세요',
-    draft.envUnknown && '환경변수는 기억하지 못해요',
+    draft.envUnknown && (draft.portsUnknown ? '포트와 환경변수는 기억하지 못해요. 직접 넣어 주세요' : '환경변수는 기억하지 못해요'),
     draft.partial && '기억하지 못한 설정이 더 있을 수 있어요'
   ].filter((note): note is string => Boolean(note))
 
-  const taken = draft.check.nameTaken && spec.name === draft.name
+  // 적는 대로 지금의 목록과 견준다. 바로 꺼진 우리 것은 지우고 만들어 뺀다
+  const others = containers.filter((one) => one.id !== form.crashed)
+  const taken = (draft.check.nameTaken && !form.crashed && spec.name === draft.name) || others.some((one) => one.name === spec.name)
+  const portUser = ({ host, proto, ip }: RunPort): string | undefined => {
+    const wanted = Number(host)
+    const every = (at: string): boolean => at === '' || at === '0.0.0.0' || at === '::'
+    return wanted
+      ? others.find((one) => one.ports.some((p) => p.host && p.proto === proto && wanted >= p.host.port && wanted <= p.host.port + (p.containerTo ?? p.container) - p.container && (every(ip) || every(p.host.ip) || ip === p.host.ip)))?.name
+      : undefined
+  }
+  const again = form.crashed !== undefined
+  const label = sending ? '띄우는 중' : again && containers.some((one) => one.id === form.crashed) ? '지우고 다시 띄우기' : '띄우기'
+  /** 이미지가 정한 볼륨 자리 */
+  const imageVolume = (target: string): boolean => form.from === 'image' && draft.mounts.some((one) => one.target === target && one.source === '')
   const blocked = off ?? (draft.check.imageMissing ? '이미지가 서버에 없어요' : undefined)
 
   return (
@@ -126,6 +164,8 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
             if (!blocked) void submitForm(serverId, shown)
           }}
         >
+          {/* 보내는 동안에는 고치지 못한다: 이번에 반영되지 않는다 */}
+          <fieldset disabled={sending} className="contents">
           {notes.length > 0 && (
             <ul className="flex gap-2 rounded-md bg-warning-soft px-3 py-2 break-words text-ink">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
@@ -142,8 +182,12 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
           </Row>
 
           <Row label="포트">
-            {spec.ports.map((one, i) => (
-              <Line key={i} error={errors[`port.${i}`]}>
+            {spec.ports.length > 0 && <Sides className="w-20" />}
+            {spec.ports.map((one, i) => {
+              const user = portUser(one)
+              return (
+              <div key={i} data-row={`port-${i}`} className="flex flex-col gap-1">
+              <Line error={errors[`port.${i}`]}>
                 <TextInput label={`포트 ${i + 1} 서버`} hideLabel mono inputMode="numeric" className="w-20" value={one.host} aria-invalid={errors[`port.${i}`] ? true : undefined} onChange={(event) => port(i, { host: event.target.value })} />
                 <span aria-hidden="true" className="text-ink-muted">→</span>
                 <TextInput label={`포트 ${i + 1} 컨테이너`} hideLabel mono inputMode="numeric" className="w-20" value={one.container} onChange={(event) => port(i, { container: event.target.value })} />
@@ -153,29 +197,45 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
                     <SegmentedControl label={`포트 ${i + 1} 여는 주소`} value={one.ip || EVERY} onValueChange={(ip) => port(i, { ip: ip === EVERY ? '' : ip })} options={addresses.map((ip) => ({ value: ip || EVERY, label: ip === ONE_HOST ? '이 서버만' : ip || EVERY }))} />
                   </span>
                 </Tip>
-                <IconButton label={`포트 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => edit({ ports: without(spec.ports, i) })} />
+                <IconButton label={`포트 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => remove('ports', 'port', i)} />
               </Line>
-            ))}
-            <Add onClick={() => edit({ ports: [...spec.ports, { host: '', container: '', proto: 'tcp', ip: ONE_HOST }] })}>포트</Add>
+              {one.host === '' ? <p className="text-small text-ink-muted">비우면 열지 않아요</p> : user !== undefined && !errors[`port.${i}`] && <p className="text-small text-warning">서버의 {one.host}번 포트를 {revealed(user)}이(가) 쓰고 있어요</p>}
+              </div>
+              )
+            })}
+            <div data-add="port" className="self-start">
+              <Add onClick={() => edit({ ports: [...spec.ports, { host: '', container: '', proto: 'tcp', ip: ONE_HOST }] })}>포트</Add>
+            </div>
           </Row>
 
           <Row label="마운트">
+            {spec.mounts.length > 0 && (
+              <Sides className="min-w-40 flex-1">
+                <span className="invisible flex items-center gap-2">
+                  <Checkbox label="읽기 전용" checked={false} onCheckedChange={() => {}} />
+                  <IconButton label="자리" size="sm" icon={<X />} />
+                </span>
+              </Sides>
+            )}
             {spec.mounts.map((one, i) => {
               const note = mountNote(one.source)
               return (
-                <div key={i} className="flex flex-col gap-1">
+                <div key={i} data-row={`mount-${i}`} className="flex flex-col gap-1">
                   <Line error={errors[`mount.${i}`]}>
                     <TextInput label={`마운트 ${i + 1} 볼륨이나 경로`} hideLabel mono className="min-w-40 flex-1" placeholder="볼륨 이름이나 /경로" value={one.source} aria-invalid={errors[`mount.${i}`] ? true : undefined} onChange={(event) => mount(i, { source: event.target.value })} />
                     <span aria-hidden="true" className="text-ink-muted">→</span>
                     <TextInput label={`마운트 ${i + 1} 컨테이너 자리`} hideLabel mono className="min-w-40 flex-1" placeholder="/컨테이너 자리" value={one.target} onChange={(event) => mount(i, { target: event.target.value })} />
                     <Checkbox label="읽기 전용" checked={one.readonly} onCheckedChange={(readonly) => mount(i, { readonly })} />
-                    <IconButton label={`마운트 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => edit({ mounts: without(spec.mounts, i) })} />
+                    <IconButton label={`마운트 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => remove('mounts', 'mount', i)} />
                   </Line>
+                  {one.source === '' && <p className="text-small text-ink-muted">{imageVolume(one.target) ? '비우면 이름 없는 볼륨이 생겨요' : '비우면 붙이지 않아요'}</p>}
                   {note && <p className={`text-small ${note.warn ? 'text-warning' : 'text-ink-muted'}`}>{note.text}</p>}
                 </div>
               )
             })}
-            <Add onClick={() => edit({ mounts: [...spec.mounts, { source: '', target: '', readonly: false }] })}>마운트</Add>
+            <div data-add="mount" className="self-start">
+              <Add onClick={() => edit({ mounts: [...spec.mounts, { source: '', target: '', readonly: false }] })}>마운트</Add>
+            </div>
           </Row>
 
           <Row label="환경변수">
@@ -186,18 +246,22 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
             )}
             {spec.env.map((one, i) => {
               const label = `${one.name || `환경변수 ${i + 1}`} 값`
-              const value = { label, hideLabel: true, className: 'min-w-40 flex-[2]', placeholder: '비우면 넣지 않아요', value: one.value, 'aria-invalid': errors[`env.${i}`] ? (true as const) : undefined, onChange: (event: { target: { value: string } }) => variable(i, { value: event.target.value }) }
+              const value = { label, hideLabel: true, className: 'min-w-40 flex-[2]', placeholder: '비우면 넣지 않아요', value: one.value, 'aria-invalid': errors[`env.${i}`] ? (true as const) : undefined, onChange: (event: { target: { value: string } }) => variable(i, { value: event.target.value }), onPaste: (event: ClipboardEvent<HTMLInputElement>) => oneLine(i, event, event.clipboardData.getData('text')), onDrop: (event: DragEvent<HTMLInputElement>) => oneLine(i, event, event.dataTransfer.getData('text')) }
               return (
-                <Line key={i} error={errors[`env.${i}`]}>
-                  <TextInput label={`환경변수 ${i + 1} 이름`} hideLabel mono className="min-w-32 flex-1" value={one.name} onChange={(event) => variable(i, { name: event.target.value })} />
+                <div key={i} data-row={`env-${i}`}>
+                <Line error={errors[`env.${i}`]}>
+                  <TextInput label={`환경변수 ${i + 1} 이름`} hideLabel mono className="min-w-32 flex-1" value={one.name} aria-invalid={errors[`env.${i}`]?.startsWith('이름') ? true : undefined} onChange={(event) => variable(i, { name: event.target.value })} />
                   {alwaysMasked(one.name, '') ? <PasswordInput revealLabel={`${label} 보기`} {...value} /> : <TextInput mono autoComplete="off" {...value} />}
-                  <IconButton label={`환경변수 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => edit({ env: without(spec.env, i) })} />
+                  <IconButton label={`환경변수 ${i + 1} 빼기`} size="sm" icon={<X />} onClick={() => remove('env', 'env', i)} />
                 </Line>
+                </div>
               )
             })}
             <div className="flex flex-wrap gap-1.5">
-              <Add onClick={() => edit({ env: [...spec.env, { name: '', value: '' }] })}>변수</Add>
-              <Button size="sm" variant="ghost" aria-expanded={paste !== null} onClick={() => (setBad([]), write(paste === null ? '' : null))}>
+              <div data-add="env">
+                <Add onClick={() => edit({ env: [...spec.env, { name: '', value: '' }] })}>변수</Add>
+              </div>
+              <Button size="sm" variant="ghost" data-paste aria-expanded={paste !== null} onClick={() => (setBad([]), write(paste === null ? '' : null))}>
                 여러 줄 붙여넣기
               </Button>
             </div>
@@ -226,9 +290,18 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
           </Row>
           {/* Enter로도 보낸다 */}
           <button type="submit" hidden />
+          </fieldset>
         </form>
       </div>
       <footer className="flex flex-none flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+        {again && !sending && (
+          <p role="status" className="flex items-center gap-2 text-small text-warning">
+            바로 꺼졌어요
+            <Button size="sm" onClick={() => shown(form.crashed!, spec.name)}>
+              로그 보기
+            </Button>
+          </p>
+        )}
         <p role="alert" className="mr-auto min-w-0 flex-1 basis-60 text-small break-words whitespace-pre-line text-danger">
           {form.message ?? (form.tried && Object.keys(errors).length > 0 ? '빨간 칸을 확인해 주세요' : '')}
         </p>
@@ -236,7 +309,7 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
         <Tip text={blocked}>
           <span tabIndex={blocked ? 0 : undefined} className="flex">
             <Button variant="primary" disabled={Boolean(blocked) || sending} icon={sending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void submitForm(serverId, shown)}>
-              {sending ? '띄우는 중' : '띄우기'}
+              {label}
             </Button>
           </span>
         </Tip>
@@ -298,6 +371,16 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
       {label}
     </span>
     <div className="flex min-w-0 flex-col gap-2">{children}</div>
+  </div>
+)
+
+/** 왼쪽이 서버, 오른쪽이 컨테이너. 아래 줄의 칸과 같은 너비. 읽어 주는 글은 칸의 이름에 있다 */
+const Sides = ({ className, children }: { className: string; children?: ReactNode }) => (
+  <div aria-hidden="true" className="flex items-center gap-2 text-caption text-ink-muted">
+    <span className={className}>서버</span>
+    <span className="invisible">→</span>
+    <span className={className}>컨테이너</span>
+    {children}
   </div>
 )
 

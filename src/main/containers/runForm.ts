@@ -45,6 +45,9 @@ export function fromRemoved(record: RemovedContainer): Filled {
   const missing = Array.isArray(record.missing) ? MISSING_WORDS.filter((word) => record.missing!.includes(word)) : []
   if (record.mounts.some((one) => one.type === 'tmpfs') && !missing.includes('tmpfs')) missing.push('tmpfs')
   const known = Array.isArray(record.env)
+  // 멈춘 컨테이너는 목록의 포트가 비어 있다. -p를 읽지 못했으면 열었는지도 모른다
+  const blind = !known && record.bindings === undefined && !record.ports.some((port) => port.host)
+  partial ||= !known
   return {
     name: record.name,
     image: record.image,
@@ -57,6 +60,7 @@ export function fromRemoved(record: RemovedContainer): Filled {
     missing,
     ...(record.command === true && { hadCommand: true }),
     ...(!known && { envUnknown: true }),
+    ...(blind && { portsUnknown: true }),
     ...(partial && { partial: true })
   }
 }

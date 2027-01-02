@@ -229,7 +229,7 @@ export const api: InfraDeskApi = {
     onCompose: (cb) => containers?.onCompose?.(({ id, run }) => cb(id, run)) ?? (() => {}),
     reviveImages: async (serverId) => (await containers?.reviveImages?.(serverId)) ?? { state: 'failed', images: [], unnamed: 0 },
     reviveForm: async (serverId, at, again) => (await containers?.reviveForm?.(serverId, at, again)) ?? { state: 'failed' },
-    reviveRun: async (serverId, at, spec) => (await containers?.reviveRun?.(serverId, at, spec)) ?? { state: 'failed' },
+    reviveRun: async (serverId, at, spec, again) => (await containers?.reviveRun?.(serverId, at, spec, again)) ?? { state: 'failed' },
     onLocked: (cb) => containers?.onLocked?.(cb) ?? (() => {})
   },
   monitoring: {

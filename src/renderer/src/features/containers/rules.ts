@@ -110,7 +110,8 @@ export function removeText(container: Container, containers: readonly Container[
       : '이미지는 남아요'
   const lines = ['컨테이너 안에만 있던 파일과 로그는 되돌릴 수 없어요.', left]
   // compose run으로 띄운 것은 재배포해도 생기지 않는다
-  if (!compose || compose.oneoff) return [...lines, '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요']
+  if (!compose) return [...lines, '[다시 켜기]에서 다시 띄울 수 있어요. 환경변수 값은 기억하지 않아요']
+  if (compose.oneoff) return [...lines, '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요']
   const files = compose.inexact ? [] : compose.configFiles
   if (containers.some((c) => c.id !== container.id && c.compose?.project === compose.project)) return [...lines, files.length ? 'compose 재배포를 누르면 다시 생겨요' : '다시 켜려면 서버에서 직접 실행해야 해요']
   if (partial) return [...lines, '같은 스택의 다른 컨테이너를 다 확인하지 못했어요']
@@ -419,27 +420,52 @@ const MISSING: Record<string, string> = { memory: '메모리 제한', cpu: 'CPU 
 
 export const missingText = (words: readonly string[]): string => words.map((word) => (Object.hasOwn(MISSING, word) ? MISSING[word]! : `--${word}`)).join(', ')
 
+/** 닫는 따옴표의 자리. "…" 안의 \는 다음 글자를 넘긴다 */
+function closing(text: string, quote: string): number {
+  for (let i = 1; i < text.length; i++) {
+    if (quote === '"' && text[i] === '\\') i++
+    else if (text[i] === quote) return i
+  }
+  return -1
+}
+
 /**
- * '이름=값' 줄들. 빈 줄과 #으로 시작하는 줄은 건너뛴다. bad는 뺀 줄의 번호(1부터). 뺀 줄의 글은 값일 수 있어
- * 내보내지 않는다: 키 글(BEGIN부터 END까지)과 '='로 끝난 base64의 줄이 이름이 되지 않게
+ * compose의 .env처럼 읽는다: 'export '를 떼고, 앞뒤 따옴표를 벗기고, 따옴표 밖의 공백 뒤 #부터는 주석.
+ * bad는 뺀 줄의 번호(1부터). 뺀 줄의 글은 값일 수 있어 내보내지 않는다: 키 글(BEGIN부터 END까지),
+ * 여러 줄에 걸친 따옴표, '='뿐인 뒤(base64의 끝)가 이름이 되지 않게
  */
 export function envLines(text: string): { env: { name: string; value: string }[]; bad: number[] } {
   const env: { name: string; value: string }[] = []
   const bad: number[] = []
-  let key = false
+  /** 이것이 나오는 줄까지 버린다 */
+  let until: string | undefined
   text.split('\n').forEach((raw, i) => {
     const line = raw.replace(/\r$/, '')
     const begins = line.includes('-----BEGIN')
-    const ends = line.includes('-----END')
-    if (key || (begins && !ends)) {
+    if (until !== undefined || (begins && !line.includes('-----END'))) {
       bad.push(i + 1)
-      key = !ends
+      until ??= '-----END'
+      if (line.includes(until)) until = undefined
       return
     }
     if (!line.trim() || line.trimStart().startsWith('#')) return
-    const at = line.indexOf('=')
-    const name = line.slice(0, Math.max(0, at)).trim()
-    if (envName(name) && !line.trimEnd().endsWith('==')) env.push({ name, value: line.slice(at + 1) })
+    const words = line.replace(/^\s*export\s+/, '')
+    const at = words.indexOf('=')
+    const name = words.slice(0, Math.max(0, at)).trim()
+    const after = words.slice(at + 1)
+    let value = after.trim()
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : undefined
+    if (quote) {
+      const end = closing(value, quote)
+      if (end < 0) {
+        until = quote
+        bad.push(i + 1)
+        return
+      }
+      value = value.slice(1, end)
+      if (quote === '"') value = value.replace(/\\(["\\])/g, '$1')
+    } else value = after.split(/\s#/)[0]!.trim()
+    if (envName(name) && !/^=+$/.test(after.trim())) env.push({ name, value })
     else bad.push(i + 1)
   })
   return { env, bad }

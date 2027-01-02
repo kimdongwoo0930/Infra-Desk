@@ -80,13 +80,15 @@ case $1 in
     case "$*" in
       *'--format {{index .Config.Labels "com.docker.compose.project.config_files"}} '*) has inspect-fails && exit 1; cat "$box/files-$last" 2>/dev/null; exit 0 ;;
       # 지우기 전에 읽는 것
-      *'--format p {"ports"'*) cat "$box/rev-base" 2>/dev/null; exit ;;
-      *'--format f {{if '*) cat "$box/rev-flags" 2>/dev/null; exit ;;
-      *'--format {{.Config.Hostname}} '*) cat "$box/rev-hostname" 2>/dev/null; exit ;;
-      *'--format {{range .Config.Env}}'*) if has rev-cenv; then cat "$box/rev-cenv"; exit; else exit 1; fi ;;
-      *'--format {{json .Config.Cmd}} '*) cat "$box/rev-cmd" 2>/dev/null; exit ;;
-      *'--format {{json .Config.'*) echo '""'; exit ;;
+      # 컨테이너를 한 번에 읽는 틀. 견주는 칸은 k0.., 환경변수는 E
+      *'--format p {"ports"'*)
+        has rev-cenv || exit 1
+        cat "$box/rev-base" "$box/rev-flags" 2>/dev/null
+        echo "h $(cat "$box/rev-hostname" 2>/dev/null)"; echo "i $(cat "$box/image-id" 2>/dev/null)"
+        echo "k0 $(cat "$box/rev-cmd" 2>/dev/null)"; for k in 1 2 3 4; do echo "k$k \"\""; done
+        sed 's/^/E/' "$box/rev-cenv"; exit ;;
       *'--format x '*) has no-socket && { echo 'Cannot connect to the Docker daemon at unix:///x: connect: no such file or directory' >&2; exit 1; }; has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
+      *'--format {{.State.Status}} '*) if has state; then cat "$box/state"; echo; else exit 1; fi; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;
       *'{{.Image}}'*) if has image-id; then cat "$box/image-id"; exit; else exit 1; fi ;;
@@ -113,9 +115,10 @@ case $1 in
   image)
     case "$*" in
       'image inspect --format x '*) has no-image && exit 1; exit 0 ;;
-      *'{{range .Config.Env}}'*) if has rev-ienv; then cat "$box/rev-ienv"; exit; else exit 1; fi ;;
-      *'--format {{json .Config.Cmd}} '*) cat "$box/rev-icmd" 2>/dev/null; exit ;;
-      *'--format {{json .Config.'*) echo '""'; exit ;;
+      'image inspect --format k0 '*)
+        has rev-ienv || exit 1
+        echo "k0 $(cat "$box/rev-icmd" 2>/dev/null)"; for k in 1 2 3 4; do echo "k$k \"\""; done
+        sed 's/^/E/' "$box/rev-ienv"; exit ;;
       'image ls -q --no-trunc') if has image-ids; then cat "$box/image-ids"; fi; exit ;;
       *'i {"id"'*) if has images; then cat "$box/images"; fi; exit ;;
       *'{{.Id}}'*) if has current-image; then cat "$box/current-image"; else echo sha256:old; fi; exit ;;

@@ -1095,3 +1095,42 @@ test('띄우기가 시작에 실패해도 이름 있는 볼륨과 이름 없는 
     assert.deepEqual([read('idr-keep'), read(anonymous)], ['idr-data', 'idr-data'])
   }
 })
+
+// [띄우기]가 안 될 때의 말을 어느 칸으로 옮기는지는 docker의 글에 달렸다. 배포판의 진짜 글을 기록에 남긴다
+test('띄우기의 실패: 없는 폴더, 같은 이름, 없는 네트워크, 없는 이미지, 다른 프로그램이 쓰는 포트는 그 칸의 말이 된다', { skip: off }, async (t) => {
+  const tidy = (): void => {
+    for (const name of ['idr-trouble', 'idr-named', 'idr-listener']) {
+      try {
+        docker('rm', '-f', name)
+      } catch {
+        // 없는 것
+      }
+    }
+  }
+  tidy()
+  t.after(tidy)
+  run('idr-named', [], 'sleep', '900')
+  // 컨테이너가 아닌 것처럼 서버의 포트를 잡고 있는 프로그램
+  run('idr-listener', ['--network', 'host'], 'sh', '-c', 'while true; do nc -l -p 18093; done')
+  await sleep(1000)
+  const base: RunSpec = { name: 'idr-trouble', ports: [], mounts: [], env: [], networks: [], restart: 'no', command: 'sleep 900' }
+  const cases: readonly (readonly [string, Partial<RunSpec>, string, string | undefined])[] = [
+    ['폴더', { mounts: [{ source: '/idr-no-such-folder', target: '/x', readonly: false }] }, IMAGE, 'mount.0'],
+    ['이름', { name: 'idr-named' }, IMAGE, 'name'],
+    ['네트워크', { networks: ['idr-no-such-net'] }, IMAGE, 'network'],
+    ['이미지', {}, 'alpine:idr-no-such-tag', undefined],
+    ['포트', { ports: [{ host: '18093', container: '80', proto: 'tcp', ip: '' }] }, IMAGE, 'port.0']
+  ]
+  for (const user of ['iddocker', 'idnopass']) {
+    const { reader } = await ready(t, user)
+    for (const [what, over, image, field] of cases) {
+      const got = await reader.create({ spec: { ...base, ...over }, image }, Buffer.alloc(0), 'docker run')
+      console.log(user, what, JSON.stringify(got))
+      assert.ok(got.state === 'failed', `${what}: ${JSON.stringify(got)}`)
+      assert.deepEqual(Object.keys(got.errors ?? {}), field ? [field] : [], `${what}: ${got.message}`)
+      assert.match(got.message ?? '', /[가-힣]/, `${what}: ${got.message}`)
+      assert.doesNotMatch(got.message ?? '', /[0-9a-f]{64}/)
+      assert.equal(docker('ps', '-aq', '--filter', 'name=^/idr-trouble$'), '')
+    }
+  }
+})

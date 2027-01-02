@@ -38,6 +38,8 @@ interface Looked {
   reading?: Promise<ImageList>
   /** 번호 → 칸을 열 때의 이미지. 그사이 같은 이름의 기록이 바뀌면 다른 이미지가 된다 */
   opened: Map<number, string>
+  /** 번호 → 띄웠는데 바로 꺼진 것의 컨테이너 번호 */
+  crashed: Map<number, string>
 }
 
 export function createRevive({ watch, known, removed, places, ran }: ReviveOptions) {
@@ -52,7 +54,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
       return undefined
     }
     let mine = looked.get(id)
-    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set(), images: new Map(), opened: new Map() }))
+    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set(), images: new Map(), opened: new Map(), crashed: new Map() }))
     return mine
   }
 
@@ -163,21 +165,35 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     }
   }
 
-  /** 보내기. 칸을 다시 확인하고, 이미지는 번호의 것만 쓴다 */
-  async function start(id: string, at: number, spec: RunSpec): Promise<RunResult> {
+  /** 만들기 전에 서버에 없는 폴더가 있는지 한 번 더. 확인하지 못하면 docker의 말에 맡긴다 */
+  async function goneFolders(id: string, image: string, spec: RunSpec): Promise<Record<string, string>> {
+    const asked = spec.mounts.flatMap((one, i) => (one.source.startsWith('/') ? [{ i, path: one.source }] : []))
+    const seen = asked.length > 0 ? await watch()?.compose(id)?.runLook({ name: '', image, volumes: [], folders: asked.map((one) => one.path) }) : undefined
+    if (!seen || 'state' in seen) return {}
+    return Object.fromEntries(asked.flatMap(({ i }, n) => (seen.folders.get(n) === false ? [[`mount.${i}`, '서버에 없는 폴더예요']] : [])))
+  }
+
+  /** 보내기. 칸을 다시 확인하고, 이미지는 번호의 것만 쓴다. again은 바로 꺼진 것을 지우고 다시 */
+  async function start(id: string, at: number, spec: RunSpec, again = false): Promise<RunResult> {
     const mine = of(id)
     const draft = mine && filled(id, mine, at)
     const found = watch()
     if (!draft || !found) return { state: 'failed', message: '그사이 목록이 바뀌었어요. 다시 열어 주세요' }
-    if (mine.opened.get(at) !== draft.image) return { state: 'failed', message: '그사이 달라졌어요. 다시 열어 주세요' }
+    const replace = again ? mine.crashed.get(at) : undefined
+    if (mine.opened.get(at) !== draft.image || (again && !replace)) return { state: 'failed', message: '그사이 달라졌어요. 다시 열어 주세요' }
     const errors = checkRun(spec)
     if (Object.keys(errors).length > 0) return { state: 'invalid', errors }
     if (!IMAGE_REF.test(draft.image)) return { state: 'failed', message: '이 이미지는 이름으로 부를 수 없어요' }
+    const gone = await goneFolders(id, draft.image, spec)
+    if (Object.keys(gone).length > 0) return { state: 'invalid', errors: gone }
     const env = Buffer.from(usedEnv(spec.env).map(({ name, value }) => `${name}=${value}\n`).join(''), 'utf8')
     try {
       // 글을 짓는 쪽에는 값을 넘기지 않는다
       const bare = { ...spec, env: usedEnv(spec.env).map(({ name }) => ({ name, value: '…' })) }
-      return await found.run(id, { spec: bare, image: draft.image }, env, runLine(bare, draft.image))
+      const result = await found.run(id, { spec: bare, image: draft.image, ...(replace && { replace }) }, env, runLine(bare, draft.image))
+      if (result.state === 'exited') mine.crashed.set(at, result.id)
+      else if (result.state === 'done') mine.crashed.delete(at)
+      return result
     } finally {
       env.fill(0)
     }

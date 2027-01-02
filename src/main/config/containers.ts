@@ -136,3 +136,6 @@ export const containerRunTimeoutMs = 60_000
 
 /** 띄운 뒤 이만큼 지나 다시 읽어 바로 꺼졌는지 본다 */
 export const containerRunRecheckMs = 5_000
+
+/** 지우기 전에 설정을 읽는 것을 기다리는 시간. 넘으면 모르는 채로 지운다 */
+export const containerRevivalTimeoutMs = 5_000

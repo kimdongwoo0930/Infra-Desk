@@ -12,7 +12,7 @@ import { composeOverrideScript, type ComposeStack, type ComposeUnnamed, type Com
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerComposeBuildTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs, containerRunTimeoutMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerComposeBuildTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs, containerRevivalTimeoutMs, containerRunTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
@@ -25,6 +25,7 @@ import { followCompose, type ComposeEnd, type ComposeFollow } from './composeFol
 import { commandOf } from './composePlan'
 import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
+import { runTrouble } from './troubles'
 import type { ContainerTool, Env, Images, Probe, Revival } from './tool'
 
 export interface ContainerReaderOptions {
@@ -47,7 +48,7 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, buildMs: containerComposeBuildTimeoutMs, findMs: containerFindTimeoutMs, runMs: containerRunTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, buildMs: containerComposeBuildTimeoutMs, findMs: containerFindTimeoutMs, runMs: containerRunTimeoutMs, revivalMs: containerRevivalTimeoutMs }
 
 /** 흐르는 로그를 받는 곳 */
 export interface LogSink {
@@ -155,17 +156,17 @@ export function createContainerReader({ server, connection, places, admin, log, 
 
   /** 사용자가 누른 것 하나를 목록과 같은 권한으로 보내고 답을 받는다 */
   /** passive: 저절로 하는 것이라 기억한 비밀번호의 쓴 때를 미루지 않는다 */
-  async function asUser(script: (at: Found) => Script, passive = false): Promise<string | ComposeProblem> {
+  async function asUser(script: (at: Found) => Script, passive = false, timeoutMs = wait.listMs): Promise<string | ComposeProblem> {
     const at = await detect()
     if (at.state !== 'ok') return composeProblem(at)
     if (!at.sudo) {
-      const answer = await send(script(at), wait.listMs)
+      const answer = await send(script(at), timeoutMs)
       return typeof answer === 'string' ? answer : { state: 'failed' }
     }
     const no = await barred()
     if (no) return composeProblem(no)
     try {
-      const ran = await admin.script(server, connection, script(at), { signal: stop.signal, timeoutMs: wait.listMs }, { passive, maxBytes: containerOutputMaxBytes })
+      const ran = await admin.script(server, connection, script(at), { signal: stop.signal, timeoutMs }, { passive, maxBytes: containerOutputMaxBytes })
       return ran.ok && ran.exit === 0 ? ran.stdout : { state: 'failed' }
     } catch (error) {
       return error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password') ? { state: 'password' } : { state: 'failed' }
@@ -671,7 +672,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
 
     /** 지우기 전에 다시 띄울 때 채울 것을 읽는다. 못 읽으면 undefined */
     async revival(id: string): Promise<Revival | undefined> {
-      const answer = await asUser((at) => tool.revival(at.path, at.host, places, id))
+      // 지우기를 기다리게 하는 것이라 짧게
+      const answer = await asUser((at) => tool.revival(at.path, at.host, places, id), false, wait.revivalMs)
       return typeof answer === 'string' ? tool.readRevival(answer) : undefined
     },
 
@@ -732,8 +734,13 @@ export function createContainerReader({ server, connection, places, admin, log, 
       // docker의 말에 값이 섞여 있어도 보이지 않게
       let said = got.said.join('\n')
       for (const value of env.toString('utf8').split('\n').map((row) => row.slice(row.indexOf('=') + 1))) if (value.length >= 3) said = said.replaceAll(value, '…')
-      const why = saidOf(said.split('\n'))
-      return { state: 'failed', ...((why || got.left) && { message: [why, got.left && `만들다 만 컨테이너 ${run.spec.name}이(가) 남았어요`].filter(Boolean).join('\n') }) }
+      // 64자 번호는 알아볼 수 없다
+      said = said.replace(/\b[0-9a-f]{64}\b/g, '…')
+      if (got.failed === 'replace') return { state: 'failed', message: said.trim() ? (saidOf(said.split('\n')) ?? '꺼진 컨테이너를 지우지 못했어요') : '켜져 있어서 지우지 않았어요. 컨테이너 목록에서 정지한 뒤 다시 눌러 주세요' }
+      const known = runTrouble(said, run.spec)
+      const why = known ? known.words : saidOf(said.split('\n'))
+      const message = [why, got.left && `만들다 만 컨테이너 ${run.spec.name}이(가) 남았어요`].filter(Boolean).join('\n')
+      return { state: 'failed', ...(message && { message }), ...(known?.field && { errors: { [known.field]: known.words } }) }
     },
 
     /** compose 파일을 찾는 글. 늘 로그인한 계정의 권한으로(관리자 통로로 보내지 않는다) */

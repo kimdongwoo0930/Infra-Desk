@@ -266,10 +266,10 @@ export function createContainerViews({ containers, servers, visible, send, logs,
     },
 
     /** 창을 닫아도 끝까지 한다 */
-    async reviveRun(id: unknown, at: unknown, spec: unknown): Promise<RunResult> {
+    async reviveRun(id: unknown, at: unknown, spec: unknown, again?: unknown): Promise<RunResult> {
       const found = revive?.()
       const asked = runSpec(spec)
-      return found && known(id) && isAt(at) && asked ? found.start(id, at, asked) : { state: 'failed' }
+      return found && known(id) && isAt(at) && asked ? found.start(id, at, asked, again === true) : { state: 'failed' }
     },
 
     async reviveFind(id: unknown): Promise<ReviveList> {
@@ -388,7 +388,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
     [INVOKE.containersReviveImages]: (id: unknown) => views.reviveImages(id),
     [INVOKE.containersReviveForm]: (id: unknown, at: unknown, again: unknown) => views.reviveForm(id, at, again),
-    [INVOKE.containersReviveRun]: (id: unknown, at: unknown, spec: unknown) => views.reviveRun(id, at, spec),
+    [INVOKE.containersReviveRun]: (id: unknown, at: unknown, spec: unknown, again: unknown) => views.reviveRun(id, at, spec, again),
     [INVOKE.containersReviveForget]: (id: unknown, at: unknown, service: unknown) => views.reviveForget(id, at, service),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),

@@ -11,6 +11,7 @@ registerHooks({ resolve: (specifier, context, next) => (specifier === '@api-impl
 let lock: () => void = () => {}
 const sent: RunSpec['env'][] = []
 const answers: unknown[] = []
+const agains: boolean[] = []
 const draft = { at: 3, image: 'postgres:17', name: 'db', ports: [], mounts: [], env: ['POSTGRES_PASSWORD'], networks: [], restart: 'no', command: '', missing: [], check: { volumes: {}, folders: {} } }
 ;(globalThis as { idrApi?: unknown }).idrApi = {
   containers: {
@@ -18,7 +19,7 @@ const draft = { at: 3, image: 'postgres:17', name: 'db', ports: [], mounts: [], 
     reviveFind: async () => ({ files: [], removed: [] }),
     reviveImages: async () => ({ state: 'ok', images: [], unnamed: 0 }),
     reviveForm: async () => ({ state: 'ok', draft }),
-    reviveRun: async (_: string, __: number, spec: RunSpec) => (sent.push(structuredClone(spec.env)), answers.shift()),
+    reviveRun: async (_: string, __: number, spec: RunSpec, again: boolean) => (agains.push(again), sent.push(structuredClone(spec.env)), answers.shift()),
     onLocked: (cb: () => void) => ((lock = cb), () => {}),
     unlock: async () => ({ ok: true })
   },
@@ -34,6 +35,7 @@ const tick = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve
 
 async function filled(): Promise<void> {
   sent.length = 0
+  agains.length = 0
   form.openRevive('a')
   form.leaveForm('a')
   await form.openForm('a', 3, 'removed', 'db')
@@ -91,4 +93,37 @@ test('붙여넣은 값은 이름이 되지 않는다. 뺀 줄은 번호만', () 
   assert.doesNotMatch(rules.skippedText([1, 2]), /FAKE/)
   const spec: RunSpec = { name: 'web', ports: [], mounts: [], env: [{ name: 'FAKE/secret==', value: '' }, { name: 'B'.repeat(65), value: '' }, { name: 'a.b-c', value: '' }], networks: [], restart: 'no', command: '' }
   assert.deepEqual(Object.keys(checkRun(spec)), ['env.0', 'env.1'])
+})
+
+test('바로 꺼지면 칸과 값을 두고, 다음에는 지우고 다시 띄운다', async () => {
+  await filled()
+  answers.splice(0, 9, { state: 'exited', id: 'e'.repeat(64) }, { state: 'done', id: 'f'.repeat(64) })
+  await form.submitForm('a', () => {})
+  assert.deepEqual([now().crashed, now().sending, now().spec.env[0].value], ['e'.repeat(64), false, 'pw-zz'])
+  form.closeRevive('a')
+  form.openRevive('a')
+  assert.equal(now().crashed, 'e'.repeat(64))
+  await form.submitForm('a', () => {})
+  assert.deepEqual(agains, [false, true])
+  assert.equal(now(), undefined)
+})
+
+test('docker가 말한 칸의 까닭은 그 칸에', async () => {
+  await filled()
+  answers.splice(0, 9, { state: 'failed', message: '서버의 80번 포트를 이미 쓰고 있어요', errors: { 'port.0': '서버의 80번 포트를 이미 쓰고 있어요' } })
+  await form.submitForm('a', () => {})
+  assert.deepEqual([now().errors, now().message, now().attempt], [{ 'port.0': '서버의 80번 포트를 이미 쓰고 있어요' }, undefined, 1])
+})
+
+test('붙여넣기는 compose의 .env처럼: 따옴표, 주석, export. 여러 줄 값은 번호만 빼고 알린다', () => {
+  const got = rules.envLines('export A="hello world"\nB=abc   # 주석\nC=\'x # y\'\nD="a \\"q\\" b" # c\nE=a#b\nF=abc==\nG="first\nsecret-tail"\nH=1')
+  assert.deepEqual(got.env.map((one: { name: string; value: string }) => [one.name, one.value]), [['A', 'hello world'], ['B', 'abc'], ['C', 'x # y'], ['D', 'a "q" b'], ['E', 'a#b'], ['F', 'abc=='], ['H', '1']])
+  assert.deepEqual(got.bad, [7, 8])
+})
+
+test('한 줄 칸에 여러 줄을 붙이면 넣지 않았다고 한다', async () => {
+  await filled()
+  form.refuseLines('a', 0)
+  assert.equal(now().errors['env.0'], '여러 줄 값은 넣을 수 없어요')
+  assert.equal(now().spec.env[0].value, 'pw-zz')
 })

@@ -466,6 +466,8 @@ export interface RunDraft extends Omit<RunSpec, 'env'> {
   hadCommand?: true
   /** 앞의 판에서 지워 환경변수를 기억하지 못한다 */
   envUnknown?: true
+  /** 옛 기록이거나 지우기 전에 읽지 못해 연 포트를 모른다 */
+  portsUnknown?: true
   /** 기록이 다 담지 못했다 */
   partial?: true
   /** 열 때 서버에 확인한 것. 확인하지 못한 것은 없다 */
@@ -477,6 +479,7 @@ export type RunOpened = { state: 'ok'; draft: RunDraft } | { state: 'password' }
 /** exited: 띄웠는데 바로 꺼졌다. unknown: 끝났는지 모른다. invalid: 칸이 틀렸다(칸마다 까닭) */
 export type RunResult =
   | { state: 'done' | 'exited'; id: string }
-  | { state: 'failed'; message?: string }
+  /** errors: docker의 말에서 어느 칸인지 안 것 */
+  | { state: 'failed'; message?: string; errors?: Record<string, string> }
   | { state: 'unknown' | 'password' | 'busy' }
   | { state: 'invalid'; errors: Record<string, string> }

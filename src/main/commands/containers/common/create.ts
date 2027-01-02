@@ -52,12 +52,14 @@ export interface RunCreate {
   /** env의 값은 쓰지 않는다 */
   spec: RunSpec
   image: string
+  /** 방금 이 앱이 만들었다가 바로 꺼진 것의 번호. 지우고 만든다 */
+  replace?: string
 }
 
 /** sudo면 값은 이미 3이다(rootInput). 아니면 표준 입력을 3으로 */
-export function createScript(docker: string, host: string, places: DockerPlaces, { spec, image }: RunCreate, sudo: boolean, limitSec: number): Script {
+export function createScript(docker: string, host: string, places: DockerPlaces, { spec, image, replace }: RunCreate, sudo: boolean, limitSec: number): Script {
   const words = splitCommand(spec.command)
-  if (!words || !NAME.test(spec.name) || !IMAGE_REF.test(image) || spec.networks.some((one) => !NAME.test(one))) throw new TypeError('띄울 수 없는 값이에요')
+  if (!words || !NAME.test(spec.name) || !IMAGE_REF.test(image) || (replace !== undefined && !/^[0-9a-f]{64}$/.test(replace)) || spec.networks.some((one) => !NAME.test(one))) throw new TypeError('띄울 수 없는 값이에요')
   const [network, ...more] = spec.networks
   const args = [
     '--name',
@@ -94,6 +96,17 @@ export function createScript(docker: string, host: string, places: DockerPlaces,
           `${run} rm -f "$id" >/dev/null 2>&1 </dev/null || echo left`,
           '}',
           'make() {',
+          // 켜져 있으면 지우지 않는다. 다시 시작하기를 되풀이하는 것은 바로 꺼진 것이라 세우고 지운다. -f와 -v는 붙이지 않는다
+          ...(replace
+            ? [
+                `was=$(${run} inspect --type container --format '{{.State.Status}}' ${replace} 2>/dev/null </dev/null)`,
+                'case $was in',
+                `running|paused) echo 'failed replace 1'; return ;;`,
+                `restarting) ${run} stop ${replace} >/dev/null 2>&1 </dev/null ;;`,
+                'esac',
+                `if [ -n "$was" ]; then out=$(${run} rm ${replace} 2>&1 </dev/null) || { echo "failed replace $?"; ${said}; return; }; fi`
+              ]
+            : []),
           `out=$(cat <&3 | ${run} create ${args.map(shQuoted).join(' ')} 2>&1); rc=$?`,
           `id=$(printf '%s\\n' "$out" | grep -E '^[0-9a-f]{64}$' | tail -n 1)`,
           `[ $rc = 0 ] && [ -n "$id" ] || { echo "failed create $rc"; ${said}; return; }`,
@@ -144,14 +157,14 @@ export type Created =
   | { untrusted: true }
   | { id: string }
   /** left: 만든 것을 지우지 못해 남았다 */
-  | { failed: 'create' | 'network' | 'start'; code: number; said: string[]; left?: true }
+  | { failed: 'replace' | 'create' | 'network' | 'start'; code: number; said: string[]; left?: true }
 
 /** 끝까지 오지 않았으면 undefined: 끝났는지 모른다 */
 export function readCreated(stdout: string): Created | undefined {
   const lines = body(stdout)
   if (!lines) return undefined
   if (lines.includes('untrusted')) return { untrusted: true }
-  const at = lines.findIndex((line) => /^failed (create|network|start) \d{1,3}$/.test(line))
+  const at = lines.findIndex((line) => /^failed (replace|create|network|start) \d{1,3}$/.test(line))
   if (at >= 0) {
     const [, stage, code] = lines[at]!.split(' ')
     const rest = lines.slice(at + 1)
