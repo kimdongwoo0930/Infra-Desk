@@ -144,6 +144,15 @@ const changed = new Map<string, Map<string, Partial<Container>>>()
 const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
 const gone = new Map<string, Set<string>>()
 
+const created = new Map<string, Container[]>()
+
+/** [띄우기]로 만든 것 */
+export function mockCreated(serverId: string, { id, name, crashed }: { id: string; name: string; crashed: boolean }): void {
+  const at = Date.now()
+  const one: Container = { id, name, image: 'louislam/uptime-kuma:1', state: crashed ? 'exited' : 'running', exitCode: crashed ? 1 : 0, oomKilled: false, createdAt: at, ...(crashed ? { finishedAt: at } : { startedAt: at }), restarts: 0, restartPolicy: 'no', hostNetwork: false, networks: ['bridge'], ports: [], mounts: [] }
+  created.set(serverId, [...(created.get(serverId) ?? []), one])
+}
+
 export async function mockRemove(serverId: string, containerId: string, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
   const doing = busy.get(serverId) ?? new Map<string, ContainerChange | 'remove'>()
   if (doing.has(containerId)) return { state: 'busy' }
@@ -176,7 +185,8 @@ export async function mockChange(serverId: string, containerId: string, change: 
 
 /** 서버의 컨테이너. 예시의 경우가 아니면 서버 이름마다의 것 */
 export function makeContainers(id: string, bornAt: number, readAt: number, unlocked: boolean): ContainersView {
-  const all = read(id, bornAt, readAt, unlocked)
+  const base = read(id, bornAt, readAt, unlocked)
+  const all = created.has(id) && base.containers ? { ...base, containers: [...base.containers, ...created.get(id)!] } : base
   const dropped = gone.get(id)
   const view = dropped && all.containers ? { ...all, containers: all.containers.filter((c) => !dropped.has(c.id)) } : all
   const mine = changed.get(id)

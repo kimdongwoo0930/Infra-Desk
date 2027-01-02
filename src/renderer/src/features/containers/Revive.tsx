@@ -2,7 +2,7 @@
 import { ArrowLeft, Ellipsis, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { Server } from '../../../../shared/models'
-import type { ContainersView, ReviveFile, ReviveRemoved } from '../../../../shared/models/containers'
+import type { ContainersView, ImageRow, ReviveFile, ReviveRemoved, ReviveRun } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { api } from '../../api'
 import { Button } from '../../components/ui/Button'
@@ -16,8 +16,10 @@ import { fileTabsMax } from '../../../../shared/config/limits'
 import { notify } from '../../stores/notices'
 import { openFile } from '../../stores/ui'
 import { bringKey, bringUp, openResult, runKey, useCompose, verbOf } from './compose'
-import { closeRevive, findRevive, reloadRevive, useRevive } from './reviveOpen'
-import { removedWhen, retryFind, reviveRow, tilde } from './rules'
+import { closeRevive, findRevive, openForm, reloadRevive, useRevive } from './reviveOpen'
+import { RunForm } from './RunForm'
+import { madeAgo, removedWhen, retryFind, reviveRow, tilde, usedByText } from './rules'
+import { size } from '../../lib/format'
 
 const ROW = 'grid min-h-12 grid-cols-[minmax(0,1fr)_auto_minmax(72px,auto)_28px] items-center gap-3 border-t border-line py-1 pr-3 pl-4'
 
@@ -28,7 +30,14 @@ interface Props {
   off: string | undefined
 }
 
-export function Revive({ server, view, off }: Props) {
+export function Revive(props: Props) {
+  const form = useRevive((s) => s.forms[props.server.id])
+  return form ? <RunForm serverId={props.server.id} form={form} off={props.off} /> : <List {...props} />
+}
+
+function List({ server, view, off }: Props) {
+  const images = useRevive((s) => s.images[server.id])
+  const reading = Boolean(useRevive((s) => s.reading[server.id]))
   const list = useRevive((s) => s.lists[server.id])
   const searching = Boolean(useRevive((s) => s.searching[server.id]))
   const title = useRef<HTMLHeadingElement>(null)
@@ -62,6 +71,8 @@ export function Revive({ server, view, off }: Props) {
   }
   const now = Date.now()
   const removed = list?.removed ?? []
+  const runs = list?.runs ?? []
+  const rows = images?.images ?? []
   const files = list?.files ?? []
 
   return (
@@ -82,8 +93,11 @@ export function Revive({ server, view, off }: Props) {
       </header>
       {/* relative: 읽어 주는 글(sr-only)이 밖의 굴림을 늘리지 않게 */}
       <div className="@container relative flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 py-4 pb-[calc(var(--notice-space,0px)+16px)]">
-        {removed.length > 0 && (
+        {removed.length + runs.length > 0 && (
           <Box title="지운 컨테이너" note="앱에서 지운 것">
+            {runs.map((row) => (
+              <Run key={row.at} server={server} off={off} row={row} now={now} forget={forget} />
+            ))}
             {removed.map((row) => (
               <Removed key={`${row.at} ${row.service}`} server={server} view={view} row={row} off={off} now={now} edit={edit} forget={forget} />
             ))}
@@ -110,6 +124,22 @@ export function Revive({ server, view, off }: Props) {
           {!searching && list?.searched === 'done' && files.length === 0 && <Line>compose 파일이 없어요</Line>}
           {!searching && list?.searched === 'more' && <Line tip="시간이나 개수에 걸려 다 찾지 못했어요">더 있을 수 있어요</Line>}
           {!searching && list?.searched === 'failed' && <Line>서버에서 찾지 못했어요</Line>}
+        </Box>
+        <Box title="이미지" note={reading ? '읽는 중' : images?.state === 'ok' || rows.length ? `${rows.length}개` : ''}>
+          {rows.map((row) => (
+            <Image key={row.at} server={server} off={off} row={row} now={now} />
+          ))}
+          {reading &&
+            rows.length === 0 &&
+            [0, 1].map((row) => (
+              <li key={`ghost ${row}`} aria-hidden="true" className="flex h-12 items-center border-t border-line px-4">
+                <Skeleton className="h-3 w-full" />
+              </li>
+            ))}
+          {!reading && images?.state === 'ok' && rows.length === 0 && images.unnamed === 0 && <Line>이미지가 없어요</Line>}
+          {Boolean(images?.unnamed) && <Line>{`이름 없는 이미지 ${images!.unnamed}개`}</Line>}
+          {images?.more && <Line tip="개수가 많아 다 읽지 않았어요">더 있을 수 있어요</Line>}
+          {!reading && images?.state === 'failed' && <Line>서버에서 읽지 못했어요</Line>}
         </Box>
       </div>
     </section>
@@ -145,6 +175,48 @@ function Label({ name, path, all }: { name: string; path: string; all: string })
       <Mid title={revealed(name)} text={revealed(name)} className="text-body font-semibold" />
       <Mid title={all} text={path} className="font-mono text-small text-ink-muted" />
     </span>
+  )
+}
+
+/** [다시 켜기]·[띄우기]: 칸을 연다 */
+function Open({ server, off, at, from, name, label }: { server: Server; off: string | undefined; at: number; from: 'removed' | 'image'; name: string; label: string }) {
+  const opening = useRevive((s) => Boolean(s.opening[`${server.id}\n${at}`]))
+  return (
+    <span className="flex justify-end">
+      <Tip text={off}>
+        <span tabIndex={off ? 0 : undefined} className="flex flex-none">
+          <Button size="sm" aria-label={`${revealed(name)} ${label}`} disabled={Boolean(off) || opening} icon={opening ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void openForm(server.id, at, from, name)}>
+            {label}
+          </Button>
+        </span>
+      </Tip>
+    </span>
+  )
+}
+
+function Run({ server, off, row, now, forget }: { server: Server; off: string | undefined; row: ReviveRun; now: number; forget: (at: number) => Promise<void> }) {
+  return (
+    <li className={ROW}>
+      <Label name={row.name} path={revealed(row.image)} all={revealed(row.image)} />
+      <span className="text-small whitespace-nowrap text-ink-secondary">{removedWhen(row.removedAt, now)}</span>
+      <Open server={server} off={off} at={row.at} from="removed" name={row.name} label="다시 켜기" />
+      <More name={row.name} entries={[item('목록에서 삭제', () => void forget(row.at))]} />
+    </li>
+  )
+}
+
+function Image({ server, off, row, now }: { server: Server; off: string | undefined; row: ImageRow; now: number }) {
+  const facts = [size(row.size), row.createdAt !== undefined && madeAgo(row.createdAt, now)].filter(Boolean).join(' · ')
+  const used = usedByText(row.usedBy)
+  return (
+    <li className={ROW}>
+      <Label name={row.name} path={facts} all={facts} />
+      <span title={row.usedBy.map(revealed).join('\n') || undefined} className="max-w-48 truncate text-small text-ink-secondary">
+        {revealed(used)}
+      </span>
+      <Open server={server} off={off} at={row.at} from="image" name={row.name} label="띄우기" />
+      <span />
+    </li>
   )
 }
 

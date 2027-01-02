@@ -136,6 +136,7 @@ const containers: ContainersBridge = {
   reviveImages: call(INVOKE.containersReviveImages),
   reviveForm: call(INVOKE.containersReviveForm),
   reviveRun: call(INVOKE.containersReviveRun),
+  onLocked: (cb) => listen(EVENTS.containersLocked, cb),
   onCompose: (cb) => listen(EVENTS.containersCompose, cb)
 }
 

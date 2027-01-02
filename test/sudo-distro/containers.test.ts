@@ -22,7 +22,7 @@ import { createLogStreams } from '../../src/main/containers/logStreams'
 import type { CommandEntry } from '../../src/main/log/record'
 import { createAdmin } from '../../src/main/ssh/admin/admin'
 import { openVerified } from '../../src/main/ssh/connection/client'
-import type { ComposeRun, Container, ContainerList, LogBatch, LogLine } from '../../src/shared/models/containers'
+import type { ComposeRun, Container, ContainerList, LogBatch, LogLine, RunSpec } from '../../src/shared/models/containers'
 import type { Server } from '../../src/shared/models/server'
 import { judgeContainer } from '../../src/shared/rules/containers'
 import { remembering } from '../helpers/redeploys'
@@ -901,4 +901,77 @@ test('compose 파일 찾기: 깊이, 빼는 폴더, 바로 가기, 없는 파일
   const answer = await reader.find(composeFindScript({ roots: [{ path: UP, depth: 3 }], skipHome: [] }, [`${UP}/gone/compose.yml`, `${UP}/app/compose.yml`]))
   const found = readFound(answer!)!
   assert.deepEqual([[...found.files].sort(), found.more, found.missing], [[`${UP}/a/b/compose.yml`, `${UP}/app/compose.override.yml`, `${UP}/app/compose.yml`], false, [0]])
+})
+
+/** env-file의 한 줄은 = 뒤를 그대로 받는다: 공백, =, #, 따옴표, 한글 */
+const VALUES = { SPACED: ' idr-run-secret with space ', EQUALS: 'idr-run-secret=a=b', HASH: '#idr-run-secret # tail', QUOTED: `"idr-run-secret" 'q' \\ $HOME`, KOREAN: 'idr-run-secret 한글 값' }
+
+test('따로 띄우기: 환경변수의 값·포트·볼륨·네트워크 둘, 실패하면 남는 것이 없다. docker 그룹과 묻지 않는 sudo', { skip: off }, async (t) => {
+  const tidy = (): void => {
+    for (const args of [['rm', '-f', '-v', 'idr-made', 'idr-clash', 'idr-old'], ['volume', 'rm', 'idr-made-data'], ['network', 'rm', 'idr-net-a', 'idr-net-b']]) {
+      try {
+        docker(...args)
+      } catch {
+        // 없는 것
+      }
+    }
+  }
+  tidy()
+  t.after(tidy)
+  docker('network', 'create', 'idr-net-a')
+  docker('network', 'create', 'idr-net-b')
+  for (const user of ['iddocker', 'idnopass']) {
+    const { reader, logged } = await ready(t, user)
+    const spec: RunSpec = {
+      name: 'idr-made',
+      ports: [{ host: '18090', container: '80', proto: 'tcp', ip: '127.0.0.1' }],
+      mounts: [{ source: 'idr-made-data', target: '/data', readonly: false }],
+      env: Object.keys(VALUES).map((name) => ({ name, value: '…' })),
+      networks: ['idr-net-a', 'idr-net-b'],
+      restart: 'unless-stopped',
+      command: 'sleep 900'
+    }
+    const env = (): Buffer => Buffer.from(Object.entries(VALUES).map(([name, value]) => `${name}=${value}\n`).join(''), 'utf8')
+    const made = await reader.create({ spec, image: IMAGE }, env(), 'docker run idr-made')
+    assert.ok(made.state === 'done', `${user}: ${JSON.stringify(made)}`)
+    const inspected = JSON.parse(docker('inspect', 'idr-made'))[0]
+    for (const [name, value] of Object.entries(VALUES)) assert.ok(inspected.Config.Env.includes(`${name}=${value}`), `${user}: ${name}`)
+    assert.equal(inspected.State.Status, 'running')
+    assert.deepEqual(Object.keys(inspected.NetworkSettings.Networks).sort(), ['idr-net-a', 'idr-net-b'])
+    assert.deepEqual(inspected.HostConfig.PortBindings, { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: '18090' }] })
+    assert.deepEqual([inspected.Mounts[0].Name, inspected.Mounts[0].Destination], ['idr-made-data', '/data'])
+
+    // 같은 포트: 시작에서 실패하고, 만든 것을 지운다. 같은 이름: 남의 것은 두고
+    const before = docker('ps', '-aq', '--no-trunc').split('\n').sort()
+    const clash = await reader.create({ spec: { ...spec, name: 'idr-clash', networks: [], mounts: [] }, image: IMAGE }, env(), 'docker run idr-clash')
+    assert.ok(clash.state === 'failed', `${user}: ${JSON.stringify(clash)}`)
+    const taken = await reader.create({ spec, image: IMAGE }, env(), 'docker run idr-made')
+    assert.ok(taken.state === 'failed', `${user}: ${JSON.stringify(taken)}`)
+    assert.deepEqual(docker('ps', '-aq', '--no-trunc').split('\n').sort(), before)
+    assert.ok(!JSON.stringify([logged, clash, taken]).includes('idr-run-secret'))
+    docker('rm', '-f', '-v', 'idr-made')
+  }
+})
+
+test('지우기 전에 읽는 것: 진짜 docker의 틀에서 환경변수는 이름만, 채우지 못하는 것은 낱말만', { skip: off }, async (t) => {
+  const tidy = (): void => {
+    try {
+      docker('rm', '-f', '-v', 'idr-old')
+    } catch {
+      // 없는 것
+    }
+  }
+  tidy()
+  t.after(tidy)
+  run('idr-old', ['-e', 'MINE=idr-run-secret', '-p', '127.0.0.1:18091:80', '--memory', '64m', '--cap-add', 'NET_ADMIN', '--add-host', 'x:127.0.0.1'], 'sleep', '900')
+  for (const user of ['iddocker', 'idnopass']) {
+    const { reader, logged } = await ready(t, user)
+    const got = await reader.revival(docker('inspect', '--format', '{{.Id}}', 'idr-old'))
+    assert.ok(got, user)
+    assert.deepEqual(got.env, ['MINE'])
+    assert.equal(got.command, true)
+    assert.deepEqual([...got.missing].sort(), ['add-host', 'cap-add', 'memory'], user)
+    assert.deepEqual(got.ports, [{ container: 80, proto: 'tcp', ip: '127.0.0.1', host: '18091' }])
+    assert.ok(!JSON.stringify([got, logged]).includes('idr-run-secret'))
+  }
 })

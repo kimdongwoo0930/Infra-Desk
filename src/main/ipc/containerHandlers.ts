@@ -292,6 +292,11 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return known(id) && isContainerId(containerId) && typeof at === 'number' && Number.isSafeInteger(at) && visible(owner) ? env?.()?.reveal(owner, id, containerId, at) : undefined
     },
 
+    /** 화면 잠금·잠자기: 칸에 적은 값을 지우게 */
+    locked(): void {
+      for (const owner of watching.keys()) send(owner, EVENTS.containersLocked, undefined)
+    },
+
     closeEnv(owner: number): void {
       env?.()?.close(owner)
     },

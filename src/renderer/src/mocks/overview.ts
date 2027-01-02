@@ -69,7 +69,7 @@ const containerSecretsMockMs = 5 * 60_000
 
 export const containers: InfraDeskApi['containers'] = {
   ...composeMock(() => overviewWatchers.forEach((send) => send()), () => delay(600)),
-  ...reviveMock(() => delay(900)),
+  ...reviveMock(() => delay(900), () => overviewWatchers.forEach((send) => send())),
   watch(serverId, _kind, cb) {
     let bornAt: number | undefined
     const send = (): void => {

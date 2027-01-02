@@ -482,6 +482,7 @@ export function createServices(onSettings: () => void) {
   const monitorPower = {
     sleep: (): void => {
       envViews?.clear()
+      containerViews.locked()
       monitor?.sleep()
       checkList?.sleep()
       ports?.sleep()
@@ -490,6 +491,7 @@ export function createServices(onSettings: () => void) {
     },
     lockScreen: (): void => {
       envViews?.clear()
+      containerViews.locked()
       containers?.lockScreen()
     },
     unlockScreen: (): void => containers?.unlockScreen(),

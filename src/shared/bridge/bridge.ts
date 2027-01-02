@@ -188,6 +188,7 @@ export const EVENTS = {
   containersChanged: 'containers:changed',
   containersLog: 'containers:log',
   containersCompose: 'containers:compose',
+  containersLocked: 'containers:locked',
   containersEnvCleared: 'containers:env-cleared',
   settingsChanged: 'settings:changed',
   problemsChanged: 'problems:changed',
@@ -432,6 +433,7 @@ export interface ContainersBridge {
   reviveForm(serverId: string, at: number): Promise<RunOpened>
   /** 칸대로 띄운다. 환경변수의 값은 서버의 docker까지 표준 입력으로만 간다 */
   reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
+  onLocked(cb: () => void): () => void
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
   /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */

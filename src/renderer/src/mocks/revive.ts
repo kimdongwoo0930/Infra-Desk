@@ -1,9 +1,12 @@
 // [다시 켜기]의 예시: 컨테이너 없음, 일부 실행, 모두 실행, 파일 없음, 같은 이름의 다른 스택, 남의 파일, 아주 긴 경로, 지운 컨테이너.
-// '컨테이너-0개'는 찾은 것이 없고, '컨테이너-1개'는 다 찾지 못했다
+// '컨테이너-0개'는 찾은 것이 없고, '컨테이너-1개'는 다 찾지 못했다.
+// 칸: uptime-kuma(같은 이름, 없는 볼륨, 채우지 못하는 것), legacy-api(0.0.6의 기록), gone-image(이미지 없음).
+// 호스트 포트 80은 겹쳐 실패하고, 이름에 crash가 있으면 바로 꺼진다
 import type { InfraDeskApi } from '../../../shared/bridge/api'
-import type { ComposeCheck, ReviveFile, ReviveList, ReviveRemoved } from '../../../shared/models/containers'
+import type { ComposeCheck, ImageList, ReviveFile, ReviveList, ReviveRemoved, ReviveRun, RunDraft } from '../../../shared/models/containers'
+import { containerId, mockCreated } from './containers'
 
-type Api = Pick<InfraDeskApi['containers'], 'composeCheckFile' | 'composeCheckPath' | 'reviveList' | 'reviveFind' | 'reviveForget'>
+type Api = Pick<InfraDeskApi['containers'], 'composeCheckFile' | 'composeCheckPath' | 'reviveList' | 'reviveFind' | 'reviveForget' | 'reviveImages' | 'reviveForm' | 'reviveRun' | 'onLocked'>
 
 const DAY = 24 * 60 * 60 * 1000
 const LONG = 'a-very-long-folder-name-for-the-weekly-report-service'
@@ -24,13 +27,45 @@ const removed = (at: number, name: string, project: string, path: string, days: 
 
 const REMOVED: ReviveRemoved[] = [removed(1, 'notes-worker', 'notes', '/home/ubuntu/notes/compose.yml', 1), removed(8, 'report-cron', 'reports', '/home/ubuntu/reports/compose.yml', 3)]
 
+const run = (at: number, name: string, image: string, days: number): ReviveRun => ({ at, name, image, removedAt: Date.now() - days * DAY })
+
+const RUNS: ReviveRun[] = [run(21, 'uptime-kuma', 'louislam/uptime-kuma:1', 1), run(22, 'legacy-api', 'registry.example.com/team/legacy-api:2024.11', 12), run(23, 'gone-image', 'ghcr.io/example/gone:latest', 40)]
+
+const IMAGES: ImageList = {
+  state: 'ok',
+  images: [
+    { at: 31, name: 'louislam/uptime-kuma:1', size: 430 * 1024 ** 2, createdAt: Date.now() - 22 * DAY, usedBy: [] },
+    { at: 32, name: 'postgres:16', size: 432 * 1024 ** 2, createdAt: Date.now() - 70 * DAY, usedBy: ['blog-db-1', 'shop-db-1'] },
+    { at: 33, name: 'nginx:1.27-alpine', size: 48 * 1024 ** 2, createdAt: Date.now() - 400 * DAY, usedBy: ['blog-web-1'] },
+    { at: 34, name: 'shop-web:latest', size: 1.4 * 1024 ** 3, createdAt: Date.now() - 3 * DAY, usedBy: ['shop-web-1'] },
+    { at: 35, name: 'shop-web:2026-12-30', size: 1.4 * 1024 ** 3, createdAt: Date.now() - 3 * DAY, usedBy: ['shop-web-1'] },
+    { at: 36, name: `registry.example.com/clients/2026/${LONG}:release-candidate`, size: 90 * 1024 ** 2, createdAt: Date.now(), usedBy: [] }
+  ],
+  unnamed: 3
+}
+
+const draft = (at: number, name: string, image: string, more: Partial<RunDraft> = {}): RunDraft => ({ at, name, image, ports: [], mounts: [], env: [], networks: [], restart: 'unless-stopped', command: '', missing: [], networkOptions: ['blog_default', 'shop_default'], check: { nameTaken: false, imageMissing: false, volumes: {}, folders: {} }, ...more })
+
+const DRAFTS: Record<number, RunDraft> = {
+  21: draft(21, 'uptime-kuma', 'louislam/uptime-kuma:1', {
+    ports: [{ host: '3001', container: '3001', proto: 'tcp', ip: '' }],
+    mounts: [{ source: 'uptime-kuma-data', target: '/app/data', readonly: false }, { source: 'kuma-logs', target: '/app/logs', readonly: false }, { source: '/srv/kuma/certs', target: '/certs', readonly: true }],
+    env: ['TZ', 'ADMIN_TOKEN'],
+    missing: ['privileged', 'memory'],
+    hadCommand: true,
+    check: { nameTaken: true, imageMissing: false, volumes: { 'uptime-kuma-data': true, 'kuma-logs': false }, folders: { '/srv/kuma/certs': false } }
+  }),
+  22: draft(22, 'legacy-api', 'registry.example.com/team/legacy-api:2024.11', { ports: [{ host: '80', container: '8080', proto: 'tcp', ip: '192.168.0.20' }], networks: ['blog_default', 'shop_default'], restart: 'always', envUnknown: true }),
+  23: draft(23, 'gone-image', 'ghcr.io/example/gone:latest', { check: { nameTaken: false, imageMissing: true, volumes: {}, folders: {} } })
+}
+
 const lists = new Map<string, ReviveList>()
 const searched = new Set<string>()
 
 function listOf(serverId: string): ReviveList {
   let list = lists.get(serverId)
   if (!list) {
-    list = serverId === 'ct-revive' ? { files: [...FILES, file(8, 'reports', '/home/ubuntu/reports/compose.yml', 0, 0, { known: true })], removed: [...REMOVED] } : { files: serverId === 'ct-one' ? [FILES[0]!] : [], removed: [] }
+    list = serverId === 'ct-revive' ? { files: [...FILES, file(8, 'reports', '/home/ubuntu/reports/compose.yml', 0, 0, { known: true })], removed: [...REMOVED], runs: [...RUNS] } : { files: serverId === 'ct-one' ? [FILES[0]!] : [], removed: [] }
     lists.set(serverId, list)
   }
   if (!searched.has(serverId)) return { ...list, files: list.files.filter((one) => one.known) }
@@ -39,7 +74,7 @@ function listOf(serverId: string): ReviveList {
 
 export function broughtUp(serverId: string, project: string): void {
   const list = lists.get(serverId)
-  if (list) lists.set(serverId, { files: list.files.map((one) => (one.name === project ? { ...one, project, total: 2, running: 2 } : one)), removed: list.removed.filter((one) => one.project !== project) })
+  if (list) lists.set(serverId, { ...list, files: list.files.map((one) => (one.name === project ? { ...one, project, total: 2, running: 2 } : one)), removed: list.removed.filter((one) => one.project !== project) })
 }
 
 const plan = (project: string, path: string): ComposeCheck => ({
@@ -47,7 +82,7 @@ const plan = (project: string, path: string): ComposeCheck => ({
   plan: { project, ticket: 'fresh', fresh: true, command: `docker compose -p ${project} --project-directory ${path.slice(0, path.lastIndexOf('/'))} -f ${path} up -d`, services: [`${project}-web`, `${project}-db`].map((name) => ({ name, action: 'create' })) }
 })
 
-export function reviveMock(wait: () => Promise<unknown>): Api {
+export function reviveMock(wait: () => Promise<unknown>, send: () => void): Api {
   return {
     async composeCheckFile(serverId, at) {
       await wait()
@@ -72,7 +107,35 @@ export function reviveMock(wait: () => Promise<unknown>): Api {
     async reviveForget(serverId, at, service) {
       const list = lists.get(serverId)
       if (!list) return
-      lists.set(serverId, service === undefined ? { files: list.files.filter((one) => one.at !== at), removed: list.removed.filter((one) => one.at !== at) } : { files: list.files, removed: list.removed.filter((one) => !(one.at === at && one.service === service)) })
-    }
+      lists.set(serverId, service === undefined ? { files: list.files.filter((one) => one.at !== at), removed: list.removed.filter((one) => one.at !== at), ...(list.runs && { runs: list.runs.filter((one) => one.at !== at) }) } : { ...list, removed: list.removed.filter((one) => !(one.at === at && one.service === service)) })
+    },
+    async reviveImages(serverId) {
+      await wait()
+      if (serverId === 'ct-zero') return { state: 'ok', images: [], unnamed: 0 }
+      if (serverId === 'ct-one') return { state: 'failed', images: [], unnamed: 0 }
+      return IMAGES
+    },
+    async reviveForm(_serverId, at) {
+      await wait()
+      if (DRAFTS[at]) return { state: 'ok', draft: DRAFTS[at] }
+      const image = IMAGES.images.find((one) => one.at === at)
+      if (!image) return { state: 'failed' }
+      const name = image.name.split('/').at(-1)!.split(':')[0]!
+      return { state: 'ok', draft: draft(at, name, image.name, { restart: 'no', ports: [{ host: '3001', container: '3001', proto: 'tcp', ip: '127.0.0.1' }], mounts: [{ source: '', target: '/app/data', readonly: false }] }) }
+    },
+    async reviveRun(serverId, _at, spec) {
+      await wait()
+      if (spec.ports.some((one) => one.host === '80')) return { state: 'failed', message: '80번 포트를 이미 쓰고 있어요' }
+      const crashed = spec.name.includes('crash')
+      const list = lists.get(serverId)
+      if (list?.runs) lists.set(serverId, { ...list, runs: list.runs.filter((one) => one.name !== spec.name) })
+      const id = containerId(900 + Math.floor(Math.random() * 90))
+      mockCreated(serverId, { id, name: spec.name, crashed })
+      // 진짜처럼 답보다 목록이 먼저 간다
+      send()
+      await wait()
+      return { state: crashed ? 'exited' : 'done', id }
+    },
+    onLocked: () => () => {}
   }
 }

@@ -1,8 +1,9 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import { revealed } from '../../../../shared/rules/text'
-import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList } from '../../../../shared/models/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
-import { minuteMs } from '../../../../shared/config/time'
+import { dayMs, minuteMs } from '../../../../shared/config/time'
+import { ENV_NAME } from '../../../../shared/rules/runSpec'
 import { duration, size } from '../../lib/format'
 import { compareNames } from '../../lib/fileOrder'
 import { portsShownMax } from '../../config/lists'
@@ -382,4 +383,47 @@ export function retryFind(cut: boolean, off: boolean, searched: ReviveList['sear
   if (off) return { cut: true, find: false }
   if (cut && !searching && searched === 'failed') return { cut: false, find: true }
   return { cut: cut && searched !== 'done' && searched !== 'more', find: false }
+}
+
+/** 이미지를 만든 지 */
+export function madeAgo(at: number, now: number): string {
+  const days = Math.max(0, Math.floor((now - at) / dayMs))
+  if (days < 1) return '오늘 만듦'
+  if (days < 7) return `${days}일 전에 만듦`
+  if (days < 30) return `${Math.floor(days / 7)}주 전에 만듦`
+  return days < 365 ? `${Math.floor(days / 30)}개월 전에 만듦` : `${Math.floor(days / 365)}년 전에 만듦`
+}
+
+export const usedByText = (names: readonly string[]): string => (names.length === 0 ? '쓰는 컨테이너 없음' : names.length === 1 ? names[0]! : `${names[0]} 외 ${names.length - 1}개`)
+
+/** 앱이 채우지 않는 설정의 이름 */
+const MISSING: Record<string, string> = { memory: '메모리 제한', cpu: 'CPU 제한', user: '사용자 지정', log: '로그 설정', 'add-host': '--add-host', workdir: '작업 폴더', healthcheck: '헬스체크', entrypoint: '--entrypoint', hostname: '호스트 이름', tty: '-it', 'auto-remove': '--rm' }
+
+export const missingText = (words: readonly string[]): string => words.map((word) => (Object.hasOwn(MISSING, word) ? MISSING[word]! : `--${word}`)).join(', ')
+
+/** '이름=값' 줄들. 빈 줄과 #으로 시작하는 줄은 건너뛴다. bad는 이름=값 모양이 아닌 줄의 수 */
+export function envLines(text: string): { env: { name: string; value: string }[]; bad: number } {
+  const env: { name: string; value: string }[] = []
+  let bad = 0
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (!line.trim() || line.trimStart().startsWith('#')) continue
+    const at = line.indexOf('=')
+    const name = line.slice(0, Math.max(0, at)).trim()
+    if (ENV_NAME.test(name)) env.push({ name, value: line.slice(at + 1) })
+    else bad++
+  }
+  return { env, bad }
+}
+
+/** 붙여 넣은 것을 칸에 더한다. 같은 이름은 값을 바꾼다 */
+export function mergeEnv(env: RunSpec['env'], added: RunSpec['env']): RunSpec['env'] {
+  const next = env.map((one) => ({ ...one }))
+  for (const one of added) {
+    const same = next.find((row) => row.name === one.name)
+    if (same) same.value = one.value
+    else next.push({ ...one })
+  }
+  // 처음부터 있던 빈 줄은 뺀다
+  return next.filter((one) => one.name !== '' || one.value !== '')
 }

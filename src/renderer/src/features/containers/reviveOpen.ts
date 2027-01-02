@@ -1,15 +1,40 @@
-// [다시 켜기] 화면을 연 서버와 마지막으로 받은 목록. 앱이 켜진 동안만
+// [다시 켜기] 화면을 연 서버와 마지막으로 받은 목록, 열어 둔 칸. 앱이 켜진 동안만
 import { create } from 'zustand'
-import type { ReviveList } from '../../../../shared/models/containers'
+import type { ImageList, ReviveList, RunDraft, RunResult, RunSpec } from '../../../../shared/models/containers'
+import { revealed } from '../../../../shared/rules/text'
+import { checkRun } from '../../../../shared/rules/runSpec'
 import { api } from '../../api'
+import { dialogName, noticeName } from '../../lib/midName'
+import { notify } from '../../stores/notices'
+import { openTab, useUi } from '../../stores/ui'
+import { askContainers } from '../sudo/ask'
+
+/** 연 칸. 환경변수의 값은 여기(메모리)에만 있고 칸을 떠나거나 화면이 잠기면 지운다 */
+export interface RunForm {
+  draft: RunDraft
+  /** 지운 기록에서 왔는지 이미지에서 왔는지 */
+  from: 'removed' | 'image'
+  spec: RunSpec
+  initial: string
+  /** 한 번 보내 본 뒤에는 고치는 대로 다시 본다 */
+  tried: boolean
+  errors: Record<string, string>
+  message?: string
+  sending: boolean
+}
 
 interface State {
   open: Record<string, true | undefined>
   lists: Record<string, ReviveList | undefined>
   searching: Record<string, true | undefined>
+  images: Record<string, ImageList | undefined>
+  reading: Record<string, true | undefined>
+  forms: Record<string, RunForm | undefined>
+  /** 칸을 여는 중인 줄: "서버\n번호" */
+  opening: Record<string, true | undefined>
 }
 
-export const useRevive = create<State>()(() => ({ open: {}, lists: {}, searching: {} }))
+export const useRevive = create<State>()(() => ({ open: {}, lists: {}, searching: {}, images: {}, reading: {}, forms: {}, opening: {} }))
 
 const put = (serverId: string, list: ReviveList): void => useRevive.setState((s) => ({ lists: { ...s.lists, [serverId]: list } }))
 
@@ -21,7 +46,23 @@ export async function reloadRevive(serverId: string): Promise<void> {
   put(serverId, { ...list, ...(!list.searched && useRevive.getState().searching[serverId] && before && { searched: before }) })
 }
 
+export async function loadImages(serverId: string): Promise<void> {
+  if (useRevive.getState().reading[serverId]) return
+  useRevive.setState((s) => ({ reading: { ...s.reading, [serverId]: true } }))
+  try {
+    const got = await api.containers.reviveImages(serverId)
+    useRevive.setState((s) => {
+      // 못 읽었으면 앞의 것을 두고 그렇다고만
+      const before = s.images[serverId]
+      return { images: { ...s.images, [serverId]: got.state === 'failed' && before ? { ...before, state: 'failed' } : got } }
+    })
+  } finally {
+    useRevive.setState((s) => ({ reading: { ...s.reading, [serverId]: undefined } }))
+  }
+}
+
 export async function findRevive(serverId: string): Promise<void> {
+  void loadImages(serverId)
   if (useRevive.getState().searching[serverId]) return
   useRevive.setState((s) => ({ searching: { ...s.searching, [serverId]: true } }))
   try {
@@ -33,11 +74,120 @@ export async function findRevive(serverId: string): Promise<void> {
 
 /** 화면을 연다. 열 때마다 새로 찾는다 */
 export function openRevive(serverId: string): void {
-  useRevive.setState((s) => ({ open: { ...s.open, [serverId]: true } }))
+  useRevive.setState((s) => ({ open: { ...s.open, [serverId]: true }, forms: { ...s.forms, [serverId]: undefined } }))
   void reloadRevive(serverId)
   void findRevive(serverId)
 }
 
 export function closeRevive(serverId: string): void {
   useRevive.setState((s) => (s.open[serverId] ? { open: { ...s.open, [serverId]: undefined } } : s))
+}
+
+const formOf = (serverId: string): RunForm | undefined => useRevive.getState().forms[serverId]
+const setForm = (serverId: string, form: RunForm | undefined): void => useRevive.setState((s) => ({ forms: { ...s.forms, [serverId]: form } }))
+
+const specOf = ({ name, ports, mounts, env, networks, restart, command }: RunDraft): RunSpec => ({ name, ports, mounts, env: env.map((key) => ({ name: key, value: '' })), networks, restart, command })
+
+/** 칸을 고친다. 고치면 앞의 실패한 말은 지운다 */
+export function editForm(serverId: string, change: Partial<RunSpec>): void {
+  const form = formOf(serverId)
+  if (!form) return
+  const spec = { ...form.spec, ...change }
+  setForm(serverId, { ...form, spec, message: undefined, errors: form.tried ? checkRun(spec) : {} })
+}
+
+export const edited = (form: RunForm): boolean => JSON.stringify(form.spec) !== form.initial
+
+export const leaveForm = (serverId: string): void => setForm(serverId, undefined)
+
+/** 환경변수의 값만 지운다 */
+export function wipeValues(serverId: string): void {
+  const form = formOf(serverId)
+  if (form?.spec.env.some((one) => one.value !== '')) setForm(serverId, { ...form, spec: { ...form.spec, env: form.spec.env.map((one) => ({ ...one, value: '' })) } })
+}
+
+let listening = false
+function listenLock(): void {
+  if (listening) return
+  listening = true
+  api.containers.onLocked(() => {
+    for (const id of Object.keys(useRevive.getState().forms)) wipeValues(id)
+  })
+}
+
+const password = (serverId: string, name: string): Promise<boolean> => askContainers(serverId, { title: `관리자 권한으로 ${dialogName(name)} 컨테이너를 띄울까요?`, button: '관리자 권한으로 띄우기' })
+
+/** [다시 켜기]·[띄우기]: 서버에 확인하고 칸을 연다 */
+export async function openForm(serverId: string, at: number, from: RunForm['from'], name: string): Promise<void> {
+  const key = `${serverId}\n${at}`
+  if (useRevive.getState().opening[key]) return
+  listenLock()
+  useRevive.setState((s) => ({ opening: { ...s.opening, [key]: true } }))
+  try {
+    let got = await api.containers.reviveForm(serverId, at)
+    if (got.state === 'password') {
+      if (!(await password(serverId, name))) return
+      got = await api.containers.reviveForm(serverId, at)
+    }
+    // 그사이 화면을 닫았으면 열지 않는다
+    if (!useRevive.getState().open[serverId]) return
+    if (got.state !== 'ok') return void notify({ tag: `run:${key}`, tone: 'warning', title: `${noticeName(name)} 칸을 열지 못했어요`, body: got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요. 다시 눌러 주세요' })
+    const spec = specOf(got.draft)
+    setForm(serverId, { draft: got.draft, from, spec, initial: JSON.stringify(spec), tried: false, errors: {}, sending: false })
+  } finally {
+    useRevive.setState((s) => ({ opening: { ...s.opening, [key]: undefined } }))
+  }
+}
+
+/** 그 서버의 [다시 켜기]를 보고 있다 */
+function watching(serverId: string): boolean {
+  const { view, tabs } = useUi.getState()
+  return view.kind === 'server' && view.serverId === serverId && tabs[serverId]?.activeId === 'containers' && Boolean(useRevive.getState().open[serverId])
+}
+
+/** [띄우기]. 됐으면 새 컨테이너를 돌려주고, 아니면 칸에 까닭을 적는다 */
+export async function submitForm(serverId: string, shown: (id: string, name: string) => void): Promise<void> {
+  const form = formOf(serverId)
+  if (!form || form.sending) return
+  const errors = checkRun(form.spec)
+  if (Object.keys(errors).length > 0) return setForm(serverId, { ...form, tried: true, errors })
+  setForm(serverId, { ...form, tried: true, errors: {}, message: undefined, sending: true })
+  const { at } = form.draft
+  const { name } = form.spec
+  let got: RunResult
+  try {
+    got = await api.containers.reviveRun(serverId, at, form.spec)
+    if (got.state === 'password' && (await password(serverId, name))) got = await api.containers.reviveRun(serverId, at, formOf(serverId)?.spec ?? form.spec)
+  } catch {
+    got = { state: 'unknown' }
+  }
+  void reloadRevive(serverId)
+  void loadImages(serverId)
+  const here = formOf(serverId)
+  const mine = here?.draft === form.draft ? here : undefined
+  const tag = `run:${serverId}\n${name}`
+  if (got.state === 'done' || got.state === 'exited') {
+    const visible = mine !== undefined && watching(serverId)
+    if (mine) setForm(serverId, undefined)
+    if (got.state === 'exited') {
+      const id = got.id
+      if (visible) closeRevive(serverId)
+      return void notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너가 시작하자마자 꺼졌어요`, actions: [{ label: '로그 보기', onClick: () => shown(id, name) }] })
+    }
+    if (visible) return shown(got.id, name)
+    const id = got.id
+    return void notify({ tag, tone: 'success', title: `${noticeName(name)} 컨테이너를 띄웠어요`, actions: [{ label: '로그 보기', onClick: () => (openTab(serverId, 'containers'), shown(id, name)) }] })
+  }
+  const message =
+    got.state === 'failed'
+      ? revealed(got.message ?? '띄우지 못했어요')
+      : got.state === 'busy'
+        ? '띄우는 중이에요'
+        : got.state === 'password'
+          ? '관리자 권한이 필요해요'
+          : got.state === 'unknown'
+            ? '띄웠는지 아직 몰라요. 컨테이너 목록에서 확인해 주세요'
+            : undefined
+  if (mine) setForm(serverId, { ...mine, sending: false, ...(message !== undefined && { message }), ...(got.state === 'invalid' && { errors: got.errors }) })
+  if (!mine || !watching(serverId)) notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너를 띄우지 못했어요`, ...(message && { body: message, clamp: true }) })
 }

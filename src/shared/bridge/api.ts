@@ -1,4 +1,4 @@
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, ImageList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -162,6 +162,14 @@ export interface InfraDeskApi {
     composeDismiss(serverId: string, project: string): Promise<void>
     /** 도는 재배포가 바뀔 때마다 */
     onCompose(cb: (serverId: string, run: ComposeRun) => void): Unsubscribe
+    /** 서버의 이미지. 읽는 중이면 같은 답을 받는다 */
+    reviveImages(serverId: string): Promise<ImageList>
+    /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */
+    reviveForm(serverId: string, at: number): Promise<RunOpened>
+    /** 칸대로 띄운다. 환경변수의 값은 어디에도 남기지 않는다 */
+    reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
+    /** 화면이 잠겼거나 잠든다. 칸에 적은 값을 지운다 */
+    onLocked(cb: () => void): Unsubscribe
   }
   /** 다운로드. 모양은 models/transfer.ts */
   transfers: TransferBridge
