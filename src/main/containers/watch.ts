@@ -34,6 +34,8 @@ export interface ContainersWatchOptions {
   dropped?: (id: string) => void
   /** 삭제한 것을 확인했다(docker가 됐다고 했거나, 끝을 못 봤는데 다음 목록에 없다) */
   removed?: (id: string, container: Container) => void
+  /** 목록을 읽었다. compose 스택을 기억하는 데 쓴다 */
+  listed?: (id: string, containers: readonly Container[]) => void
   clock?: Clock
 }
 
@@ -71,7 +73,7 @@ const realClock: Clock = {
 const fail = (message: string): Result<never> => ({ ok: false, code: 'failed', message })
 const DISCONNECTED = '연결이 끊겼어요'
 
-export function createContainersWatch({ servers, server: serverOf, connection, info, admin, reader: makeReader, refreshSec, normalMin, changed, dropped, removed, clock = realClock }: ContainersWatchOptions) {
+export function createContainersWatch({ servers, server: serverOf, connection, info, admin, reader: makeReader, refreshSec, normalMin, changed, dropped, removed, listed, clock = realClock }: ContainersWatchOptions) {
   const entries = new Map<string, Entry>()
   const wants = new Map<string, Set<{ kind: ContainersWatchKind; visible: () => boolean }>>()
   /** 비밀번호를 확인하는 중. 창을 닫으면 지운다 */
@@ -254,6 +256,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     if (entry.stop !== stop) return false
     entry.listMs = clock.mono() - began
     applyList(entry, list)
+    if (list.state === 'ok' && serverOf(id)) listed?.(id, list.containers)
     changed(id)
     return true
   }

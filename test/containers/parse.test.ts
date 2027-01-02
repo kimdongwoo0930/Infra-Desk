@@ -109,6 +109,10 @@ test('compose v2와 v1, 라벨이 없는 것', () => {
   const v1 = one({ project: 'old', service: 'web', oneoff: 'True', hash: 'not-a-hash', version: '1.29.2' })
   assert.deepEqual(v1.compose, { project: 'old', service: 'web', configFiles: [], dependsOn: [], oneoff: true, version: '1.29.2' })
   assert.equal(one({}).compose, undefined)
+  // --env-file의 경로(내용이 아니다). 거른 것이 있으면 기억하지 않게 표시를 둔다
+  assert.deepEqual(one({ project: 'p', service: 's', env: '/srv/shop/prod.env,/srv/shop/x.env' }).compose!.envFiles, ['/srv/shop/prod.env', '/srv/shop/x.env'])
+  assert.equal(one({ project: 'p', service: 's', env: '/srv/a\u202Eb.env' }).compose!.envInexact, true)
+  assert.match(INSPECT_FORMAT, /"env":\{\{with index \.Config\.Labels "com\.docker\.compose\.project\.environment_file"\}\}/)
 })
 
 test('이상한 글자는 거르고 긴 것은 잘렸다고 알린다', () => {

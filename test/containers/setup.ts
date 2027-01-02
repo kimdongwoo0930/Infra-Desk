@@ -23,11 +23,11 @@ import { ID } from './samples'
 
 export const skip = skipSshd || process.platform === 'win32'
 
-type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string; sudoDelay?: number; plain?: boolean; now?: () => number; recording?: boolean } & Partial<Omit<ContainerReaderOptions, 'admin'>>
+type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: number; timeout?: string; sudoDelay?: number; plain?: boolean; now?: () => number; recording?: boolean; /** 접속한 계정의 HOME */ home?: string } & Partial<Omit<ContainerReaderOptions, 'admin'>>
 
-export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, recording, ...more }: Options = {}) {
+export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, recording, home, ...more }: Options = {}) {
   const docker = fakeDocker()
-  const server = await practiceSshd(t)
+  const server = await practiceSshd(t, { ...(home && { home }) })
   const socket = connect(server.port, '127.0.0.1')
   await new Promise((resolve) => socket.once('connect', resolve))
   const opened = await openVerified({ socket, username: userInfo().username, algorithms: ['ssh-ed25519'], hostVerifier: () => true, signal: AbortSignal.timeout(5000) })

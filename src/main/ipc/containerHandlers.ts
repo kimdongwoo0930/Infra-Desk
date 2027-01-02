@@ -1,10 +1,11 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
+import type { Revive } from '../containers/revive'
 import { CHANGES } from '../commands/containers/common/change'
 import { containerNameMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
@@ -23,6 +24,7 @@ export interface ContainerViewDeps {
   logs?: () => LogStreams | undefined
   env?: () => EnvViews | undefined
   redeploys?: () => Redeploys | undefined
+  revive?: () => Revive | undefined
   /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
   save?: (container: string, text: string) => Promise<string>
 }
@@ -40,9 +42,11 @@ function logRequest(value: unknown): LogRequest | undefined {
 
 const isProject = (value: unknown): value is string => typeof value === 'string' && value.length <= containerNameMaxChars && PROJECT.test(value)
 
+const isAt = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
 
-export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, save }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, revive, save }: ContainerViewDeps) {
   /** 재배포를 물은 창. 다른 화면에 있어도 끝난 것을 알려야 해서 보기와 따로 둔다 */
   const redeploying = new Set<number>()
   const asks = createAsks((id) => containers()?.cancel(id))
@@ -166,6 +170,20 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       for (const owner of redeploying) send(owner, EVENTS.containersCompose, { id, run })
     },
 
+    reviveList(id: unknown): ReviveList {
+      return (known(id) && revive?.()?.list(id)) || { files: [], removed: [] }
+    },
+
+    async reviveFind(id: unknown): Promise<ReviveList> {
+      const found = revive?.()
+      return found && known(id) ? found.find(id) : { files: [], removed: [], searched: 'failed' }
+    },
+
+    async reviveForget(id: unknown, at: unknown, service: unknown): Promise<void> {
+      if (!known(id) || !isAt(at) || (service !== undefined && (typeof service !== 'string' || service.length > containerNameMaxChars))) return
+      await revive?.()?.forget(id, at, service)
+    },
+
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock(owner: number, id: unknown, password: unknown) {
       const found = containers()
@@ -257,6 +275,9 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown) => views.composeStart(owner, id, project, ticket),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
+    [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),
+    [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
+    [INVOKE.containersReviveForget]: (id: unknown, at: unknown, service: unknown) => views.reviveForget(id, at, service),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),
     [INVOKE.containersLogClose]: (key: unknown) => views.closeLog(owner, key),

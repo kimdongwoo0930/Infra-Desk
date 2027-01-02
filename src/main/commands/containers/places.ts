@@ -1,7 +1,8 @@
 // 어디에서 docker를 찾고, root로는 무엇을 믿는지. 읽는 것(containers/)은 기본값 없이 받는다:
 // 시험이 빠뜨리면 이 컴퓨터의 docker가 불릴 수 있다
-import { LINUX_DOCKER_DIRS } from './linux/places'
-import { MAC_DOCKER_DIRS } from './mac/places'
+import { containerFindHomeDepth, containerFindSharedDepth } from '../../config/containers'
+import { LINUX_COMPOSE_SKIP, LINUX_DOCKER_DIRS } from './linux/places'
+import { MAC_COMPOSE_SKIP, MAC_DOCKER_DIRS } from './mac/places'
 
 export interface DockerPlaces {
   /** PATH 다음에 보는 곳. 절대 경로나 '~/…' */
@@ -37,3 +38,16 @@ export const dockerPlaces = (mac: boolean): DockerPlaces => {
   const dirs = mac ? MAC_DOCKER_DIRS : LINUX_DOCKER_DIRS
   return { dirs, system: dirs.filter((dir) => dir.startsWith('/')), plugins: PLUGIN_DIRS, rootSocket: ROOT_SOCKET, owners: [0] }
 }
+
+/** compose 파일을 찾는 곳. 기본값 없이 받는다: 시험이 빠뜨리면 이 컴퓨터의 홈과 /opt를 훑을 수 있다 */
+export interface FindPlaces {
+  /** path는 절대 경로. '~'는 로그인한 계정의 홈 */
+  roots: readonly { path: string; depth: number }[]
+  /** 홈 바로 아래에서 들어가지 않는 폴더 */
+  skipHome: readonly string[]
+}
+
+export const findPlaces = (mac: boolean): FindPlaces => ({
+  roots: [{ path: '~', depth: containerFindHomeDepth }, { path: '/opt', depth: containerFindSharedDepth }, { path: '/srv', depth: containerFindSharedDepth }],
+  skipHome: mac ? MAC_COMPOSE_SKIP : LINUX_COMPOSE_SKIP
+})

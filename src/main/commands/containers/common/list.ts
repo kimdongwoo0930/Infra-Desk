@@ -38,6 +38,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ['service', label('service')],
   ['dir', label('project.working_dir', containerLabelMaxChars)],
   ['files', label('project.config_files', containerLabelMaxChars)],
+  ['env', label('project.environment_file', containerLabelMaxChars)],
   ['depends', label('depends_on', containerLabelMaxChars)],
   ['oneoff', label('oneoff')],
   ['hash', label('config-hash')],

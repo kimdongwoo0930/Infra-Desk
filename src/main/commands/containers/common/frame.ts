@@ -21,7 +21,7 @@ const asRoot = ({ id }: DockerPlaces): string => [
  * limited 명령…: 서버에서 정한 초가 지나면 끝낸다. 데몬이 매달리면 docker도 멈춘다.
  * timeout이 없는 서버(맥)는 perl로. docker(Go)는 SIGALRM을 흘려보내서 alarm만 걸고 exec해서는 끝나지 않는다
  */
-export const limited = ({ limitSec = containerServerTimeoutSec }: DockerPlaces): string => {
+export const limited = ({ limitSec = containerServerTimeoutSec }: Pick<DockerPlaces, 'limitSec'>): string => {
   const watch = '$t=shift; $p=fork; exit 1 unless defined $p; unless($p){exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "KILL",$p}; alarm $t; waitpid $p,0; exit($?&127 ? 124 : $?>>8)'
   return `limited() { if command -v timeout >/dev/null 2>&1; then timeout ${limitSec} "$@"; elif command -v perl >/dev/null 2>&1; then perl -e ${shQuoted(watch)} ${limitSec} "$@"; else "$@"; fi; }`
 }

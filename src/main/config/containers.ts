@@ -107,3 +107,13 @@ export const containerComposePlanMs = 10 * 60_000
 
 /** 삭제한 컨테이너의 기록을 서버마다 몇 개까지 남기는지 */
 export const containerRemovedMax = 100
+
+/** [다시 켜기]에서 compose 파일을 찾는 깊이(홈, 그 밖의 곳), 곳마다의 시간(초)과 파일 수. 넘으면 찾은 것까지 */
+export const containerFindHomeDepth = 5
+export const containerFindSharedDepth = 3
+export const containerFindSec = 8
+export const containerFindMax = 100
+/** 위의 글을 이 PC가 기다리는 시간(ms). 곳 셋의 시간보다 길어야 한다 */
+export const containerFindTimeoutMs = 35_000
+/** 본 적 있는 compose 스택을 서버마다 몇 개까지 기억하는지 */
+export const containerKnownStacksMax = 50

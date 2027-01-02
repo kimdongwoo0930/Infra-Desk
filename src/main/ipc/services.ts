@@ -36,12 +36,16 @@ import { createContainerReader } from '../containers/reader'
 import { createContainerShells, type ContainerShells } from '../containers/shells'
 import { createEnvViews, type EnvViews } from '../containers/envViews'
 import { createRedeploys, type Redeploys } from '../containers/redeploys'
-import { containerRemovedMax } from '../config/containers'
+import { containerKnownStacksMax, containerRemovedMax } from '../config/containers'
 import { errorCode } from '../store/jsonDoc'
 import { createRemovedContainers, type RemovedContainers } from '../store/removedContainers'
+import { createKnownStacks, type KnownStacks } from '../store/knownStacks'
+import { createRevive, type Revive } from '../containers/revive'
+import { isMacOs } from '../commands/server/mac/facts'
+import { stacksSeen } from '../containers/reviveList'
 import { createLogStreams, type LogStreams } from '../containers/logStreams'
 import { saveLog } from '../containers/saveLog'
-import { dockerPlaces } from '../commands/containers/places'
+import { dockerPlaces, findPlaces } from '../commands/containers/places'
 import { createProgramsWatch, type ProgramsWatch } from '../monitoring/programs/watch'
 import { isId } from './validate'
 import { createCommandLog } from '../log/commandLog'
@@ -263,6 +267,7 @@ export function createServices(onSettings: () => void) {
     logs: () => logStreams,
     env: () => envViews,
     redeploys: () => redeploys,
+    revive: () => revive,
     save: async (container, text) => {
       const folder = expandPath(data.settings.get().files.downloadDir, homeDir())
       if (!folder) throw new Error('다운로드 폴더가 없어요')
@@ -273,9 +278,12 @@ export function createServices(onSettings: () => void) {
   let envViews: EnvViews | undefined
   let redeploys: Redeploys | undefined
   let removedContainers: RemovedContainers | undefined
+  let knownStacks: KnownStacks | undefined
+  let revive: Revive | undefined
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
     removedContainers = createRemovedContainers({ path: join(app.getPath('userData'), 'removed-containers.json'), max: containerRemovedMax, report })
+    knownStacks = createKnownStacks({ path: join(app.getPath('userData'), 'known-stacks.json'), max: containerKnownStacksMax, report })
     containers = createContainersWatch({
       servers: serverIds,
       server: (id) => data.servers.get(id) ?? undefined,
@@ -289,10 +297,12 @@ export function createServices(onSettings: () => void) {
       // 끊겼거나 잠갔으면 그 서버의 환경변수 값을 지운다
       dropped: (id) => envViews?.clear(id),
       // 못 적어도 삭제는 된 것이다
-      removed: (id, container) => void removedContainers?.add(id, container).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error)))
+      removed: (id, container) => void removedContainers?.add(id, container).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error))),
+      listed: (id, list) => void knownStacks?.note(id, stacksSeen(list)).catch((error: unknown) => console.error('compose 스택을 적지 못했어요', errorCode(error)))
     })
     const watch = containers
     redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })
+    revive = createRevive({ watch: () => containers, known: knownStacks, removed: removedContainers, places: (id) => findPlaces(isMacOs(pool.infos()[id]?.os ?? '')) })
     logStreams = createLogStreams({
       open: watch.logs,
       lines: () => data.settings.get().containers.logLines,
@@ -439,6 +449,7 @@ export function createServices(onSettings: () => void) {
         containers?.sync()
         checkList?.sync()
         await removedContainers?.forget(id).catch((error: unknown) => console.error('삭제한 컨테이너의 기록을 지우지 못했어요', errorCode(error)))
+        await knownStacks?.forget(id).catch((error: unknown) => console.error('기억한 compose 스택을 지우지 못했어요', errorCode(error)))
         await history.removeServer(id)
       }
     },

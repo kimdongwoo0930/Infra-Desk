@@ -47,6 +47,7 @@ function setup() {
         unlock: (password: Buffer, wanted: () => boolean) => state.unlock(password, wanted),
         logs: async () => ({ state: 'gone' as const }) as never,
         change: async () => ({ state: 'done' as const }),
+        find: async () => undefined,
         composeRead: async () => ({ state: 'failed' as const }),
         composeFiles: async () => ({ state: 'failed' as const }),
         composeHash: async () => ({ state: 'failed' as const }),

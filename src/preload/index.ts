@@ -128,6 +128,9 @@ const containers: ContainersBridge = {
   composeStart: call(INVOKE.containersComposeStart),
   composeRun: call(INVOKE.containersComposeRun),
   composeDismiss: call(INVOKE.containersComposeDismiss),
+  reviveList: call(INVOKE.containersReviveList),
+  reviveFind: call(INVOKE.containersReviveFind),
+  reviveForget: call(INVOKE.containersReviveForget),
   onCompose: (cb) => listen(EVENTS.containersCompose, cb)
 }
 

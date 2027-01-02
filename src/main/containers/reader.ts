@@ -11,7 +11,7 @@ import type { ComposeStack, ComposeUpRequest } from '../commands/containers/comm
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerEnvMaxBytes, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
@@ -45,7 +45,7 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, findMs: containerFindTimeoutMs }
 
 /** 흐르는 로그를 받는 곳 */
 export interface LogSink {
@@ -606,6 +606,12 @@ export function createContainerReader({ server, connection, places, admin, log, 
       }
       note('ok', got.code)
       return got.code === 0 ? { state: 'done' } : { state: 'failed', message: saidOf(got.said) }
+    },
+
+    /** compose 파일을 찾는 글. 늘 로그인한 계정의 권한으로(관리자 통로로 보내지 않는다) */
+    async find(script: Script): Promise<string | undefined> {
+      const answer = await send(script, wait.findMs, { log: record })
+      return typeof answer === 'string' ? answer : undefined
     },
 
     /** compose의 라벨을 거르지 않고 읽는다. 목록과 같은 권한으로 */

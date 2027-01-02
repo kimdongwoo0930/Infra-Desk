@@ -7,7 +7,8 @@ import { Queue } from './queue'
 export interface RemovedContainer {
   name: string
   image: string
-  compose?: { project: string; service: string; files: string[]; workingDir?: string }
+  /** unusable: 다시 켤 수 없는 것(compose run, v1, 거르거나 자른 경로) */
+  compose?: { project: string; service: string; files: string[]; workingDir?: string; envFiles?: string[]; unusable?: true }
   ports: ContainerPort[]
   mounts: ContainerMount[]
   networks: string[]
@@ -42,7 +43,16 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
       const mine: RemovedContainer = {
         name,
         image,
-        ...(compose && { compose: { project: compose.project, service: compose.service, files: compose.configFiles, ...(compose.workingDir !== undefined && { workingDir: compose.workingDir }) } }),
+        ...(compose && {
+          compose: {
+            project: compose.project,
+            service: compose.service,
+            files: compose.configFiles,
+            ...(compose.workingDir !== undefined && { workingDir: compose.workingDir }),
+            ...(compose.envFiles && { envFiles: compose.envFiles }),
+            ...((compose.oneoff || compose.inexact || compose.envInexact || compose.version?.startsWith('1.')) && { unusable: true as const })
+          }
+        }),
         ports,
         mounts,
         networks,
@@ -50,6 +60,15 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
         removedAt: now()
       }
       return queue.run(() => doc.save({ ...doc.data, [serverId]: [...(doc.data[serverId] ?? []), mine].slice(-max) }))
+    },
+
+    /** [목록에서 삭제]. match에 맞는 기록을 지운다 */
+    remove(serverId: string, match: (one: RemovedContainer) => boolean): Promise<void> {
+      return queue.run(async () => {
+        const mine = doc.data[serverId] ?? []
+        const rest = mine.filter((one) => !match(one))
+        if (rest.length !== mine.length) await doc.save({ ...doc.data, [serverId]: rest })
+      })
     },
 
     /** 서버를 목록에서 지웠다 */

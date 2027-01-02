@@ -102,6 +102,7 @@ function composeOf(fields: Fields, cut: () => void): ComposeInfo | undefined {
   const workingDir = label('dir', containerLabelMaxChars)
   const configHash = label('hash')
   const version = label('version')
+  const envFiles = some(parts('env'), containerItemsMax, cut)
   return {
     project,
     service,
@@ -109,6 +110,8 @@ function composeOf(fields: Fields, cut: () => void): ComposeInfo | undefined {
     configFiles: some(parts('files'), containerItemsMax, cut),
     // 거르거나 자른 경로는 서버의 것과 다르다
     ...(typeof fields['files'] === 'string' && (label('files', containerLabelMaxChars) !== fields['files'] || parts('files').length > containerItemsMax) && { inexact: true as const }),
+    ...(envFiles.length > 0 && { envFiles }),
+    ...(typeof fields['env'] === 'string' && (label('env', containerLabelMaxChars) !== fields['env'] || parts('env').length > containerItemsMax) && { envInexact: true as const }),
     // "redis:service_started:false"
     dependsOn: some(parts('depends'), containerItemsMax, cut).flatMap((one) => {
       const [on = '', condition = ''] = one.split(':')

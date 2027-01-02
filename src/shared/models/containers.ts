@@ -17,6 +17,10 @@ export interface ComposeInfo {
   service: string
   workingDir?: string
   configFiles: string[]
+  /** --env-file로 준 파일의 경로. 없으면 없다 */
+  envFiles?: string[]
+  /** 거르거나 자른 env 파일 경로가 있다 */
+  envInexact?: true
   /** 거르거나 자른 파일 경로가 있어 서버의 것과 다르다 */
   inexact?: true
   dependsOn: { service: string; condition: string }[]
@@ -305,3 +309,38 @@ export type SecretsOpened =
   /** 물을 비밀번호가 없다. 확인 창으로 */
   | { state: 'confirm' }
   | { state: 'failed'; message: string }
+
+/** [다시 켜기]의 compose 파일 한 줄. at은 main이 준 번호: 띄울 때 경로 대신 보낸다 */
+export interface ReviveFile {
+  at: number
+  /** 스택 이름. 모르면 폴더 이름 */
+  name: string
+  /** 첫 번째가 기본 파일 */
+  files: string[]
+  /** 스택 이름을 안다(컨테이너가 있거나 앞에 본 것) */
+  project?: string
+  /** 이 파일로 만든 컨테이너 */
+  running: number
+  total: number
+  /** 기억한 것인데 파일이 없다 */
+  missing?: true
+  /** 앱이 기억하는 것이라 목록에서 지울 수 있다 */
+  known?: true
+}
+
+/** 앱에서 지운 컨테이너 가운데 compose로 만든 것. at은 그 파일 줄의 번호 */
+export interface ReviveRemoved {
+  at: number
+  name: string
+  service: string
+  project: string
+  file: string
+  removedAt: number
+}
+
+export interface ReviveList {
+  files: ReviveFile[]
+  removed: ReviveRemoved[]
+  /** 찾은 끝. 없으면 아직 찾지 않았다. more: 시간이나 수에 걸려 더 있을 수 있다 */
+  searched?: 'done' | 'more' | 'failed'
+}
