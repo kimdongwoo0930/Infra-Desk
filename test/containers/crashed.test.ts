@@ -1,7 +1,7 @@
 // 바로 꺼진 것의 기억: 켜진 채 오래 보였거나 앱에서 켰으면 [지우고 다시 띄우기]의 것이 아니다
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { containerCrashForgetMs, containerRunRecheckMs } from '../../src/main/config/containers'
+import { containerCrashForgetMs, containerCrashKeepMs, containerRunRecheckMs } from '../../src/main/config/containers'
 import type { ContainerReader } from '../../src/main/containers/reader'
 import { createContainersWatch } from '../../src/main/containers/watch'
 import type { Container, ContainerState } from '../../src/shared/models/containers'
@@ -11,6 +11,8 @@ const spec = { name: 'web', ports: [], mounts: [], env: [], networks: [], restar
 
 function ready() {
   let now = 0
+  /** 잠든 시간. 벽시계만 흐른다 */
+  let slept = 0
   let state: ContainerState = 'exited'
   let startedAt = 1
   const replaced: unknown[] = []
@@ -33,7 +35,7 @@ function ready() {
     normalMin: () => 5,
     changed: () => {},
     clock: {
-      now: () => now,
+      now: () => now + slept,
       mono: () => now,
       after: (ms, work) => {
         // 띄운 뒤와 켠 뒤의 확인만 바로 넘긴다
@@ -46,6 +48,8 @@ function ready() {
   return {
     watch,
     replaced,
+    pass: (ms: number) => void (now += ms),
+    sleep: (ms: number) => void (slept += ms),
     see: async (next: ContainerState, later = 0, at = startedAt) => {
       now += later
       state = next
@@ -91,3 +95,22 @@ for (const change of ['start', 'restart'] as const)
     assert.equal(s.kept(), undefined)
     assert.equal((await s.run(ID)).state, 'failed')
   })
+
+for (const state of ['restarting', 'exited'] as const)
+  for (const how of ['pass', 'sleep'] as const)
+    test(`${state}: 30분 안이면 지우고, 지나면 지우지 않는다(${how === 'sleep' ? '잠자기를 끼고' : '깨어 있는 채'})`, async (t) => {
+      const s = ready()
+      t.after(() => s.watch.stop())
+      await s.run()
+      s[how](containerCrashKeepMs - containerRunRecheckMs - 1)
+      await s.see(state)
+      assert.deepEqual(s.kept(), [ID])
+      s[how](containerRunRecheckMs + 1)
+      await s.see(state)
+      assert.equal(s.kept(), undefined)
+      const before = s.replaced.length
+      const result = await s.run(ID)
+      assert.equal(result.state, 'failed')
+      assert.ok('restarted' in result && result.restarted, '칸은 보통의 [띄우기]로')
+      assert.equal(s.replaced.length, before, '서버에 보내지 않는다')
+    })

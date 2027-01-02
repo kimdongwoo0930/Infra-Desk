@@ -29,6 +29,7 @@ import { runTrouble } from './troubles'
 import type { ContainerTool, Env, Images, Probe, Revival } from './tool'
 
 export const RESTARTED = '그사이 다시 켜졌던 컨테이너라 지우지 않았어요. 목록에서 확인해 주세요'
+export const CRASHED_LONG_AGO = '바로 꺼진 지 오래돼 지우지 않았어요. 목록에서 확인해 주세요'
 
 export interface ContainerReaderOptions {
   server: Server

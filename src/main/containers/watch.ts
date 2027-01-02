@@ -8,7 +8,7 @@ import type { Server } from '../../shared/models/server'
 import type { ServerInfo } from '../../shared/models/status'
 import { minuteMs, secondMs } from '../../shared/config/time'
 import { isMacOs } from '../commands/server/mac/facts'
-import { containerChangeTimeoutMs, containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs, containerStartRecheckMs, containerCrashForgetMs, containerRunRecheckMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs, containerStartRecheckMs, containerCrashForgetMs, containerCrashKeepMs, containerRunRecheckMs } from '../config/containers'
 import { wakeReadDelayMs } from '../config/monitoring'
 import type { Clock } from '../monitoring/monitor'
 import type { Admin } from '../ssh/admin/admin'
@@ -16,7 +16,7 @@ import { sudoMessage } from '../ssh/admin/say'
 import type { VerifiedConnection } from '../ssh/connection/client'
 import { boundTo, sameBound, type Bound } from '../ssh/files/bound'
 import type { LogScriptRequest } from '../commands/containers/common/logs'
-import { RESTARTED } from './reader'
+import { CRASHED_LONG_AGO, RESTARTED } from './reader'
 import type { ContainerReader, LogChannel, LogSink, ShellTarget } from './reader'
 import { createRest, type Rest } from './rest'
 import type { RunCreate } from '../commands/containers/common/create'
@@ -85,9 +85,15 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
   /**
    * 띄웠는데 바로 꺼진 것. "서버\n번호"마다. [지우고 다시 띄우기]는 이것만 지운다.
-   * server는 그때의 주소·계정·호스트 키, startedAt은 만들 때 본 것, up은 켜진 채 보인 첫 때
+   * server는 그때의 주소·계정·호스트 키, startedAt은 만들 때 본 것, at은 적은 때, up은 켜진 채 보인 첫 때
    */
-  const crashed = new Map<string, { server: string; startedAt: string; up?: { since: number; startedAt: number | undefined } }>()
+  const crashed = new Map<string, { server: string; startedAt: string; at: number; up?: { since: number; startedAt: number | undefined } }>()
+
+  /** 적은 지 오래되지 않았는지. 서버의 컨테이너는 이 PC가 자는 동안에도 돌아서 벽시계로 잰다. 시계를 뒤로 돌렸으면 모른다 */
+  const recent = ({ at }: { at: number }): boolean => {
+    const age = clock.now() - at
+    return age >= 0 && age < containerCrashKeepMs
+  }
 
   /** 켜진 채 오래 보인 것은 쓰는 중일 수 있어 뺀다 */
   function seenUp(id: string, containers: readonly Container[]): void {
@@ -349,7 +355,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     const stacks = redeploys.get(id)
     // 재배포하는 동안 다시 만들거나 시작하는 서비스가 하는 중. 그대로 두는 것은 평소 상태를 보인다
     for (const c of now.containers ?? []) if (c.compose && !c.compose.oneoff && stacks?.get(c.compose.project) === 'running' && remaking.get(`${id}\n${c.compose.project}`)?.has(c.compose.service) !== false) doing.set(c.id, 'redeploy')
-    const replaceable = [...crashed].flatMap(([key, one]) => (key.startsWith(`${id}\n`) && one.server === keyOf(id) ? [key.slice(id.length + 1)] : []))
+    const replaceable = [...crashed].flatMap(([key, one]) => (key.startsWith(`${id}\n`) && one.server === keyOf(id) && recent(one) ? [key.slice(id.length + 1)] : []))
     if (replaceable.length) return { ...now, replaceable, ...(doing.size && { busy: Object.fromEntries(doing) }), ...(stacks?.size && { redeploys: Object.fromEntries(stacks) }) }
     return doing.size || stacks?.size ? { ...now, ...(doing.size && { busy: Object.fromEntries(doing) }), ...(stacks?.size && { redeploys: Object.fromEntries(stacks) }) } : now
   }
@@ -415,6 +421,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       if (replace !== undefined) {
         const kept = crashed.get(`${id}\n${replace}`)
         if (!kept || kept.server !== keyOf(id)) return { state: 'failed', message: RESTARTED, restarted: true }
+        if (!recent(kept)) return { state: 'failed', message: CRASHED_LONG_AGO, restarted: true }
         run.replace = { id: replace, startedAt: kept.startedAt }
       }
       const server = serverOf(id)
@@ -430,7 +437,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
         if (!(await reread(id))) return result
         const state = entries.get(id)?.view.containers?.find((c) => c.id === result.id)?.state
         if (state !== 'exited' && state !== 'dead' && state !== 'restarting') return result
-        crashed.set(`${id}\n${result.id}`, { server: sentTo, startedAt: startedAt ?? '' })
+        crashed.set(`${id}\n${result.id}`, { server: sentTo, startedAt: startedAt ?? '', at: clock.now() })
         changed(id)
         return { state: 'exited', id: result.id }
       } catch {

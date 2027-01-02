@@ -144,3 +144,7 @@ export const containerRevivalTimeoutMs = 5_000
 
 /** 판에서 옮긴 자리를 서버마다 몇 개까지 남기는지. 넘으면 본 지 오래된 것부터 버린다 */
 export const containerBoardPlacesMax = 600
+/**
+ * 바로 꺼진 것을 [지우고 다시 띄우기]의 것으로 두는 시간. 보지 않는 동안 살아나 잘 돌았을 수 있어 이보다 오래된 것은 지우지 않는다
+ */
+export const containerCrashKeepMs = 30 * 60_000
