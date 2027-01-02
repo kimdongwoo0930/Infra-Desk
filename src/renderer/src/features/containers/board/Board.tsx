@@ -270,7 +270,7 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     if (selected === undefined) return
     const timer = setTimeout(() => reveal(selected), 300)
     return () => clearTimeout(timer)
-  }, [selected, volumes])
+  }, [selected, volumes, size.w, size.h])
 
   const hover = (event: PointerEvent): void => {
     const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
