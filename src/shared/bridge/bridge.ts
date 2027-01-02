@@ -9,7 +9,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, RunOpened, RunResult, RunSpec, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { BoardPlaces, ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, RunOpened, RunResult, RunSpec, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -117,6 +117,8 @@ export const INVOKE = {
   containersReviveList: 'containers:revive-list',
   containersReviveFind: 'containers:revive-find',
   containersReviveForget: 'containers:revive-forget',
+  containersBoardLoad: 'containers:board-load',
+  containersBoardSave: 'containers:board-save',
   containersReviveImages: 'containers:revive-images',
   containersReviveForm: 'containers:revive-form',
   containersReviveRun: 'containers:revive-run',
@@ -438,6 +440,9 @@ export interface ContainersBridge {
   reviveFind(serverId: string): Promise<ReviveList>
   /** [목록에서 삭제]. service를 주면 지운 컨테이너의 줄 */
   reviveForget(serverId: string, at: number, service?: string): Promise<void>
+  boardPlaces(serverId: string): Promise<BoardPlaces>
+  /** null은 [자동 배치] */
+  saveBoardPlaces(serverId: string, places: BoardPlaces | null): Promise<void>
   /** 서버의 이미지. 부를 때마다 읽는다 */
   reviveImages(serverId: string): Promise<ImageList>
   /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */

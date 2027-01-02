@@ -1,5 +1,6 @@
 // 판의 어디에 놓을지. 화면 라이브러리를 모른다. 겹치지 않는 것이 첫째, 선이 적게 엇갈리는 것이 둘째.
 // 영역은 목록의 차례로 위에서 아래로 놓다가 길어지면 다음 단으로. 영역 안은 depends_on의 깊이대로 왼쪽에서 오른쪽으로
+import type { BoardPlaces, BoardPoint } from '../../../../../shared/models/containers'
 import { EXTERNAL, type Graph } from './graph'
 
 export interface Rect {
@@ -9,13 +10,9 @@ export interface Rect {
   h: number
 }
 
-export type Point = readonly [number, number]
+export type Point = BoardPoint
 
-/** 옮긴 자리. areas는 영역의 왼쪽 위, cards는 영역의 왼쪽 위에서 잰 자리 */
-export interface Places {
-  areas: Record<string, Point>
-  cards: Record<string, Point>
-}
+export type Places = BoardPlaces
 
 /** 자리의 단위. 끌 때도 같다 */
 export const GRID = 4
@@ -294,12 +291,25 @@ export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
     return { key: area.key, rects, fixed: own(saved?.areas, area.key) !== undefined && fresh.length === 0 }
   })
 
-  for (const one of [...built.filter((b) => b.fixed), ...built.filter((b) => !b.fixed)]) {
+  const sized = built.map((one) => {
     const box = areaRect([...one.rects.values()])
     const under = strip(owned.get(one.key) ?? [], box.w)
-    const block = { x: box.x, y: box.y, w: Math.max(box.w, under.w), h: box.h + under.h }
-    const free = one.fixed ? block : settle(block, taken, GAP.block)
+    return { ...one, box, under, block: { x: box.x, y: box.y, w: Math.max(box.w, under.w), h: box.h + under.h } }
+  })
+  /** 옮겨 둔 영역은 그 자리에. 다만 아래에 붙는 것(볼륨)이 켜져 다른 영역을 덮게 되면 아래의 것이 비킨다 */
+  const boxes: Rect[] = []
+  const yieldTo = (block: Rect, box: Rect): Rect => {
+    let now = block
+    // 사람이 겹쳐 둔 것(옮긴 자리끼리 겹친 것)은 그대로 둔다
+    for (let at; (at = taken.findIndex((other, i) => overlaps(now, other, 0) && !overlaps(box, boxes[i]!, 0))) >= 0; ) now = { ...now, y: snap(taken[at]!.y + taken[at]!.h + GAP.block) }
+    return now
+  }
+
+  for (const one of [...sized.filter((b) => b.fixed).sort((a, b) => a.box.y - b.box.y), ...sized.filter((b) => !b.fixed)]) {
+    const { box, under, block } = one
+    const free = one.fixed ? yieldTo(block, box) : settle(block, taken, GAP.block)
     taken.push(free)
+    boxes.push(box)
     const [dx, dy] = [free.x - block.x, free.y - block.y]
     areas.set(one.key, { ...box, x: box.x + dx, y: box.y + dy })
     for (const [key, rect] of one.rects) cards.set(key, { ...rect, x: rect.x + dx, y: rect.y + dy })
@@ -328,6 +338,19 @@ export function snapshot(graph: Graph, layout: Layout): Places {
     }
   }
   return { areas, cards }
+}
+
+/** 끌 때의 단위 */
+export const DRAG_STEP = 20
+
+/** 칸이나 영역 하나를 끈 만큼 옮긴 자리. base는 끌기 전의 snapshot */
+export function moved(base: Places, kind: 'card' | 'area', key: string, dx: number, dy: number): Places {
+  const step = (n: number): number => Math.round(n / DRAG_STEP) * DRAG_STEP
+  const record = kind === 'card' ? base.cards : base.areas
+  const at = own(record, key)
+  if (!at || (step(dx) === 0 && step(dy) === 0)) return base
+  const next = { ...record, [key]: [Math.round(at[0] + step(dx)), Math.round(at[1] + step(dy))] as const }
+  return kind === 'card' ? { ...base, cards: next } : { ...base, areas: next }
 }
 
 /** 선이 지나갈 점들. 글(포트 번호)이 있으면 놓을 자리(글의 오른쪽 끝) */

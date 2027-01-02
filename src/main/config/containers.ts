@@ -141,3 +141,6 @@ export const containerCrashForgetMs = 10_000
 
 /** 지우기 전에 설정을 읽는 것을 기다리는 시간. 넘으면 모르는 채로 지운다 */
 export const containerRevivalTimeoutMs = 5_000
+
+/** 판에서 옮긴 자리를 서버마다 몇 개까지 남기는지. 넘으면 본 지 오래된 것부터 버린다 */
+export const containerBoardPlacesMax = 600

@@ -104,7 +104,7 @@ function Head({ data }: NodeProps<HeadNode>) {
   const found = asks.current.compose(data.area)
   if (!found) return null
   return (
-    <div className="board-head flex h-full w-full items-center gap-2 px-3">
+    <div className="board-head flex h-full w-full cursor-grab items-center gap-2 px-3">
       <StackHead stack={found.stack} user={asks.current.user} compose={found.compose} bare />
     </div>
   )

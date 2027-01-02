@@ -80,12 +80,12 @@ export function StackHead({ stack, user, count, compose, bare }: { stack: Stack;
         </span>
       )}
       {compose?.status && (
-        <Button size="sm" variant="ghost" className={compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' ? 'text-warning' : undefined} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
+        <Button size="sm" variant="ghost" className={cx(bare && 'nodrag', compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' && 'text-warning')} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
           {compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`}
         </Button>
       )}
       {bare ? (
-        <span className="board-act" data-busy={compose?.working || undefined}>
+        <span className="board-act nodrag" data-busy={compose?.working || undefined}>
           {redeploy}
         </span>
       ) : (

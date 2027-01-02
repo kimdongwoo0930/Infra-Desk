@@ -1,9 +1,10 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import type { BoardPlaces, ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
+import { boardPlacesOf, type BoardPlacesStore } from '../store/boardPlaces'
 import type { Redeploys } from '../containers/redeploys'
 import type { Pulls } from '../containers/pulls'
 import type { Revive } from '../containers/revive'
@@ -11,7 +12,7 @@ import { dirOf } from '../containers/reviveList'
 import { IMAGE_REF } from '../../shared/rules/imageRef'
 import { canBringUp } from '../../shared/rules/composeNames'
 import { CHANGES } from '../commands/containers/common/change'
-import { containerNameMaxChars, containerPathMaxChars as pathMaxChars } from '../config/containers'
+import { containerBoardPlacesMax, containerNameMaxChars, containerPathMaxChars as pathMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import { runCommandMaxChars, runEnvMax, runEnvValueMaxChars, runMountsMax, runNameMaxChars, runNetworksMax, runPortsMax } from '../../shared/config/limits'
 import type { EnvViews } from '../containers/envViews'
@@ -31,6 +32,7 @@ export interface ContainerViewDeps {
   redeploys?: () => Redeploys | undefined
   pulls?: () => Pulls | undefined
   revive?: () => Revive | undefined
+  places?: () => BoardPlacesStore | undefined
   /** 보이는 로그를 받는 폴더에 저장하고 파일 이름을 돌려준다 */
   save?: (container: string, text: string) => Promise<string>
 }
@@ -75,7 +77,7 @@ export function runSpec(value: unknown): RunSpec | undefined {
   return { name, ports, mounts, env, networks: networks as string[], restart: restart as RunSpec['restart'], command }
 }
 
-export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, pulls, revive, save }: ContainerViewDeps) {
+export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, pulls, revive, places, save }: ContainerViewDeps) {
   /** 재배포를 물은 창. 다른 화면에 있어도 끝난 것을 알려야 해서 보기와 따로 둔다 */
   const redeploying = new Set<number>()
   const asks = createAsks((id) => containers()?.cancel(id))
@@ -282,6 +284,17 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       await revive?.()?.forget(id, at, service)
     },
 
+    boardPlaces(id: unknown): BoardPlaces {
+      const server = known(id) ? containers()?.serverKey(id) : undefined
+      return (server !== undefined && places?.()?.load(id as string, server)) || { areas: {}, cards: {} }
+    },
+
+    async saveBoardPlaces(id: unknown, value: unknown): Promise<void> {
+      const server = known(id) ? containers()?.serverKey(id) : undefined
+      const next = value === null ? null : boardPlacesOf(value, containerBoardPlacesMax)
+      if (server !== undefined && next !== undefined) await places?.()?.save(id as string, server, next)
+    },
+
     // 줄바꿈이 있으면 sudo에는 앞의 것만 가고 남은 것이 다음 입력이 된다
     unlock(owner: number, id: unknown, password: unknown) {
       const found = containers()
@@ -393,6 +406,8 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersPullResume]: (id: unknown, image: unknown) => views.pullResume(owner, id, image),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
+    [INVOKE.containersBoardLoad]: (id: unknown) => views.boardPlaces(id),
+    [INVOKE.containersBoardSave]: (id: unknown, value: unknown) => views.saveBoardPlaces(id, value),
     [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),
     [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
     [INVOKE.containersReviveImages]: (id: unknown) => views.reviveImages(id),

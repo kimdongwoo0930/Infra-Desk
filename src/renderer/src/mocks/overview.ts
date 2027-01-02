@@ -5,6 +5,7 @@ import type { ServerSnapshot } from '../../../shared/models'
 import { getSettings } from './settings'
 import { makeContainers, mockChange, mockRemove, MOCK_ENV, MOCK_ENV_VALUES, mockLine, mockLog } from './containers'
 import { composeMock, mockRedeploys } from './compose'
+import { boardMock } from './board'
 import { reviveMock } from './revive'
 import { toPoint } from './seed'
 import { delay, overviewWatchers, readOverview, state, statusChannel, summaryChannel } from './store'
@@ -69,6 +70,7 @@ const containerSecretsMockMs = 5 * 60_000
 
 export const containers: InfraDeskApi['containers'] = {
   ...composeMock(() => overviewWatchers.forEach((send) => send()), () => delay(600)),
+  ...boardMock(),
   ...reviveMock(() => delay(900), () => overviewWatchers.forEach((send) => send())),
   watch(serverId, _kind, cb) {
     let bornAt: number | undefined

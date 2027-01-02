@@ -1,8 +1,12 @@
 // 판에서 앱이 켜진 동안만 기억하는 것: 서버마다 [볼륨], 고른 마디, 보던 자리와 크기. 판의 라이브러리를 가져오지 않는다
 import { create } from 'zustand'
-import type { View } from './layout'
+import type { Places, View } from './layout'
 
-export const useBoard = create<{ volumes: Record<string, boolean | undefined>; selected: Record<string, string | undefined> }>()(() => ({ volumes: {}, selected: {} }))
+export const useBoard = create<{ volumes: Record<string, boolean | undefined>; selected: Record<string, string | undefined>; /** 옮긴 자리. 아직 읽지 않았으면 없다 */ places: Record<string, Places | undefined> }>()(() => ({ volumes: {}, selected: {}, places: {} }))
+
+export const NO_PLACES: Places = { areas: {}, cards: {} }
+
+export const setPlaces = (serverId: string, places: Places): void => useBoard.setState((s) => ({ places: { ...s.places, [serverId]: places } }))
 
 export const select = (serverId: string, key: string | undefined): void => useBoard.setState((s) => (s.selected[serverId] === key ? s : { selected: { ...s.selected, [serverId]: key } }))
 

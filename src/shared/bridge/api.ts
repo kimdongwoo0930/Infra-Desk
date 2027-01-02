@@ -1,5 +1,5 @@
 import type { UpOptions } from '../rules/upOptions'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, ImageList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { BoardPlaces, ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, PullRun, PullStarted, Resumed, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, ImageList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -158,6 +158,9 @@ export interface InfraDeskApi {
     reviveFind(serverId: string): Promise<ReviveList>
     /** 목록에서 삭제. 기록만 지운다. service를 주면 지운 컨테이너의 줄 */
     reviveForget(serverId: string, at: number, service?: string): Promise<void>
+    /** 판에서 옮긴 자리. null로 적으면 자동 배치로 */
+    boardPlaces(serverId: string): Promise<BoardPlaces>
+    saveBoardPlaces(serverId: string, places: BoardPlaces | null): Promise<void>
     /** options는 확인 창의 체크 둘 */
     composeStart(serverId: string, project: string, ticket: string, options: UpOptions): Promise<ComposeStarted>
     /** 끊긴 재배포의 [결과 보기] */

@@ -37,10 +37,11 @@ import { createContainerShells, type ContainerShells } from '../containers/shell
 import { createEnvViews, type EnvViews } from '../containers/envViews'
 import { createPulls, type Pulls } from '../containers/pulls'
 import { createRedeploys, type Redeploys } from '../containers/redeploys'
-import { containerKnownStacksMax, containerRemovedMax } from '../config/containers'
+import { containerBoardPlacesMax, containerKnownStacksMax, containerRemovedMax } from '../config/containers'
 import { errorCode } from '../store/jsonDoc'
 import { createRemovedContainers, type RemovedContainers } from '../store/removedContainers'
 import { createKnownStacks, type KnownStacks } from '../store/knownStacks'
+import { createBoardPlaces, type BoardPlacesStore } from '../store/boardPlaces'
 import { createRevive, type Revive } from '../containers/revive'
 import { isMacOs } from '../commands/server/mac/facts'
 import { createRemember } from '../containers/remember'
@@ -281,6 +282,7 @@ export function createServices(onSettings: () => void) {
     redeploys: () => redeploys,
     pulls: () => pulls,
     revive: () => revive,
+    places: () => boardPlaces,
     save: async (container, text) => {
       const folder = expandPath(data.settings.get().files.downloadDir, homeDir())
       if (!folder) throw new Error('다운로드 폴더가 없어요')
@@ -291,12 +293,14 @@ export function createServices(onSettings: () => void) {
   let envViews: EnvViews | undefined
   let removedContainers: RemovedContainers | undefined
   let knownStacks: KnownStacks | undefined
+  let boardPlaces: BoardPlacesStore | undefined
   let revive: Revive | undefined
   if (REAL_FEATURES.containers && !MOCK) {
     const log = failuresOnly(commandLog)
     removedContainers = createRemovedContainers({ path: join(app.getPath('userData'), 'removed-containers.json'), max: containerRemovedMax, report })
     knownStacks = createKnownStacks({ path: join(app.getPath('userData'), 'known-stacks.json'), max: containerKnownStacksMax, report })
     const remember = createRemember(knownStacks)
+    boardPlaces = createBoardPlaces({ path: join(app.getPath('userData'), 'board-places.json'), max: containerBoardPlacesMax, report })
     containers = createContainersWatch({
       servers: serverIds,
       server: (id) => data.servers.get(id) ?? undefined,
@@ -465,6 +469,7 @@ export function createServices(onSettings: () => void) {
         checkList?.sync()
         await removedContainers?.forget(id).catch((error: unknown) => console.error('삭제한 컨테이너의 기록을 지우지 못했어요', errorCode(error)))
         await knownStacks?.forget(id).catch((error: unknown) => console.error('기억한 compose 스택을 지우지 못했어요', errorCode(error)))
+        await boardPlaces?.forget(id).catch((error: unknown) => console.error('판의 자리를 지우지 못했어요', errorCode(error)))
         await history.removeServer(id)
       }
     },

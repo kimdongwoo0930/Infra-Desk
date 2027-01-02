@@ -499,3 +499,12 @@ export type RunResult =
   | { state: 'failed'; message?: string; errors?: Record<string, string>; imageMissing?: true; restarted?: true }
   | { state: 'unknown' | 'password' | 'busy' }
   | { state: 'invalid'; errors: Record<string, string> }
+
+/** 판에서의 한 점 */
+export type BoardPoint = readonly [number, number]
+
+/** 판에서 옮긴 자리. areas는 영역의 왼쪽 위, cards는 영역의 왼쪽 위에서 잰 자리 */
+export interface BoardPlaces {
+  areas: Record<string, BoardPoint>
+  cards: Record<string, BoardPoint>
+}

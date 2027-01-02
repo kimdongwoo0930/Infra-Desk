@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from '../../src/renderer/src/features/containers/board/graph'
-import { autoLayout, bounds, CARD, fitView, GRID, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
+import { autoLayout, bounds, CARD, fitView, GRID, moved, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
 import { makeContainers } from '../../src/renderer/src/mocks/containers'
 import type { Container } from '../../src/shared/models/containers'
 
@@ -236,4 +236,32 @@ test('멈춘 컨테이너의 포트는 "외부"에서 오지 않는다', () => {
 test('처음의 맞춤은 0.75까지만 줄이고, 더 줄여야 하면 왼쪽 위부터', () => {
   assert.equal(fitView({ x: 0, y: 0, w: 1000, h: 100 }, 848, 500).zoom, 0.8)
   assert.deepEqual(fitView({ x: 0, y: 0, w: 4000, h: 100 }, 848, 500), { x: 24, y: 24, zoom: 0.75 })
+})
+
+test('끈 만큼 20px 단위로 옮기고, 칸은 영역 안에 남아 영역이 늘어난다', () => {
+  const list = [one('app-web-1', 'app', { service: 'web' }), one('app-api-1', 'app', { service: 'api' })]
+  const graph = graphOf(list)
+  const auto = autoLayout(graph, 1.6)
+  const first = place(graph, auto)
+  const base = snapshot(graph, first)
+  const [a, b] = graph.areas[0]!.cards as [string, string]
+  assert.equal(moved(base, 'card', a, 9, -9), base)
+  const layout = place(graph, auto, moved(base, 'card', a, -101, 0))
+  assert.equal(layout.cards.get(a)!.x, first.cards.get(a)!.x - 100)
+  assert.deepEqual(layout.cards.get(b), first.cards.get(b))
+  assert.ok(layout.areas.get('p:app')!.x < first.areas.get('p:app')!.x)
+  noOverlap(graph, layout)
+  // 놓은 뒤에 다시 적어도 같은 자리
+  assert.deepEqual(place(graph, auto, snapshot(graph, layout)), layout)
+  const shifted = place(graph, auto, moved(base, 'area', 'p:app', 60, 40))
+  for (const key of [a, b]) assert.deepEqual([shifted.cards.get(key)!.x - first.cards.get(key)!.x, shifted.cards.get(key)!.y - first.cards.get(key)!.y], [60, 40])
+})
+
+test('자리를 옮겨 둔 채 [볼륨]을 켜도 볼륨이 아래 영역을 덮지 않는다', () => {
+  const list = makeContainers('ct-board', 0, 0, false).containers!
+  const plain = graphOf(list)
+  const saved = snapshot(plain, place(plain, autoLayout(plain, 1.2)))
+  const graph = graphOf(list, { volumes: true })
+  const layout = place(graph, autoLayout(graph, 1.2), saved)
+  noOverlap(graph, layout)
 })

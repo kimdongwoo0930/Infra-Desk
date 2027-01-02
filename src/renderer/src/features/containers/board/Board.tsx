@@ -13,16 +13,18 @@ import { IconButton } from '../../../components/ui/IconButton'
 import { Menu } from '../../../components/ui/Menu'
 import type { MenuEntry } from '../../../components/ui/menuEntries'
 import { OffReason } from '../../../components/ui/OffReason'
+import { api } from '../../../api'
 import { dialogOpen } from '../../../lib/focus'
+import { closeNotices, notify } from '../../../stores/notices'
 import { ICONS, reasonOf, shellOf, type ActsTarget } from '../Acts'
 import { CHANGE_TEXT, request } from '../actions'
 import type { StackCompose } from '../ListView'
 import { Dot, State } from '../parts'
 import { isProblem, type Stack } from '../rules'
 import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from './graph'
-import { AREA, autoLayout, bounds, fitView, nearest, place, routes, type Layout, type Rect, type View } from './layout'
+import { AREA, autoLayout, bounds, fitView, moved, nearest, place, routes, snapshot, type Layout, type Places, type Rect, type View } from './layout'
 import { Asks, EDGE_TYPES, NODE_TYPES, type BoardAsks, type BoardNode } from './nodes'
-import { memory, select, useBoard } from './store'
+import { memory, NO_PLACES, select, setPlaces, useBoard } from './store'
 import { cardLine, cardName } from './text'
 
 export interface BoardProps {
@@ -61,6 +63,14 @@ const ARIA = {
 export default function Board(props: BoardProps) {
   const [size, setSize] = useState<{ w: number; h: number }>()
   const root = useRef<HTMLDivElement>(null)
+  const loaded = useBoard((s) => s.places[props.serverId] !== undefined)
+  // 열 때마다 다시 읽는다. 서버의 주소가 바뀌었으면 main이 주지 않는다
+  useEffect(() => {
+    void api.containers
+      .boardPlaces(props.serverId)
+      .catch(() => NO_PLACES)
+      .then((places) => setPlaces(props.serverId, places))
+  }, [props.serverId])
   useLayoutEffect(() => {
     const element = root.current!
     const measure = (): void => {
@@ -81,7 +91,7 @@ export default function Board(props: BoardProps) {
         box.scrollTop = box.scrollLeft = 0
       }}
     >
-      {size && (
+      {size && loaded && (
         <ReactFlowProvider key={props.serverId}>
           <Flow {...props} size={size} />
         </ReactFlowProvider>
@@ -121,7 +131,11 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
   const graph: Graph = useMemo(() => graphOf(containers, { volumes }), [shape, volumes])
   if (!memory.aspects.has(serverId)) memory.aspects.set(serverId, size.w / size.h)
   const auto = useMemo(() => autoLayout(graph, memory.aspects.get(serverId)!), [graph, serverId])
-  const layout: Layout = useMemo(() => place(graph, auto), [graph, auto])
+  const saved = useBoard((s) => s.places[serverId]) ?? NO_PLACES
+  /** 끄는 동안의 자리 */
+  const [live, setLive] = useState<Places>()
+  const drag = useRef<{ base: Places; x: number; y: number }>(undefined)
+  const layout: Layout = useMemo(() => place(graph, auto, live ?? saved), [graph, auto, live, saved])
 
   const byId = new Map(containers.map((c) => [c.id, c]))
   const containerOf = (key: string): Container | undefined => byId.get(graph.cards.get(key)?.id ?? '')
@@ -208,14 +222,14 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     const active = over === area.key || (selected !== undefined && area.cards.includes(selected))
     const headClass = [className, active && 'shown'].filter(Boolean).join(' ')
     const shown = JSON.stringify([stack.title, stack.files, stack.containers.map((c) => c.id), head?.status, head?.fresh, head?.off, head?.working, Boolean(head?.onRedeploy), Boolean(head?.onChoose), shape])
-    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: AREA.head }, { area: area.key, shown }, { ...(headClass && { className: headClass }) }))
+    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: AREA.head }, { area: area.key, shown }, { draggable: true, ...(headClass && { className: headClass }) }))
     for (const key of area.cards) {
       const container = containerOf(key)!
       const busy = view.busy?.[container.id]
       const needs = graph.edges.filter((edge) => edge.kind === 'depends' && edge.from === key).map((edge) => containerOf(edge.to)!.name)
       const line = cardLine(container, view.usage?.[container.id], view.readAt ?? 0, busy)
       const data = { key, id: container.id, line, name: cardName(container, view.readAt ?? 0, busy, needs), picked: selected === key, stale, busy, stopped: container.state !== 'running' && container.state !== 'restarting', shown: JSON.stringify([container.name, container.state, container.health, container.exitCode, container.oomKilled, container.compose?.oneoff, acts(container).off]) }
-      nodes.push(keep(key, 'card', layout.cards.get(key)!, data, { ...(faded(key) && { className: 'opacity-45' }) }))
+      nodes.push(keep(key, 'card', layout.cards.get(key)!, data, { draggable: true, ...(faded(key) && { className: 'opacity-45' }) }))
     }
   }
   for (const hub of graph.hubs) {
@@ -255,7 +269,39 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     setOver(found?.[0])
   }
 
-  const fitted = (): View => fitView(bounds(layout, routes(graph, layout)), size.w, size.h)
+  const fitted = (of: Layout = layout): View => fitView(bounds(of, routes(graph, of)), size.w, size.h)
+
+  const noticeTag = `board-auto:${serverId}`
+  const keepPlaces = (next: Places, all: Places | null): void => {
+    setPlaces(serverId, next)
+    void api.containers.saveBoardPlaces(serverId, all).catch(() => notify({ tone: 'warning', title: '판의 자리를 저장하지 못했어요' }))
+  }
+  /** 끈 것이 칸이면 그 칸, 머리면 그 영역 */
+  const dragged = (node: BoardNode, from: { base: Places; x: number; y: number }): Places => moved(from.base, node.type === 'card' ? 'card' : 'area', node.type === 'head' ? node.data.area : node.id, node.position.x - from.x, node.position.y - from.y)
+  const dragStop = (_: unknown, node: BoardNode): void => {
+    const from = drag.current
+    drag.current = undefined
+    setLive(undefined)
+    if (!from) return
+    const next = dragged(node, from)
+    if (next === from.base) return
+    // 영역이 늘거나 줄면 잰 자리가 달라진다. 놓인 그대로를 적는다
+    const now = snapshot(graph, place(graph, auto, next))
+    closeNotices(noticeTag)
+    keepPlaces({ areas: { ...saved.areas, ...now.areas }, cards: { ...saved.cards, ...now.cards } }, now)
+  }
+  const movedAny = Object.keys(saved.areas).length + Object.keys(saved.cards).length > 0
+  const autoArrange = (): void => {
+    const before = saved
+    keepPlaces(NO_PLACES, null)
+    void flow.setViewport(fitted(place(graph, auto)), { duration: duration() })
+    notify({
+      tag: noticeTag,
+      tone: 'success',
+      title: '자동 배치로 바꿨어요',
+      actions: [{ label: '되돌리기', onClick: () => (closeNotices(noticeTag), keepPlaces(before, before)) }]
+    })
+  }
   const first = useRef<View>(undefined)
   first.current ??= memory.views.get(serverId) ?? fitted()
 
@@ -305,6 +351,10 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
           multiSelectionKeyCode={null}
           elementsSelectable={false}
           nodesDraggable={false}
+          nodeDragThreshold={4}
+          onNodeDragStart={(_, node) => (drag.current = { base: snapshot(graph, layout), x: node.position.x, y: node.position.y })}
+          onNodeDrag={(_, node) => drag.current && setLive(dragged(node, drag.current))}
+          onNodeDragStop={dragStop}
           nodesConnectable={false}
           // 선의 끝을 나가고 들어오는 것으로 가르지 않는다
           connectionMode={ConnectionMode.Loose}
@@ -322,6 +372,9 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
             맞춤
           </Button>
           <IconButton label="크게" size="sm" icon={<Plus />} onClick={() => void flow.zoomIn({ duration: duration() })} />
+          <Button size="sm" variant="ghost" disabled={!movedAny} onClick={autoArrange}>
+            자동 배치
+          </Button>
         </div>
         {selected !== undefined && <Picked graph={graph} selected={selected} container={containerOf(selected)} view={view} stale={stale} menu={menu} acts={acts} onOpen={() => open(selected)} />}
       </div>

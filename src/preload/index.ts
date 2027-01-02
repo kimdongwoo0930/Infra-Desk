@@ -138,6 +138,8 @@ const containers: ContainersBridge = {
   reviveList: call(INVOKE.containersReviveList),
   reviveFind: call(INVOKE.containersReviveFind),
   reviveForget: call(INVOKE.containersReviveForget),
+  boardPlaces: call(INVOKE.containersBoardLoad),
+  saveBoardPlaces: call(INVOKE.containersBoardSave),
   reviveImages: call(INVOKE.containersReviveImages),
   reviveForm: call(INVOKE.containersReviveForm),
   reviveRun: call(INVOKE.containersReviveRun),
