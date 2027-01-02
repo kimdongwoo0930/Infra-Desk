@@ -2,6 +2,7 @@
 // 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
 import type { ComposeStack, ComposeUnnamed, ComposeUp, ComposeUpRequest } from '../commands/containers/common/compose'
 import type { ChangeRequest, Changed } from '../commands/containers/common/change'
+import type { Created, Looked, RunCreate, RunLook } from '../commands/containers/common/create'
 import type { Container, ContainerUsage } from '../../shared/models/containers'
 import type { DockerPlaces } from '../commands/containers/places'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
@@ -61,6 +62,19 @@ export interface Images {
   problem?: 'gone' | 'slow' | 'untrusted'
 }
 
+/** 지우기 전에 읽은 것. 환경변수는 이름만 */
+export interface Revival {
+  ports: { container: number; proto: 'tcp' | 'udp'; ip: string; host: string }[]
+  env: string[]
+  /** 앱이 채우지 않는 설정의 낱말 */
+  missing: string[]
+  command?: true
+  /** 설정의 일부를 읽지 못했다 */
+  unsure?: true
+  /** host 네트워크 */
+  host?: true
+}
+
 export interface ContainerTool {
   probe(places: DockerPlaces, host?: string): Script
   list(path: string, host: string, places: DockerPlaces): Script
@@ -77,6 +91,12 @@ export interface ContainerTool {
   composeUp(path: string, host: string, places: DockerPlaces, request: ComposeUpRequest): ComposeUp
   composeName(path: string, host: string, places: DockerPlaces, stack: ComposeUnnamed): Script
   images(path: string, host: string, places: DockerPlaces): Script
+  revival(path: string, host: string, places: DockerPlaces, id: string): Script
+  readRevival(stdout: string): Revival | undefined
+  runLook(path: string, host: string, places: DockerPlaces, look: RunLook): Script
+  readLook(stdout: string): Looked | undefined
+  create(path: string, host: string, places: DockerPlaces, run: RunCreate, sudo: boolean, limitSec: number): Script
+  readCreated(stdout: string): Created | undefined
   readImages(stdout: string): Images | undefined
   /** 답이 끝까지 오지 않았으면 undefined */
   readChange(stdout: string): Changed | undefined

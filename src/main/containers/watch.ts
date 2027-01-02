@@ -1,14 +1,14 @@
 // 컨테이너를 언제 읽을지. 보고 있는 서버만: 탭이 보이면 refreshSec마다 목록과 사용량을, 개요의 카드만 보이면
 // 평소 간격으로 목록만. 창을 가리거나 화면을 잠그면 멈추고, 아무도 안 본 지 오래면 관리자 통로를 닫는다.
 // 읽는 것은 reader.ts가 한다. Electron을 가져오지 않는다
-import type { ChangeResult, ComposeStatus, Container, ContainerBusy, ContainerChange, ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages } from '../../shared/models/containers'
+import type { ChangeResult, ComposeStatus, Container, ContainerBusy, ContainerChange, ContainerList, ContainerReadProblem, ContainersView, ContainersWatchKind, ContainerUsages, RunResult } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { removable } from '../../shared/rules/containers'
 import type { Server } from '../../shared/models/server'
 import type { ServerInfo } from '../../shared/models/status'
 import { minuteMs, secondMs } from '../../shared/config/time'
 import { isMacOs } from '../commands/server/mac/facts'
-import { containerChangeTimeoutMs, containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs, containerStartRecheckMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerPipeIdleMarginMs, containerPipeIdleSec, containersIdleCloseMs, containersMinGapMs, containersRecheckMs, containerStartRecheckMs, containerRunRecheckMs } from '../config/containers'
 import { wakeReadDelayMs } from '../config/monitoring'
 import type { Clock } from '../monitoring/monitor'
 import type { Admin } from '../ssh/admin/admin'
@@ -18,6 +18,8 @@ import { boundTo, sameBound, type Bound } from '../ssh/files/bound'
 import type { LogScriptRequest } from '../commands/containers/common/logs'
 import type { ContainerReader, LogChannel, LogSink, ShellTarget } from './reader'
 import { createRest, type Rest } from './rest'
+import type { RunCreate } from '../commands/containers/common/create'
+import type { Revival } from './tool'
 
 export interface ContainersWatchOptions {
   servers: () => string[]
@@ -33,7 +35,7 @@ export interface ContainersWatchOptions {
   /** 그 서버의 reader를 버렸다(끊김, 잠금, 서버의 바뀜) */
   dropped?: (id: string) => void
   /** 삭제한 것을 확인했다(docker가 됐다고 했거나, 끝을 못 봤는데 다음 목록에 없다) */
-  removed?: (id: string, container: Container) => void
+  removed?: (id: string, container: Container, revival?: Revival) => void
   /** 목록을 읽었다. compose 스택을 기억하는 데 쓴다 */
   listed?: (id: string, containers: readonly Container[]) => void
   clock?: Clock
@@ -81,7 +83,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   /** 서버 → 컨테이너 → 하는 중인 것. reader를 버려도 남는다 */
   const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
   /** 삭제를 보냈는데 끝을 못 본 것. "서버\n번호"마다. serverKey는 보낼 때의 주소·계정·호스트 키 */
-  const unsure = new Map<string, { serverId: string; serverKey: string; container: Container; since: number }>()
+  const unsure = new Map<string, { serverId: string; serverKey: string; container: Container; revival?: Revival; since: number }>()
   /** 서버 → project → compose 재배포의 상태. 도는 동안 그 스택은 시작·정지하지 않는다 */
   const redeploys = new Map<string, Map<string, ComposeStatus>>()
   /** 재배포가 다시 만들거나 시작하는 서비스. 없으면 모두. "서버\nproject"마다 */
@@ -216,13 +218,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return
     }
     // 상한에서 자른 목록에 없는 것은 지워졌다는 뜻이 아니다
-    for (const [key, { serverId, serverKey, container, since }] of unsure) {
+    for (const [key, { serverId, serverKey, container, revival, since }] of unsure) {
       if (entries.get(serverId) !== entry) continue
       // 그사이 다른 서버를 가리키게 됐으면 그 목록에 없는 것은 삭제의 끝이 아니다
       if (keyOf(serverId) !== serverKey) unsure.delete(key)
       else if (!list.containers.some((c) => c.id === container.id)) {
         if (list.total !== undefined) continue
-        removed?.(serverId, container)
+        removed?.(serverId, container, revival)
         unsure.delete(key)
       } else if (clock.mono() - since > containerChangeTimeoutMs) unsure.delete(key)
     }
@@ -356,11 +358,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     let result: ChangeResult
     const sentTo = keyOf(id)!
     try {
+      // 지우면 읽을 수 없다. 못 읽어도 지우기는 그대로 하고 모르는 채로 둔다. compose로 만든 것은 파일로 다시 띄운다
+      const revival = change === 'remove' && !at.compose ? await at.reader.revival(containerId).catch(() => undefined) : undefined
       result = await at.reader.change({ change, id: containerId, name: container.name })
       if (change === 'remove') {
         // 도는 중에 목록에서 지운 서버의 것은 적지 않는다
-        if (result.state === 'done' && serverOf(id)) removed?.(id, container)
-        else if (result.state === 'unknown' && serverOf(id)) unsure.set(`${id}\n${containerId}`, { serverId: id, serverKey: sentTo, container, since: clock.mono() })
+        if (result.state === 'done' && serverOf(id)) removed?.(id, container, revival)
+        else if (result.state === 'unknown' && serverOf(id)) unsure.set(`${id}\n${containerId}`, { serverId: id, serverKey: sentTo, container, revival, since: clock.mono() })
       }
       // 상태는 끝난 뒤에 읽은 것. 읽기 전에 '하는 중'을 풀면 앞의 상태가 잠깐 보인다
       if (result.state !== 'password') await reread(id)
@@ -373,7 +377,33 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     return result
   }
 
+  /** 띄우는 중인 것: "서버\n이름" */
+  const creating = new Set<string>()
+
   return {
+    /** [띄우기]. 이름 하나에 한 번에 하나. 만들었으면 조금 뒤 다시 읽어 바로 꺼졌는지 본다 */
+    async run(id: string, run: RunCreate, env: Buffer, line: string): Promise<RunResult> {
+      const key = `${id}\n${run.spec.name}`
+      if (creating.has(key)) return { state: 'busy' }
+      const entry = ready(id)
+      if (!entry || paused() || stopped) return { state: 'failed', message: DISCONNECTED }
+      const server = serverOf(id)
+      if (server) admin.touch(server)
+      creating.add(key)
+      try {
+        const result = await readerOf(id, entry).create(run, env, line)
+        if (result.state === 'password' || !(await reread(id)) || result.state !== 'done') return result
+        await new Promise<void>((resolve) => void clock.after(containerRunRecheckMs, resolve))
+        if (!(await reread(id))) return result
+        const state = entries.get(id)?.view.containers?.find((c) => c.id === result.id)?.state
+        return state === 'exited' || state === 'dead' || state === 'restarting' ? { state: 'exited', id: result.id } : result
+      } catch {
+        return { state: 'unknown' }
+      } finally {
+        creating.delete(key)
+      }
+    },
+
     /**
      * 목록에 있는 컨테이너를 시작·정지·재시작한다. 시작·재시작은 조금 뒤 한 번 더 읽어 바로 꺼졌는지 본다
      */

@@ -297,7 +297,7 @@ export function createServices(onSettings: () => void) {
       // 끊겼거나 잠갔으면 그 서버의 환경변수 값을 지운다
       dropped: (id) => envViews?.clear(id),
       // 못 적어도 삭제는 된 것이다
-      removed: (id, container) => void removedContainers?.add(id, container).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error))),
+      removed: (id, container, revival) => void removedContainers?.add(id, container, revival).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error))),
       listed: (id, list) => void knownStacks?.note(id, stacksSeen(list)).catch((error: unknown) => console.error('compose 스택을 적지 못했어요', errorCode(error)))
     })
     const watch = containers

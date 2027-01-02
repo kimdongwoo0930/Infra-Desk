@@ -1,7 +1,7 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, RunOpened, RunResult, RunSpec, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
@@ -11,6 +11,7 @@ import { canBringUp } from '../../shared/rules/composeNames'
 import { CHANGES } from '../commands/containers/common/change'
 import { containerNameMaxChars, containerPathMaxChars as pathMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
+import { runCommandMaxChars, runEnvMax, runEnvValueMaxChars, runMountsMax, runNameMaxChars, runNetworksMax, runPortsMax } from '../../shared/config/limits'
 import type { EnvViews } from '../containers/envViews'
 import type { LogStreams } from '../containers/logStreams'
 import type { ContainersWatch } from '../containers/watch'
@@ -50,6 +51,26 @@ const isAt = (value: unknown): value is number => typeof value === 'number' && N
 const isComposePath = (value: unknown): value is string => typeof value === 'string' && value.length <= pathMaxChars && value.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/.test(value) && canBringUp(value.slice(value.lastIndexOf('/') + 1))
 
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** 모양과 크기만 본다. 안의 글은 checkRun이 본다 */
+const text = (value: unknown, max = pathMaxChars): value is string => typeof value === 'string' && value.length <= max
+const list = <T>(value: unknown, max: number, one: (row: Record<string, unknown>) => T | undefined): T[] | undefined => {
+  if (!Array.isArray(value) || value.length > max) return undefined
+  const made = value.map((row) => (isRecord(row) ? one(row) : undefined))
+  return made.every((row) => row !== undefined) ? (made as T[]) : undefined
+}
+
+/** 화면이 보낸 칸을 아는 것만 옮겨 담는다 */
+export function runSpec(value: unknown): RunSpec | undefined {
+  if (!isRecord(value)) return undefined
+  const { name, networks, restart, command } = value
+  const ports = list(value['ports'], runPortsMax * 2, ({ host, container, proto, ip }) => (text(host, 10) && text(container, 10) && (proto === 'tcp' || proto === 'udp') && text(ip, 60) ? { host, container, proto: proto as 'tcp' | 'udp', ip } : undefined))
+  const mounts = list(value['mounts'], runMountsMax * 2, ({ source, target, readonly }) => (text(source) && text(target) && typeof readonly === 'boolean' ? { source, target, readonly } : undefined))
+  const env = list(value['env'], runEnvMax * 2, ({ name: key, value: v }) => (text(key, 200) && text(v, runEnvValueMaxChars + 1) ? { name: key, value: v } : undefined))
+  if (!text(name, runNameMaxChars + 1) || !text(command, runCommandMaxChars + 1) || !text(restart, 20) || !Array.isArray(networks) || networks.length > runNetworksMax * 2 || !networks.every((one) => text(one, 200)) || !ports || !mounts || !env) return undefined
+  return { name, ports, mounts, env, networks: networks as string[], restart: restart as RunSpec['restart'], command }
+}
 
 export function createContainerViews({ containers, servers, visible, send, logs, env, redeploys, revive, save }: ContainerViewDeps) {
   /** 재배포를 물은 창. 다른 화면에 있어도 끝난 것을 알려야 해서 보기와 따로 둔다 */
@@ -202,6 +223,18 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return found && known(id) ? found.images(id) : { state: 'failed', images: [], unnamed: 0 }
     },
 
+    async reviveForm(id: unknown, at: unknown): Promise<RunOpened> {
+      const found = revive?.()
+      return found && known(id) && isAt(at) ? found.form(id, at) : { state: 'failed' }
+    },
+
+    /** 창을 닫아도 끝까지 한다 */
+    async reviveRun(id: unknown, at: unknown, spec: unknown): Promise<RunResult> {
+      const found = revive?.()
+      const asked = runSpec(spec)
+      return found && known(id) && isAt(at) && asked ? found.start(id, at, asked) : { state: 'failed' }
+    },
+
     async reviveFind(id: unknown): Promise<ReviveList> {
       const found = revive?.()
       return found && known(id) ? found.find(id) : { files: [], removed: [], searched: 'failed' }
@@ -308,6 +341,8 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),
     [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
     [INVOKE.containersReviveImages]: (id: unknown) => views.reviveImages(id),
+    [INVOKE.containersReviveForm]: (id: unknown, at: unknown) => views.reviveForm(id, at),
+    [INVOKE.containersReviveRun]: (id: unknown, at: unknown, spec: unknown) => views.reviveRun(id, at, spec),
     [INVOKE.containersReviveForget]: (id: unknown, at: unknown, service: unknown) => views.reviveForget(id, at, service),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),

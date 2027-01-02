@@ -3,15 +3,16 @@
 // 없으면 비밀번호가 필요하다고만 알린다. 관리자 권한으로는 root의 글 하나를 열어 두고 낱말만 보낸다(서버의 sudo 기록에 한 줄).
 // 읽는 간격은 부르는 쪽(watch.ts)이 정한다. Electron을 가져오지 않는다
 import { setTimeout as delay } from 'node:timers/promises'
-import type { ChangeResult, ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable } from '../../shared/models/containers'
+import type { ChangeResult, ContainerList, ContainersFailure, ContainerUsages, DockerUnavailable, RunResult } from '../../shared/models/containers'
 import type { Server } from '../../shared/models/server'
 import { changeOf, type ChangeRequest } from '../commands/containers/common/change'
+import type { Looked, RunCreate, RunLook } from '../commands/containers/common/create'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
 import { composeOverrideScript, type ComposeStack, type ComposeUnnamed, type ComposeUpRequest } from '../commands/containers/common/compose'
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
-import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs } from '../config/containers'
+import { containerChangeTimeoutMs, containerComposeTimeoutMs, containerEnvMaxBytes, containerFindTimeoutMs, containerListTimeoutMs, containerLogOpenTimeoutMs, containerOutputMaxBytes, containerProbeTimeoutMs, containerSaidMaxChars, containersMax, containerStatsTimeoutMs, containerRootTurnCheckMs, containerRunTimeoutMs } from '../config/containers'
 import type { Recorder } from '../log/record'
 import type { Admin, Pipe } from '../ssh/admin/admin'
 import { SudoError } from '../ssh/admin/sudo'
@@ -23,7 +24,7 @@ import { followCompose, type ComposeEnd, type ComposeFollow } from './composeFol
 import { commandOf } from './composePlan'
 import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
-import type { ContainerTool, Env, Images, Probe } from './tool'
+import type { ContainerTool, Env, Images, Probe, Revival } from './tool'
 
 export interface ContainerReaderOptions {
   server: Server
@@ -45,7 +46,7 @@ export interface ContainerReaderOptions {
   pipeLimits?: PipeLimits
 }
 
-const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, findMs: containerFindTimeoutMs }
+const TIMEOUTS = { probeMs: containerProbeTimeoutMs, listMs: containerListTimeoutMs, statsMs: containerStatsTimeoutMs, logMs: containerLogOpenTimeoutMs, changeMs: containerChangeTimeoutMs, composeMs: containerComposeTimeoutMs, findMs: containerFindTimeoutMs, runMs: containerRunTimeoutMs }
 
 /** 흐르는 로그를 받는 곳 */
 export interface LogSink {
@@ -613,6 +614,73 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const answer = await asUser((at) => tool.images(at.path, at.host, places))
       const read = typeof answer === 'string' ? tool.readImages(answer) : undefined
       return read && !read.problem ? read : undefined
+    },
+
+    /** 지우기 전에 다시 띄울 때 채울 것을 읽는다. 못 읽으면 undefined */
+    async revival(id: string): Promise<Revival | undefined> {
+      const answer = await asUser((at) => tool.revival(at.path, at.host, places, id))
+      return typeof answer === 'string' ? tool.readRevival(answer) : undefined
+    },
+
+    /** 칸을 열 때의 확인. 목록과 같은 권한으로 */
+    async runLook(look: RunLook): Promise<Looked | ComposeProblem> {
+      const answer = await asUser((at) => tool.runLook(at.path, at.host, places, look))
+      if (typeof answer !== 'string') return answer
+      return tool.readLook(answer) ?? { state: 'failed' }
+    },
+
+    /**
+     * 컨테이너를 만들고 시작한다. env는 표준 입력으로만 간다. 명령의 글과 docker의 말은 기록하지 않는다(line은 값이 없는 한 줄).
+     * 사용자가 시작시킨 일이라 reader를 버려도 그만두지 않는다
+     */
+    async create(run: RunCreate, env: Buffer, line: string): Promise<RunResult> {
+      const at = await detect()
+      if (at.state !== 'ok') return at.state === 'denied' && at.sudo === 'password' ? { state: 'password' } : { state: 'failed' }
+      const limits = { signal: new AbortController().signal, timeoutMs: wait.runMs, input: env }
+      // 서버의 docker가 먼저 끝나 끝난 자리를 말하게 조금 짧게
+      const script = tool.create(at.path, at.host, places, run, at.sudo, Math.max(1, Math.ceil(wait.runMs / 1000) - 10))
+      const began = performance.now()
+      const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
+        record.record({ server: target.server, requester: 'user', risk: 'change', label: `${at.sudo ? '관리자 권한으로 ' : ''}컨테이너 띄우기: ${run.spec.name}`, command: line, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+      let ran
+      if (at.sudo) {
+        const no = await barred()
+        if (no?.state === 'denied' && no.sudo === 'password') return { state: 'password' }
+        if (no) {
+          note('refused')
+          return { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
+        }
+        try {
+          ran = await admin.script(server, connection, script, limits, { quiet: true, maxBytes: containerOutputMaxBytes })
+        } catch (error) {
+          note('refused')
+          if (error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password')) return { state: 'password' }
+          return gone ? { state: 'unknown' } : { state: 'failed', message: '관리자 권한을 쓸 수 없어요' }
+        }
+      } else ran = await runScript({ ...target, log: { record: () => {} } }, script, { ...limits, maxBytes: containerOutputMaxBytes })
+      if (!ran.ok) {
+        note(ran.code === 'refused' ? 'refused' : ran.code === 'timeout' ? 'timeout' : 'lost')
+        return ran.code === 'refused' ? { state: 'failed' } : { state: 'unknown' }
+      }
+      const got = tool.readCreated(ran.stdout)
+      if (!got || ('failed' in got && (got.code === 124 || got.code === 143))) {
+        note(gone ? 'lost' : 'timeout')
+        return { state: 'unknown' }
+      }
+      if ('untrusted' in got) {
+        note('refused')
+        return { state: 'failed', message: '이 서버의 docker는 관리자 권한으로 부를 수 없어요' }
+      }
+      if ('id' in got) {
+        note('ok', 0)
+        return { state: 'done', id: got.id }
+      }
+      note('ok', got.code)
+      // docker의 말에 값이 섞여 있어도 보이지 않게
+      let said = got.said.join('\n')
+      for (const value of env.toString('utf8').split('\n').map((row) => row.slice(row.indexOf('=') + 1))) if (value.length >= 3) said = said.replaceAll(value, '…')
+      const why = saidOf(said.split('\n'))
+      return { state: 'failed', ...((why || got.left) && { message: [why, got.left && `만들다 만 컨테이너 ${run.spec.name}이(가) 남았어요`].filter(Boolean).join('\n') }) }
     },
 
     /** compose 파일을 찾는 글. 늘 로그인한 계정의 권한으로(관리자 통로로 보내지 않는다) */

@@ -61,7 +61,6 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.ok(inspect[0]!.endsWith([1, 2, 3].map((n) => `sha256:${ID(n)}`).join(' ')), inspect[0])
     // 번호는 다시 읽어도 같다
     assert.deepEqual((await s.revive.images('a')).images.map((one) => one.at), got.images.map((one) => one.at))
-    assert.equal(s.revive.image('a', got.images[1]!.at)!.name, 'web:latest')
     assert.equal(s.revive.target('a', got.images[1]!.at), undefined)
   })
 }

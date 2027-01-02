@@ -122,3 +122,9 @@ export const containerKnownStacksMax = 50
 
 /** 읽는 이미지의 수 */
 export const containerImagesMax = 200
+
+/** [띄우기]: 만들고 시작하기를 기다리는 시간. 서버의 docker도 이만큼에서 끝낸다 */
+export const containerRunTimeoutMs = 60_000
+
+/** 띄운 뒤 이만큼 지나 다시 읽어 바로 꺼졌는지 본다 */
+export const containerRunRecheckMs = 5_000

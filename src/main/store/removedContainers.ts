@@ -3,6 +3,7 @@
 import type { Container, ContainerMount, ContainerPort } from '../../shared/models/containers'
 import { isRecord, JsonDoc, type Report } from './jsonDoc'
 import { Queue } from './queue'
+import type { Revival } from '../containers/tool'
 
 export interface RemovedContainer {
   name: string
@@ -15,6 +16,19 @@ export interface RemovedContainer {
   restartPolicy: string
   /** ms */
   removedAt: number
+  /**
+   * 아래는 compose가 아닌 것을 지우기 전에 읽은 것. 앞의 판의 기록과 못 읽은 것에는 없다(모른다).
+   * env는 이름만: 값은 어디에도 적지 않는다
+   */
+  env?: string[]
+  /** 앱이 채우지 않는 설정의 낱말 */
+  missing?: string[]
+  /** 띄울 때 명령을 주었다 */
+  command?: true
+  /** 지울 때의 -p. 멈춘 컨테이너는 ports가 비어 있다 */
+  bindings?: Revival['ports']
+  /** 설정의 일부를 읽지 못했다(목록에서 잘랐거나 확인하지 못함) */
+  partial?: true
 }
 
 /** 서버 → 새것이 뒤에 */
@@ -39,7 +53,7 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
     list: (serverId: string): readonly RemovedContainer[] => doc.data[serverId] ?? [],
 
     /** 목록이 이미 받은 칸에서 아래의 것만 옮긴다 */
-    add(serverId: string, { name, image, compose, ports, mounts, networks, restartPolicy }: Container): Promise<void> {
+    add(serverId: string, { name, image, compose, ports, mounts, networks, restartPolicy, manyPorts, manyMounts, cut }: Container, revival?: Revival): Promise<void> {
       const mine: RemovedContainer = {
         name,
         image,
@@ -57,7 +71,9 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
         mounts,
         networks,
         restartPolicy,
-        removedAt: now()
+        removedAt: now(),
+        ...(revival && { env: revival.env, missing: revival.missing, bindings: revival.ports, ...(revival.command && { command: true as const }) }),
+        ...((manyPorts || manyMounts || cut || revival?.unsure || mounts.some((one) => one.inexact)) && { partial: true as const })
       }
       return queue.run(() => doc.save({ ...doc.data, [serverId]: [...(doc.data[serverId] ?? []), mine].slice(-max) }))
     },

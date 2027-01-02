@@ -1,6 +1,9 @@
 // [다시 켜기]: 서버에서 compose 파일을 찾고 기억한 것과 합쳐 목록을 만든다. 화면에는 줄마다 번호를 주고,
 // 띄울 때는 그 번호의 파일로 한다(target). 찾는 것은 화면이 시킬 때만, 한 서버에 한 번에 하나. Electron을 가져오지 않는다
-import type { ImageList, ReviveList } from '../../shared/models/containers'
+import type { ImageList, ReviveList, RunOpened, RunResult, RunSpec } from '../../shared/models/containers'
+import { IMAGE_REF } from '../../shared/rules/imageRef'
+import { checkRun, runLine, usedEnv } from '../../shared/rules/runSpec'
+import { fromImage, fromRemoved, type Filled } from './runForm'
 import { composeFindScript, readFound } from '../commands/containers/common/composeFind'
 import type { FindPlaces } from '../commands/containers/places'
 import type { KnownStacks } from '../store/knownStacks'
@@ -9,8 +12,10 @@ import { mergeRevive, stackOfRemoved, type ReviveEntry } from './reviveList'
 import type { ImageInfo } from './tool'
 import type { ContainersWatch } from './watch'
 
+const RUN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
+
 export interface ReviveOptions {
-  watch: () => Pick<ContainersWatch, 'view' | 'serverKey' | 'compose'> | undefined
+  watch: () => Pick<ContainersWatch, 'view' | 'serverKey' | 'compose' | 'run'> | undefined
   known: Pick<KnownStacks, 'list' | 'remove'>
   removed: Pick<RemovedContainers, 'list' | 'remove'>
   /** 기본값이 없다. 시험은 늘 임시 폴더를 준다 */
@@ -77,6 +82,7 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
     return {
       files: got.files.map(({ entry: _, ...row }) => ({ at: at(row.files[0]!), ...row })),
       removed: got.removed.map((row) => ({ at: at(row.file), ...row })),
+      ...(got.runs.length > 0 && { runs: got.runs.map((row) => ({ at: at(`run:${row.name}`), ...row })) }),
       ...(mine.searched && { searched: mine.searched })
     }
   }
@@ -96,16 +102,83 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
     return list(id)
   }
 
+  /** 번호가 가리키는 이름: 'run:…'(지운 것), 'image:…'(이미지) */
+  const keyAt = (mine: Looked, at: number): string | undefined => [...mine.numbers].find(([, number]) => number === at)?.[0]
+
+  /** 칸을 채울 것. 화면은 번호만 보내고 이미지는 여기서 정한다 */
+  function filled(id: string, mine: Looked, at: number): Filled | undefined {
+    const key = keyAt(mine, at)
+    const containers = watch()?.view(id).containers ?? []
+    if (key?.startsWith('run:')) {
+      const record = removed.list(id).filter((one) => !one.compose && one.name === key.slice(4)).sort((a, b) => b.removedAt - a.removedAt)[0]
+      return record && fromRemoved(record)
+    }
+    const image = mine.images.get(at)
+    return image && fromImage(image.name, image.image, containers)
+  }
+
+  /** 칸을 연다. 서버에 있는지 확인할 수 있는 것을 묻는다 */
+  async function form(id: string, at: number): Promise<RunOpened> {
+    const mine = of(id)
+    const draft = mine && filled(id, mine, at)
+    const reader = watch()?.compose(id)
+    if (!mine || !draft || !reader) return { state: 'failed' }
+    const usable = IMAGE_REF.test(draft.image)
+    const named = RUN_NAME.test(draft.name)
+    const volumes = [...new Set(draft.mounts.map((one) => one.source).filter((source) => RUN_NAME.test(source)))]
+    const folders = [...new Set(draft.mounts.map((one) => one.source).filter((source) => source.startsWith('/') && !/[\x00-\x1f\x7f]/.test(source)))]
+    const seen = await reader.runLook({ name: named ? draft.name : '', image: usable ? draft.image : 'none', volumes, folders })
+    if ('state' in seen) return { state: seen.state }
+    if (looked.get(id) !== mine) return { state: 'failed' }
+    const pick = (names: string[], found: Map<number, boolean>): Record<string, boolean> => Object.fromEntries(names.flatMap((name, i) => (found.has(i) ? [[name, found.get(i)!]] : [])))
+    const networks = [...new Set([...draft.networks, ...(watch()?.view(id).containers ?? []).flatMap((c) => c.networks)])].filter((name) => RUN_NAME.test(name) && !['bridge', 'host', 'none'].includes(name))
+    return {
+      state: 'ok',
+      draft: {
+        ...draft,
+        at,
+        networkOptions: networks.sort(),
+        check: {
+          ...(seen.nameTaken !== undefined && { nameTaken: seen.nameTaken }),
+          ...((!usable || seen.imageMissing !== undefined) && { imageMissing: !usable || seen.imageMissing! }),
+          volumes: pick(volumes, seen.volumes),
+          folders: pick(folders, seen.folders)
+        }
+      }
+    }
+  }
+
+  /** 보내기. 칸을 다시 확인하고, 이미지는 번호의 것만 쓴다 */
+  async function start(id: string, at: number, spec: RunSpec): Promise<RunResult> {
+    const mine = of(id)
+    const draft = mine && filled(id, mine, at)
+    const found = watch()
+    if (!draft || !found) return { state: 'failed', message: '그사이 목록이 바뀌었어요. 다시 열어 주세요' }
+    const errors = checkRun(spec)
+    if (Object.keys(errors).length > 0) return { state: 'invalid', errors }
+    if (!IMAGE_REF.test(draft.image)) return { state: 'failed', message: '이 이미지는 이름으로 부를 수 없어요' }
+    const env = Buffer.from(usedEnv(spec.env).map(({ name, value }) => `${name}=${value}\n`).join(''), 'utf8')
+    try {
+      // 글을 짓는 쪽에는 값을 넘기지 않는다
+      const bare = { ...spec, env: usedEnv(spec.env).map(({ name }) => ({ name, value: '…' })) }
+      return await found.run(id, { spec: bare, image: draft.image }, env, runLine(bare, draft.image))
+    } finally {
+      env.fill(0)
+    }
+  }
+
   /** 번호가 가리키는 줄. 모르는 번호(서버가 바뀜, 지운 것)면 없다 */
   function target(id: string, at: number): ReviveEntry | undefined {
     const mine = of(id)
-    const path = mine && [...mine.numbers].find(([, number]) => number === at)?.[0]
+    const path = mine && keyAt(mine, at)
     return path === undefined ? undefined : merged(id, mine!).files.find((row) => row.files[0] === path)?.entry
   }
 
   return {
     list,
     target,
+    form,
+    start,
     /** 서버의 이미지를 읽는다. 읽는 중이면 그 답을 같이 받는다 */
     images(id: string): Promise<ImageList> {
       const mine = of(id)
@@ -114,8 +187,6 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
         .catch(failed)
         .finally(() => delete mine.reading))
     },
-    /** 번호가 가리키는 이미지. 마지막으로 읽은 것만 */
-    image: (id: string, at: number): { name: string; image: ImageInfo } | undefined => of(id)?.images.get(at),
     /** 첫 파일이 path인 줄. 없으면 undefined */
     entry(id: string, path: string): ReviveEntry | undefined {
       const mine = of(id)
@@ -136,14 +207,16 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
 
     /** [목록에서 삭제]. 기록만 지운다. service를 주면 지운 컨테이너의 줄, 아니면 파일의 줄 */
     async forget(id: string, at: number, service?: string): Promise<void> {
+      const mine = of(id)
+      const key = mine && keyAt(mine, at)
+      if (key?.startsWith('run:')) return removed.remove(id, (one) => !one.compose && one.name === key.slice(4))
       const entry = target(id, at)
       if (!entry) return
       const file = entry.files[0]!
       if (service !== undefined) return removed.remove(id, (one) => one.compose?.project === entry.project && one.compose?.service === service)
       await known.remove(id, file)
       await removed.remove(id, (one) => one.compose?.files[0] === file)
-      const mine = of(id)
-      mine?.missing.delete(file)
+      of(id)?.missing.delete(file)
     }
   }
 }

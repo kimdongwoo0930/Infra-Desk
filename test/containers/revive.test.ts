@@ -221,7 +221,7 @@ test('목록의 번호: 서버가 바뀌면 앞의 번호는 쓰지 못하고, �
   let answer: (text: string | undefined) => void = () => {}
   const view: ContainersView = { containers: [] }
   const revive = createRevive({
-    watch: () => ({ serverKey: () => server, view: () => view, compose: () => ({ find: () => (sent++, new Promise<string | undefined>((resolve) => (answer = resolve))) }) as never }),
+    watch: () => ({ serverKey: () => server, view: () => view, run: async () => ({ state: 'failed' as const }), compose: () => ({ find: () => (sent++, new Promise<string | undefined>((resolve) => (answer = resolve))) }) as never }),
     known: store,
     removed,
     places: () => at([{ path: dir, depth: 2 }])

@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, RunOpened, RunResult, RunSpec, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -113,6 +113,8 @@ export const INVOKE = {
   containersReviveFind: 'containers:revive-find',
   containersReviveForget: 'containers:revive-forget',
   containersReviveImages: 'containers:revive-images',
+  containersReviveForm: 'containers:revive-form',
+  containersReviveRun: 'containers:revive-run',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -426,6 +428,10 @@ export interface ContainersBridge {
   reviveForget(serverId: string, at: number, service?: string): Promise<void>
   /** 서버의 이미지. 부를 때마다 읽는다 */
   reviveImages(serverId: string): Promise<ImageList>
+  /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */
+  reviveForm(serverId: string, at: number): Promise<RunOpened>
+  /** 칸대로 띄운다. 환경변수의 값은 서버의 docker까지 표준 입력으로만 간다 */
+  reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
   /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */

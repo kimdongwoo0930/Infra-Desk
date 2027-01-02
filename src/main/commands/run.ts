@@ -43,6 +43,8 @@ export interface CommandLimits {
   timeoutMs?: number
   /** 표준 출력과 오류를 합친 크기 */
   maxBytes?: number
+  /** 표준 입력으로 보내고 닫는다. 비밀값일 수 있어 기록하지 않는다. 글은 stdinScriptLine으로 간다 */
+  input?: Buffer
 }
 
 /** 명령을 보낼 곳과 그것을 적을 곳 */
@@ -68,7 +70,7 @@ export const scriptLine = (script: string): string => `printf '${octal(script)}'
 export const stdinScriptLine = (script: string): string => `env LC_ALL=C /bin/sh -c 'eval "$(printf "${octal(script)}")"'`
 
 export const runScript = (target: Target, { script, logged, stoppable, ...rest }: Script, limits: CommandLimits): Promise<CommandResult> =>
-  send(target, { ...rest, text: stoppable ? stdinScriptLine(script) : scriptLine(script) }, logged ?? script, limits, stoppable)
+  send(target, { ...rest, text: stoppable || limits.input ? stdinScriptLine(script) : scriptLine(script) }, logged ?? script, limits, stoppable)
 
 export const runCommand = (target: Target, command: Command, limits: CommandLimits): Promise<CommandResult> => send(target, command, command.text, limits)
 
@@ -76,7 +78,7 @@ function send(
   { connection, server, log }: Target,
   { text, label, requester, risk }: Command,
   written: string,
-  { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes }: CommandLimits,
+  { signal, timeoutMs = commandTimeoutMs, maxBytes = commandOutputMaxBytes, input }: CommandLimits,
   keepStdin = false
 ): Promise<CommandResult> {
   const began = performance.now()
@@ -140,7 +142,7 @@ function send(
         // 읽어야 창이 막히지 않는다
         opened.stderr.on('data', count).on('error', () => {})
         // 입력을 기다리는 강제 명령이 있다
-        if (!keepStdin) opened.end()
+        if (!keepStdin) opened.end(input)
       },
       // 'refused'는 서버가 거절했거나 보내지 않은 것이라 돌지 않은 것이 확실하다. ssh2는 채널이 거절되면 'Channel open failure', 실행이 거절되면 'Unable to exec'.
       // 'lost'는 답을 못 받고 끊긴 것이라 돌았는지 모른다

@@ -77,3 +77,12 @@ export const adminMaxMs = 60 * 60_000
 
 /** 관리자 권한 저장의 창을 저장할 때마다 띄운다. false면 확인한 파일은 그때부터 adminIdleMs 동안 묻지 않는다 */
 export const adminSaveAsksEachTime: boolean = false
+
+/** [띄우기]의 칸에서 받는 수와 길이 */
+export const runPortsMax = 64
+export const runMountsMax = 32
+export const runEnvMax = 200
+export const runEnvValueMaxChars = 4000
+export const runNetworksMax = 8
+export const runCommandMaxChars = 4000
+export const runNameMaxChars = 128

@@ -46,7 +46,19 @@ case $1 in
     if has denied && [ -z "\${IDR_FAKE_ROOT:-}" ]; then echo 'SECRET-ERROR permission denied while trying to connect to the docker API' >&2; exit 1; fi
     if has error; then cat "$box/error" >&2; exit 1; fi
     echo 'version 29.1.0 29.0.4' ;;
+  create)
+    # 받은 인자는 한 줄에 하나, --env-file로 읽는 것은 따로 남긴다
+    shift; printf '%s\\n' "$@" > "$box/create-args"; cat /dev/stdin > "$box/create-env"
+    echo x >> "$box/creates"
+    if has create-sleep; then sleep "$(cat "$box/create-sleep")"; fi
+    if has create-err; then cat "$box/create-err" >&2; exit 1; fi
+    cat "$box/new-id" ;;
+  network)
+    if has network-err; then cat "$box/network-err" >&2; exit 1; fi ;;
+  volume)
+    eval "last=\\\${$#}"; grep -qx "$last" "$box/volumes" 2>/dev/null || exit 1 ;;
   ps)
+    case "$*" in *'--filter name='*) if has named; then cat "$box/named"; fi; exit ;; esac
     # 매달린 docker. 끝낼 수 있게 프로세스 하나로
     has stuck && { echo $$ > "$box/stuck-pid"; exec sleep 30; }
     # 낱말을 받는 3이 열려 있으면 여기서 낱말을 먹는다
@@ -56,6 +68,13 @@ case $1 in
     eval "last=\\\${$#}"
     case "$*" in
       *'--format {{index .Config.Labels "com.docker.compose.project.config_files"}} '*) cat "$box/files-$last" 2>/dev/null; exit ;;
+      # 지우기 전에 읽는 것
+      *'--format p {"ports"'*) cat "$box/rev-base" 2>/dev/null; exit ;;
+      *'--format f {{if '*) cat "$box/rev-flags" 2>/dev/null; exit ;;
+      *'--format {{.Config.Hostname}} '*) cat "$box/rev-hostname" 2>/dev/null; exit ;;
+      *'--format {{range .Config.Env}}'*) if has rev-cenv; then cat "$box/rev-cenv"; exit; else exit 1; fi ;;
+      *'--format {{json .Config.Cmd}} '*) cat "$box/rev-cmd" 2>/dev/null; exit ;;
+      *'--format {{json .Config.'*) echo '""'; exit ;;
       *'--format x '*) has no-socket && { echo 'Cannot connect to the Docker daemon at unix:///x: connect: no such file or directory' >&2; exit 1; }; has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;
@@ -82,6 +101,10 @@ case $1 in
   stats) if has stats; then cat "$box/stats"; fi ;;
   image)
     case "$*" in
+      'image inspect --format x '*) has no-image && exit 1; exit 0 ;;
+      *'{{range .Config.Env}}'*) if has rev-ienv; then cat "$box/rev-ienv"; exit; else exit 1; fi ;;
+      *'--format {{json .Config.Cmd}} '*) cat "$box/rev-icmd" 2>/dev/null; exit ;;
+      *'--format {{json .Config.'*) echo '""'; exit ;;
       'image ls -q --no-trunc') if has image-ids; then cat "$box/image-ids"; fi; exit ;;
       *'i {"id"'*) if has images; then cat "$box/images"; fi; exit ;;
       *'{{.Id}}'*) if has current-image; then cat "$box/current-image"; else echo sha256:old; fi; exit ;;

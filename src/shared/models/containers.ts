@@ -350,9 +350,19 @@ export interface ReviveRemoved {
   removedAt: number
 }
 
+/** 앱에서 지운 컨테이너 가운데 `docker run`으로 따로 띄운 것 */
+export interface ReviveRun {
+  at: number
+  name: string
+  image: string
+  removedAt: number
+}
+
 export interface ReviveList {
   files: ReviveFile[]
   removed: ReviveRemoved[]
+  /** compose가 아닌 것 */
+  runs?: ReviveRun[]
   /** 찾은 끝. 없으면 아직 찾지 않았다. more: 시간이나 수에 걸려 더 있을 수 있다 */
   searched?: 'done' | 'more' | 'failed'
 }
@@ -376,3 +386,63 @@ export interface ImageList {
   /** 상한에서 잘랐다 */
   more?: true
 }
+
+export type RestartChoice = 'no' | 'on-failure' | 'unless-stopped' | 'always'
+
+/** host가 비어 있으면 열지 않는다. ip가 비어 있으면 모든 주소 */
+export interface RunPort {
+  host: string
+  container: string
+  proto: 'tcp' | 'udp'
+  ip: string
+}
+
+/** source가 '/'로 시작하면 폴더나 파일, 아니면 볼륨의 이름. 비어 있으면 넣지 않는다 */
+export interface RunMount {
+  source: string
+  target: string
+  readonly: boolean
+}
+
+/** 화면이 채워 보내는 칸. 이미지는 없다: main이 번호로 안다 */
+export interface RunSpec {
+  name: string
+  ports: RunPort[]
+  mounts: RunMount[]
+  /** 값이 빈 것은 넣지 않는다. 값은 명령 줄·기록·디스크에 남기지 않는다 */
+  env: { name: string; value: string }[]
+  /** 비어 있으면 기본. 'host'와 'none'은 혼자만 */
+  networks: string[]
+  restart: RestartChoice
+  /** 비어 있으면 이미지의 것 */
+  command: string
+}
+
+/** 연 칸: main이 채워 준 것 */
+export interface RunDraft extends Omit<RunSpec, 'env'> {
+  at: number
+  image: string
+  /** 환경변수의 이름만 */
+  env: string[]
+  /** 앱이 채우지 않는 설정의 낱말 */
+  missing: string[]
+  /** 고를 수 있는 네트워크의 이름(host, bridge, none 말고) */
+  networkOptions?: string[]
+  /** 띄울 때 명령을 주었다 */
+  hadCommand?: true
+  /** 앞의 판에서 지워 환경변수를 기억하지 못한다 */
+  envUnknown?: true
+  /** 기록이 다 담지 못했다 */
+  partial?: true
+  /** 열 때 서버에 확인한 것. 확인하지 못한 것은 없다 */
+  check: { nameTaken?: boolean; imageMissing?: boolean; volumes: Record<string, boolean>; folders: Record<string, boolean> }
+}
+
+export type RunOpened = { state: 'ok'; draft: RunDraft } | { state: 'password' } | { state: 'failed' }
+
+/** exited: 띄웠는데 바로 꺼졌다. unknown: 끝났는지 모른다. invalid: 칸이 틀렸다(칸마다 까닭) */
+export type RunResult =
+  | { state: 'done' | 'exited'; id: string }
+  | { state: 'failed'; message?: string }
+  | { state: 'unknown' | 'password' | 'busy' }
+  | { state: 'invalid'; errors: Record<string, string> }

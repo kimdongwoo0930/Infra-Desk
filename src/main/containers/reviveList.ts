@@ -1,5 +1,5 @@
 // [다시 켜기]의 목록: 찾은 파일, 기억한 스택, 지운 컨테이너, 지금의 컨테이너를 첫 compose 파일의 경로로 합친다. 순수한 함수만
-import type { Container, ReviveFile, ReviveRemoved } from '../../shared/models/containers'
+import type { Container, ReviveFile, ReviveRemoved, ReviveRun } from '../../shared/models/containers'
 import { BASE_NAMES, OVERRIDE_NAMES } from '../../shared/rules/composeNames'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { KnownStack } from '../store/knownStacks'
@@ -62,7 +62,7 @@ export interface MergedFile extends Omit<ReviveFile, 'at'> {
   entry: ReviveEntry
 }
 
-export function mergeRevive({ known, removed, containers, found, missing }: ReviveSource): { files: MergedFile[]; removed: Omit<ReviveRemoved, 'at'>[] } {
+export function mergeRevive({ known, removed, containers, found, missing }: ReviveSource): { files: MergedFile[]; removed: Omit<ReviveRemoved, 'at'>[]; runs: Omit<ReviveRun, 'at'>[] } {
   const rows = new Map<string, { entry: ReviveEntry; known?: true }>()
   const add = (entry: ReviveEntry, kept: boolean): void => {
     const row = rows.get(entry.files[0]!)
@@ -104,5 +104,9 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
     if (!key || here.has(key) || gone.has(key)) continue
     gone.set(key, { name: record.name, service: record.compose!.service, project: stack!.project, file: stack!.files[0]!, removedAt: record.removedAt })
   }
-  return { files, removed: [...gone.values()] }
+  // 따로 띄운 것: 이름마다 새것 하나. 같은 이름의 컨테이너가 있으면 숨긴다(기록은 그대로)
+  const names = new Set(containers.map((c) => c.name))
+  const runs = new Map<string, Omit<ReviveRun, 'at'>>()
+  for (const { compose, name, image, removedAt } of records) if (!compose && !names.has(name) && !runs.has(name)) runs.set(name, { name, image, removedAt })
+  return { files, removed: [...gone.values()], runs: [...runs.values()] }
 }

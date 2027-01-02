@@ -1,7 +1,9 @@
 import { containerChangeScript, readChange } from '../../commands/containers/common/change'
 import { composeFilesScript, composeHashScript, composeInspectScript, composeNameScript, composeUpScript } from '../../commands/containers/common/compose'
 import { containerEnvScript } from '../../commands/containers/common/env'
+import { createScript, readCreated, readLook, runLookScript } from '../../commands/containers/common/create'
 import { imageListScript } from '../../commands/containers/common/images'
+import { revivalScript } from '../../commands/containers/common/revival'
 import { containerLogScript } from '../../commands/containers/common/logs'
 import { containerListScript, containerStatsScript } from '../../commands/containers/common/list'
 import { dockerProbeScript } from '../../commands/containers/common/probe'
@@ -9,6 +11,7 @@ import { containerPipeScript } from '../../commands/containers/common/session'
 import type { ContainerTool } from '../tool'
 import { readEnv } from './env'
 import { readImages } from './images'
+import { readRevival } from './revival'
 import { readList } from './list'
 import { readProbe } from './probe'
 import { readStats } from './stats'
@@ -28,6 +31,12 @@ export const docker: ContainerTool = {
   composeName: composeNameScript,
   images: imageListScript,
   readImages,
+  revival: revivalScript,
+  readRevival,
+  runLook: runLookScript,
+  readLook,
+  create: createScript,
+  readCreated,
   readChange,
   readEnv,
   readProbe,

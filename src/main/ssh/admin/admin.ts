@@ -45,6 +45,8 @@ export interface RootLimits {
   timeoutMs: number
   /** 그만두면 입력만 닫고 글이 치우고 끝나기를 기다린다 */
   stop?: AbortSignal
+  /** 글의 3으로 읽을 것. 보내고 닫는다. 비밀값일 수 있어 기록하지 않는다 */
+  input?: Buffer
 }
 
 /** 관리자 권한으로 하는 일 하나 동안 쓰는 것 */
@@ -327,7 +329,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
     connection: VerifiedConnection,
     password: Buffer | undefined,
     script: Script,
-    { signal, timeoutMs, stop }: RootLimits,
+    { signal, timeoutMs, stop, input }: RootLimits,
     { sent = () => {}, launched = () => {}, requester, allowed, quiet, maxBytes }: { sent?: () => void; launched?: (asked: boolean) => void; requester?: Requester; allowed?: () => boolean; quiet?: boolean; maxBytes?: number } = {}
   ): Promise<CommandResult> {
     // 시작 표시를 본 뒤에만 보낸다
@@ -378,6 +380,7 @@ export function createAdmin({ sudo, log, idleMs = adminIdleMs, maxMs = adminMaxM
               if (maxBytes !== undefined && size > maxBytes) return onAbort()
               out = Buffer.concat([out, data]).subarray(-(maxBytes ?? noiseMaxBytes))
             })
+          if (input) return void channel.end(Buffer.concat([Buffer.from(rootInput(started, script.script, true)), input]))
           if (!open) return void channel.end(rootInput(started, script.script))
           channel.write(rootInput(started, script.script, true))
           if (stop?.aborted) onStop()
