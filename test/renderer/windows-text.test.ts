@@ -19,6 +19,7 @@ const ALLOWED: [string, string, string][] = [
   ['main/ssh/transfer/upload/prepare.ts', "'mac-protected', '맥이", '서버가 맥일 때의 안내'],
   ['features/sudo/macHow.ts', '그 맥의 시스템 설정', '서버가 맥일 때의 안내'],
   ['commands/pc/unix/keys.ts', 'chmod 600', '맥과 리눅스에서만 고른다'],
+  ['main/containers/troubles.ts', '맥의 키체인을', '서버가 맥일 때 docker가 낸 까닭'],
   ['commands/server/mac/facts.ts', 'isMacOs', '서버가 맥인지 가리는 것. 화면의 글이 아니다'],
   ['shared/config/os.ts', 'mac ?', '맥의 글'],
   ['features/settings/items.ts', "'markDownloads'", '맥에서만 넣는 설정'],
