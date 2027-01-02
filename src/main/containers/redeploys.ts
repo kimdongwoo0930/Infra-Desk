@@ -56,6 +56,7 @@ const stopped = (word: string, fresh: boolean): string => {
 const STOPPED: Record<string, string> = {
   busy: '이 서버에서 아직 재배포하고 있어요',
   changed: '그사이 파일이 바뀌었어요. 다시 확인해 주세요',
+  emptied: '그사이 컨테이너가 모두 없어졌어요. 다시 확인해 주세요',
   notfile: 'compose 파일을 찾지 못했어요',
   unsafe: 'compose 파일을 남이 바꿀 수 있는 자리라 실행하지 않았어요',
   owner: '다른 계정의 파일이라 실행하지 않았어요',
@@ -174,6 +175,20 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     return planOf(id, reader, server, { ...base, project }, [])
   }
 
+  /** 다른 스택의 컨테이너가 그 파일을 고칠 수 있는 폴더를 쓰고 있으면 그 이름 */
+  function writableBy(id: string, project: string, path: string): string | undefined {
+    const inside = (source: string): boolean => path === source || path.startsWith(`${source.replace(/\/+$/, '')}/`)
+    return watch()?.view(id).containers?.find((c) => c.compose?.project !== project && c.mounts.some((m) => m.rw && m.source.startsWith('/') && inside(m.source)))?.name
+  }
+
+  /** 파일로 띄우는 확인. 남이 고칠 수 있는 폴더의 파일이면 알린다 */
+  async function checkPath(id: string, target: ComposeFileTarget): Promise<ComposeCheck> {
+    const got = await checkFile(id, target)
+    if (got.state !== 'ok') return got
+    const by = writableBy(id, got.plan.project, target.files[0]!)
+    return by === undefined ? got : { state: 'ok', plan: { ...got.plan, writableBy: by } }
+  }
+
   /** 출력을 줄로 모아 run에 담고, 가끔 화면에 보낸다 */
   function collector(id: string, run: ComposeRun) {
     let rest = ''
@@ -282,7 +297,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
 
   return {
     check,
-    checkFile,
+    checkFile: checkPath,
     start,
     /** 지금의 결과. 없으면 undefined */
     run(id: string, project: string): ComposeRun | undefined {

@@ -30,6 +30,12 @@ export function ComposeConfirm({ user }: { user: string }) {
               <span className="min-w-0">저장하지 않은 파일이 열려 있어요: {revealed(unsaved.join(', '))}</span>
             </p>
           )}
+          {plan.writableBy && (
+            <p className="mt-2 flex gap-2 rounded-md bg-warning-soft px-3 py-2 break-words text-ink">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
+              <span className="min-w-0">{revealed(plan.writableBy)} 컨테이너가 고칠 수 있는 폴더에 있는 파일이에요</span>
+            </p>
+          )}
           {plan.blind && <p className="mt-2">{plan.blind === 'unreadable' ? '파일을 읽을 권한이 없어서 미리 볼 수 없어요' : 'compose 파일에 틀린 곳이 있을 수 있어요'}</p>}
           {unchanged && <p className="mt-2">설정이 바뀐 서비스가 없어요</p>}
           <dl className="mt-2 grid max-h-40 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 overflow-y-auto">

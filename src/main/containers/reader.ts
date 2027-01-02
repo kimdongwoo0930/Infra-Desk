@@ -145,7 +145,8 @@ export function createContainerReader({ server, connection, places, admin, log, 
   const composeProblem = (problem: Problem): ComposeProblem => (problem.state === 'denied' && problem.sudo === 'password' ? { state: 'password' } : { state: 'failed' })
 
   /** 사용자가 누른 것 하나를 목록과 같은 권한으로 보내고 답을 받는다 */
-  async function asUser(script: (at: Found) => Script): Promise<string | ComposeProblem> {
+  /** passive: 저절로 하는 것이라 기억한 비밀번호의 쓴 때를 미루지 않는다 */
+  async function asUser(script: (at: Found) => Script, passive = false): Promise<string | ComposeProblem> {
     const at = await detect()
     if (at.state !== 'ok') return composeProblem(at)
     if (!at.sudo) {
@@ -155,7 +156,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
     const no = await barred()
     if (no) return composeProblem(no)
     try {
-      const ran = await admin.script(server, connection, script(at), { signal: stop.signal, timeoutMs: wait.listMs }, { maxBytes: containerOutputMaxBytes })
+      const ran = await admin.script(server, connection, script(at), { signal: stop.signal, timeoutMs: wait.listMs }, { passive, maxBytes: containerOutputMaxBytes })
       return ran.ok && ran.exit === 0 ? ran.stdout : { state: 'failed' }
     } catch (error) {
       return error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password') ? { state: 'password' } : { state: 'failed' }
@@ -614,6 +615,12 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const answer = await asUser((at) => tool.images(at.path, at.host, places))
       const read = typeof answer === 'string' ? tool.readImages(answer) : undefined
       return read && !read.problem ? read : undefined
+    },
+
+    /** 그 이미지들의 라벨에 compose 경로가 있는지. 읽지 못하면 undefined */
+    async imageLabels(images: readonly string[]): Promise<Map<string, boolean> | undefined> {
+      const answer = await asUser((at) => tool.imageLabels(at.path, at.host, places, images), true)
+      return typeof answer === 'string' ? tool.readImageLabels(answer) : undefined
     },
 
     /** 지우기 전에 다시 띄울 때 채울 것을 읽는다. 못 읽으면 undefined */

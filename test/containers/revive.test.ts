@@ -137,7 +137,7 @@ const box1 = (over: Partial<Container['compose'] & object> = {}, more: Partial<C
 const known = (project: string, file = `/h/${project}/compose.yml`): KnownStack => ({ project, workingDir: dirname(file), files: [file], envFiles: [] })
 const record = (project: string, service: string, removedAt: number, over: Partial<NonNullable<RemovedContainer['compose']>> = {}): RemovedContainer => ({
   name: `${project}-${service}-1`, image: 'i', ports: [], mounts: [], networks: [], restartPolicy: '', removedAt,
-  compose: { project, service, files: [`/h/${project}/compose.yml`], workingDir: `/h/${project}`, ...over }
+  compose: { project, service, files: [`/h/${project}/compose.yml`], workingDir: `/h/${project}`, checked: true, ...over }
 })
 
 test('기억할 스택: 한 번짜리, v1, 거르거나 자른 경로, 상대 경로는 빼고 env 파일의 경로를 담는다', () => {
@@ -217,7 +217,7 @@ test('목록의 번호: 서버가 바뀌면 앞의 번호는 쓰지 못하고, �
   const store = createKnownStacks({ path: join(dir, 'known.json'), max: 50, report: () => assert.fail() })
   const removed = createRemovedContainers({ path: join(dir, 'removed.json'), max: 50, report: () => assert.fail() })
   await store.note('a', [known('shop'), known('blog')])
-  await removed.add('a', box1({ service: 'gone' }, { name: 'shop-gone-1' }))
+  await removed.add('a', box1({ service: 'gone' }, { name: 'shop-gone-1' }), { imageLabeled: false })
   let server = 'one'
   let sent = 0
   let answer: (text: string | undefined) => void = () => {}

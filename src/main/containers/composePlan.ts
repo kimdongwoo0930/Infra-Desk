@@ -87,6 +87,23 @@ export function readInspect(stdout: string, project: string): Inspected {
   }
 }
 
+/** 이미지 번호 → 라벨에 compose 경로가 적혀 있는지. 읽지 못한 것은 없다 */
+export function readImageLabels(stdout: string): Map<string, boolean> | undefined {
+  const lines = answerLines(stdout)
+  if (!lines || lines.includes('untrusted')) return undefined
+  const found = new Map<string, boolean>()
+  let image = ''
+  for (const line of lines) {
+    if (line.startsWith('i ')) image = line.slice(2)
+    else if (line.startsWith('l ') && image) {
+      const labels = record(line.slice(2))
+      if (labels) found.set(image, Boolean(labels['files'] || labels['dir'] || labels['env']))
+      image = ''
+    }
+  }
+  return found
+}
+
 export interface Refusal {
   refused: ComposeRefusal
   /** 보낸 목록의 몇 번째 */

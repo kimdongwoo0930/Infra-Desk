@@ -9,11 +9,13 @@ export interface RemovedContainer {
   name: string
   image: string
   /** unusable: 다시 켤 수 없는 것(compose run, v1, 거르거나 자른 경로) */
-  compose?: { project: string; service: string; files: string[]; workingDir?: string; envFiles?: string[]; unusable?: true }
+  compose?: { project: string; service: string; files: string[]; workingDir?: string; envFiles?: string[]; unusable?: true; /** 이미지의 라벨에서 온 것이 아님을 확인했다 */ checked?: true }
   ports: ContainerPort[]
   mounts: ContainerMount[]
   networks: string[]
   restartPolicy: string
+  /** 지운 때의 서버(주소, 계정, 호스트 키). 0.0.6의 기록에는 없다 */
+  server?: string
   /** ms */
   removedAt: number
   /**
@@ -29,6 +31,14 @@ export interface RemovedContainer {
   bindings?: Revival['ports']
   /** 설정의 일부를 읽지 못했다(목록에서 잘랐거나 확인하지 못함) */
   partial?: true
+}
+
+/** 지우기 전에 읽은 것과 지운 곳 */
+export interface RemovedRead {
+  revival?: Revival
+  /** compose로 만든 것의 이미지 라벨에 compose 경로가 있다. 확인하지 못했으면 없다 */
+  imageLabeled?: boolean
+  server?: string
 }
 
 /** 서버 → 새것이 뒤에 */
@@ -53,7 +63,7 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
     list: (serverId: string): readonly RemovedContainer[] => doc.data[serverId] ?? [],
 
     /** 목록이 이미 받은 칸에서 아래의 것만 옮긴다 */
-    add(serverId: string, { name, image, compose, ports, mounts, networks, restartPolicy, manyPorts, manyMounts, cut }: Container, revival?: Revival): Promise<void> {
+    add(serverId: string, { name, image, compose, ports, mounts, networks, restartPolicy, manyPorts, manyMounts, cut }: Container, { revival, imageLabeled, server }: RemovedRead = {}): Promise<void> {
       const mine: RemovedContainer = {
         name,
         image,
@@ -64,7 +74,8 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
             files: compose.configFiles,
             ...(compose.workingDir !== undefined && { workingDir: compose.workingDir }),
             ...(compose.envFiles && { envFiles: compose.envFiles }),
-            ...((compose.oneoff || compose.inexact || compose.envInexact || compose.version?.startsWith('1.')) && { unusable: true as const })
+            ...((compose.oneoff || compose.inexact || compose.envInexact || compose.version?.startsWith('1.') || imageLabeled === true) && { unusable: true as const }),
+            ...(imageLabeled === false && { checked: true as const })
           }
         }),
         ports,
@@ -72,6 +83,7 @@ export function createRemovedContainers({ path, max, report, now = Date.now }: {
         networks,
         restartPolicy,
         removedAt: now(),
+        ...(server !== undefined && { server }),
         ...(revival && { env: revival.env, missing: revival.missing, bindings: revival.ports, ...(revival.command && { command: true as const }) }),
         ...((manyPorts || manyMounts || cut || revival?.unsure || mounts.some((one) => one.inexact)) && { partial: true as const })
       }

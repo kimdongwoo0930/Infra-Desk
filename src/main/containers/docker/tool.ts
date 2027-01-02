@@ -3,6 +3,8 @@ import { composeFilesScript, composeHashScript, composeInspectScript, composeNam
 import { containerEnvScript } from '../../commands/containers/common/env'
 import { createScript, readCreated, readLook, runLookScript } from '../../commands/containers/common/create'
 import { imageListScript } from '../../commands/containers/common/images'
+import { composeImageLabelsScript } from '../../commands/containers/common/compose'
+import { readImageLabels } from '../composePlan'
 import { revivalScript } from '../../commands/containers/common/revival'
 import { containerLogScript } from '../../commands/containers/common/logs'
 import { containerListScript, containerStatsScript } from '../../commands/containers/common/list'
@@ -31,6 +33,8 @@ export const docker: ContainerTool = {
   composeName: composeNameScript,
   images: imageListScript,
   readImages,
+  imageLabels: composeImageLabelsScript,
+  readImageLabels,
   revival: revivalScript,
   readRevival,
   runLook: runLookScript,

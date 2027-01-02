@@ -128,7 +128,7 @@ for (const [mode, sudo] of MODES) {
     // 기록 파일에도 이름만
     const path = join(tempDir(), 'removed.json')
     const removed = createRemovedContainers({ path, max: 5, report: () => assert.fail() })
-    await removed.add('a', { name: 'web', image: 'nginx:1.27', ports: [], mounts: [], networks: ['bridge'], restartPolicy: 'no' } as unknown as Container, got)
+    await removed.add('a', { name: 'web', image: 'nginx:1.27', ports: [], mounts: [], networks: ['bridge'], restartPolicy: 'no' } as unknown as Container, { revival: got })
     assert.match(readFileSync(path, 'utf8'), /DB_PASSWORD/)
     assert.doesNotMatch(readFileSync(path, 'utf8'), /S3cr3t|image-default/)
     assert.equal(createRemovedContainers({ path, max: 5, report: () => assert.fail() }).list('a')[0]!.command, true)

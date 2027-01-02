@@ -42,7 +42,7 @@ import { createRemovedContainers, type RemovedContainers } from '../store/remove
 import { createKnownStacks, type KnownStacks } from '../store/knownStacks'
 import { createRevive, type Revive } from '../containers/revive'
 import { isMacOs } from '../commands/server/mac/facts'
-import { stacksSeen } from '../containers/reviveList'
+import { createRemember } from '../containers/remember'
 import { createLogStreams, type LogStreams } from '../containers/logStreams'
 import { saveLog } from '../containers/saveLog'
 import { dockerPlaces, findPlaces } from '../commands/containers/places'
@@ -284,6 +284,7 @@ export function createServices(onSettings: () => void) {
     const log = failuresOnly(commandLog)
     removedContainers = createRemovedContainers({ path: join(app.getPath('userData'), 'removed-containers.json'), max: containerRemovedMax, report })
     knownStacks = createKnownStacks({ path: join(app.getPath('userData'), 'known-stacks.json'), max: containerKnownStacksMax, report })
+    const remember = createRemember(knownStacks)
     containers = createContainersWatch({
       servers: serverIds,
       server: (id) => data.servers.get(id) ?? undefined,
@@ -297,8 +298,8 @@ export function createServices(onSettings: () => void) {
       // 끊겼거나 잠갔으면 그 서버의 환경변수 값을 지운다
       dropped: (id) => envViews?.clear(id),
       // 못 적어도 삭제는 된 것이다
-      removed: (id, container, revival) => void removedContainers?.add(id, container, revival).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error))),
-      listed: (id, list) => void knownStacks?.note(id, stacksSeen(list)).catch((error: unknown) => console.error('compose 스택을 적지 못했어요', errorCode(error)))
+      removed: (id, container, read) => void removedContainers?.add(id, container, read).catch((error: unknown) => console.error('삭제한 컨테이너를 적지 못했어요', errorCode(error))),
+      listed: (id, list, reader, server) => void remember?.(id, list, reader, server).catch((error: unknown) => console.error('compose 스택을 적지 못했어요', errorCode(error)))
     })
     const watch = containers
     redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })

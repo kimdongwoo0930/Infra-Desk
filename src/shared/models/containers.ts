@@ -148,6 +148,8 @@ export interface ComposeService {
 }
 
 export interface ComposePlan {
+  /** 그 파일을 고칠 수 있는 다른 스택의 컨테이너 */
+  writableBy?: string
   project: string
   /** 확인한 계획의 번호. 시작할 때 돌려준다 */
   ticket: string

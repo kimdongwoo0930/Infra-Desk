@@ -19,7 +19,7 @@ import type { LogScriptRequest } from '../commands/containers/common/logs'
 import type { ContainerReader, LogChannel, LogSink, ShellTarget } from './reader'
 import { createRest, type Rest } from './rest'
 import type { RunCreate } from '../commands/containers/common/create'
-import type { Revival } from './tool'
+import type { RemovedRead } from '../store/removedContainers'
 
 export interface ContainersWatchOptions {
   servers: () => string[]
@@ -35,9 +35,9 @@ export interface ContainersWatchOptions {
   /** 그 서버의 reader를 버렸다(끊김, 잠금, 서버의 바뀜) */
   dropped?: (id: string) => void
   /** 삭제한 것을 확인했다(docker가 됐다고 했거나, 끝을 못 봤는데 다음 목록에 없다) */
-  removed?: (id: string, container: Container, revival?: Revival) => void
+  removed?: (id: string, container: Container, read: RemovedRead) => void
   /** 목록을 읽었다. compose 스택을 기억하는 데 쓴다 */
-  listed?: (id: string, containers: readonly Container[]) => void
+  listed?: (id: string, containers: readonly Container[], reader: ContainerReader, server: string) => void
   clock?: Clock
 }
 
@@ -83,7 +83,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
   /** 서버 → 컨테이너 → 하는 중인 것. reader를 버려도 남는다 */
   const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
   /** 삭제를 보냈는데 끝을 못 본 것. "서버\n번호"마다. serverKey는 보낼 때의 주소·계정·호스트 키 */
-  const unsure = new Map<string, { serverId: string; serverKey: string; container: Container; revival?: Revival; since: number }>()
+  const unsure = new Map<string, { serverId: string; serverKey: string; container: Container; read: RemovedRead; since: number }>()
   /** 서버 → project → compose 재배포의 상태. 도는 동안 그 스택은 시작·정지하지 않는다 */
   const redeploys = new Map<string, Map<string, ComposeStatus>>()
   /** 재배포가 다시 만들거나 시작하는 서비스. 없으면 모두. "서버\nproject"마다 */
@@ -218,13 +218,13 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
       return
     }
     // 상한에서 자른 목록에 없는 것은 지워졌다는 뜻이 아니다
-    for (const [key, { serverId, serverKey, container, revival, since }] of unsure) {
+    for (const [key, { serverId, serverKey, container, read, since }] of unsure) {
       if (entries.get(serverId) !== entry) continue
       // 그사이 다른 서버를 가리키게 됐으면 그 목록에 없는 것은 삭제의 끝이 아니다
       if (keyOf(serverId) !== serverKey) unsure.delete(key)
       else if (!list.containers.some((c) => c.id === container.id)) {
         if (list.total !== undefined) continue
-        removed?.(serverId, container, revival)
+        removed?.(serverId, container, read)
         unsure.delete(key)
       } else if (clock.mono() - since > containerChangeTimeoutMs) unsure.delete(key)
     }
@@ -258,7 +258,7 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     if (entry.stop !== stop) return false
     entry.listMs = clock.mono() - began
     applyList(entry, list)
-    if (list.state === 'ok' && serverOf(id)) listed?.(id, list.containers)
+    if (list.state === 'ok' && serverOf(id)) listed?.(id, list.containers, readerOf(id, entry), keyOf(id)!)
     changed(id)
     return true
   }
@@ -358,13 +358,16 @@ export function createContainersWatch({ servers, server: serverOf, connection, i
     let result: ChangeResult
     const sentTo = keyOf(id)!
     try {
-      // 지우면 읽을 수 없다. 못 읽어도 지우기는 그대로 하고 모르는 채로 둔다. compose로 만든 것은 파일로 다시 띄운다
-      const revival = change === 'remove' && !at.compose ? await at.reader.revival(containerId).catch(() => undefined) : undefined
+      // 지우면 읽을 수 없다. 못 읽어도 지우기는 그대로 하고 모르는 채로 둔다. compose로 만든 것은 파일로 다시 띄우니
+      // 그 경로가 이미지의 라벨에서 온 것인지만 본다
+      const read: RemovedRead = { server: sentTo }
+      if (change === 'remove' && !at.compose) read.revival = await at.reader.revival(containerId).catch(() => undefined)
+      else if (change === 'remove' && container.imageId) read.imageLabeled = (await at.reader.imageLabels([container.imageId]).catch(() => undefined))?.get(container.imageId)
       result = await at.reader.change({ change, id: containerId, name: container.name })
       if (change === 'remove') {
         // 도는 중에 목록에서 지운 서버의 것은 적지 않는다
-        if (result.state === 'done' && serverOf(id)) removed?.(id, container, revival)
-        else if (result.state === 'unknown' && serverOf(id)) unsure.set(`${id}\n${containerId}`, { serverId: id, serverKey: sentTo, container, revival, since: clock.mono() })
+        if (result.state === 'done' && serverOf(id)) removed?.(id, container, read)
+        else if (result.state === 'unknown' && serverOf(id)) unsure.set(`${id}\n${containerId}`, { serverId: id, serverKey: sentTo, container, read, since: clock.mono() })
       }
       // 상태는 끝난 뒤에 읽은 것. 읽기 전에 '하는 중'을 풀면 앞의 상태가 잠깐 보인다
       if (result.state !== 'password') await reread(id)

@@ -91,6 +91,8 @@ export interface ContainerTool {
   composeUp(path: string, host: string, places: DockerPlaces, request: ComposeUpRequest): ComposeUp
   composeName(path: string, host: string, places: DockerPlaces, stack: ComposeUnnamed): Script
   images(path: string, host: string, places: DockerPlaces): Script
+  imageLabels(path: string, host: string, places: DockerPlaces, images: readonly string[]): Script
+  readImageLabels(stdout: string): Map<string, boolean> | undefined
   revival(path: string, host: string, places: DockerPlaces, id: string): Script
   readRevival(stdout: string): Revival | undefined
   runLook(path: string, host: string, places: DockerPlaces, look: RunLook): Script

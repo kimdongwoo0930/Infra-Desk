@@ -862,7 +862,7 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
   test(`${user}: 남의 파일이나 폴더, 같은 이름의 다른 스택은 띄우지 않는다`, { skip: off }, async (t) => {
     if (!composeV2()) return t.skip('compose v2가 없어요')
     upClean(t, 'idrtaken')
-    const { redeploys, up } = await bringing(t, user)
+    const { redeploys } = await bringing(t, user)
     upStack(`${UP}/a`, 'idrtaken')
     upStack(`${UP}/b`, 'idrtaken')
     // 남의 파일, 남의 폴더
@@ -872,6 +872,14 @@ for (const user of ['iddocker', 'idnopass', 'idadmin']) {
     assert.deepEqual(await redeploys.checkFile('a', upTarget(`${UP}/a`)), { state: 'refused', why: 'owner', file: `${UP}/a`, folder: true })
     root(`chown root ${UP}/a`)
     assert.equal(ofProject('idrtaken').length, 0)
+  })
+
+  test(`${user}: 확인한 뒤에 생긴 같은 이름의 다른 스택은 건드리지 않는다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    upClean(t, 'idrtaken')
+    const { redeploys, up } = await bringing(t, user)
+    upStack(`${UP}/a`, 'idrtaken')
+    upStack(`${UP}/b`, 'idrtaken')
 
     const first = await redeploys.checkFile('a', upTarget(`${UP}/a`))
     assert.ok(first.state === 'ok', JSON.stringify(first))

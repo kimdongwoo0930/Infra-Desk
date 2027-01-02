@@ -73,13 +73,23 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
   for (const stack of stacksSeen(containers)) add(stack, false)
   for (const stack of known) if (usable(stack)) add(stack, true)
   const records = [...removed].sort((a, b) => b.removedAt - a.removedAt)
-  for (const record of records) {
+  const groups = new Map(filesOfFound(found).map((files) => [files[0]!, files]))
+  /**
+   * 이미지의 라벨에서 온 것인지 확인한 적 없는 기록(0.0.6)은 찾기에서 나온 파일과 같을 때만.
+   * 작업 폴더와 env 파일도 그 파일의 폴더여야 한다
+   */
+  const believed = (record: RemovedContainer): KnownStack | undefined => {
     const stack = stackOfRemoved(record)
+    if (!stack || record.compose!.checked) return stack
+    const dir = dirOf(stack.files[0]!)
+    return JSON.stringify(groups.get(stack.files[0]!)) === JSON.stringify(stack.files) && stack.workingDir === dir && stack.envFiles.every((file) => dirOf(file) === dir) ? stack : undefined
+  }
+  for (const record of records) {
+    const stack = believed(record)
     if (stack) add(stack, true)
   }
   for (const files of filesOfFound(found)) add({ files, workingDir: dirOf(files[0]!), envFiles: [] }, false)
 
-  const shown = new Set(filesOfFound(found).map((one) => one[0]))
   const files = [...rows.values()].map(({ entry, known }): MergedFile => {
     const path = entry.files[0]!
     const mine = containers.filter((c) => c.compose && !c.compose.oneoff && c.compose.configFiles[0] === path)
@@ -93,7 +103,7 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
       total: mine.length,
       ...(mine.length === 0 && entry.files.some((file) => missing.has(file)) && { missing: true as const }),
       // 기억을 지우면 줄이 사라지는 것에만: 컨테이너가 있거나 찾은 파일이면 그대로 남는다
-      ...(known && mine.length === 0 && !shown.has(path) && { known })
+      ...(known && mine.length === 0 && !groups.has(path) && { known })
     }
   })
   files.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }) || (a.files[0]! < b.files[0]! ? -1 : 1))
@@ -101,7 +111,7 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
   const here = new Set(containers.flatMap((c) => (c.compose && !c.compose.oneoff ? [`${c.compose.project}\n${c.compose.service}`] : [])))
   const gone = new Map<string, Omit<ReviveRemoved, 'at'>>()
   for (const record of records) {
-    const stack = stackOfRemoved(record)
+    const stack = believed(record)
     const key = stack && `${stack.project}\n${record.compose!.service}`
     if (!key || here.has(key) || gone.has(key)) continue
     gone.set(key, { name: record.name, service: record.compose!.service, project: stack!.project, file: stack!.files[0]!, removedAt: record.removedAt })

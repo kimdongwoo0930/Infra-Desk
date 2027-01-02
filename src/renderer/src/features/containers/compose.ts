@@ -193,7 +193,7 @@ async function check(serverId: string, { key, tag, name, fresh, containers, ask 
     if (got.state === 'refused') {
       const user = useData.getState().servers.find((one) => one.id === serverId)?.user ?? ''
       const where = got.file === undefined ? '' : `: ${revealed(tilde(got.file, user))}`
-      const why = got.folder && got.why === 'unsafe' ? '다른 계정이 고칠 수 있는 폴더라 막았어요. 권한을 확인해 주세요' : got.why === 'busy' ? verb.busy : REFUSED[got.why]
+      const why = got.folder && got.why === 'unsafe' ? '다른 계정이 고칠 수 있는 폴더라 막았어요. 권한을 확인해 주세요' : got.folder && got.why === 'owner' ? '다른 계정의 폴더라 막았어요. 내 계정이나 root의 것만 띄워요' : got.why === 'busy' ? verb.busy : REFUSED[got.why]
       return void cannot(why + where, ['nocompose', 'v1', 'image-labels', 'path'].includes(got.why))
     }
     if (got.state !== 'ok') return void cannot(got.state === 'busy' ? (fresh ? '띄우는 중이에요' : verb.busy) : got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요')
@@ -202,7 +202,7 @@ async function check(serverId: string, { key, tag, name, fresh, containers, ask 
     const { docs } = useDocs.getState()
     const unsaved = [...composeReads(plan.command, plan.project, containers)].filter((path) => docs[docKey(serverId, path)]?.dirty).map((path) => path.slice(path.lastIndexOf('/') + 1))
     // 컨테이너가 없는 것을 띄우는 것은 늘 묻는다. 재배포는 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없거나, 저장하지 않은 파일이 있으면 설정을 꺼도 묻는다
-    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || unsaved.length) useCompose.setState({ asking: { serverId, plan, ports, access, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
+    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || plan.writableBy || unsaved.length) useCompose.setState({ asking: { serverId, plan, ports, access, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
     else await run(serverId, plan.project, plan.ticket)
   } finally {
     working(key, false)

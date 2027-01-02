@@ -54,6 +54,12 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     return mine
   }
 
+  /** 그 서버에서 기억한 것만. 주소·계정·호스트 키가 바뀌면 앞의 것은 두고 보이지 않는다(없는 것은 0.0.6의 기록) */
+  const here = <T extends { server?: string }>(mine: Looked, all: readonly T[]): T[] => all.filter((one) => one.server === undefined || one.server === mine.server)
+  const knownOf = (id: string, mine: Looked) => here(mine, known.list(id))
+  const removedOf = (id: string, mine: Looked) => here(mine, removed.list(id))
+  const mineRemoved = (mine: Looked, one: { server?: string }): boolean => one.server === undefined || one.server === mine.server
+
   const numberOf = (mine: Looked, key: string): number => mine.numbers.get(key) ?? (mine.numbers.set(key, ++last), last)
 
   const failed = (): ImageList => ({ state: 'failed', images: [], unnamed: 0 })
@@ -74,7 +80,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     return { state: 'ok', images, unnamed: got.images.filter((image) => image.names.length === 0).length, ...(got.more && { more: true as const }) }
   }
 
-  const merged = (id: string, mine: Looked) => mergeRevive({ known: known.list(id), removed: removed.list(id), containers: watch()?.view(id).containers ?? [], found: mine.found, missing: mine.missing })
+  const merged = (id: string, mine: Looked) => mergeRevive({ known: knownOf(id, mine), removed: removedOf(id, mine), containers: watch()?.view(id).containers ?? [], found: mine.found, missing: mine.missing })
 
   function list(id: string): ReviveList {
     const mine = of(id)
@@ -95,7 +101,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
 
   async function search(id: string, mine: Looked): Promise<ReviveList> {
     const reader = watch()?.compose(id)
-    const asked = [...new Set([...known.list(id), ...removed.list(id).flatMap((one) => stackOfRemoved(one) ?? [])].flatMap((stack) => stack.files))].filter((path) => path.startsWith('/') && !/[\x00-\x1f\x7f]/.test(path))
+    const asked = [...new Set([...knownOf(id, mine), ...removedOf(id, mine).flatMap((one) => stackOfRemoved(one) ?? [])].flatMap((stack) => stack.files))].filter((path) => path.startsWith('/') && !/[\x00-\x1f\x7f]/.test(path))
     const answer = await reader?.find(composeFindScript(places(id), asked))
     const got = answer === undefined ? undefined : readFound(answer)
     // 그사이 서버가 바뀌었으면 버린다
@@ -116,7 +122,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     const key = keyAt(mine, at)
     const containers = watch()?.view(id).containers ?? []
     if (key?.startsWith('run:')) {
-      const record = removed.list(id).filter((one) => !one.compose && one.name === key.slice(4)).sort((a, b) => b.removedAt - a.removedAt)[0]
+      const record = removedOf(id, mine).filter((one) => !one.compose && one.name === key.slice(4)).sort((a, b) => b.removedAt - a.removedAt)[0]
       return record && fromRemoved(record)
     }
     const image = mine.images.get(at)
@@ -215,13 +221,13 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     async forget(id: string, at: number, service?: string): Promise<void> {
       const mine = of(id)
       const key = mine && keyAt(mine, at)
-      if (key?.startsWith('run:')) return removed.remove(id, (one) => !one.compose && one.name === key.slice(4))
+      if (key?.startsWith('run:')) return removed.remove(id, (one) => mineRemoved(mine!, one) && !one.compose && one.name === key.slice(4))
       const entry = target(id, at)
       if (!entry) return
       const file = entry.files[0]!
-      if (service !== undefined) return removed.remove(id, (one) => one.compose?.project === entry.project && one.compose?.service === service)
-      await known.remove(id, file)
-      await removed.remove(id, (one) => one.compose?.files[0] === file)
+      if (service !== undefined) return removed.remove(id, (one) => mineRemoved(mine!, one) && one.compose?.project === entry.project && one.compose?.service === service)
+      await known.remove(id, file, mine!.server)
+      await removed.remove(id, (one) => mineRemoved(mine!, one) && one.compose?.files[0] === file)
       of(id)?.missing.delete(file)
     }
   }

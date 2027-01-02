@@ -69,7 +69,7 @@ case $1 in
   inspect)
     eval "last=\\\${$#}"
     case "$*" in
-      *'--format {{index .Config.Labels "com.docker.compose.project.config_files"}} '*) cat "$box/files-$last" 2>/dev/null; exit ;;
+      *'--format {{index .Config.Labels "com.docker.compose.project.config_files"}} '*) has inspect-fails && exit 1; cat "$box/files-$last" 2>/dev/null; exit 0 ;;
       # 지우기 전에 읽는 것
       *'--format p {"ports"'*) cat "$box/rev-base" 2>/dev/null; exit ;;
       *'--format f {{if '*) cat "$box/rev-flags" 2>/dev/null; exit ;;

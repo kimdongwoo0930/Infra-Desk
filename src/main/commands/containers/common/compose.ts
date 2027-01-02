@@ -92,6 +92,26 @@ export function composeInspectScript(docker: string, host: string, places: Docke
   }
 }
 
+/** 그 이미지들의 compose 라벨. 컨테이너의 라벨이 이미지에서 온 것인지 가린다 */
+export function composeImageLabelsScript(docker: string, host: string, places: DockerPlaces, images: readonly string[]): Script {
+  if (!images.length || images.some((one) => !/^sha256:[0-9a-f]{64}$/.test(one))) throw new TypeError('이미지 번호가 아니에요')
+  return {
+    label: '이미지의 compose 라벨 읽기',
+    script: scriptOf(places, [
+      ...use(docker, host, places),
+      'labels_of() {',
+      `for img in ${images.join(' ')}; do`,
+      'echo "i $img"',
+      `limited "$d" -H "$h" image inspect --format ${shQuoted(IMAGE_LABELS)} "$img" 2>/dev/null </dev/null || echo 'l ?'`,
+      'done',
+      '}',
+      '[ -z "$d" ] || labels_of'
+    ]),
+    requester: 'app',
+    risk: 'read'
+  }
+}
+
 /**
  * $gid: 로그인한 계정($me)만 있는 그 계정의 기본 그룹의 번호. Ubuntu의 일반 계정은 umask 002라 파일이 664다.
  * 그룹의 이름이 계정과 같고, 다른 구성원(기본 그룹으로 든 것까지)이 없을 때만. 알 수 없으면 빈 글(받지 않는다)
@@ -128,7 +148,7 @@ function checks(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed): str
   const dot = shQuoted(`${workingDir}/.env`)
   const dirAt = files.length + envFiles.length
   /** 새로 띄우는 것: 남의 것이면 owner, 내 것인데 남이 고칠 수 있으면 unsafe */
-  const strict = (check: 'mine' | 'folder', path: string, at: string | number): string => `${check} ${path} || { b=$bad; if ${check}_any ${path}; then echo unsafe ${at} $b; else echo owner ${at}; fi; return 1; }`
+  const strict = (check: 'mine' | 'folder', path: string, at: string | number): string => `${check} ${path} || { b=$bad; if ${check}_any ${path}; then echo unsafe ${at} $b; else echo owner ${at} $bad; fi; return 1; }`
   const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
   return [
     'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
@@ -350,12 +370,13 @@ const follow = (mark: string): string[] => [
 /** 그 project의 컨테이너가 이미 있으면 모두 같은 기본 파일로 만든 것이어야 한다 */
 function others({ project, files }: ComposeStack): string[] {
   const first = shQuoted(files[0]!)
+  const ps = `limited "$d" -H "$h" ps -aq --no-trunc --filter ${shQuoted(`label=com.docker.compose.project=${project}`)} 2>/dev/null </dev/null`
   return [
     'others() {',
-    `all=$(limited "$d" -H "$h" ps -aq --no-trunc --filter ${shQuoted(`label=com.docker.compose.project=${project}`)} 2>/dev/null </dev/null) || { echo lookup; return 1; }`,
+    `all=$(${ps}) || { echo lookup; return 1; }`,
     'for id in $all; do',
     'case $id in *[!0-9a-f]*) continue ;; esac',
-    `f=$(limited "$d" -H "$h" inspect --type container --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id" 2>/dev/null </dev/null) || continue`,
+    `f=$(limited "$d" -H "$h" inspect --type container --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id" 2>/dev/null </dev/null) || { again=$(${ps}) || { echo lookup; return 1; }; case $again in *"$id"*) echo lookup; return 1 ;; esac; continue; }`,
     `case $f in ${first}|${first},*) ;; *) echo taken; return 1 ;; esac`,
     'done',
     '}'
@@ -383,6 +404,7 @@ export function composeUpScript(docker: string, host: string, places: DockerPlac
           `[ -n "$d" ] || { ${say('untrusted')}; return; }`,
           // checked가 적는 까닭 낱말을 표시 뒤에
           `why=$(checked) || { ${say('"$why"')}; return; }`,
+          ...(stack.owned ? [] : [`[ -n "$(limited "$d" -H "$h" ps -aq --filter ${shQuoted(`label=com.docker.compose.project=${stack.project}`)} 2>/dev/null </dev/null)" ] || { ${say('emptied')}; return; }`]),
           ...composeWords(places, stack),
           ...(expected === undefined ? [] : [`[ "$(hashes "$@")" = ${shQuoted(expected)} ] || { ${say('changed')}; return; }`]),
           `dir=$(mktemp -d /tmp/infradesk-compose.XXXXXX) || { ${say('notemp')}; return; }`,

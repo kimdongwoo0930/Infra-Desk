@@ -53,10 +53,14 @@ test('새로 띄우는 것은 파일과 폴더가 로그인한 계정이나 root
   const look = (stack: Partial<ComposeStack>, me: number) => readChecked(local(docker, composeFilesScript(path, host, places, { project: APP, workingDir: work, files: [file], envFiles: [], ...stack }).script, me))
   const mine = process.getuid!()
   assert.equal(look({ owned: true }, mine), 'ok')
-  // 남의 것
-  assert.deepEqual(look({ owned: true }, 54321), { refused: 'owner', at: 0 })
+  // 남의 것. 막힌 윗폴더의 번호는 따로 본다(sec54)
+  const noDepth = (got: unknown): unknown => {
+    const { depth: _, ...rest } = got as { depth?: number }
+    return rest
+  }
+  assert.deepEqual(noDepth(look({ owned: true }, 54321)), { refused: 'owner', at: 0 })
   // 파일은 root의 것인데 작업 폴더가 남의 것
-  assert.deepEqual(look({ owned: true, files: ['/etc/hosts'] }, 54321), { refused: 'owner', at: 1 })
+  assert.deepEqual(noDepth(look({ owned: true, files: ['/etc/hosts'] }, 54321)), { refused: 'owner', at: 1 })
   // 내 것이어도 남이 고칠 수 있으면
   chmodSync(file, 0o666)
   assert.deepEqual(look({ owned: true }, mine), { refused: 'unsafe', at: 0 })
@@ -72,7 +76,9 @@ test('새로 띄우는 것은 파일과 폴더가 로그인한 계정이나 root
   symlinkSync(file, link)
   assert.equal(look({ owned: true, files: [link] }, mine), 'ok')
   assert.deepEqual(look({ owned: true, plain: true, files: [link] }, mine), { refused: 'notfile', at: 0 })
-  assert.deepEqual(readNamed(local(docker, composeNameScript(path, host, places, { workingDir: work, files: [file], envFiles: [], owned: true }).script, 54321)), { refused: 'owner', at: 0 })
+  const theirs = readNamed(local(docker, composeNameScript(path, host, places, { workingDir: work, files: [file], envFiles: [], owned: true }).script, 54321))
+  // 남의 것은 어느 자리에서 막혔는지도 알린다
+  assert.ok(typeof theirs === 'object' && 'refused' in theirs && theirs.refused === 'owner' && theirs.at === 0, JSON.stringify(theirs))
   assert.ok(!docker.calls().some((call) => / config/.test(call)), '남의 파일을 compose에게 읽혔어요')
 })
 

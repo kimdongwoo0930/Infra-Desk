@@ -8,6 +8,8 @@ export interface KnownStack {
   workingDir: string
   files: string[]
   envFiles: string[]
+  /** 기억한 때의 서버(주소, 계정, 호스트 키). 지금과 다르면 보이지 않는다 */
+  server?: string
 }
 
 /** 서버 → 새것이 뒤에 */
@@ -16,12 +18,14 @@ type Known = Record<string, KnownStack[]>
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string')
 const entry = (raw: unknown): raw is KnownStack => isRecord(raw) && typeof raw['project'] === 'string' && typeof raw['workingDir'] === 'string' && texts(raw['files']) && raw['files'].length > 0 && texts(raw['envFiles'])
 
-const same = (a: KnownStack, b: KnownStack): boolean => JSON.stringify([a.project, a.workingDir, a.files, a.envFiles]) === JSON.stringify([b.project, b.workingDir, b.files, b.envFiles])
+const same = (a: KnownStack, b: KnownStack): boolean => JSON.stringify([a.project, a.workingDir, a.files, a.envFiles, a.server]) === JSON.stringify([b.project, b.workingDir, b.files, b.envFiles, b.server])
 
 export function createKnownStacks({ path, max, report }: { path: string; max: number; report: Report }) {
   const doc = new JsonDoc<Known>({
     path,
-    version: 1,
+    version: 2,
+    // 앞의 것은 이미지 라벨에서 온 것을 가리지 않고 적었다. 나간 판의 것이 아니라 버린다
+    migrations: { 1: () => ({ servers: {} }) },
     parse: (raw) => (isRecord(raw['servers']) ? Object.fromEntries(Object.entries(raw['servers']).flatMap(([id, list]) => (Array.isArray(list) ? [[id, list.filter(entry)]] : []))) : null),
     serialize: (servers) => ({ servers }),
     fallback: () => ({})
@@ -41,7 +45,7 @@ export function createKnownStacks({ path, max, report }: { path: string; max: nu
         const now = new Set(seen.map((one) => one.files[0]))
         let changed = false
         for (const stack of seen) {
-          const at = next.findIndex((one) => one.files[0] === stack.files[0])
+          const at = next.findIndex((one) => one.files[0] === stack.files[0] && one.server === stack.server)
           if (at >= 0) {
             if (same(next[at]!, stack)) continue
             next.splice(at, 1)
@@ -59,9 +63,9 @@ export function createKnownStacks({ path, max, report }: { path: string; max: nu
     },
 
     /** [목록에서 삭제] */
-    remove(serverId: string, file: string): Promise<void> {
+    remove(serverId: string, file: string, server?: string): Promise<void> {
       return queue.run(async () => {
-        const rest = list(serverId).filter((one) => one.files[0] !== file)
+        const rest = list(serverId).filter((one) => one.files[0] !== file || (server !== undefined && one.server !== undefined && one.server !== server))
         if (rest.length !== list(serverId).length) await save(serverId, rest)
       })
     },
