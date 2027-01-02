@@ -152,7 +152,9 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
     if (passive && one.held) return { state: 'password' }
     // 아직 붙지 않았다
     if (!reader) {
-      later(key, one)
+      // 서버가 결과를 두는 시간이 지나면 주기로는 그만 본다. 다시 붙으면 sync가 한 번 더 본다
+      if (clock.now() - one.lostAt <= containerDetachedKeepSec * 1000) later(key, one)
+      else one.cancel?.()
       return { state: 'failed' }
     }
     one.trying = true

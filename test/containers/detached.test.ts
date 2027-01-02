@@ -32,7 +32,7 @@ function ready(root = false) {
     work?.()
     await tick()
   }
-  return { detached, live, reader, attached, lost, ends, pass }
+  return { detached, live, reader, attached, lost, ends, pass, waiting: () => timer !== undefined }
 }
 
 test('붙어 있는데 안 되는 것은 몇 번 뒤에 멈추고, 연결이 새로 붙으면 다시 센다', async () => {
@@ -72,4 +72,19 @@ test('서버가 결과를 두는 시간이 지난 뒤에도 안 되면 끝을 �
   s.detached.sync()
   await tick()
   assert.equal(s.attached.length, 1)
+})
+
+test('연결이 없는 동안의 다시 붙기도 서버가 결과를 두는 시간이 지나면 그만하고, 다시 붙으면 한 번 본다', async () => {
+  const s = ready()
+  await tick()
+  s.live.reader = undefined
+  await s.pass()
+  assert.ok(s.waiting())
+  await s.pass(containerDetachedKeepSec * 1000)
+  assert.equal(s.waiting(), false)
+  assert.deepEqual([s.ends, s.attached.length], [[], 0])
+  s.live.reader = s.reader()
+  s.detached.sync()
+  await tick()
+  assert.deepEqual([s.ends, s.attached.length], [['unknown'], 1])
 })

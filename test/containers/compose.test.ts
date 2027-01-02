@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 import { composeHashScript, composeInspectScript, composeUpScript, type ComposeStack } from '../../src/main/commands/containers/common/compose'
 import { BEGIN, END } from '../../src/main/commands/containers/common/frame'
 import { commandOf, readHashes, readInspect, servicesOf, type ComposeContainer } from '../../src/main/containers/composePlan'
+import { realClock } from '../../src/main/containers/detached'
 import { createRedeploys } from '../../src/main/containers/redeploys'
 import type { ContainersWatch } from '../../src/main/containers/watch'
 import type { ComposeRun, ComposeStatus } from '../../src/shared/models/containers'
@@ -101,7 +102,7 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
   const watch = { compose: () => live.reader, busyIn: () => false, mark: (_: string, __: string, status: ComposeStatus | undefined) => void marks.push(status), view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
   const server = { key: 'one' }
   const time = { ahead: 0 }
-  const clock = { now: Date.now, mono: () => performance.now() + time.ahead, after: (ms: number, work: () => void) => { const timer = setTimeout(work, ms); return () => clearTimeout(timer) } }
+  const clock = { ...realClock, mono: () => performance.now() + time.ahead }
   Object.assign(watch, { serverKey: () => server.key })
   const made = createRedeploys({ watch: () => watch, changed: (_, run) => void sent.push(run), clock })
   const redeploys = remembering(made)
