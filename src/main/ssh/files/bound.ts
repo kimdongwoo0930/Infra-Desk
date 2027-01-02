@@ -11,4 +11,14 @@ export interface Bound {
 export const boundTo = (server: Server): Bound => ({ address: [server.host, server.port, server.user].join('\0'), fingerprint: server.hostKey?.fingerprint })
 /** then의 지문이 아직 없었으면 주소와 사용자만 본다 */
 export const sameBound = (then: Bound, now: Bound): boolean => now.address === then.address && (then.fingerprint === undefined || now.fingerprint === then.fingerprint)
+/** 글로 적어 둔 것끼리(containers watch의 serverKey). 같은 글이 아니어도 적던 때에 지문이 없었으면 주소와 사용자만 본다 */
+export function sameServerKey(then: string | undefined, now: string | undefined): boolean {
+  if (then === undefined || now === undefined) return false
+  if (then === now) return true
+  try {
+    return sameBound(JSON.parse(then) as Bound, JSON.parse(now) as Bound)
+  } catch {
+    return false
+  }
+}
 export const stillBound = (bound: Bound, server: Server): boolean => sameBound(bound, boundTo(server))

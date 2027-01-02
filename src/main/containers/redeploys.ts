@@ -1,5 +1,6 @@
 // compose 재배포 하나하나. 누를 때 라벨을 다시 읽어 확인하고(check), 확인한 그대로를 돌리고(start), 결과를 닫을
 // 때까지 갖는다. project마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다. Electron을 가져오지 않는다
+import { sameServerKey } from '../ssh/files/bound'
 import type { ComposeChanges, ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted, Resumed } from '../../shared/models/containers'
 import { NO_OPTIONS, withOptions, type UpOptions } from '../../shared/rules/upOptions'
 import { BASE_NAMES, OVERRIDE_NAMES } from '../../shared/rules/composeNames'
@@ -333,7 +334,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
       const server = watch()?.serverKey(id)
       for (const [key, run] of runs) {
         const ran = ranFiles.get(key)
-        if (key === keyOf(id, run.project) && ran?.file === file && ran.server === server) return run.project
+        if (key === keyOf(id, run.project) && ran?.file === file && sameServerKey(ran.server, server)) return run.project
       }
       return undefined
     },

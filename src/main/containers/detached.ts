@@ -1,5 +1,6 @@
 // 서버에 따로 띄운 일(compose, 이미지 받기)을 main에서 따라가는 것: 출력을 줄로 모으고, 도는 중에 끊기면
 // 다시 붙을 수 있을 때 이어 본다. 일하던 자리는 메모리에만 있어서 앱이 켜진 동안만이다. Electron을 가져오지 않는다
+import { sameServerKey } from '../ssh/files/bound'
 import { StringDecoder } from 'node:string_decoder'
 import type { Lost, Resumed } from '../../shared/models/containers'
 import { cleanLine } from '../../shared/rules/logs'
@@ -151,7 +152,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
 
   async function trial(key: string, one: Waiting, passive: boolean): Promise<Resumed> {
     const { job, place } = one
-    if (watch()?.serverKey(job.serverId) !== job.server) {
+    if (!sameServerKey(job.server, watch()?.serverKey(job.serverId))) {
       one.cancel?.()
       waiting.delete(key)
       job.finish(undefined, place.root)

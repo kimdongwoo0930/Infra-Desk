@@ -1,4 +1,5 @@
 // 이미지 받기 하나하나. 서버·이름마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다
+import { sameServerKey } from '../ssh/files/bound'
 import type { PullRun, PullStarted, Resumed } from '../../shared/models/containers'
 import { fullImageName, IMAGE_REF } from '../../shared/rules/imageRef'
 import { collect, createDetached, realClock, type Job, type JobClock, type Lines } from './detached'
@@ -95,7 +96,7 @@ export function createPulls({ watch, changed, clock = realClock }: PullsOptions)
     /** 지금의 서버에서 받은 것 */
     list(id: string): PullRun[] {
       const server = watch()?.serverKey(id)
-      return [...runs].filter(([key, one]) => key.startsWith(`${id}\n`) && one.server === server).map(([, one]) => ({ ...one.run }))
+      return [...runs].filter(([key, one]) => key.startsWith(`${id}\n`) && sameServerKey(one.server, server)).map(([, one]) => ({ ...one.run }))
     },
     resume: (id: string, image: string): Promise<Resumed> => detached.resume(keyOf(id, image)),
     unlocked: (id: string): void => detached.unlocked(id),

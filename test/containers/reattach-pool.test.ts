@@ -56,6 +56,8 @@ test('연결이 돌아오면 10초를 기다리지 않고 2초 안에 다시 붙
   s.pool.start()
   await s.is(id, 'connected')
   await until(() => s.pool.connection(id) !== undefined, '연결')
+  // 첫 연결의 지문은 연결보다 늦게 적힌다
+  await until(() => s.data.servers.get(id)?.hostKey !== undefined, '지문')
 
   let drop!: () => void
   const job: Job = { serverId: id, server: watch.serverKey(id)!, into: { lines: [], dropped: 0 }, changed: () => {}, lost: () => {}, finish: () => {} }
