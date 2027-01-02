@@ -1,0 +1,313 @@
+// 판의 어디에 놓을지. 화면 라이브러리를 모른다. 겹치지 않는 것이 첫째, 선이 적게 엇갈리는 것이 둘째.
+// 영역은 목록의 차례로 위에서 아래로 놓다가 길어지면 다음 단으로. 영역 안은 depends_on의 깊이대로 왼쪽에서 오른쪽으로
+import { EXTERNAL, type Graph } from './graph'
+
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type Point = readonly [number, number]
+
+/** 옮긴 자리. areas는 영역의 왼쪽 위, cards는 영역의 왼쪽 위에서 잰 자리 */
+export interface Places {
+  areas: Record<string, Point>
+  cards: Record<string, Point>
+}
+
+export const GRID = 20
+export const CARD = { w: 220, h: 60 }
+export const HUB = { w: 180, h: 40, outsideH: 60 }
+export const AREA = { pad: 20, head: 40, minW: 340 }
+const GAP = { col: 60, row: 20, block: 40, column: 80, external: 180 }
+
+export interface Layout {
+  areas: Map<string, Rect>
+  cards: Map<string, Rect>
+  hubs: Map<string, Rect>
+}
+
+interface Inner {
+  /** 영역의 왼쪽 위에서 */
+  cards: Map<string, Point>
+  w: number
+  h: number
+}
+
+const top = AREA.head + AREA.pad
+
+/** 영역 안의 자리. 이어진 것은 깊이대로 단을 만들고, 이어진 것이 없는 것은 그 아래에 네모에 가깝게 */
+function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<string>): Inner {
+  const here = new Set(keys)
+  const next = new Map<string, string[]>(keys.map((key) => [key, []]))
+  const linked = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'depends' || !here.has(edge.from) || !here.has(edge.to)) continue
+    next.get(edge.from)!.push(edge.to)
+    linked.add(edge.from).add(edge.to)
+  }
+  // 돌고 도는 것은 되돌아오는 선을 빼고 깊이를 잰다
+  const order: string[] = []
+  const state = new Map<string, 1 | 2>()
+  const back = new Set<string>()
+  for (const root of keys) {
+    if (state.has(root)) continue
+    const stack: [string, number][] = [[root, 0]]
+    state.set(root, 1)
+    while (stack.length > 0) {
+      const frame = stack.at(-1)!
+      const to = next.get(frame[0])![frame[1]++]
+      if (to === undefined) {
+        state.set(frame[0], 2)
+        order.push(frame[0])
+        stack.pop()
+      } else if (!state.has(to)) {
+        state.set(to, 1)
+        stack.push([to, 0])
+      } else if (state.get(to) === 1) back.add(JSON.stringify([frame[0], to]))
+    }
+  }
+  const depth = new Map<string, number>()
+  const parents = new Map<string, string[]>()
+  for (const from of order.reverse()) {
+    for (const to of next.get(from)!) {
+      if (back.has(JSON.stringify([from, to]))) continue
+      depth.set(to, Math.max(depth.get(to) ?? 0, (depth.get(from) ?? 0) + 1))
+      parents.set(to, [...(parents.get(to) ?? []), from])
+    }
+  }
+
+  const layers: string[][] = []
+  for (const key of keys) {
+    if (!linked.has(key)) continue
+    const at = depth.get(key) ?? 0
+    ;(layers[at] ??= []).push(key)
+  }
+  // 한 단이 아주 길면 여러 줄기로
+  const tall = Math.max(6, Math.ceil(Math.sqrt(linked.size) * 1.5))
+  const cards = new Map<string, Point>()
+  const row = new Map<string, number>()
+  let column = 0
+  let rows = 0
+  for (const layer of layers) {
+    if (!layer) continue
+    // 앞 단의 이어진 것 가까이(엇갈림을 줄인다). 같으면 목록의 차례
+    const center = (key: string): number => {
+      const from = (parents.get(key) ?? []).map((one) => row.get(one)).filter((one) => one !== undefined)
+      return from.length === 0 ? Number.MAX_SAFE_INTEGER : from.reduce((sum, one) => sum + one, 0) / from.length
+    }
+    const sorted = column === 0 ? [...layer].sort((a, b) => Number(publics.has(b)) - Number(publics.has(a))) : [...layer].sort((a, b) => center(a) - center(b))
+    sorted.forEach((key, i) => {
+      row.set(key, i % tall)
+      cards.set(key, [AREA.pad + (column + Math.floor(i / tall)) * (CARD.w + GAP.col), top + (i % tall) * (CARD.h + GAP.row)])
+    })
+    rows = Math.max(rows, Math.min(sorted.length, tall))
+    column += Math.ceil(sorted.length / tall)
+  }
+
+  const alone = keys.filter((key) => !linked.has(key)).sort((a, b) => Number(publics.has(b)) - Number(publics.has(a)))
+  if (alone.length > 0) {
+    const columns = Math.max(1, Math.round(Math.sqrt(alone.length / 2)))
+    const each = Math.ceil(alone.length / columns)
+    const from = top + rows * (CARD.h + GAP.row)
+    // 밖에서 들어오는 것이 왼쪽 단에 오게 세로로 채운다
+    alone.forEach((key, i) => cards.set(key, [AREA.pad + Math.floor(i / each) * (CARD.w + GAP.row), from + (i % each) * (CARD.h + GAP.row)]))
+  }
+
+  let right = 0
+  let bottom = 0
+  for (const [x, y] of cards.values()) {
+    right = Math.max(right, x + CARD.w)
+    bottom = Math.max(bottom, y + CARD.h)
+  }
+  return { cards, w: Math.max(AREA.minW, right + AREA.pad), h: bottom + AREA.pad }
+}
+
+/** 네트워크와 볼륨은 그것을 처음 쓰는 영역의 아래에 */
+function ownersOf(graph: Graph): Map<string, string[]> {
+  const order = new Map(graph.areas.map((area, i) => [area.key, i]))
+  const first = new Map<string, number>()
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'network' && edge.kind !== 'volume') continue
+    const [hub, card] = edge.kind === 'network' ? [edge.from, edge.to] : [edge.to, edge.from]
+    const at = order.get(graph.cards.get(card)!.area)!
+    first.set(hub, Math.min(first.get(hub) ?? at, at))
+  }
+  const owned = new Map<string, string[]>()
+  for (const hub of graph.hubs) {
+    const at = first.get(hub.key)
+    if (at === undefined) continue
+    const area = graph.areas[at]!.key
+    owned.set(area, [...(owned.get(area) ?? []), hub.key])
+  }
+  return owned
+}
+
+/** 영역 아래에 줄지어. 영역의 왼쪽 아래에서 잰 자리와 덮는 크기 */
+function strip(hubs: readonly string[], areaW: number): { at: Map<string, Point>; w: number; h: number } {
+  const step = { x: HUB.w + GAP.row, y: HUB.h + GAP.row }
+  const per = Math.max(1, Math.floor((areaW + GAP.row) / step.x))
+  const at = new Map<string, Point>(hubs.map((key, i) => [key, [(i % per) * step.x, GAP.block + Math.floor(i / per) * step.y]]))
+  const rows = Math.ceil(hubs.length / per)
+  return { at, w: hubs.length === 0 ? 0 : Math.min(per, hubs.length) * step.x - GAP.row, h: rows === 0 ? 0 : GAP.block + rows * step.y - GAP.row }
+}
+
+export interface Auto {
+  /** 영역의 왼쪽 위 */
+  anchors: Map<string, Point>
+  /** 영역의 왼쪽 위에서 */
+  offsets: Map<string, Point>
+}
+
+const snap = (n: number): number => Math.ceil(n / GRID) * GRID
+
+/** aspect는 보이는 칸의 가로 ÷ 세로 */
+export function autoLayout(graph: Graph, aspect: number): Auto {
+  const publics = new Set(graph.edges.filter((edge) => edge.kind === 'port').map((edge) => edge.to))
+  const owned = ownersOf(graph)
+  const blocks = graph.areas.map((area) => {
+    const inner = innerOf(graph, area.cards, publics)
+    const under = strip(owned.get(area.key) ?? [], inner.w)
+    return { key: area.key, inner, w: snap(Math.max(inner.w, under.w)), h: snap(inner.h + under.h) }
+  })
+
+  /** 한 단의 높이를 limit로 했을 때의 단들 */
+  const pack = (limit: number): { xs: number[]; ys: number[]; w: number; h: number } => {
+    const xs: number[] = []
+    const ys: number[] = []
+    let x = 0
+    let y = 0
+    let width = 0
+    let height = 0
+    for (const block of blocks) {
+      if (y > 0 && y + block.h > limit) {
+        x += width + GAP.column
+        y = 0
+        width = 0
+      }
+      xs.push(x)
+      ys.push(y)
+      width = Math.max(width, block.w)
+      height = Math.max(height, y + block.h)
+      y += block.h + GAP.block
+    }
+    return { xs, ys, w: x + width, h: height }
+  }
+  // 칸에 맞췄을 때 가장 크게 보이는 높이
+  let best = pack(Infinity)
+  let score = Math.min(aspect / Math.max(1, best.w), 1 / Math.max(1, best.h))
+  let sum = -GAP.block
+  for (const block of blocks) {
+    sum += block.h + GAP.block
+    const tried = pack(sum)
+    const scale = Math.min(aspect / Math.max(1, tried.w), 1 / Math.max(1, tried.h))
+    if (scale > score) [best, score] = [tried, scale]
+  }
+
+  const anchors = new Map<string, Point>()
+  const offsets = new Map<string, Point>()
+  blocks.forEach((block, i) => {
+    anchors.set(block.key, [best.xs[i]!, best.ys[i]!])
+    for (const [key, at] of block.inner.cards) offsets.set(key, at)
+  })
+  return { anchors, offsets }
+}
+
+const overlaps = (a: Rect, b: Rect, gap: number): boolean => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap
+
+/** 아무것과도 겹치지 않을 때까지 아래로 */
+function settle(rect: Rect, placed: readonly Rect[]): Rect {
+  let now = rect
+  for (let hit; (hit = placed.find((other) => overlaps(now, other, GRID - 1))); ) now = { ...now, y: snap(hit.y + hit.h + GRID) }
+  return now
+}
+
+/** 카드들을 감싼 영역 */
+export function areaRect(cards: readonly Rect[]): Rect {
+  const x = Math.min(...cards.map((c) => c.x)) - AREA.pad
+  const y = Math.min(...cards.map((c) => c.y)) - top
+  return { x, y, w: Math.max(AREA.minW, Math.max(...cards.map((c) => c.x + c.w)) + AREA.pad - x), h: Math.max(...cards.map((c) => c.y + c.h)) + AREA.pad - y }
+}
+
+const own = (record: Record<string, Point> | undefined, key: string): Point | undefined => (record && Object.hasOwn(record, key) ? record[key] : undefined)
+
+/**
+ * 옮겨 둔 것을 먼저 놓고, 새로 생긴 것(옮긴 적 없는 칸이 있는 영역)은 겹치면 아래로 민다. 옮긴 것이 없으면 auto 그대로다
+ */
+export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
+  const areas = new Map<string, Rect>()
+  const cards = new Map<string, Rect>()
+  const hubs = new Map<string, Rect>()
+  const owned = ownersOf(graph)
+  const taken: Rect[] = []
+
+  const built = graph.areas.map((area) => {
+    const anchor = own(saved?.areas, area.key) ?? auto.anchors.get(area.key)!
+    const rects = new Map<string, Rect>()
+    const kept: Rect[] = []
+    const fresh: string[] = []
+    for (const key of area.cards) {
+      const at = own(saved?.cards, key)
+      if (!at) {
+        fresh.push(key)
+        continue
+      }
+      const rect = { x: anchor[0] + at[0], y: anchor[1] + at[1], ...CARD }
+      rects.set(key, rect)
+      kept.push(rect)
+    }
+    // 옮겨 둔 칸을 새 칸이 덮지 않게
+    for (const key of fresh) {
+      const [x, y] = auto.offsets.get(key)!
+      const rect = { x: anchor[0] + x, y: anchor[1] + y, ...CARD }
+      const free = kept.length === 0 ? rect : settle(rect, [...rects.values()])
+      rects.set(key, free)
+    }
+    return { key: area.key, rects, fixed: own(saved?.areas, area.key) !== undefined && fresh.length === 0 }
+  })
+
+  for (const one of [...built.filter((b) => b.fixed), ...built.filter((b) => !b.fixed)]) {
+    const box = areaRect([...one.rects.values()])
+    const under = strip(owned.get(one.key) ?? [], box.w)
+    const block = { x: box.x, y: box.y, w: Math.max(box.w, under.w), h: box.h + under.h }
+    const free = one.fixed ? block : settle(block, taken)
+    taken.push(free)
+    const [dx, dy] = [free.x - block.x, free.y - block.y]
+    areas.set(one.key, { ...box, x: box.x + dx, y: box.y + dy })
+    for (const [key, rect] of one.rects) cards.set(key, { ...rect, x: rect.x + dx, y: rect.y + dy })
+    for (const [key, [x, y]] of under.at) hubs.set(key, { x: free.x + x, y: free.y + box.h + y, w: HUB.w, h: HUB.h })
+  }
+
+  if (graph.hubs.some((hub) => hub.key === EXTERNAL)) {
+    const first = graph.edges.filter((edge) => edge.kind === 'port').map((edge) => cards.get(edge.to)!)
+    const left = Math.min(...[...areas.values()].map((a) => a.x))
+    // 가장 위의 열린 것 옆에
+    hubs.set(EXTERNAL, { x: left - GAP.external - HUB.w, y: Math.min(...first.map((c) => c.y)), w: HUB.w, h: HUB.outsideH })
+  }
+  return { areas, cards, hubs }
+}
+
+/** 지금 놓인 것을 통째로 기억할 모양으로. 하나를 옮겨도 다른 것이 따라 움직이지 않게 */
+export function snapshot(graph: Graph, layout: Layout): Places {
+  const areas: Record<string, Point> = {}
+  const cards: Record<string, Point> = {}
+  for (const area of graph.areas) {
+    const rect = layout.areas.get(area.key)!
+    areas[area.key] = [rect.x, rect.y]
+    for (const key of area.cards) {
+      const card = layout.cards.get(key)!
+      cards[key] = [card.x - rect.x, card.y - rect.y]
+    }
+  }
+  return { areas, cards }
+}
+
+export function bounds(layout: Layout): Rect {
+  const all = [...layout.areas.values(), ...layout.hubs.values()]
+  if (all.length === 0) return { x: 0, y: 0, w: 0, h: 0 }
+  const x = Math.min(...all.map((r) => r.x))
+  const y = Math.min(...all.map((r) => r.y))
+  return { x, y, w: Math.max(...all.map((r) => r.x + r.w)) - x, h: Math.max(...all.map((r) => r.y + r.h)) - y }
+}
