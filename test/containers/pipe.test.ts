@@ -72,7 +72,8 @@ test('모르는 줄이 오면 바로 끝나고 남는 것이 없다', { skip }, 
     const pids = family(shell)
     pipe.value.channel.write(`${word}\n`)
     await gone(pids)
-    assert.ok(pipe.closed())
+    // 프로세스가 사라진 것보다 닫혔다는 소식이 늦게 올 수 있다
+    await until(() => pipe.closed(), '닫힌 통로', 2000)
     assert.ok(!docker.calls().some((call) => call.includes(' ps ')), word)
   }
 })
