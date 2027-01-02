@@ -205,7 +205,7 @@ test('확인 창의 글: 남는 볼륨, compose의 마지막인지, compose가 �
   const alone = box()
   assert.deepEqual(removeText(alone, [alone], 'me', false), [head, '볼륨은 남아요: redis-data 외 1개', '다시 켜려면 처음 띄운 명령으로 새로 만들어야 해요'])
   const last = box({ mounts: [], compose: composed() })
-  assert.deepEqual(removeText(last, [last, box({ id: ID(2), compose: composed('other') })], 'me', false), [head, '이미지는 남아요', '이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. 다시 켜려면 서버에서 직접 실행해야 해요: ~/app/docker-compose.yml'])
+  assert.deepEqual(removeText(last, [last, box({ id: ID(2), compose: composed('other') })], 'me', false), [head, '이미지는 남아요', '이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. [다시 켜기]에서 다시 띄울 수 있어요: ~/app/docker-compose.yml'])
   assert.equal(removeText(last, [last, box({ id: ID(2), compose: composed() })], 'me', false)[2], 'compose 재배포를 누르면 다시 생겨요')
   assert.equal(removeText(last, [last], 'me', true)[2], '같은 스택의 다른 컨테이너를 다 확인하지 못했어요')
   const oneoff = box({ compose: composed('p', { oneoff: true }) })

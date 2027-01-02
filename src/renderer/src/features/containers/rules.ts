@@ -72,6 +72,21 @@ export const problemsFirst = (containers: readonly Container[]): Container[] => 
 
 const ago = (label: string, at: number | undefined, now: number): string => (at === undefined ? label : now - at < minuteMs ? `${label} · 방금` : `${label} · ${duration(now - at)} 전`)
 
+/** 낱말 뒤의 을·를. 영문과 숫자는 읽는 소리로: l·m·n과 받침으로 끝나는 숫자(0 1 3 6 7 8)는 을 */
+export function objectMark(word: string): '을' | '를' {
+  const last = [...word.replace(/[^0-9A-Za-z가-힣]/g, '')].pop() ?? ''
+  const code = last.charCodeAt(0) - 0xac00
+  if (code >= 0 && code <= 11171) return code % 28 ? '을' : '를'
+  return /[lmnLMN013678]/.test(last) ? '을' : '를'
+}
+
+/** 며칠 전에 지웠는지 */
+export function removedWhen(at: number, now: number): string {
+  const day = (time: number): number => new Date(time).setHours(0, 0, 0, 0)
+  const days = Math.round((day(now) - day(at)) / 86_400_000)
+  return days <= 0 ? '오늘 지움' : days === 1 ? '어제 지움' : `${days}일 전 지움`
+}
+
 /** 삭제 확인 창의 줄. partial은 목록을 다 읽지 않은 것 */
 export function removeText(container: Container, containers: readonly Container[], user: string, partial: boolean): string[] {
   const { compose } = container
@@ -90,7 +105,7 @@ export function removeText(container: Container, containers: readonly Container[
   const files = compose.inexact ? [] : compose.configFiles
   if (containers.some((c) => c.id !== container.id && c.compose?.project === compose.project)) return [...lines, files.length ? 'compose 재배포를 누르면 다시 생겨요' : '다시 켜려면 서버에서 직접 실행해야 해요']
   if (partial) return [...lines, '같은 스택의 다른 컨테이너를 다 확인하지 못했어요']
-  return [...lines, `이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. 다시 켜려면 서버에서 직접 실행해야 해요${files.length ? `: ${files.map((file) => revealed(tilde(file, user))).join(', ')}` : ''}`]
+  return [...lines, `이 스택의 마지막 컨테이너라 목록에서 스택도 사라져요. ${files.length ? `[다시 켜기]에서 다시 띄울 수 있어요: ${files.map((file) => revealed(tilde(file, user))).join(', ')}` : '다시 켜려면 서버에서 직접 실행해야 해요'}`]
 }
 
 /** 확인 창의 줄. dependents는 이것을 필요로 하고 지금 도는 것의 이름. 이름 뒤에 "컨테이너"를 붙여 조사가 틀리지 않게 한다 */

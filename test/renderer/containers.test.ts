@@ -7,7 +7,7 @@ import type { Container } from '../../src/shared/models/containers'
 
 const load = (name: string): Promise<unknown> => import(`../../src/renderer/src/features/containers/${name}.ts`)
 type Rules = typeof import('../../src/renderer/src/features/containers/rules')
-const { ALONE, follow, noticeOf, onlyProblems, portsText, problemCount, problemsFirst, runningCount, shortWhy, stacksOf, staleWhy, stateText, step, tilde, idleText } = (await load('rules')) as Rules
+const { ALONE, follow, noticeOf, onlyProblems, portsText, problemCount, problemsFirst, runningCount, shortWhy, stacksOf, staleWhy, stateText, step, tilde, idleText, objectMark, removedWhen } = (await load('rules')) as Rules
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
@@ -183,4 +183,10 @@ test('카드의 머리는 onOpen이 있을 때만 단추고, 단추 안에 단�
     assert.doesNotMatch(opening, /<button(?:(?!<\/button>).)*<button/)
     assert.equal(opening.match(/<button/g)?.length, 'action' in props ? 2 : 1)
   }
+})
+
+test('다시 켜기의 글: 을·를과 지운 날', () => {
+  assert.deepEqual(['app', 'shop', 'shell', 'main', 'web', 'api-1', 'db-2', '사진', '메모'].map(objectMark), ['를', '를', '을', '을', '를', '을', '를', '을', '를'])
+  const now = new Date(2027, 0, 5, 9).getTime()
+  assert.deepEqual([new Date(2027, 0, 5, 1), new Date(2027, 0, 4, 23), new Date(2027, 0, 2, 10)].map((at) => removedWhen(at.getTime(), now)), ['오늘 지움', '어제 지움', '3일 전 지움'])
 })

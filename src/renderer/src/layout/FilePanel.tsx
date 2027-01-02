@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2, Upload } from 'lucide-react'
+import { ArrowUp, ChevronDown, ChevronRight, ClipboardPaste, Copy, Download, File, FilePlus, FileSymlink, FileX, Folder, FolderOpen, FolderPlus, FolderSymlink, Link, Lock, PenLine, RefreshCw, SquareArrowOutUpRight, Trash2, Upload, Play } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileEntry, Server } from '../../../shared/models'
 import { NOISY_SHELL } from '../../../shared/rules/fileMessage'
@@ -30,6 +30,9 @@ import { statusOf } from '../lib/status'
 import { fileTabsMax } from '../../../shared/config/limits'
 import { useData } from '../stores/data'
 import { notify, shortName } from '../stores/notices'
+import { canBringUp } from '../../../shared/rules/composeNames'
+import { bringUp } from '../features/containers/compose'
+import { openContainerList } from '../features/containers/store'
 import { openFile, tabsOf, useUi } from '../stores/ui'
 import { compareNames } from '../lib/fileOrder'
 import { clearReveal, goToPath, goUp, openTree, pickedOf, pickRange, refreshTree, retryTree, selectPath, togglePick, toggleFolder, useFiles, type Tree } from '../stores/files'
@@ -507,6 +510,7 @@ function FileTree({ serverId, tree, connected }: { serverId: string; tree: Tree;
     const mac = window.api.os === 'mac'
     return [
       item('열기', <SquareArrowOutUpRight />, () => (isFolder(entry) ? activate(entry) : openEntry(entry)), { shortcut: mac ? '⏎' : 'Enter', tip: off ?? closed(entry) ?? one }),
+      ...(features.containers && entry.kind === 'file' && canBringUp(entry.name) ? [item('compose로 띄우기', <Play />, () => bringFile(entry), { tip: off ?? one })] : []),
       ...(features.transfer ? [item('다운로드', <Download />, () => void download(serverId, targets), { tip: off })] : []),
       ...uploads,
       { type: 'separator' },
@@ -519,6 +523,12 @@ function FileTree({ serverId, tree, connected }: { serverId: string; tree: Tree;
       { type: 'separator' },
       item('삭제', <Trash2 />, () => ((deletedAt.current = entries.findIndex((e) => targets.includes(e.row.entry.path))), void askRemove(serverId, targets)), { shortcut: mac ? '⌫' : 'Delete', tip: off, danger: true })
     ]
+  }
+
+  /** 컨테이너 탭을 열고 확인 창을 띄운다. 경로는 main이 다시 본다 */
+  const bringFile = (entry: FileEntry): void => {
+    openContainerList(serverId)
+    void bringUp(serverId, { path: entry.path, name: entry.name }, [])
   }
 
   /** 한 화면에 들어가는 줄 수에서 하나 뺀 만큼 */

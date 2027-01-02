@@ -8,6 +8,7 @@ import type { MenuEntry } from '../../components/ui/menuEntries'
 import type { ComposeStatus, Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
 import { Ellipsis, LoaderCircle } from 'lucide-react'
+import { verbOf } from './compose'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { Mid } from '../../components/ui/Mid'
 import { cpuText, memoryText, tilde, type Stack } from './rules'
@@ -21,6 +22,8 @@ const PORTS = 'hidden min-w-0 @[46rem]:block'
 export interface StackCompose {
   /** 결과를 닫지 않은 것 */
   status?: ComposeStatus
+  /** 컨테이너가 없는 것을 띄운 결과 */
+  fresh?: boolean
   /** 확인하는 중 */
   working: boolean
   /** 누를 수 없는 까닭 */
@@ -55,7 +58,7 @@ export function StackHead({ stack, user, count, compose }: { stack: Stack; user:
       </span>
       {compose?.status && (
         <Button size="sm" variant="ghost" className={compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' ? 'text-warning' : undefined} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
-          {compose.status === 'running' ? '재배포하는 중' : '재배포 결과'}
+          {compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`}
         </Button>
       )}
       {compose?.onRedeploy && compose.status !== 'running' && (

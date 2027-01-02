@@ -22,7 +22,7 @@ interface Spec {
   mb?: number
 }
 
-const STACK_FILES: Record<string, string> = { app: '/home/ubuntu/app/docker-compose.yml', monitoring: '/home/ubuntu/monitoring/compose.yaml' }
+const STACK_FILES: Record<string, string> = { app: '/home/ubuntu/app/docker-compose.yml', monitoring: '/home/ubuntu/monitoring/compose.yaml', blog: '/home/ubuntu/blog/compose.yaml', shop: '/home/ubuntu/shop/docker-compose.yml' }
 
 function build(specs: Spec[], bornAt: number, readAt: number, more: Partial<ContainersView> = {}): ContainersView {
   const usage: Record<string, ContainerUsage> = {}
@@ -73,6 +73,14 @@ const SHOWCASE: Spec[] = [
   { name: 'watchtower', image: 'containrrr/watchtower', days: 3, over: { state: 'exited', exitCode: 1, restartPolicy: 'no' } }
 ]
 
+/** [다시 켜기]: 일부만 도는 스택과 모두 도는 스택 */
+const REVIVE: Spec[] = [
+  { name: 'blog-web-1', image: 'nginx:1.27-alpine', project: 'blog', cpu: 0.2 },
+  { name: 'blog-db-1', image: 'postgres:16', project: 'blog', over: { state: 'exited', exitCode: 0 } },
+  { name: 'shop-web-1', image: 'shop-web:latest', project: 'shop', cpu: 1.4 },
+  { name: 'shop-db-1', image: 'postgres:16', project: 'shop', cpu: 0.6 }
+]
+
 /** 상태마다 하나씩 */
 const STATES: Spec[] = [
   { name: 'starting', over: { health: 'starting' }, cpu: 1 },
@@ -113,6 +121,7 @@ const denied = { state: 'denied', sudo: 'password' } as const
 
 export const CONTAINER_CASES: readonly ContainerCase[] = [
   { id: 'ct-states', name: '상태-여러가지', make: (born, at) => build([...SHOWCASE.slice(0, 2), ...STATES], born, at) },
+  { id: 'ct-revive', name: '다시-켜기', make: (born, at) => build(REVIVE, born, at) },
   { id: 'ct-zero', name: '컨테이너-0개', make: (born, at) => build([], born, at) },
   { id: 'ct-one', name: '컨테이너-1개', make: (born, at) => build(SHOWCASE.slice(8, 9), born, at) },
   { id: 'ct-many', name: '컨테이너-200개', make: (born, at) => build(many(200), born, at, { total: 230 }) },

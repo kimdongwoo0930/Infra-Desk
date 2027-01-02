@@ -9,7 +9,7 @@ import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
 import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
-import { closeResult, runKey, useCompose } from './compose'
+import { closeResult, runKey, useCompose, verbOf } from './compose'
 import { composeDoing, composeSummary, composeUnseen, runTime, tildeAll } from './rules'
 
 const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '' }
@@ -23,7 +23,7 @@ const MARKS: Record<ComposeStatus, ReactNode> = {
 
 export function ComposeResult({ serverId, project, user, split }: { serverId: string; project: string; user: string; split: boolean }) {
   const run = useCompose((s) => s.runs[runKey(serverId, project)])
-  const title = `${revealed(project)} 재배포`
+  const title = `${revealed(project)} ${verbOf(run?.fresh).name}`
   return (
     <section aria-label={title} className="flex min-w-0 flex-1 flex-col bg-surface pb-[var(--notice-space,0px)]">
       {run && <Shown run={run} title={title} serverId={serverId} user={user} split={split} />}
@@ -74,7 +74,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
         <div className="min-w-0 flex-1">
           <h2 ref={heading} tabIndex={-1} data-result-title title={title} className="flex min-w-0 text-heading">
             <Mid text={revealed(run.project)} />
-            <span className="flex-none whitespace-pre"> 재배포</span>
+            <span className="flex-none whitespace-pre"> {verbOf(run.fresh).name}</span>
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
             <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : STATUS[run.status]}</span>

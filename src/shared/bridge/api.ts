@@ -1,4 +1,4 @@
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { ScreenBridge } from './bridge'
 import type { TransferBridge } from '../models/transfer'
 import type {
@@ -147,6 +147,16 @@ export interface InfraDeskApi {
     /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */
     remove(serverId: string, containerId: string): Promise<ChangeResult>
     composeCheck(serverId: string, project: string): Promise<ComposeCheck>
+    /** [다시 켜기]의 줄(번호)을 띄우기 전의 확인. 이어서 composeStart */
+    composeCheckFile(serverId: string, at: number): Promise<ComposeCheck>
+    /** 파일 트리에서 고른 compose 파일 */
+    composeCheckPath(serverId: string, path: string): Promise<ComposeCheck>
+    /** 지금 아는 목록. 서버를 찾지 않는다 */
+    reviveList(serverId: string): Promise<ReviveList>
+    /** 서버에서 compose 파일을 찾고 돌려준다 */
+    reviveFind(serverId: string): Promise<ReviveList>
+    /** 목록에서 삭제. 기록만 지운다. service를 주면 지운 컨테이너의 줄 */
+    reviveForget(serverId: string, at: number, service?: string): Promise<void>
     composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
     composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>
     composeDismiss(serverId: string, project: string): Promise<void>

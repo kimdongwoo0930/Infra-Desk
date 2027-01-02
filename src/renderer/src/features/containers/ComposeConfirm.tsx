@@ -1,12 +1,12 @@
-// compose 재배포의 확인 창
+// compose 재배포와 띄우기의 확인 창
 import { TriangleAlert } from 'lucide-react'
 import { revealed, revealedLine } from '../../../../shared/rules/text'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { changeSettings } from '../../stores/data'
 import { dialogName } from '../../lib/midName'
 import { Command } from './Command'
-import { confirmRedeploy, useCompose } from './compose'
-import { composeGroups, tildeAll } from './rules'
+import { confirmRedeploy, useCompose, verbOf } from './compose'
+import { composeGroups, objectMark, tildeAll } from './rules'
 
 export function ComposeConfirm({ user }: { user: string }) {
   const asking = useCompose((s) => s.asking)
@@ -18,7 +18,7 @@ export function ComposeConfirm({ user }: { user: string }) {
     <ConfirmDialog
       open
       onCancel={() => useCompose.setState({ asking: null })}
-      title={`${dialogName(plan.project)} 스택을 재배포할까요?`}
+      title={plan.fresh ? `${dialogName(plan.project)}${objectMark(plan.project)} 띄울까요?` : `${dialogName(plan.project)} 스택을 재배포할까요?`}
       description={
         <>
           <p className="max-h-24 overflow-y-auto rounded-md bg-surface-sunken px-3 py-2 font-mono text-small text-ink select-text">
@@ -59,8 +59,8 @@ export function ComposeConfirm({ user }: { user: string }) {
         </>
       }
       cancelLabel="취소"
-      confirmLabel="재배포"
-      {...(!access && { dontAskLabel: '다음부터 묻지 않기' })}
+      confirmLabel={verbOf(plan.fresh).name}
+      {...(!access && !plan.fresh && { dontAskLabel: '다음부터 묻지 않기' })}
       onConfirm={(dontAsk) => {
         if (dontAsk) changeSettings(() => ({ confirm: { composeRedeploy: false } }))
         void confirmRedeploy(asking)

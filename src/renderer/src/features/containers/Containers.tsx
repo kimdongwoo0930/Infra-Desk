@@ -34,6 +34,8 @@ import { ConfirmRemove } from './ConfirmRemove'
 import { Detail } from './Detail'
 import { ListView, type StackCompose, type ViewProps } from './ListView'
 import { Dot, Name, OneOff, State } from './parts'
+import { Revive } from './Revive'
+import { openRevive, useRevive } from './reviveOpen'
 import { follow, idleText, noticeOf, onlyProblems, problemCount, runningCount, shortWhy, stacksOf, staleWhy, step, cpuText, type Notice, type Stack } from './rules'
 import { pick, removalKey, useContainersUi } from './store'
 
@@ -84,8 +86,10 @@ export function Containers({ server }: { server: Server }) {
   const result = useCompose((s) => s.open[server.id])
   const working = useCompose((s) => s.working)
   const redeploys = view?.redeploys
-  // 재배포가 돌고 있으면(창을 새로 고친 뒤에도) 결과를 받는다
-  const deploying = Object.entries(redeploys ?? {}).flatMap(([project, status]) => (status === 'running' ? [project] : []))
+  const runs = useCompose((s) => s.runs)
+  const reviving = Boolean(useRevive((s) => s.open[server.id]))
+  // 돌고 있거나 닫지 않은 것이 있으면(창을 새로 고친 뒤에도) 결과를 받는다
+  const deploying = Object.keys(redeploys ?? {})
   useEffect(() => {
     listenCompose()
     for (const project of deploying) void load(server.id, project)
@@ -204,7 +208,7 @@ export function Containers({ server }: { server: Server }) {
 
   const busy = view?.busy
   /** 시작·정지할 수 없는 까닭 */
-  const offOf = (container: Container): string | undefined => (!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : container.id === gone?.id ? '지금은 없는 컨테이너예요' : container.compose && redeploys?.[container.compose.project] === 'running' ? 'compose를 재배포하는 중이에요' : undefined)
+  const offOf = (container: Container): string | undefined => (!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : container.id === gone?.id ? '지금은 없는 컨테이너예요' : container.compose && redeploys?.[container.compose.project] === 'running' ? runs[runKey(server.id, container.compose.project)]?.fresh ? 'compose를 띄우는 중이에요' : 'compose를 재배포하는 중이에요' : undefined)
   const actsOf = (container: Container): ActsTarget => ({ serverId: server.id, container, all: containers ?? [], busy: busy?.[container.id], off: offOf(container) })
   const menu = (container: Container): MenuEntry[] => rowEntries(actsOf(container))
 
@@ -219,7 +223,7 @@ export function Containers({ server }: { server: Server }) {
     const differs = stack.differs && !stack.inexact
     if (!known && !status && !differs) return undefined
     const off = differs ? '서비스끼리 compose 파일이 달라요' : !connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : stack.containers.some((c) => busy?.[c.id]) ? '이 스택에 하는 중인 일이 있어요' : undefined
-    return { status, off, working: Boolean(working[runKey(server.id, project)]), ...((known || differs) && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
+    return { status, fresh: runs[runKey(server.id, project)]?.fresh, off, working: Boolean(working[runKey(server.id, project)]), ...((known || differs) && { onRedeploy: () => void redeploy(server.id, project, containers ?? []) }), onOpen: () => openResult(server.id, project) }
   }
   const common: ViewProps = { stacks, view: view ?? {}, now, stale, user: server.user, onPick, menu, compose }
 
@@ -276,11 +280,28 @@ export function Containers({ server }: { server: Server }) {
     )
   }
 
+  // [다시 켜기]를 닫으면 눌렀던 버튼으로
+  const reviveButton = useRef<HTMLButtonElement>(null)
+  const wasReviving = useRef(reviving)
+  useEffect(() => {
+    if (wasReviving.current && !reviving && !result && (!document.activeElement || document.activeElement === document.body)) reviveButton.current?.focus()
+    wasReviving.current = reviving
+  }, [reviving])
+  // 띄우면 결과가 앞에 온다
+  const revive = reviving && !result && view
+
   return (
     <div ref={(element) => {
       main.current = element
       root(element)
-    }} className="flex h-full min-w-0 flex-col" onKeyDown={onKeyDown}>
+    }} className="flex h-full min-w-0 flex-col" onKeyDown={revive ? undefined : onKeyDown}>
+      {revive ? (
+        <>
+          {containers && stale && <StaleLine server={server} view={view} offline={offline} mac={mac} />}
+          <Revive server={server} view={view} off={!connected ? '연결돼 있지 않아요' : problem ? '지금은 읽을 수 없어요' : undefined} />
+        </>
+      ) : (
+        <>
       <header className="flex min-h-13 flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line px-5 py-2">
         <h1 ref={title} tabIndex={-1} className="text-heading">컨테이너</h1>
         {containers && containers.length > 0 && (
@@ -307,14 +328,19 @@ export function Containers({ server }: { server: Server }) {
             {view.total}개 중 {containers.length}개만 보여요
           </span>
         )}
-        {layout && (
-          <div className="ml-auto">
-            <SegmentedControl label="보는 방식" value={layout} onValueChange={(next) => changeSettings(() => ({ containers: { view: next } }))} options={[...VIEWS]} />
-          </div>
-        )}
+        <div className="ml-auto flex items-center gap-2.5">
+          {containers && (
+            <Button ref={reviveButton} size="sm" disabled={stale} onClick={() => (hideResult(server.id), openRevive(server.id))}>
+              다시 켜기
+            </Button>
+          )}
+          {layout && <SegmentedControl label="보는 방식" value={layout} onValueChange={(next) => changeSettings(() => ({ containers: { view: next } }))} options={[...VIEWS]} />}
+        </div>
       </header>
       {containers && stale && <StaleLine server={server} view={view!} offline={offline} mac={mac} />}
       {body}
+        </>
+      )}
       <ConfirmChange partial={view?.total !== undefined} />
       <ConfirmRemove user={server.user} partial={view?.total !== undefined} />
       <ComposeConfirm user={server.user} />

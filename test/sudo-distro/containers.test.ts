@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import ssh2 from 'ssh2'
+import { composeFindScript, readFound } from '../../src/main/commands/containers/common/composeFind'
 import { containerListScript, containerStatsScript } from '../../src/main/commands/containers/common/list'
 import { dockerPlaces } from '../../src/main/commands/containers/places'
 import { runScript, type Script } from '../../src/main/commands/run'
@@ -793,4 +794,103 @@ test('비밀값: docker 그룹이면서 sudo 비밀번호가 있는 계정도 �
   assert.equal(admin.admin.remembered('a'), false)
   assert.ok(!JSON.stringify(admin.logged).includes(SUDO_PASSWORD))
   quiet(admin.logged, nopass.logged)
+})
+
+// 컨테이너가 없는 compose 파일 띄우기
+const UP = '/srv/idr-up'
+const upTarget = (dir: string) => ({ workingDir: dir, files: [`${dir}/compose.yml`], envFiles: [] as string[] })
+async function bringing(t: TestContext, user: string) {
+  const made = await ready(t, user)
+  if (user === 'idadmin') assert.equal((await made.reader.unlock(Buffer.from(SUDO_PASSWORD), () => true)).state, 'ok')
+  const watch = { compose: () => made.reader, serverKey: () => 'one', busyIn: () => false, mark: () => {}, view: () => ({ containers: [] }), reread: async () => true } as unknown as ContainersWatch
+  const redeploys = createRedeploys({ watch: () => watch, changed: () => {} })
+  /** 띄우고 끝날 때까지 */
+  const up = async (project: string, ticket: string): Promise<ComposeRun> => {
+    assert.deepEqual(await redeploys.start('a', project, ticket), { state: 'started' })
+    await untilTrue(() => redeploys.run('a', project)?.status !== 'running', 120_000)
+    const run = redeploys.run('a', project)!
+    console.log(user, JSON.stringify(run))
+    redeploys.dismiss('a', project)
+    return run
+  }
+  return { ...made, redeploys, up }
+}
+const ofProject = (project: string): string[] => docker('ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`).split('\n').filter(Boolean)
+
+/** named면 파일에 name을 적는다. 아니면 폴더 이름이 project */
+function upStack(dir: string, named?: string): void {
+  root(`mkdir -p ${dir} && chmod 755 ${UP} ${dir}`)
+  put(`${dir}/compose.yml`, `${named ? `name: ${named}\n` : ''}services:\n  web:\n    image: ${IMAGE}\n    command: sleep 900\n    labels: ['${LABEL}']\n    environment:\n      DB_PASSWORD: idr-secret-env\n`)
+  root(`chmod 644 ${dir}/compose.yml`)
+}
+
+function upClean(t: TestContext, ...projects: string[]): void {
+  t.after(() => {
+    for (const project of projects) {
+      const left = ofProject(project)
+      if (left.length) docker('rm', '-f', ...left)
+      try {
+        docker('network', 'rm', `${project}_default`)
+      } catch {
+        // 없는 것
+      }
+    }
+    root(`rm -rf ${UP}`)
+  })
+}
+
+for (const user of ['iddocker', 'idnopass', 'idadmin']) {
+  test(`${user}: 컨테이너가 없는 compose 파일을 띄운다. name이 있는 것과 없는 것, down 뒤에 다시`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    upClean(t, 'idrnamed', 'idrplain')
+    for (const [dir, name, project] of [[`${UP}/one`, 'idrnamed', 'idrnamed'], [`${UP}/idrplain`, undefined, 'idrplain']] as const) {
+      upStack(dir, name)
+      const { redeploys, up, logged } = await bringing(t, user)
+      for (let round = 0; round < 2; round++) {
+        const got = await redeploys.checkFile('a', upTarget(dir))
+        assert.ok(got.state === 'ok', `${user}: ${JSON.stringify(got)}`)
+        assert.deepEqual([got.plan.project, got.plan.fresh, got.plan.services], [project, true, [{ name: 'web', action: 'create' }]])
+        assert.equal((await up(project, got.plan.ticket)).status, 'done')
+        assert.equal(ofProject(project).length, 1)
+        root(`cd ${dir} && docker compose -p ${project} down 2>&1`)
+      }
+      assert.ok(!JSON.stringify(logged).includes('idr-secret-env'))
+    }
+    assert.equal(temps(), '')
+  })
+
+  test(`${user}: 남의 파일이나 폴더, 같은 이름의 다른 스택은 띄우지 않는다`, { skip: off }, async (t) => {
+    if (!composeV2()) return t.skip('compose v2가 없어요')
+    upClean(t, 'idrtaken')
+    const { redeploys, up } = await bringing(t, user)
+    upStack(`${UP}/a`, 'idrtaken')
+    upStack(`${UP}/b`, 'idrtaken')
+    // 남의 파일, 남의 폴더
+    root(`chown idplain ${UP}/a/compose.yml`)
+    assert.deepEqual(await redeploys.checkFile('a', upTarget(`${UP}/a`)), { state: 'refused', why: 'owner', file: `${UP}/a/compose.yml` })
+    root(`chown root ${UP}/a/compose.yml && chown idplain ${UP}/a`)
+    assert.deepEqual(await redeploys.checkFile('a', upTarget(`${UP}/a`)), { state: 'refused', why: 'owner', file: `${UP}/a`, folder: true })
+    root(`chown root ${UP}/a`)
+    assert.equal(ofProject('idrtaken').length, 0)
+
+    const first = await redeploys.checkFile('a', upTarget(`${UP}/a`))
+    assert.ok(first.state === 'ok', JSON.stringify(first))
+    // 확인한 뒤에 다른 파일의 같은 이름이 생긴다
+    root(`cd ${UP}/b && docker compose up -d 2>&1`)
+    const theirs = ofProject('idrtaken')
+    assert.equal((await up('idrtaken', first.plan.ticket)).status, 'failed')
+    assert.deepEqual(ofProject('idrtaken'), theirs)
+    assert.deepEqual(await redeploys.checkFile('a', upTarget(`${UP}/a`)), { state: 'refused', why: 'taken' })
+  })
+}
+
+// 배포판마다의 find로(alpine은 busybox)
+test('compose 파일 찾기: 깊이, 빼는 폴더, 바로 가기, 없는 파일', { skip: off }, async (t) => {
+  upClean(t)
+  for (const dir of ['app', 'a/b', 'a/b/c', 'node_modules/x', '.hidden']) root(`mkdir -p ${UP}/${dir} && touch ${UP}/${dir}/compose.yml`)
+  root(`touch ${UP}/app/compose.override.yml && ln -s compose.yml ${UP}/app/docker-compose.yml && chmod -R 755 ${UP}`)
+  const { reader } = await bringing(t, 'iddocker')
+  const answer = await reader.find(composeFindScript({ roots: [{ path: UP, depth: 3 }], skipHome: [] }, [`${UP}/gone/compose.yml`, `${UP}/app/compose.yml`]))
+  const found = readFound(answer!)!
+  assert.deepEqual([[...found.files].sort(), found.more, found.missing], [[`${UP}/a/b/compose.yml`, `${UP}/app/compose.override.yml`, `${UP}/app/compose.yml`], false, [0]])
 })

@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import { openTab } from '../../stores/ui'
 import { hideResult } from './compose'
+import { closeRevive } from './reviveOpen'
 import type { Picked } from './rules'
 
 export type DetailTab = 'logs' | 'info' | 'env'
@@ -36,13 +37,19 @@ export function markRemoval(serverId: string, containerId: string, removal: Remo
 
 /** 개요의 카드에서 누른 것: 컨테이너 탭을 그것을 고른 채 연다 */
 export function openContainer(serverId: string, picked?: Picked): void {
-  if (picked) pick(serverId, picked)
+  if (picked) {
+    // 보던 결과나 [다시 켜기]가 상세를 가리지 않게
+    pick(serverId, picked)
+    hideResult(serverId)
+    closeRevive(serverId)
+  }
   openTab(serverId, 'containers')
 }
 
-/** 개요의 카드 머리: 전에 고른 것과 보던 재배포 결과를 닫고 목록을 연다 */
+/** 개요의 카드 머리: 전에 고른 것과 보던 결과·[다시 켜기]를 닫고 목록을 연다 */
 export function openContainerList(serverId: string): void {
   pick(serverId, undefined)
   hideResult(serverId)
+  closeRevive(serverId)
   openTab(serverId, 'containers')
 }
