@@ -8,7 +8,7 @@ import { Tip } from '../../components/ui/Tip'
 import type { MenuEntry } from '../../components/ui/menuEntries'
 import type { ComposeStatus, Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
-import { ChevronDown, Ellipsis, LoaderCircle } from 'lucide-react'
+import { ChevronDown, CircleX, Ellipsis, LoaderCircle, ScrollText, TriangleAlert } from 'lucide-react'
 import { verbOf } from './compose'
 import { Dot, Name, OneOff, Ports, State } from './parts'
 import { Mid } from '../../components/ui/Mid'
@@ -48,17 +48,20 @@ export interface ViewProps {
 }
 
 /** bare는 판의 영역 머리: 파일 경로 없이, 좁으면 이름을 줄인다 */
-export function StackHead({ stack, user, count, compose, bare }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose; bare?: boolean }) {
+export function StackHead({ stack, user, count, compose, bare, narrow }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose; bare?: boolean; /** 판의 한 줄 폭: 이름이 보이게 단추를 줄인다 */ narrow?: boolean }) {
   const file = stack.files[0]
   const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
+  const result = compose?.status && (compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`)
+  const resultClass = cx(bare && 'nodrag', compose?.status === 'failed' ? 'text-danger' : compose?.status === 'unknown' && 'text-warning')
+  const Result = compose?.status === 'running' ? LoaderCircle : compose?.status === 'failed' ? CircleX : compose?.status === 'unknown' ? TriangleAlert : ScrollText
   const redeploy = (
     <>
         {compose?.onRedeploy && compose.status !== 'running' && (
-          <Tip text={compose.off}>
+          <Tip text={compose.off ?? (narrow ? 'compose 재배포' : undefined)}>
             {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
             <span tabIndex={compose.off ? 0 : undefined} className="flex flex-none">
-              <Button size="sm" variant={bare ? 'ghost' : undefined} data-redeploy={stack.project} disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
-                compose 재배포
+              <Button size="sm" variant={bare ? 'ghost' : undefined} aria-label={narrow ? 'compose 재배포' : undefined} data-redeploy={stack.project} disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
+                {narrow ? '재배포' : 'compose 재배포'}
               </Button>
             </span>
           </Tip>
@@ -70,8 +73,14 @@ export function StackHead({ stack, user, count, compose, bare }: { stack: Stack;
   )
   return (
     <>
-      <h2 className={cx('flex min-w-0 text-body font-bold', bare ? 'flex-1' : 'max-w-[60%] flex-none')}>
-        <Mid title={revealed(stack.title)} text={revealed(stack.title)} />
+      <h2 className={cx('flex text-body font-bold', bare ? 'min-w-[8ch] flex-1' : 'max-w-[60%] min-w-0 flex-none')}>
+        {narrow ? (
+          <span title={revealed(stack.title)} className="min-w-0 truncate">
+            {revealed(stack.title)}
+          </span>
+        ) : (
+          <Mid title={revealed(stack.title)} text={revealed(stack.title)} />
+        )}
       </h2>
       {count && <span className="flex-none text-small text-ink-muted tabular-nums">{stack.containers.length}개</span>}
       {!bare && (
@@ -79,11 +88,14 @@ export function StackHead({ stack, user, count, compose, bare }: { stack: Stack;
           {path}
         </span>
       )}
-      {compose?.status && (
-        <Button size="sm" variant="ghost" className={cx(bare && 'nodrag', compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' && 'text-warning')} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
-          {compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`}
-        </Button>
-      )}
+      {compose && result &&
+        (narrow ? (
+          <IconButton label={result} size="sm" className={cx('flex-none', resultClass)} icon={<Result aria-hidden="true" className={cx(compose.status === 'running' && 'motion-safe:animate-spin')} />} onClick={compose.onOpen} />
+        ) : (
+          <Button size="sm" variant="ghost" className={resultClass} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
+            {result}
+          </Button>
+        ))}
       {bare ? (
         <span className="board-act nodrag" data-busy={compose?.working || undefined}>
           {redeploy}

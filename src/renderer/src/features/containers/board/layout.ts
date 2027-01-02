@@ -18,7 +18,8 @@ export type Places = BoardPlaces
 export const GRID = 4
 export const CARD = { w: 180, h: 48 }
 export const HUB = { w: 180, h: 32, outsideW: 112, outsideH: 48 }
-export const AREA = { pad: 12, head: 32, minW: 204 }
+/** roomyHead보다 좁은 영역의 머리는 단추를 줄여 이름 자리를 남긴다 */
+export const AREA = { pad: 12, head: 32, minW: 204, roomyHead: 320 }
 const GAP = { col: 40, row: 12, block: 20, column: 40, external: 60 }
 
 export interface Layout {

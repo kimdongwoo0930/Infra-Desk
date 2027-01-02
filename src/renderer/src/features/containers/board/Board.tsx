@@ -222,7 +222,7 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     const active = over === area.key || (selected !== undefined && area.cards.includes(selected))
     const headClass = [className, active && 'shown'].filter(Boolean).join(' ')
     const shown = JSON.stringify([stack.title, stack.files, stack.containers.map((c) => c.id), head?.status, head?.fresh, head?.off, head?.working, Boolean(head?.onRedeploy), Boolean(head?.onChoose), shape])
-    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: AREA.head }, { area: area.key, shown }, { draggable: true, ...(headClass && { className: headClass }) }))
+    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: AREA.head }, { area: area.key, narrow: rect.w < AREA.roomyHead, shown }, { draggable: true, ...(headClass && { className: headClass }) }))
     for (const key of area.cards) {
       const container = containerOf(key)!
       const busy = view.busy?.[container.id]

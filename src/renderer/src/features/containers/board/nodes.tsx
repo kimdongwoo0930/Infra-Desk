@@ -31,7 +31,7 @@ export const Asks = createContext<RefObject<BoardAsks> | null>(null)
 export type CardData = { key: string; id: string; line: CardLine; name: string; picked: boolean; stale: boolean; busy: ContainerBusy | undefined; stopped: boolean; /** 메뉴와 점이 달라지는 것 */ shown: string }
 export type CardNode = Node<CardData, 'card'>
 export type AreaNode = Node<{ picked?: undefined }, 'area'>
-export type HeadNode = Node<{ area: string; shown: string }, 'head'>
+export type HeadNode = Node<{ area: string; narrow: boolean; shown: string }, 'head'>
 export type HubNode = Node<{ key: string; kind: 'external' | 'network' | 'volume'; label: string; title?: string; picked: boolean }, 'hub'>
 export type BoardNode = CardNode | AreaNode | HeadNode | HubNode
 
@@ -104,8 +104,8 @@ function Head({ data }: NodeProps<HeadNode>) {
   const found = asks.current.compose(data.area)
   if (!found) return null
   return (
-    <div className="board-head flex h-full w-full cursor-grab items-center gap-2 px-3">
-      <StackHead stack={found.stack} user={asks.current.user} compose={found.compose} bare />
+    <div className={cx('board-head flex h-full w-full cursor-grab items-center pl-3', data.narrow ? 'gap-1 pr-1' : 'gap-2 pr-3')}>
+      <StackHead stack={found.stack} user={asks.current.user} compose={found.compose} bare narrow={data.narrow} />
     </div>
   )
 }
