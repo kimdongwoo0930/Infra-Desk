@@ -1,6 +1,6 @@
 // compose 재배포 하나하나. 누를 때 라벨을 다시 읽어 확인하고(check), 확인한 그대로를 돌리고(start), 결과를 닫을
 // 때까지 갖는다. project마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다. Electron을 가져오지 않는다
-import type { ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted, Resumed } from '../../shared/models/containers'
+import type { ComposeChanges, ComposeCheck, ComposeRefusal, ComposeRun, ComposeService, ComposeStarted, Resumed } from '../../shared/models/containers'
 import { NO_OPTIONS, withOptions, type UpOptions } from '../../shared/rules/upOptions'
 import { BASE_NAMES, OVERRIDE_NAMES } from '../../shared/rules/composeNames'
 import { composeTargets, PROJECT, type ComposeStack } from '../commands/containers/common/compose'
@@ -11,6 +11,7 @@ import { collect, createDetached, realClock, type Collector, type JobClock } fro
 import { troubleOf } from './troubles'
 import { commandOf, readChecked, readHashes, readInspect, readNamed, readOverride, servicesOf, type ComposeContainer } from './composePlan'
 import type { ContainerReader } from './reader'
+import type { Container } from '../../shared/models/containers'
 import { dirOf, type ReviveEntry } from './reviveList'
 import type { ContainersWatch } from './watch'
 
@@ -68,6 +69,33 @@ export interface ComposeFileTarget extends ReviveEntry {
 }
 
 const REMADE: readonly ComposeService['action'][] = ['config', 'image', 'create', 'start', 'newer']
+
+type Before = Map<string, Map<string, { image?: string; running: boolean }>>
+
+/** 그 스택의 서비스마다 컨테이너 번호와 이미지 번호 */
+function byService(containers: readonly Container[], project: string): Before {
+  const out: Before = new Map()
+  for (const c of containers) {
+    if (c.compose?.project !== project || c.compose.oneoff) continue
+    const mine = out.get(c.compose.service) ?? new Map()
+    out.set(c.compose.service, mine.set(c.id, { image: c.imageId, running: c.state === 'running' }))
+  }
+  return out
+}
+
+/** 시작할 때와 끝난 뒤를 견준다. docker의 출력은 읽지 않는다 */
+export function changesOf(before: Before, after: Before): ComposeChanges {
+  const changes: ComposeChanges = { remade: [], created: [], started: [] }
+  for (const [service, now] of after) {
+    const was = before.get(service)
+    if (!was) changes.created.push(service)
+    else if ([...was].some(([id, one]) => now.get(id)?.image !== one.image || !now.has(id))) changes.remade.push(service)
+    else if (now.size > was.size) changes.created.push(service)
+    else if ([...now].some(([id, one]) => one.running && !was.get(id)!.running)) changes.started.push(service)
+  }
+  for (const names of Object.values(changes)) names.sort()
+  return changes
+}
 
 export function createRedeploys({ watch, changed, clock = realClock }: RedeploysOptions) {
   const plans = new Map<string, Planned>()
@@ -193,7 +221,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     return typeof answer === 'string' && readHashes(answer)?.lines?.join('\n') === plan.expected
   }
 
-  async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, root: boolean, began: number, push: Collector['push']): Promise<void> {
+  async function finish(id: string, key: string, plan: Planned, run: ComposeRun, end: ComposeEnd | undefined, root: boolean, began: number, push: Collector['push'], before: Before | undefined): Promise<void> {
     delete run.lost
     // 까닭을 먼저 정한다: 끝난 상태가 까닭 없이 보이지 않게
     if (end && 'word' in end) run.message = end.word === 'changed' && (await unchanged(id, plan).catch(() => false)) ? ROOT_DIFFERS : stopped(end.word, Boolean(plan.stack.owned))
@@ -203,8 +231,11 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
       const trouble = troubleOf(run.lines, root)
       if (trouble) run.message = trouble
     }
-    run.status = !end || 'unseen' in end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
+    const status = !end || 'unseen' in end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
     run.ms = Math.round(clock.mono() - began)
+    // 끝났다고 알릴 때 무엇이 바뀌었는지도 같이
+    if (status === 'done' && before && (await watch()?.reread(id).catch(() => false))) run.changes = changesOf(before, byService(watch()!.view(id).containers ?? [], run.project))
+    run.status = status
     push()
     const found = watch()
     // 닫아서 지운 것이 아니면
@@ -242,8 +273,11 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     const run: ComposeRun = { project, ...(plan.stack.owned && { fresh: true as const }), status: 'running', startedAt: clock.now(), command: commandOf(plan.stack, options), services, lines: [], dropped: 0 }
     const tell = (): void => changed(id, { ...run, lines: [...run.lines] })
     const out = collect(run, tell, clock)
-    const began = clock.mono()
     try {
+      // 무엇이 바뀌었는지 견줄 지금의 목록
+      const listed = (await found.reread(id)) ? byService(found.view(id).containers ?? [], project) : undefined
+      run.startedAt = clock.now()
+      const began = clock.mono()
       const got = await reader.composeUp({ stack: plan.stack, home: plan.home, options, ...(plan.expected !== undefined && { expected: plan.expected }) }, out.data)
       if (got.state !== 'started') {
         found.mark(id, project, before?.status)
@@ -267,7 +301,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
             else delete run.lost
             tell()
           },
-          finish: (end, root) => void finish(id, key, plan, run, end, root, began, tell).catch(() => {})
+          finish: (end, root) => void finish(id, key, plan, run, end, root, began, tell, listed).catch(() => {})
         },
         got,
         out

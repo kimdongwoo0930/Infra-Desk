@@ -81,7 +81,7 @@ export async function proxy(t: TestContext, port: number) {
   }
 }
 
-export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs' | 'agentWindowMs' | 'resumed' | 'listChanged' | 'dropped' | 'loginChanged'>> {
+export interface SetupOptions extends Partial<Pick<PoolOptions, 'maxConnecting' | 'stableMs' | 'enabled' | 'lostMs' | 'quickDropMs' | 'wokeMs' | 'isOnline' | 'networkKey' | 'addressMinMs' | 'probeMs' | 'pollMs' | 'agentWindowMs' | 'resumed' | 'listChanged' | 'dropped' | 'loginChanged' | 'connected' | 'statusesChanged' | 'infosChanged'>> {
   agentSocket?: () => string | undefined
   knownHosts?: string
   keepalive?: { intervalMs: number; countMax: number }
@@ -128,8 +128,12 @@ export function setup(t: TestContext, ports: number[], options: SetupOptions = {
     listChanged: options.listChanged,
     dropped: options.dropped,
     loginChanged: options.loginChanged,
-    statusesChanged: (all) => history.push(all),
-    infosChanged: () => {},
+    connected: options.connected,
+    statusesChanged: (all) => {
+      history.push(all)
+      options.statusesChanged?.(all)
+    },
+    infosChanged: (all) => options.infosChanged?.(all),
     dataChanged: () => {}
   })
   const deps: CheckDeps = {

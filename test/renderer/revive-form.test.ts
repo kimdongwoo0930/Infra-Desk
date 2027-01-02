@@ -127,3 +127,18 @@ test('한 줄 칸에 여러 줄을 붙이면 넣지 않았다고 한다', async 
   assert.equal(now().errors['env.0'], '여러 줄 값은 넣을 수 없어요')
   assert.equal(now().spec.env[0].value, 'pw-zz')
 })
+
+test('띄우려는 사이 이미지가 사라졌으면 값을 둔 채 이미지 줄에 받기가 나오게 한다', async () => {
+  await filled()
+  const api = (globalThis as { idrApi?: any }).idrApi.containers
+  const read = api.reviveForm
+  api.reviveForm = async () => ({ state: 'ok', draft: { ...draft, check: { imageMissing: true, volumes: {}, folders: {} } } })
+  answers.splice(0, 9, { state: 'failed', message: '이미지가 서버에 없어요', imageMissing: true })
+  await form.submitForm('a', () => {})
+  await tick()
+  api.reviveForm = read
+  assert.equal(now().draft.check.imageMissing, true)
+  assert.equal(now().message, undefined, '아래 단추 옆에는 적지 않는다')
+  assert.equal(now().spec.env[0].value, 'pw-zz')
+  assert.equal(now().sending, false)
+})

@@ -172,6 +172,12 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       follow(key, job, got, out, true)
       return { state: 'started' }
     }
+    // 해 보는 동안 연결이 새로 붙었으면 그 소식은 지나갔다. 간격을 기다리지 않고 바로
+    const now = watch()?.compose(job.serverId, true)
+    if (got.state === 'failed' && now && now !== reader) {
+      one.tried = reader
+      return attempt(key, passive)
+    }
     if (got.state === 'failed') {
       one.tried = reader
       // 서버가 결과를 두는 시간이 지났으면 더 해도 알 수 없다

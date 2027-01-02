@@ -1,8 +1,9 @@
 // 이미지 받기 하나하나. 서버·이름마다 한 번에 하나. 탭 이동, 잠금, 창 새로 고침으로 그만두지 않는다
 import type { PullRun, PullStarted, Resumed } from '../../shared/models/containers'
-import { IMAGE_REF } from '../../shared/rules/imageRef'
-import { collect, createDetached, realClock, type JobClock, type Lines } from './detached'
+import { fullImageName, IMAGE_REF } from '../../shared/rules/imageRef'
+import { collect, createDetached, realClock, type Job, type JobClock, type Lines } from './detached'
 import { troubleOf } from './troubles'
+import type { ContainerReader } from './reader'
 import type { ContainersWatch } from './watch'
 
 export interface PullsOptions {
@@ -13,6 +14,14 @@ export interface PullsOptions {
 
 const UNSEEN = '끝났는지 몰라요. 이미지 목록에서 확인해 주세요'
 const WORDS: Record<string, string> = { untrusted: '이 서버의 docker는 관리자 권한으로 부를 수 없어요', notemp: '서버에 임시 파일을 만들지 못했어요' }
+
+/** 서버에서 그 이름이 가리키는 이미지의 번호. 없으면 '', 읽지 못했으면 undefined */
+async function imageOf(reader: ContainerReader | undefined, image: string): Promise<string | undefined> {
+  const got = await reader?.images().catch(() => undefined)
+  if (!got) return undefined
+  const found = got.images.find((one) => one.names.some((name) => fullImageName(name) === fullImageName(image)))
+  return found?.id ?? (got.more ? undefined : '')
+}
 
 export function createPulls({ watch, changed, clock = realClock }: PullsOptions) {
   const runs = new Map<string, { run: PullRun; server: string }>()
@@ -36,7 +45,9 @@ export function createPulls({ watch, changed, clock = realClock }: PullsOptions)
       changed(id, { ...run })
     }
     const out = collect(into, tell, clock)
+    let before: string | undefined
     try {
+      before = await imageOf(reader, image)
       const got = await reader.pull(image, out.data)
       if (got.state !== 'started') return got
       runs.set(key, { run, server })
@@ -53,13 +64,7 @@ export function createPulls({ watch, changed, clock = realClock }: PullsOptions)
             else delete run.lost
             tell()
           },
-          finish(end, root) {
-            delete run.lost
-            run.status = !end || 'unseen' in end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
-            const message = run.status === 'unknown' ? UNSEEN : end && 'word' in end ? (WORDS[end.word] ?? '받지 못했어요') : run.status === 'failed' ? (troubleOf(into.lines, root) ?? into.lines.at(-1) ?? '받지 못했어요') : undefined
-            if (message !== undefined) run.message = message
-            tell()
-          }
+          finish: (end, root) => void finish(end, root).catch(() => {})
         },
         got,
         out
@@ -69,6 +74,19 @@ export function createPulls({ watch, changed, clock = realClock }: PullsOptions)
       return { state: 'failed' }
     } finally {
       starting.delete(key)
+    }
+
+    async function finish(end: Parameters<Job['finish']>[0], root: boolean): Promise<void> {
+      delete run.lost
+      const status = !end || 'unseen' in end ? 'unknown' : 'code' in end && end.code === 0 ? 'done' : 'failed'
+      if (status === 'done' && before !== undefined) {
+        const after = await imageOf(watch()?.compose(id, true), image)
+        if (after) run.same = after === before
+      }
+      run.status = status
+      const message = run.status === 'unknown' ? UNSEEN : end && 'word' in end ? (WORDS[end.word] ?? '받지 못했어요') : run.status === 'failed' ? (troubleOf(into.lines, root) ?? into.lines.at(-1) ?? '받지 못했어요') : undefined
+      if (message !== undefined) run.message = message
+      tell()
     }
   }
 

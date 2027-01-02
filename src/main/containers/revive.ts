@@ -1,5 +1,6 @@
 // [다시 켜기]: 서버에서 compose 파일을 찾고 기억한 것과 합쳐 목록을 만든다. 화면에는 줄마다 번호를 주고,
 // 띄울 때는 그 번호의 파일로 한다(target). 찾는 것은 화면이 시킬 때만, 한 서버에 한 번에 하나. Electron을 가져오지 않는다
+import { fullImageName } from '../../shared/rules/imageRef'
 import type { ImageList, ReviveList, RunOpened, RunResult, RunSpec } from '../../shared/models/containers'
 import { IMAGE_REF } from '../../shared/rules/imageRef'
 import { checkRun, runLine, usedEnv } from '../../shared/rules/runSpec'
@@ -78,7 +79,9 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
       image.names.map((name) => {
         const at = numberOf(mine, `image:${name}`)
         mine.images.set(at, { name, image })
-        return { at, name, size: image.size, ...(image.createdAt !== undefined && { createdAt: image.createdAt }), usedBy: containers.filter((one) => one.imageId === image.id).map((one) => one.name) }
+        // 같은 이름의 새것을 받으면 돌던 것은 옛 이미지에 남는다
+        const stale = containers.filter((one) => one.imageId !== undefined && one.imageId !== image.id && (one.state === 'running' || one.state === 'restarting' || one.state === 'paused') && fullImageName(one.image) === fullImageName(name))
+        return { at, name, size: image.size, ...(image.createdAt !== undefined && { createdAt: image.createdAt }), usedBy: containers.filter((one) => one.imageId === image.id).map((one) => one.name), ...(stale.length && { stale: stale.map((one) => ({ name: one.name, ...(one.compose && { compose: true as const }) })) }) }
       })
     )
     return { state: 'ok', images, unnamed: got.images.filter((image) => image.names.length === 0).length, ...(got.more && { more: true as const }) }

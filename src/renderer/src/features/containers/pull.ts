@@ -36,7 +36,9 @@ function receive(serverId: string, run: PullRun): void {
   void loadImages(serverId)
   void recheckForm(serverId, run.image).then((seen) => {
     if (seen) return
-    if (run.status === 'done') notify({ tag: `pull:${pullKey(serverId, run.image)}`, tone: 'success', title: `${noticeName(run.image)} 이미지를 받았어요` })
+    const name = noticeName(run.image)
+    const title = run.same === true ? `${name} 이미지는 이미 최신이에요` : run.same === false ? `${name}의 새 이미지를 받았어요` : `${name} 이미지를 받았어요`
+    if (run.status === 'done') notify({ tag: `pull:${pullKey(serverId, run.image)}`, tone: 'success', title })
     else failed(serverId, run.image, run.message)
   })
 }

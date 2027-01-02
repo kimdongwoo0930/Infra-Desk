@@ -10,7 +10,7 @@ import { IconButton } from '../../components/ui/IconButton'
 import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
 import { closeResult, resumeRedeploy, runKey, useCompose, verbOf } from './compose'
-import { composeDoing, composeSummary, composeUnseen, LOST_WORDS, runTime, tildeAll } from './rules'
+import { composeDoing, composeDone, composeUnseen, LOST_WORDS, runTime, tildeAll } from './rules'
 
 const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '' }
 
@@ -59,7 +59,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
   }, [run.lines.length, run.dropped])
   const took = runTime(run.ms ?? Math.max(0, now - run.startedAt), running)
   // 한 일은 끝난 뒤에만 말한다
-  const summary = run.status === 'done' ? composeSummary(run.services) : running ? composeDoing(run.services) : ''
+  const summary = run.status === 'done' ? composeDone(run) : running ? composeDoing(run.services) : ''
   return (
     <>
       <div className={cx('flex min-h-13 flex-none items-center gap-2 border-b border-line py-1.5', split ? 'pr-3 pl-5' : 'px-3')}>

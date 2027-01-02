@@ -217,6 +217,8 @@ export type Lost = 'waiting' | 'password'
 
 /** 이미지 받기 하나. 앱이 켜진 동안 main이 갖는다 */
 export interface PullRun {
+  /** 받기 전과 뒤의 이미지가 같은지. 읽지 못했으면 없다 */
+  same?: boolean
   /** 받는 이름 */
   image: string
   status: ComposeStatus
@@ -233,7 +235,16 @@ export type PullStarted = ComposeStarted
 export type Resumed = { state: 'started' } | { state: 'password' } | { state: 'failed' }
 
 /** 재배포 하나. 결과를 닫을 때까지 main이 갖는다 */
+/** 끝난 뒤의 목록이 시작할 때와 달라진 서비스 */
+export interface ComposeChanges {
+  remade: string[]
+  created: string[]
+  started: string[]
+}
+
 export interface ComposeRun {
+  /** 잘 끝난 뒤에 다시 읽은 목록과 견준 것. 읽지 못했으면 없다 */
+  changes?: ComposeChanges
   project: string
   /** 컨테이너가 없는 것을 띄운 것 */
   fresh?: true
@@ -410,6 +421,8 @@ export interface ImageRow {
   createdAt?: number
   /** 이 이미지로 만든 컨테이너의 이름 */
   usedBy: string[]
+  /** 이 이름으로 만들었지만 옛 이미지로 도는 것 */
+  stale?: { name: string; compose?: true }[]
 }
 
 export interface ImageList {
@@ -480,6 +493,7 @@ export type RunOpened = { state: 'ok'; draft: RunDraft } | { state: 'password' }
 export type RunResult =
   | { state: 'done' | 'exited'; id: string }
   /** errors: docker의 말에서 어느 칸인지 안 것 */
-  | { state: 'failed'; message?: string; errors?: Record<string, string> }
+  /** imageMissing: 확인한 뒤에 이미지가 지워졌다 */
+  | { state: 'failed'; message?: string; errors?: Record<string, string>; imageMissing?: true }
   | { state: 'unknown' | 'password' | 'busy' }
   | { state: 'invalid'; errors: Record<string, string> }

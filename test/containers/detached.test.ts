@@ -88,3 +88,18 @@ test('연결이 없는 동안의 다시 붙기도 서버가 결과를 두는 시
   await tick()
   assert.deepEqual([s.ends, s.attached.length], [['unknown'], 1])
 })
+
+test('해 보는 동안 연결이 새로 붙으면 간격을 기다리지 않고 바로 다시 해 본다', async () => {
+  const s = ready()
+  await tick()
+  const second = s.reader()
+  const first = s.live.reader!
+  const attach = first.attach
+  first.attach = async () => {
+    s.live.reader = second
+    return attach()
+  }
+  s.detached.sync()
+  await tick()
+  assert.deepEqual(s.attached, [first, second])
+})

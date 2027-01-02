@@ -221,6 +221,13 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
   const here = formOf(serverId)
   const mine = here?.id === form.id ? here : undefined
   const tag = `run:${serverId}\n${name}`
+  // 확인한 뒤에 이미지가 지워졌다: 말은 이미지 줄에, [이미지 받기]가 나오게. 적은 값은 그대로
+  if (got.state === 'failed' && got.imageMissing && mine) {
+    setForm(serverId, { ...mine, sending: false, message: undefined, errors: {}, draft: { ...mine.draft, check: { ...mine.draft.check, imageMissing: true } } })
+    if (!watching(serverId)) notify({ tag, tone: 'warning', title: `${noticeName(name)} 컨테이너를 띄우지 못했어요`, body: '이미지가 서버에 없어요' })
+    void recheckForm(serverId, mine.draft.image)
+    return
+  }
   if (got.state === 'exited') {
     const id = got.id
     // 칸을 두고 값도 둔다: 로그를 보고 돌아와 고쳐 다시 띄운다

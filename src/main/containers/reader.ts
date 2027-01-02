@@ -740,7 +740,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const known = runTrouble(said, run.spec)
       const why = known ? known.words : saidOf(said.split('\n'))
       const message = [why, got.left && `만들다 만 컨테이너 ${run.spec.name}이(가) 남았어요`].filter(Boolean).join('\n')
-      return { state: 'failed', ...(message && { message }), ...(known?.field && { errors: { [known.field]: known.words } }) }
+      return { state: 'failed', ...(message && { message }), ...(known?.field && { errors: { [known.field]: known.words } }), ...(known?.imageMissing && { imageMissing: true }) }
     },
 
     /** compose 파일을 찾는 글. 늘 로그인한 계정의 권한으로(관리자 통로로 보내지 않는다) */

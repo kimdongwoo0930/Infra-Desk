@@ -8,7 +8,7 @@ const TROUBLES: readonly [RegExp, string][] = [
 ]
 
 /** [띄우기]가 안 된 docker의 말에서 어느 칸인지. field가 없으면 칸이 아닌 것 */
-export function runTrouble(said: string, { ports, mounts }: Pick<RunSpec, 'ports' | 'mounts'>): { field?: string; words: string } | undefined {
+export function runTrouble(said: string, { ports, mounts }: Pick<RunSpec, 'ports' | 'mounts'>): { field?: string; imageMissing?: true; words: string } | undefined {
   const path = /bind source path does not exist: ([^\n]*)/.exec(said)?.[1]?.trim()
   if (path !== undefined) {
     const exact = mounts.findIndex((one) => one.source === path)
@@ -17,7 +17,7 @@ export function runTrouble(said: string, { ports, mounts }: Pick<RunSpec, 'ports
   }
   if (/container name [^\n]*is already in use/i.test(said)) return { field: 'name', words: '같은 이름의 컨테이너가 있어요' }
   if (/network \S+ not found/i.test(said)) return { field: 'network', words: '서버에 없는 네트워크예요' }
-  if (/No such image|Unable to find image/i.test(said)) return { words: '이미지가 서버에 없어요' }
+  if (/No such image|Unable to find image/i.test(said)) return { imageMissing: true, words: '이미지가 서버에 없어요' }
   if (/already allocated|already in use/i.test(said)) {
     const port = /(?:Bind for|listen (?:tcp|udp)[46]?|host port(?: for)?) (?:\[[^\]]*\]|[0-9.]*):(\d{1,5})/i.exec(said)?.[1]
     const at = port === undefined ? -1 : ports.findIndex((one) => Number(one.host) === Number(port))

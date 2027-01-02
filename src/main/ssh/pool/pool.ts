@@ -516,6 +516,8 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     state.auto = state.keep = undefined
     const held: Held = hold(connection, (keyChanged, lasted, silent) => lost(id, state, held, keyChanged, lasted, silent))
     state.held = held
+    // 아래의 알림을 받는 쪽이 connection()을 바로 부른다. 앞의 끊긴 것을 주지 않게 먼저 바꾼다
+    state.connection = connection
     state.notes = notes
     state.graceUntil = undefined
     clearTimeout(state.steady)
@@ -528,7 +530,6 @@ export function createPool({ data, enabled, stepOptions, dataChanged, resumed, l
     }
     board.setInfo(id, info)
     show(id, state, { kind: 'connected', since: held.since })
-    state.connection = connection
     connected?.(id, connection)
     state.agentHeld = false
     // agent를 쓰지 않고 된 로그인(none 등)은 승인받은 것이 아니다

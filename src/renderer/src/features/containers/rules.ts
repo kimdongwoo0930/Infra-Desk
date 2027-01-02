@@ -1,6 +1,6 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import { revealed } from '../../../../shared/rules/text'
-import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec } from '../../../../shared/models/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec, ImageRow } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { dayMs, minuteMs } from '../../../../shared/config/time'
 import { envName } from '../../../../shared/rules/runSpec'
@@ -359,6 +359,16 @@ export function composeSummary(services: readonly ComposeService[]): string {
   return [...said].map(([label, names]) => `${someNames(names)} ${label}`).join(' · ')
 }
 
+/** 끝난 뒤의 말. 목록을 견주지 못했으면 미리 본 것 가운데 확실한 것만 */
+export function composeDone({ changes, services }: Pick<ComposeRun, 'changes' | 'services'>): string {
+  if (!changes) return composeSummary(services)
+  const said = ([['remade', '다시 만듦'], ['created', '새로 만듦'], ['started', '시작함']] as const).flatMap(([key, label]) => (changes[key].length ? [`${label}: ${someNames(changes[key])}`] : []))
+  return said.join(' · ') || '바뀐 것 없음'
+}
+
+/** '가' 앞의 말에 붙는 것 */
+export const subjectMark = (word: string): '이' | '가' => (objectMark(word) === '을' ? '이' : '가')
+
 /** 도는 동안의 말: 다시 만들거나 새로 만들거나 시작하는 것만 */
 export function composeDoing(services: readonly ComposeService[]): string {
   const doing = (actions: readonly ComposeService['action'][], verb: string): string[] => {
@@ -412,6 +422,14 @@ export function madeAgo(at: number, now: number): string {
 }
 
 export const usedByText = (names: readonly string[]): string => (names.length === 0 ? '쓰는 컨테이너 없음' : names.length === 1 ? names[0]! : `${names[0]} 외 ${names.length - 1}개`)
+
+export const staleText = (stale: NonNullable<ImageRow['stale']>): string => {
+  const name = stale.length === 1 ? stale[0]!.name : `${stale[0]!.name} 외 ${stale.length - 1}개`
+  return `${name}${subjectMark(name)} 옛 이미지로 돌아요`
+}
+
+export const staleTip = (stale: NonNullable<ImageRow['stale']>): string =>
+  [stale.some((one) => one.compose) && '재배포하면 새 이미지로 바뀌어요', stale.some((one) => !one.compose) && '지우고 다시 띄우면 새 이미지로 바뀌어요'].filter(Boolean).join('\n')
 
 export const LOST_WORDS = '연결이 끊겼어요. 다시 붙으면 이어서 보여요'
 

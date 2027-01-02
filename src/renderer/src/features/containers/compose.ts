@@ -12,7 +12,7 @@ import { docKey, useDocs } from '../editor/store'
 import { askContainers } from '../sudo/ask'
 import { closeRevive } from './reviveOpen'
 import { dialogName, noticeName } from '../../lib/midName'
-import { composeReads, composeSummary, redeployRisk, tilde, composeUnseen, objectMark } from './rules'
+import { composeReads, composeDone, redeployRisk, tilde, composeUnseen, objectMark } from './rules'
 
 /** 하려는 일의 말. 컨테이너가 없는 것은 띄우기 */
 export const verbOf = (fresh: boolean | undefined) =>
@@ -119,7 +119,7 @@ function receive(serverId: string, run: ComposeRun): void {
     notify({ tag, tone: 'warning', title: `${revealed(run.exited.join(', '))} 서비스가 시작하자마자 꺼졌어요`, actions: [showResult(serverId, run.project)] })
   } else if (before && before.status !== 'running') return
   else if (run.status === 'done') {
-    notify({ tag, tone: 'success', title: `${stackName(run.project)} 스택을 ${verb.done}`, body: [composeSummary(run.services), server?.name].filter(Boolean).join(' · ') })
+    notify({ tag, tone: 'success', title: `${stackName(run.project)} 스택을 ${verb.done}`, body: [composeDone(run), server?.name].filter(Boolean).join(' · ') })
   } else if (run.status === 'failed') {
     notify({ tag, tone: 'warning', title: `${stackName(run.project)} 스택을 ${verb.failed}`, actions: [showResult(serverId, run.project)] })
   } else {
