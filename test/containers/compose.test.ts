@@ -143,6 +143,8 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.match(env, /^LC_ALL=C$/m)
     assert.doesNotMatch(env, /^(?:SSH_|COMPOSE_|DOCKER_HOST)/m)
     assert.equal(/^DOCKER_CONFIG=\/var\/empty\/infradesk-none$/m.test(env), denied)
+    // root의 빌드가 부르는 git은 내 계정의 설정을 읽지 않는다
+    for (const word of [/^GIT_CONFIG_GLOBAL=\/dev\/null$/m, /^GIT_CONFIG_NOSYSTEM=1$/m, /^BUILDX_GIT_INFO=0$/m]) assert.equal(word.test(env), denied)
   })
 }
 

@@ -103,3 +103,17 @@ test('해 보는 동안 연결이 새로 붙으면 간격을 기다리지 않고
   await tick()
   assert.deepEqual(s.attached, [first, second])
 })
+
+for (const root of [false, true])
+  test(`${root ? 'root: ' : ''}붙자마자 새 출력 없이 또 끊기는 것이 되풀이되면 그만한다`, async () => {
+    const s = ready(root)
+    await tick()
+    let times = 0
+    s.live.reader!.attach = (async () => (times++, { state: 'started', done: Promise.resolve(undefined), place: () => ({ dir: '/tmp/infradesk-pull.abcd', root }) })) as never
+    for (let i = 0; i < containerReattachTries * 3; i++) await s.pass()
+    assert.equal(times, containerReattachTries)
+    assert.equal(s.lost.at(-1), 'password')
+    s.detached.sync()
+    await tick()
+    assert.equal(times, containerReattachTries)
+  })

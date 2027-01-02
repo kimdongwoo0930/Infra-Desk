@@ -214,7 +214,8 @@ export function cleanWords(places: DockerPlaces): string[] {
     'pth=/usr/bin:/bin:/usr/sbin:/sbin',
     `[ -n "$root" ] || pth="$pth"${more}`,
     `set -- env -i "HOME=$home" "USER=$u" "LOGNAME=$u" "PATH=$pth" LC_ALL=C ${keep}`,
-    '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none',
+    // root로 빌드할 때 buildx가 부르는 git이 HOME(내 계정의 것)의 설정을 따르지 않게
+    '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 BUILDX_GIT_INFO=0',
     'set -- "$@" "$d" -H "$h"'
   ]
 }

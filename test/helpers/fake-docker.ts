@@ -88,6 +88,8 @@ case $1 in
         echo "k0 $(cat "$box/rev-cmd" 2>/dev/null)"; for k in 1 2 3 4; do echo "k$k \"\""; done
         sed 's/^/E/' "$box/rev-cenv"; exit ;;
       *'--format x '*) has no-socket && { echo 'Cannot connect to the Docker daemon at unix:///x: connect: no such file or directory' >&2; exit 1; }; has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
+      *'--format {{.State.Status}} {{.State.StartedAt}} '*) if has state; then echo "$(cat "$box/state") $(cat "$box/started" 2>/dev/null || echo 2027-01-01T00:00:00Z)"; else exit 1; fi; exit ;;
+      *'--format {{.State.StartedAt}} '*) cat "$box/started" 2>/dev/null || echo 2027-01-01T00:00:00Z; exit ;;
       *'--format {{.State.Status}} '*) if has state; then cat "$box/state"; echo; else exit 1; fi; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;

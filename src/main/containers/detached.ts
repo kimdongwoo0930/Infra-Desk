@@ -107,14 +107,21 @@ interface Waiting {
 export function createDetached({ watch, clock = realClock }: { watch: () => Pick<ContainersWatch, 'compose' | 'serverKey'> | undefined; clock?: JobClock }) {
   const waiting = new Map<string, Waiting>()
 
-  function follow(key: string, job: Job, running: ComposeRunning, out: Collector, again: boolean): void {
+  /** prior는 다시 붙기 전까지 받은 줄 수와 그때까지 안 된 횟수 */
+  function follow(key: string, job: Job, running: ComposeRunning, out: Collector, again: boolean, prior?: { count: number; fails: number; lostAt: number; reader: object }): void {
     void running.done
       .then((end) => {
         const place = running.place()
         out.end()
         if (end === undefined && place) {
-          const one: Waiting = { job, place, fails: 0, lostAt: clock.now() }
+          // 붙었지만 새 출력도 끝도 없이 또 끊긴 것은 안 된 것으로 센다. 그러지 않으면 끝없이 붙는다(root면 sudo 기록도)
+          const idle = prior !== undefined && job.into.dropped + job.into.lines.length <= prior.count
+          const one: Waiting = { job, place, fails: idle ? prior.fails + 1 : 0, lostAt: idle ? prior.lostAt : clock.now(), ...(idle && { tried: prior.reader }) }
           waiting.set(key, one)
+          if (one.fails >= containerReattachTries) {
+            one.held = true
+            return job.lost('password')
+          }
           job.lost('waiting')
           return later(key, one)
         }
@@ -158,6 +165,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       return { state: 'failed' }
     }
     one.trying = true
+    const count = job.into.dropped + job.into.lines.length
     const out = collect(job.into, job.changed, clock, () => {
       job.into.lines.length = 0
       job.into.dropped = 0
@@ -169,7 +177,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       one.cancel?.()
       waiting.delete(key)
       job.lost(undefined)
-      follow(key, job, got, out, true)
+      follow(key, job, got, out, true, { count, fails: one.fails, lostAt: one.lostAt, reader })
       return { state: 'started' }
     }
     // 해 보는 동안 연결이 새로 붙었으면 그 소식은 지나갔다. 간격을 기다리지 않고 바로

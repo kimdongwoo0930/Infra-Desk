@@ -179,12 +179,15 @@ const busy = new Map<string, Map<string, ContainerChange | 'remove'>>()
 const gone = new Map<string, Set<string>>()
 
 const created = new Map<string, Container[]>()
+/** 띄웠는데 바로 꺼진 것 */
+const quick = new Set<string>()
 
 /** [띄우기]로 만든 것 */
 export function mockCreated(serverId: string, { id, name, crashed }: { id: string; name: string; crashed: boolean }): void {
   const at = Date.now()
   const one: Container = { id, name, image: 'louislam/uptime-kuma:1', state: crashed ? 'exited' : 'running', exitCode: crashed ? 1 : 0, oomKilled: false, createdAt: at, ...(crashed ? { finishedAt: at } : { startedAt: at }), restarts: 0, restartPolicy: 'no', hostNetwork: false, networks: ['bridge'], ports: [], mounts: [] }
   created.set(serverId, [...(created.get(serverId) ?? []), one])
+  if (crashed) quick.add(id)
 }
 
 export async function mockRemove(serverId: string, containerId: string, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
@@ -203,6 +206,7 @@ export async function mockRemove(serverId: string, containerId: string, send: ()
 export async function mockChange(serverId: string, containerId: string, change: ContainerChange, view: ContainersView, send: () => void, wait: () => Promise<unknown>): Promise<ChangeResult> {
   const doing = busy.get(serverId) ?? new Map<string, ContainerChange | 'remove'>()
   if (doing.has(containerId)) return { state: 'busy' }
+  if (change !== 'stop') quick.delete(containerId)
   busy.set(serverId, doing.set(containerId, change))
   send()
   await wait()
@@ -226,7 +230,8 @@ export function makeContainers(id: string, bornAt: number, readAt: number, unloc
   const view = kept.containers ? { ...kept, containers: kept.containers.map((c) => (c.compose && remade.has(`${id}\n${c.compose.project}`) ? { ...c, id: `f${c.id.slice(1)}` } : c)) } : kept
   const mine = changed.get(id)
   const doing = busy.get(id)
-  return { ...view, ...(mine && view.containers && { containers: view.containers.map((c) => ({ ...c, ...mine.get(c.id) })) }), ...(doing?.size && { busy: Object.fromEntries(doing) }) }
+  const replaceable = view.containers?.filter((c) => quick.has(c.id)).map((c) => c.id)
+  return { ...view, ...(replaceable?.length && { replaceable }), ...(mine && view.containers && { containers: view.containers.map((c) => ({ ...c, ...mine.get(c.id) })) }), ...(doing?.size && { busy: Object.fromEntries(doing) }) }
 }
 
 function read(id: string, bornAt: number, readAt: number, unlocked: boolean): ContainersView {

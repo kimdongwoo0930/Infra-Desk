@@ -194,7 +194,8 @@ function watching(serverId: string): boolean {
 }
 
 /** [띄우기]. 됐으면 새 컨테이너를 돌려주고, 아니면 칸에 까닭을 적는다 */
-export async function submitForm(serverId: string, shown: (id: string, name: string) => void): Promise<void> {
+export async function submitForm(serverId: string, shown: (id: string, name: string) => void, replace = true): Promise<void> {
+  // replace: 바로 꺼진 것을 아직 지우고 다시 띄울 수 있다
   const form = formOf(serverId)
   if (!form || form.sending) return
   const errors = checkRun(form.spec)
@@ -204,14 +205,14 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
   const { name } = form.spec
   let got: RunResult
   try {
-    got = await api.containers.reviveRun(serverId, at, sendable(form.spec), form.crashed !== undefined)
+    got = await api.containers.reviveRun(serverId, at, sendable(form.spec), replace && form.crashed !== undefined)
     if (got.state === 'password' && (await password(serverId, name))) {
       // 처음 보낸 것을 다시 쓰지 않는다: 그사이 잠겨 지운 값이 남아 있게 된다. 지금의 칸을 다시 보고 보낸다
       const now = formOf(serverId)
       if (now?.id !== form.id) return
       const wrong = checkRun(now.spec)
       if (Object.keys(wrong).length > 0) return setForm(serverId, { ...now, sending: false, errors: wrong, attempt: now.attempt + 1 })
-      got = await api.containers.reviveRun(serverId, at, sendable(now.spec), now.crashed !== undefined)
+      got = await api.containers.reviveRun(serverId, at, sendable(now.spec), replace && now.crashed !== undefined)
     }
   } catch {
     got = { state: 'unknown' }

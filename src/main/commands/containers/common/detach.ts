@@ -15,8 +15,14 @@ export type DetachedKind = 'compose' | 'pull'
 /** 일이 돌던 폴더. 서버가 알려 준 것이라 이 모양만 받는다 */
 export const DETACHED_DIR = /^\/tmp\/infradesk-(compose|pull)\.[A-Za-z0-9]{4,12}$/
 
+/**
+ * 들어간 곳이 그 폴더가 맞는지. 보고 들어가는 사이에 남이 같은 이름을 바로 가기로 바꿔 놓을 수 있다.
+ * /tmp 자체가 바로 가기인 곳(맥)이 있어 /tmp의 진짜 자리와 견준다
+ */
+const inside = (dir: string): string => `[ "$(pwd -P)" = "$(cd /tmp && pwd -P)/\${${dir}##*/}" ]`
+
 /** 일을 돌리는 글. 원래 있던 폴더에서 돈다 */
-const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; w=$PWD; cd "$d" || exit 1; echo $$ >pid; (cd "$w" 2>/dev/null || cd /; exec "$@") >out 2>&1 </dev/null; echo $? >rc.tmp; mv rc.tmp rc; s=5; [ "$k" -ge 30 ] || s=1; i=0; while [ "$i" -lt "$k" ] && [ -f rc ]; do sleep $s; i=$((i+s)); done; [ -f rc ] || exit 0; rm -f out rc pid; cd /; rmdir "$d" 2>/dev/null`
+const DETACHED = `trap '' HUP INT TERM PIPE; d=$1; k=$2; shift 2; w=$PWD; cd "$d" && ${inside('d')} || exit 1; echo $$ >pid; (cd "$w" 2>/dev/null || cd /; exec "$@") >out 2>&1 </dev/null; echo $? >rc.tmp; mv rc.tmp rc; s=5; [ "$k" -ge 30 ] || s=1; i=0; while [ "$i" -lt "$k" ] && [ -f rc ]; do sleep $s; i=$((i+s)); done; [ -f rc ] || exit 0; rm -f out rc pid; cd /; rmdir "$d" 2>/dev/null`
 
 const FOLLOW_CHUNK = 256 * 1024
 
@@ -65,7 +71,7 @@ export function startDetached(places: DockerPlaces, kind: DetachedKind, mark: st
     's=; n=; if command -v setsid >/dev/null 2>&1; then s=setsid; else n=nohup; fi',
     `$s $n /bin/sh -c ${shQuoted(DETACHED)} idr "$dir" ${places.keepSec ?? containerDetachedKeepSec} "$@"${more} </dev/null >/dev/null 2>&1 3<&- & job=$!`,
     started(mark),
-    'cd "$dir" || exit 1',
+    `cd "$dir" && ${inside('dir')} || exit 1`,
     ...follow(mark)
   ]
 }
@@ -92,7 +98,7 @@ export function reattachScript(places: DockerPlaces, dir: string, root: boolean)
           ...keepInput(root),
           `dir=${shQuoted(dir)}`,
           'again() {',
-          `[ -d "$dir" ] && [ ! -L "$dir" ] && cd "$dir" 2>/dev/null || { ${say(mark, 'gone')}; return; }`,
+          `[ -d "$dir" ] && [ ! -L "$dir" ] && cd "$dir" 2>/dev/null && ${inside('dir')} || { ${say(mark, 'gone')}; return; }`,
           'set -- $(ls -ldn .)',
           `case $1 in drwx------|drwx------[.@]) ;; *) ${say(mark, 'gone')}; return ;; esac`,
           `[ "$3" = "$(id -u)" ] && { [ -f out ] && [ ! -L out ]; } && [ ! -L rc ] && [ ! -L pid ] || { ${say(mark, 'gone')}; return; }`,

@@ -274,6 +274,8 @@ export interface ComposeRun {
 
 /** 화면이 보는 서버 하나의 컨테이너. 컨테이너 탭과 개요의 카드가 같이 쓴다 */
 export interface ContainersView {
+  /** [지우고 다시 띄우기]를 할 수 있는 것: 띄웠는데 바로 꺼졌고 그 뒤로 켠 적이 없는 컨테이너의 번호 */
+  replaceable?: string[]
   /** 마지막으로 읽은 목록. 지금 못 읽어도(problem) 앞의 것을 둔다 */
   containers?: Container[]
   /** containers를 읽은 때(ms) */
@@ -494,6 +496,6 @@ export type RunResult =
   | { state: 'done' | 'exited'; id: string }
   /** errors: docker의 말에서 어느 칸인지 안 것 */
   /** imageMissing: 확인한 뒤에 이미지가 지워졌다 */
-  | { state: 'failed'; message?: string; errors?: Record<string, string>; imageMissing?: true }
+  | { state: 'failed'; message?: string; errors?: Record<string, string>; imageMissing?: true; restarted?: true }
   | { state: 'unknown' | 'password' | 'busy' }
   | { state: 'invalid'; errors: Record<string, string> }

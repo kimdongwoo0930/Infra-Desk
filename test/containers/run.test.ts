@@ -144,7 +144,7 @@ for (const [mode, sudo] of MODES) {
     const s = await ready(t, sudo)
     const env = `DB_PASSWORD=${SECRET}\nA=b\n`
     const got = await create(s, { ports: [{ host: '8080', container: '80', proto: 'tcp', ip: '::1' }], mounts: [{ source: '/srv/a b', target: '/x', readonly: true }], env: [{ name: 'DB_PASSWORD', value: '…' }, { name: 'A', value: '…' }], networks: ['one', 'two'], restart: 'on-failure', command: `sh -c 'echo $HOME; \`id\`'` }, env)
-    assert.deepEqual(got, { state: 'done', id: ID(9) }, JSON.stringify(s.logged))
+    assert.deepEqual(got, { state: 'done', id: ID(9), startedAt: '2027-01-01T00:00:00Z' }, JSON.stringify(s.logged))
     assert.equal(s.read('create-env'), env)
     assert.deepEqual(s.read('create-args').split('\n').slice(0, -1), ['--name', 'web', '--pull', 'never', '--restart', 'on-failure', '--network', 'one', '-p', '[::1]:8080:80', '--mount', 'type=bind,source=/srv/a b,target=/x,readonly', '--env-file', '/dev/stdin', 'nginx:1.27', 'sh', '-c', 'echo $HOME; `id`'])
     const calls = s.docker.calls().map((call) => call.split('|')[2]!.replace(/^-H \S+ /, ''))
@@ -204,7 +204,7 @@ for (const [mode, sudo] of MODES) {
     const list = await s.reader.list()
     assert.ok(list.state === 'ok')
     const sent: unknown[] = []
-    const watch = { serverKey: () => 'one', compose: () => s.reader, view: () => ({ containers: list.containers }), run: async (...args: unknown[]) => (sent.push(args[1], String(args[2]), args[3]), { state: 'done', id: ID(9) }) } as unknown as ContainersWatch
+    const watch = { serverKey: () => 'one', compose: () => s.reader, view: () => ({ containers: list.containers }), run: async (...args: unknown[]) => (sent.push(args[1], String(args[2]), args[3]), { state: 'done', id: ID(9), startedAt: '2027-01-01T00:00:00Z' }) } as unknown as ContainersWatch
     const revive = createRevive({ watch: () => watch, known: { list: () => [], remove: async () => {} }, removed: { list: () => [rec, record({ name: 'other' })], remove: async () => {} }, places: () => ({ roots: [{ path: there, depth: 1 }], skipHome: [] }) })
     const rows = revive.list('a').runs!
     // 같은 이름의 컨테이너가 있는 것은 숨긴다
@@ -245,19 +245,37 @@ for (const [mode, sudo] of MODES) {
     const s = await ready(t, sudo)
     const again = (): ReturnType<typeof create> => {
       const full = spec({})
-      return s.reader.create({ spec: full, image: 'nginx:1.27', replace: ID(7) }, Buffer.from(''), runLine(full, 'nginx:1.27'))
+      return s.reader.create({ spec: full, image: 'nginx:1.27', replace: { id: ID(7), startedAt: '2027-01-01T00:00:00Z' } }, Buffer.from(''), runLine(full, 'nginx:1.27'))
     }
     s.docker.put('state', 'running')
     assert.deepEqual(await again(), { state: 'failed', message: '켜져 있어서 지우지 않았어요. 컨테이너 목록에서 정지한 뒤 다시 눌러 주세요' })
     assert.deepEqual(s.docker.changes(), [])
     assert.equal(s.read('creates'), '')
     s.docker.put('state', 'exited')
-    assert.deepEqual(await again(), { state: 'done', id: ID(9) })
+    assert.deepEqual(await again(), { state: 'done', id: ID(9), startedAt: '2027-01-01T00:00:00Z' })
     assert.deepEqual(s.docker.changes().filter((call) => call.startsWith('rm') || call.startsWith('stop')), [`rm ${ID(7)}`])
     // 다시 시작하기를 되풀이하는 것은 세우고 지운다
     s.docker.put('state', 'restarting')
     assert.equal((await again()).state, 'done')
     assert.deepEqual(s.docker.changes().filter((call) => call.startsWith('rm') || call.startsWith('stop')).slice(1), [`stop ${ID(7)}`, `rm ${ID(7)}`])
+  })
+
+  test(`${mode}: 바로 꺼진 뒤에 켰던 것은(앱 밖에서도, 몇 초만이어도) 지우지 않는다`, { skip }, async (t) => {
+    const s = await ready(t, sudo)
+    const full = spec({})
+    const again = () => s.reader.create({ spec: full, image: 'nginx:1.27', replace: { id: ID(7), startedAt: '2027-01-01T00:00:00.5Z' } }, Buffer.from(''), runLine(full, 'nginx:1.27'))
+    s.docker.put('state', 'exited')
+    s.docker.put('started', '2027-01-01T00:03:00.1Z')
+    assert.deepEqual(await again(), { state: 'failed', message: '그사이 다시 켜졌던 컨테이너라 지우지 않았어요. 목록에서 확인해 주세요', restarted: true })
+    assert.deepEqual(s.docker.changes(), [])
+    assert.equal(s.read('creates'), '')
+    // 다시 시작하기를 되풀이하는 것은 시작한 때를 보지 않는다
+    s.docker.put('state', 'restarting')
+    assert.equal((await again()).state, 'done')
+    // 시작한 때가 그대로면 지우고 만든다. 만든 것의 시작한 때를 돌려준다
+    s.docker.put('state', 'exited')
+    s.docker.put('started', '2027-01-01T00:00:00.5Z')
+    assert.deepEqual(await again(), { state: 'done', id: ID(9), startedAt: '2027-01-01T00:00:00.5Z' })
   })
 
   test(`${mode}: 지우기 전에 읽기는 docker를 두 번만 부른다`, { skip }, async (t) => {

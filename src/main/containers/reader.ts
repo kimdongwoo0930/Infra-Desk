@@ -28,6 +28,8 @@ import { createRest, type Rest } from './rest'
 import { runTrouble } from './troubles'
 import type { ContainerTool, Env, Images, Probe, Revival } from './tool'
 
+export const RESTARTED = '그사이 다시 켜졌던 컨테이너라 지우지 않았어요. 목록에서 확인해 주세요'
+
 export interface ContainerReaderOptions {
   server: Server
   connection: VerifiedConnection
@@ -688,7 +690,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
      * 컨테이너를 만들고 시작한다. env는 표준 입력으로만 간다. 명령의 글과 docker의 말은 기록하지 않는다(line은 값이 없는 한 줄).
      * 사용자가 시작시킨 일이라 reader를 버려도 그만두지 않는다
      */
-    async create(run: RunCreate, env: Buffer, line: string): Promise<RunResult> {
+    async create(run: RunCreate, env: Buffer, line: string): Promise<RunResult & { startedAt?: string }> {
       const at = await detect()
       if (at.state !== 'ok') return at.state === 'denied' && at.sudo === 'password' ? { state: 'password' } : { state: 'failed' }
       const limits = { signal: new AbortController().signal, timeoutMs: wait.runMs, input: env }
@@ -728,7 +730,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       }
       if ('id' in got) {
         note('ok', 0)
-        return { state: 'done', id: got.id }
+        return { state: 'done', id: got.id, ...(got.startedAt !== undefined && { startedAt: got.startedAt }) }
       }
       note('ok', got.code)
       // docker의 말에 값이 섞여 있어도 보이지 않게
@@ -736,6 +738,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       for (const value of env.toString('utf8').split('\n').map((row) => row.slice(row.indexOf('=') + 1))) if (value.length >= 3) said = said.replaceAll(value, '…')
       // 64자 번호는 알아볼 수 없다
       said = said.replace(/\b[0-9a-f]{64}\b/g, '…')
+      if (got.failed === 'restarted') return { state: 'failed', message: RESTARTED, restarted: true }
       if (got.failed === 'replace') return { state: 'failed', message: said.trim() ? (saidOf(said.split('\n')) ?? '꺼진 컨테이너를 지우지 못했어요') : '켜져 있어서 지우지 않았어요. 컨테이너 목록에서 정지한 뒤 다시 눌러 주세요' }
       const known = runTrouble(said, run.spec)
       const why = known ? known.words : saidOf(said.split('\n'))

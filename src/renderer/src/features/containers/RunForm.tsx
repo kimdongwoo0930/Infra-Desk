@@ -34,7 +34,7 @@ const ONE_HOST = '127.0.0.1'
 /** 네트워크를 고르는 칸의 값: '-'는 기본, 여럿이면 ' '로 잇는다 */
 const networkValue = (names: readonly string[]): string => (names.length === 0 ? '-' : names.join(' '))
 
-export function RunForm({ serverId, form, off, containers }: { serverId: string; form: Form; off: string | undefined; containers: readonly Container[] }) {
+export function RunForm({ serverId, form, off, containers, replaceable }: { serverId: string; form: Form; off: string | undefined; containers: readonly Container[]; replaceable: readonly string[] }) {
   const { draft, spec, errors, sending } = form
   const [leaving, setLeaving] = useState(false)
   const [bad, setBad] = useState<number[]>([])
@@ -118,8 +118,10 @@ export function RunForm({ serverId, form, off, containers }: { serverId: string;
     draft.partial && '기억하지 못한 설정이 더 있을 수 있어요'
   ].filter((note): note is string => Boolean(note))
 
+  // 바로 꺼진 것을 그 뒤로 켰으면 보통의 [띄우기]로 돌아간다
+  const again = form.crashed !== undefined && replaceable.includes(form.crashed)
   // 적는 대로 지금의 목록과 견준다. 바로 꺼진 우리 것은 지우고 만들어 뺀다
-  const others = containers.filter((one) => one.id !== form.crashed)
+  const others = containers.filter((one) => !again || one.id !== form.crashed)
   const taken = (draft.check.nameTaken && !form.crashed && spec.name === draft.name) || others.some((one) => one.name === spec.name)
   const portUser = ({ host, proto, ip }: RunPort): string | undefined => {
     const wanted = Number(host)
@@ -128,7 +130,6 @@ export function RunForm({ serverId, form, off, containers }: { serverId: string;
       ? others.find((one) => one.ports.some((p) => p.host && p.proto === proto && wanted >= p.host.port && wanted <= p.host.port + (p.containerTo ?? p.container) - p.container && (every(ip) || every(p.host.ip) || ip === p.host.ip)))?.name
       : undefined
   }
-  const again = form.crashed !== undefined
   const label = sending ? '띄우는 중' : again && containers.some((one) => one.id === form.crashed) ? '지우고 다시 띄우기' : '띄우기'
   /** 이미지가 정한 볼륨 자리 */
   const imageVolume = (target: string): boolean => form.from === 'image' && draft.mounts.some((one) => one.target === target && one.source === '')
@@ -161,7 +162,8 @@ export function RunForm({ serverId, form, off, containers }: { serverId: string;
           className="flex max-w-3xl flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!blocked) void submitForm(serverId, shown)
+            // 지우는 것은 단추를 눌러야
+            if (!blocked && !again) void submitForm(serverId, shown, false)
           }}
         >
           {/* 보내는 동안에는 고치지 못한다: 이번에 반영되지 않는다 */}
@@ -308,7 +310,7 @@ export function RunForm({ serverId, form, off, containers }: { serverId: string;
         <Button onClick={back}>취소</Button>
         <Tip text={blocked}>
           <span tabIndex={blocked ? 0 : undefined} className="flex">
-            <Button variant="primary" disabled={Boolean(blocked) || sending} icon={sending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void submitForm(serverId, shown)}>
+            <Button variant="primary" disabled={Boolean(blocked) || sending} icon={sending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void submitForm(serverId, shown, again)}>
               {label}
             </Button>
           </span>

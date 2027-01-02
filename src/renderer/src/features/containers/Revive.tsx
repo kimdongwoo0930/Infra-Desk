@@ -33,7 +33,7 @@ interface Props {
 
 export function Revive(props: Props) {
   const form = useRevive((s) => s.forms[props.server.id])
-  return form ? <RunForm serverId={props.server.id} form={form} off={props.off} containers={props.view.containers ?? []} /> : <List {...props} />
+  return form ? <RunForm serverId={props.server.id} form={form} off={props.off} containers={props.view.containers ?? []} replaceable={props.view.replaceable ?? []} /> : <List {...props} />
 }
 
 function List({ server, view, off }: Props) {
