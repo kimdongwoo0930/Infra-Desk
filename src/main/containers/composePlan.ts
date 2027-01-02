@@ -97,7 +97,7 @@ export interface Refusal {
 
 export type Checked = 'ok' | 'failed' | Refusal
 
-const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'owner', 'noname', 'nocompose', 'untrusted', 'busy']
+const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'owner', 'noname', 'badfile', 'nocompose', 'untrusted', 'busy']
 
 /** 거절 낱말과, 어느 자리인지의 번호(보낸 목록의 몇 번째) */
 function refusalOf(lines: readonly string[]): Refusal | undefined {

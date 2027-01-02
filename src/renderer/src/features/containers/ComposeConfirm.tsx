@@ -5,7 +5,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { changeSettings } from '../../stores/data'
 import { dialogName } from '../../lib/midName'
 import { Command } from './Command'
-import { confirmRedeploy, useCompose, verbOf } from './compose'
+import { cancelRedeploy, confirmRedeploy, useCompose, verbOf } from './compose'
 import { composeGroups, objectMark, tildeAll } from './rules'
 
 export function ComposeConfirm({ user }: { user: string }) {
@@ -17,7 +17,7 @@ export function ComposeConfirm({ user }: { user: string }) {
   return (
     <ConfirmDialog
       open
-      onCancel={() => useCompose.setState({ asking: null })}
+      onCancel={() => cancelRedeploy(asking)}
       title={plan.fresh ? `${dialogName(plan.project)}${objectMark(plan.project)} 띄울까요?` : `${dialogName(plan.project)} 스택을 재배포할까요?`}
       description={
         <>
@@ -46,7 +46,7 @@ export function ComposeConfirm({ user }: { user: string }) {
           {plan.unset && (
             <p className="mt-2 flex gap-2 rounded-md bg-warning-soft px-3 py-2 break-words text-ink">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
-              <span className="min-w-0">서버에 값이 없는 변수가 있어요: {plan.unset.join(', ')}{plan.unsetMore && ' 외 여러 개'}. 빈 값으로 다시 만들어져요</span>
+              <span className="min-w-0">서버에 값이 없는 변수가 있어요: {plan.unset.join(', ')}{plan.unsetMore && ' 외 여러 개'}. 빈 값으로 {plan.fresh ? '만들어져요' : '다시 만들어져요'}</span>
             </p>
           )}
           {ports.length > 0 && <p className="mt-2">다시 만드는 동안 {ports.join('·')} 접속이 잠깐 끊겨요</p>}

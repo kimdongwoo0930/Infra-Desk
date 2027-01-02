@@ -10,6 +10,7 @@ import { composeFindScript, readFound } from '../../src/main/commands/containers
 import { findPlaces, type FindPlaces } from '../../src/main/commands/containers/places'
 import { createRevive } from '../../src/main/containers/revive'
 import { filesOfFound, mergeRevive, stacksSeen } from '../../src/main/containers/reviveList'
+import { reviveRow, retryFind } from '../../src/renderer/src/features/containers/rules'
 import { createKnownStacks, type KnownStack } from '../../src/main/store/knownStacks'
 import { createRemovedContainers, type RemovedContainer } from '../../src/main/store/removedContainers'
 import type { Container, ContainersView } from '../../src/shared/models/containers'
@@ -156,12 +157,13 @@ test('합치기: 컨테이너 없음, 일부, 모두, 파일 없음, 같은 이�
   })
   const look = got.files.map((row) => [row.name, row.files[0], `${row.running}/${row.total}`, Boolean(row.missing), Boolean(row.known)])
   assert.deepEqual(look, [
-    ['all', '/h/all/compose.yml', '1/1', false, true],
-    ['down', '/h/down/compose.yml', '0/0', false, true],
+    // 컨테이너가 있거나 찾은 파일은 기억을 지워도 줄이 남아 [목록에서 삭제]가 없다
+    ['all', '/h/all/compose.yml', '1/1', false, false],
+    ['down', '/h/down/compose.yml', '0/0', false, false],
     ['lost', '/h/lost/compose.yml', '0/0', true, true],
     ['new folder', '/h/new folder/compose.yml', '0/0', false, false],
     // 컨테이너가 있으면 파일이 없다고 하지 않는다
-    ['part', '/h/part/compose.yml', '1/2', false, true],
+    ['part', '/h/part/compose.yml', '1/2', false, false],
     ['shop', '/h/other/compose.yml', '0/0', false, true],
     ['shop', '/h/shop/compose.yml', '1/1', false, false]
   ])
@@ -271,4 +273,28 @@ test('찾는 글은 로그인한 계정의 권한으로 가고 명령 기록에 
   assert.deepEqual(sudo.calls(), [])
   const entry = logged.find((one) => one.label === 'compose 파일 찾기')!
   assert.deepEqual([entry.requester, entry.risk, entry.result], ['user', 'read', 'ok'])
+})
+
+test('r44: 결과가 남아 있으면 [결과], 다 도는 줄에서도 재배포, 끊겨서 실패한 찾기는 다시 붙으면 한 번', () => {
+  const row = { running: 1, total: 1, project: 'shop' }
+  assert.deepEqual(reviveRow(row, undefined), { bring: false, button: false, redeploy: true })
+  assert.deepEqual(reviveRow(row, 'done'), { bring: false, button: false, redeploy: true })
+  assert.deepEqual(reviveRow(row, 'failed'), { bring: true, button: false, redeploy: true })
+  assert.deepEqual(reviveRow({ running: 0, total: 0 }, 'running'), { bring: true, button: true, redeploy: false })
+  assert.deepEqual(reviveRow({ ...row, missing: true }, 'failed'), { bring: false, button: false, redeploy: false })
+
+  let cut = false
+  const step = (off: boolean, searched: 'done' | 'failed' | undefined, searching = false): boolean => {
+    const next = retryFind(cut, off, searched, searching)
+    cut = next.cut
+    return next.find
+  }
+  assert.equal(step(false, 'failed'), false)
+  assert.equal(step(true, undefined, true), false)
+  assert.equal(step(true, 'failed'), false)
+  assert.equal(step(false, 'failed'), true)
+  assert.equal(step(false, 'failed'), false)
+  step(true, 'done')
+  step(false, 'done')
+  assert.equal(step(false, 'failed'), false)
 })

@@ -20,6 +20,8 @@ export interface ReviveOptions {
   removed: Pick<RemovedContainers, 'list' | 'remove'>
   /** 기본값이 없다. 시험은 늘 임시 폴더를 준다 */
   places: (serverId: string) => FindPlaces
+  /** 그 파일로 띄우는 중이거나 결과가 남은 스택의 이름 */
+  ran?: (serverId: string, file: string) => string | undefined
 }
 
 interface Looked {
@@ -36,7 +38,7 @@ interface Looked {
   reading?: Promise<ImageList>
 }
 
-export function createRevive({ watch, known, removed, places }: ReviveOptions) {
+export function createRevive({ watch, known, removed, places, ran }: ReviveOptions) {
   const looked = new Map<string, Looked>()
   /** 서버가 바뀌어도 앞의 번호를 다시 쓰지 않는다 */
   let last = 0
@@ -80,7 +82,11 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
     const got = merged(id, mine)
     const at = (file: string): number => numberOf(mine, file)
     return {
-      files: got.files.map(({ entry: _, ...row }) => ({ at: at(row.files[0]!), ...row })),
+      files: got.files.map(({ entry: _, ...row }) => {
+        // 처음 띄우는 파일은 이름을 몰라 상태를 못 찾는다
+        const project = row.project ?? ran?.(id, row.files[0]!)
+        return { at: at(row.files[0]!), ...row, ...(project !== undefined && { project, name: project }) }
+      }),
       removed: got.removed.map((row) => ({ at: at(row.file), ...row })),
       ...(got.runs.length > 0 && { runs: got.runs.map((row) => ({ at: at(`run:${row.name}`), ...row })) }),
       ...(mine.searched && { searched: mine.searched })

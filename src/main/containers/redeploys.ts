@@ -77,6 +77,8 @@ const REMADE: readonly ComposeService['action'][] = ['config', 'image', 'create'
 export function createRedeploys({ watch, changed, clock = realClock }: RedeploysOptions) {
   const plans = new Map<string, Planned>()
   const runs = new Map<string, ComposeRun>()
+  /** 결과의 첫 compose 파일과 그때의 서버. [다시 켜기]의 이름을 모르는 줄이 상태를 찾는다 */
+  const ranFiles = new Map<string, { file: string; server: string }>()
   const keyOf = (id: string, project: string): string => `${id}\n${project}`
   const running = (key: string): boolean => runs.get(key)?.status === 'running'
   /** 시작하는 중(답을 기다리는 사이의 두 번 누르기) */
@@ -266,6 +268,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
       // 확인은 한 번 쓴다
       plans.delete(key)
       runs.set(key, run)
+      ranFiles.set(key, { file: plan.stack.files[0]!, server: plan.server })
       out.push()
       void got.done.then((end) => finish(id, key, plan, run, end, began, out)).catch(() => {})
       return { state: 'started' }
@@ -285,6 +288,15 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     run(id: string, project: string): ComposeRun | undefined {
       const run = runs.get(keyOf(id, project))
       return run && { ...run, lines: [...run.lines] }
+    },
+    /** 그 파일로 돌리는 중이거나 닫지 않은 결과의 스택 이름 */
+    projectOf(id: string, file: string): string | undefined {
+      const server = watch()?.serverKey(id)
+      for (const [key, run] of runs) {
+        const ran = ranFiles.get(key)
+        if (key === keyOf(id, run.project) && ran?.file === file && ran.server === server) return run.project
+      }
+      return undefined
     },
     /** [닫기]. 도는 것은 지우지 않는다 */
     dismiss(id: string, project: string): void {

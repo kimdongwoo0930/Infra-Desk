@@ -79,6 +79,7 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
   }
   for (const files of filesOfFound(found)) add({ files, workingDir: dirOf(files[0]!), envFiles: [] }, false)
 
+  const shown = new Set(filesOfFound(found).map((one) => one[0]))
   const files = [...rows.values()].map(({ entry, known }): MergedFile => {
     const path = entry.files[0]!
     const mine = containers.filter((c) => c.compose && !c.compose.oneoff && c.compose.configFiles[0] === path)
@@ -91,7 +92,8 @@ export function mergeRevive({ known, removed, containers, found, missing }: Revi
       running: mine.filter((c) => c.state === 'running').length,
       total: mine.length,
       ...(mine.length === 0 && entry.files.some((file) => missing.has(file)) && { missing: true as const }),
-      ...(known && { known })
+      // 기억을 지우면 줄이 사라지는 것에만: 컨테이너가 있거나 찾은 파일이면 그대로 남는다
+      ...(known && mine.length === 0 && !shown.has(path) && { known })
     }
   })
   files.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }) || (a.files[0]! < b.files[0]! ? -1 : 1))

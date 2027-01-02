@@ -230,3 +230,10 @@ for (const [mode, sudo] of MODES) {
     assert.doesNotMatch(command, /S3cr3t/)
   })
 }
+
+test('r44: 처음 띄우는 파일의 줄은 돌리는 스택의 이름을 갖는다', async () => {
+  const watch = { serverKey: () => 'one', view: () => ({}), compose: () => ({ find: async () => '@@infradesk:begin\nr /h\n./new/compose.yml\n@@infradesk:end\n' }) } as unknown as ContainersWatch
+  const revive = createRevive({ watch: () => watch, known: { list: () => [], remove: async () => {} }, removed: { list: () => [], remove: async () => {} }, places: () => ({ roots: [{ path: '/h', depth: 1 }], skipHome: [] }), ran: (_, file) => (file === '/h/new/compose.yml' ? 'given' : undefined) })
+  const got = await revive.find('a')
+  assert.deepEqual(got.files.map((row) => [row.name, row.project]), [['given', 'given']], JSON.stringify(got))
+})

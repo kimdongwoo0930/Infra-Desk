@@ -31,6 +31,8 @@ export interface ComposeAsking {
   access: boolean
   /** 편집기에 저장하지 않은 채 열린, 재배포가 읽는 파일의 이름 */
   unsaved?: string[]
+  /** 눌렀던 버튼. 창을 그냥 닫으면 포커스가 돌아간다 */
+  back?: HTMLElement
 }
 
 interface State {
@@ -65,7 +67,8 @@ export const REFUSED: Record<ComposeRefusal, string> = {
   many: '컨테이너가 너무 많아요',
   owner: '다른 계정의 파일이라 막았어요. 내 계정이나 root의 파일만 띄워요',
   taken: '같은 이름의 스택이 이미 있어요. compose 파일에 name을 적어 주세요',
-  noname: 'compose 파일의 이름을 알 수 없어요. 파일을 확인해 주세요'
+  noname: '파일에 name을 적어 주세요',
+  badfile: 'compose 파일이 아니거나 틀린 곳이 있어요'
 }
 
 /** 그 서버의 컨테이너 탭을 보고 있다 */
@@ -175,6 +178,8 @@ interface Checking {
 async function check(serverId: string, { key, tag, name, fresh, containers, ask }: Checking): Promise<void> {
   if (useCompose.getState().working[key]) return
   listenCompose()
+  // 누른 버튼은 확인하는 동안 꺼져 창이 포커스를 돌려줄 곳을 모른다
+  const back = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
   working(key, true)
   const verb = verbOf(fresh)
   const cannot = (body: string, terminal = false): void =>
@@ -197,7 +202,7 @@ async function check(serverId: string, { key, tag, name, fresh, containers, ask 
     const { docs } = useDocs.getState()
     const unsaved = [...composeReads(plan.command, plan.project, containers)].filter((path) => docs[docKey(serverId, path)]?.dirty).map((path) => path.slice(path.lastIndexOf('/') + 1))
     // 컨테이너가 없는 것을 띄우는 것은 늘 묻는다. 재배포는 접속하는 길이 끊길 수 있거나, 빈 값이 되거나, 미리 볼 수 없거나, 저장하지 않은 파일이 있으면 설정을 꺼도 묻는다
-    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || unsaved.length) useCompose.setState({ asking: { serverId, plan, ports, access, ...(unsaved.length && { unsaved }) } })
+    if (plan.fresh || (useData.getState().settings?.confirm.composeRedeploy ?? true) || access || plan.unset || plan.blind || unsaved.length) useCompose.setState({ asking: { serverId, plan, ports, access, ...(unsaved.length && { unsaved }), ...(back && { back }) } })
     else await run(serverId, plan.project, plan.ticket)
   } finally {
     working(key, false)
@@ -217,6 +222,13 @@ async function run(serverId: string, project: string, ticket: string, fresh?: bo
     return openResult(serverId, project)
   }
   notify({ tag, tone: 'warning', title: `${stackName(project)} 스택을 ${verbOf(fresh).failed}`, body: got.state === 'busy' ? '이 스택에 하는 중인 일이 있어요' : '다시 눌러 확인해 주세요' })
+}
+
+/** 확인 창의 [취소]와 Esc */
+export function cancelRedeploy({ back }: ComposeAsking): void {
+  useCompose.setState({ asking: null })
+  // 창이 포커스를 돌려준 뒤에
+  if (back) setTimeout(() => back.isConnected && back.focus(), 50)
 }
 
 /** 확인 창의 [재배포]·[띄우기] */

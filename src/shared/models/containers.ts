@@ -186,6 +186,8 @@ export type ComposeRefusal =
   | 'taken'
   /** compose 파일의 이름을 알 수 없다 */
   | 'noname'
+  /** compose 파일이 아니거나 틀린 곳이 있다 */
+  | 'badfile'
 
 export type ComposeCheck =
   | { state: 'ok'; plan: ComposePlan }
@@ -336,7 +338,7 @@ export interface ReviveFile {
   total: number
   /** 기억한 것인데 파일이 없다 */
   missing?: true
-  /** 앱이 기억하는 것이라 목록에서 지울 수 있다 */
+  /** 앱이 기억해서만 있는 줄이라 목록에서 지우면 사라진다 */
   known?: true
 }
 

@@ -302,7 +302,7 @@ export function createServices(onSettings: () => void) {
     })
     const watch = containers
     redeploys = createRedeploys({ watch: () => containers, changed: containerViews.composeChanged })
-    revive = createRevive({ watch: () => containers, known: knownStacks, removed: removedContainers, places: (id) => findPlaces(isMacOs(pool.infos()[id]?.os ?? '')) })
+    revive = createRevive({ watch: () => containers, known: knownStacks, removed: removedContainers, places: (id) => findPlaces(isMacOs(pool.infos()[id]?.os ?? '')), ran: (id, file) => redeploys?.projectOf(id, file) })
     logStreams = createLogStreams({
       open: watch.logs,
       lines: () => data.settings.get().containers.logLines,

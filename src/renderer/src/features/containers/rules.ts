@@ -1,6 +1,6 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import { revealed } from '../../../../shared/rules/text'
-import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun } from '../../../../shared/models/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { minuteMs } from '../../../../shared/config/time'
 import { duration, size } from '../../lib/format'
@@ -367,4 +367,19 @@ export function composeUnseen({ unseen }: Pick<ComposeRun, 'unseen'>): { title: 
   if (unseen === 'late') return { title: '오래 걸려 끝을 보지 못했어요', next: goes }
   if (unseen === 'noend') return { title: '끝을 보지 못했어요', next: '목록에서 확인해 주세요' }
   return { title: '연결이 끊겨 끝을 보지 못했어요', next: goes }
+}
+
+/** [다시 켜기]의 파일 줄에 무엇을 둘지. status는 그 스택의 하는 중이거나 닫지 않은 결과 */
+export function reviveRow(row: Pick<ReviveFile, 'running' | 'total' | 'missing' | 'project'>, status: ComposeStatus | undefined): { bring: boolean; button: boolean; redeploy: boolean } {
+  if (row.missing) return { bring: false, button: false, redeploy: false }
+  const stopped = row.total === 0 || row.running < row.total
+  // 일부만 생기고 실패하면 '실행 1 / 1'이다. 파일의 서비스 수는 모르니 결과가 남아 있으면 보이고, 다 도는 줄에서도 이어서 할 수 있게 한다
+  return { bring: stopped || (status !== undefined && status !== 'done'), button: stopped, redeploy: !stopped && row.project !== undefined }
+}
+
+/** 찾는 중에 끊겨 실패한 것은 다시 붙으면 한 번 다시 찾는다. cut은 그사이 읽을 수 없던 적이 있다 */
+export function retryFind(cut: boolean, off: boolean, searched: ReviveList['searched'], searching: boolean): { cut: boolean; find: boolean } {
+  if (off) return { cut: true, find: false }
+  if (cut && !searching && searched === 'failed') return { cut: false, find: true }
+  return { cut: cut && searched !== 'done' && searched !== 'more', find: false }
 }

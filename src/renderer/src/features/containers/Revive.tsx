@@ -17,7 +17,7 @@ import { notify } from '../../stores/notices'
 import { openFile } from '../../stores/ui'
 import { bringKey, bringUp, openResult, runKey, useCompose, verbOf } from './compose'
 import { closeRevive, findRevive, reloadRevive, useRevive } from './reviveOpen'
-import { removedWhen, tilde } from './rules'
+import { removedWhen, retryFind, reviveRow, tilde } from './rules'
 
 const ROW = 'grid min-h-12 grid-cols-[minmax(0,1fr)_auto_minmax(72px,auto)_28px] items-center gap-3 border-t border-line py-1 pr-3 pl-4'
 
@@ -43,6 +43,13 @@ export function Revive({ server, view, off }: Props) {
   useEffect(() => {
     if (list && !list.searched && !searching && !off) void findRevive(server.id)
   }, [list?.searched])
+
+  const cut = useRef(false)
+  useEffect(() => {
+    const next = retryFind(cut.current, Boolean(off), list?.searched, searching)
+    cut.current = next.cut
+    if (next.find) void findRevive(server.id)
+  }, [off, list?.searched, searching])
 
   const edit = (path: string): void => {
     if (!openFile(server.id, path)) notify({ tag: 'file-tabs-full', tone: 'warning', title: `파일 탭은 서버마다 ${fileTabsMax}개까지 열 수 있어요` })
@@ -142,7 +149,7 @@ function Label({ name, path, all }: { name: string; path: string; all: string })
 }
 
 /** 그 줄의 스택에 하는 중인 일이나 닫지 않은 결과, 아니면 버튼 */
-function Bring({ server, view, off, at, name, project, label }: { server: Server; view: ContainersView; off: string | undefined; at: number; name: string; project: string | undefined; label: string }) {
+function Bring({ server, view, off, at, name, project, label, button = true }: { server: Server; view: ContainersView; off: string | undefined; at: number; name: string; project: string | undefined; label: string; /** 아니면 결과만 */ button?: boolean }) {
   const what = { at, name, ...(project !== undefined && { project }) }
   const working = useCompose((s) => s.working[bringKey(server.id, what)] || (project !== undefined && s.working[runKey(server.id, project)]))
   const run = useCompose((s) => (project === undefined ? undefined : s.runs[runKey(server.id, project)]))
@@ -160,14 +167,16 @@ function Bring({ server, view, off, at, name, project, label }: { server: Server
           결과
         </Button>
       )}
-      <Tip text={off}>
-        {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
-        <span tabIndex={off ? 0 : undefined} className="flex flex-none">
-          <Button size="sm" disabled={Boolean(off) || Boolean(working)} icon={working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void bringUp(server.id, what, view.containers ?? [])}>
-            {label}
-          </Button>
-        </span>
-      </Tip>
+      {button && (
+        <Tip text={off}>
+          {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
+          <span tabIndex={off ? 0 : undefined} className="flex flex-none">
+            <Button size="sm" disabled={Boolean(off) || Boolean(working)} icon={working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={() => void bringUp(server.id, what, view.containers ?? [])}>
+              {label}
+            </Button>
+          </span>
+        </Tip>
+      )}
     </span>
   )
 }
@@ -199,7 +208,8 @@ function Removed({ server, view, off, row, now, edit, forget }: RowProps & { row
 function File({ server, view, off, row, edit, forget }: RowProps & { row: ReviveFile }) {
   const file = row.files[0]!
   const path = `${revealed(tilde(file, server.user))}${row.files.length > 1 ? ` 외 ${row.files.length - 1}개` : ''}`
-  const stopped = row.total === 0 || row.running < row.total
+  const status = row.project !== undefined && view.redeploys && Object.hasOwn(view.redeploys, row.project) ? view.redeploys[row.project] : undefined
+  const { bring, button, redeploy } = reviveRow(row, status)
   return (
     <li className={ROW}>
       <Label name={row.name} path={path} all={row.files.map(revealed).join('\n')} />
@@ -208,12 +218,20 @@ function File({ server, view, off, row, edit, forget }: RowProps & { row: Revive
         <Button size="sm" variant="ghost" onClick={() => void forget(row.at)}>
           목록에서 삭제
         </Button>
-      ) : stopped ? (
-        <Bring server={server} view={view} off={off} at={row.at} name={row.name} project={row.project} label="띄우기" />
+      ) : bring ? (
+        <Bring server={server} view={view} off={off} at={row.at} name={row.name} project={row.project} label="띄우기" button={button} />
       ) : (
         <span />
       )}
-      <More name={row.name} entries={row.missing ? [] : [item('파일 편집', () => edit(file)), ...(row.known ? [item('목록에서 삭제', () => void forget(row.at))] : [])]} />
+      <More name={row.name} entries={
+          row.missing
+            ? []
+            : [
+                item('파일 편집', () => edit(file)),
+                ...(redeploy ? [{ ...item('compose 재배포', () => void bringUp(server.id, { at: row.at, name: row.name, project: row.project! }, view.containers ?? [])), ...(off && { disabled: true, tip: off }) }] : []),
+                ...(row.known ? [item('목록에서 삭제', () => void forget(row.at))] : [])
+              ]
+        } />
     </li>
   )
 }

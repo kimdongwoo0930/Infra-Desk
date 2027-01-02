@@ -91,6 +91,12 @@ test('이름은 name 한 줄에서만 내보낸다. 따옴표를 벗기고, 정�
   for (const bad of ['name: Bad\n', 'name: -x\n', 'name: a;b\n', 'services:\n  name: x\n', '']) assert.deepEqual(readNamed(ask(bad)), { refused: 'noname' }, bad)
   const asked = docker.calls().find((call) => call.endsWith(' config'))!
   assert.doesNotMatch(asked, / -p /)
+  // config가 안 되는 것: 이름을 주면 되면 이름만 없는 것, 그래도 안 되면 compose 파일이 아니거나 틀린 것
+  docker.remove('config')
+  const failed = (): unknown => readNamed(local(docker, composeNameScript(path, 'unix:///x', docker.places, { workingDir: work, files: [file], envFiles: [], owned: true }).script))
+  assert.deepEqual(failed(), { refused: 'badfile' })
+  docker.put('config-probe')
+  assert.deepEqual(failed(), { refused: 'noname' })
 })
 
 async function ready(t: TestContext, { denied = false } = {}) {
@@ -132,6 +138,12 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
     assert.deepEqual(await s.redeploys.start('a', APP, plan.ticket), { state: 'started' })
     const run = await s.ended()
     assert.deepEqual([run.status, run.fresh], ['done', true], JSON.stringify(run))
+    // [다시 켜기]의 이름을 모르는 줄이 첫 파일로 상태를 찾는다. 결과를 닫으면 없다
+    assert.equal(s.redeploys.projectOf('a', s.file), APP)
+    assert.equal(s.redeploys.projectOf('a', `${s.file}.other`), undefined)
+    assert.equal(s.redeploys.projectOf('b', s.file), undefined)
+    s.redeploys.dismiss('a', APP)
+    assert.equal(s.redeploys.projectOf('a', s.file), undefined)
     assert.match(s.ups()[0]!, new RegExp(`-p ${APP} --project-directory ${s.work} -f ${s.file} up -d$`))
     assert.doesNotMatch(JSON.stringify([got, run, s.sent, s.logged]), /hunter2|nested-secret/)
     assert.ok(s.logged.some((entry) => entry.label === `${denied ? '관리자 권한으로 ' : ''}compose 띄우기: ${APP}` && entry.risk === 'danger'))

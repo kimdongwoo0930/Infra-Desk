@@ -27,6 +27,8 @@ case $1 in
         echo 'SECRET-ERROR interpolating DB_PASSWORD=hunter2' >&2
         if has warn; then cat "$box/warn" >&2; fi
         if has hashes; then cat "$box/hashes"; else exit 1; fi ;;
+      # 이름을 준 채 되는지(이름만 없는 것인지)
+      *' config -q ') if has config-probe; then exit 0; else exit 1; fi ;;
       *' config ')
         # 진짜의 config는 파일의 비밀값까지 찍는다
         echo 'SECRET-ERROR DB_PASSWORD=hunter2' >&2
