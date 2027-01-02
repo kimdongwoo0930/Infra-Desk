@@ -441,7 +441,7 @@ export interface ContainersBridge {
   /** 서버의 이미지. 부를 때마다 읽는다 */
   reviveImages(serverId: string): Promise<ImageList>
   /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */
-  reviveForm(serverId: string, at: number): Promise<RunOpened>
+  reviveForm(serverId: string, at: number, again?: boolean): Promise<RunOpened>
   /** 칸대로 띄운다. 환경변수의 값은 서버의 docker까지 표준 입력으로만 간다 */
   reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
   onLocked(cb: () => void): () => void

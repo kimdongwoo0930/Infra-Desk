@@ -33,8 +33,9 @@ test('칸 확인: 거절하는 것', () => {
   for (const [source, target] of [['/a,volume-opt=x', '/d'], ['/a', '/d,readonly'], ['/a"', '/d'], ['/a\n', '/d'], ['rel/path', '/d'], ['-v', '/d'], ['data', 'rel'], ['data', ''], ['data', '/']]) bad(mount(source!, target!), 'mount.0')
   const env = (name: string, value: string): Partial<RunSpec> => ({ env: [{ name, value }] })
   for (const [name, value] of [['A B', 'x'], ['-e', 'x'], ['A=B', 'x'], ['', 'x'], ['A', 'x\ny'], ['A', 'x\r'], ['A', 'x\0'], ['A', 'x'.repeat(5000)]]) bad(env(name!, value!), 'env.0')
-  // 빈 값은 넣지 않으니 이름을 보지 않는다
-  assert.deepEqual(checkRun(spec(env('A B', ''))), {})
+  // 값이 비어 있어도 이름 칸에 값을 넣은 것은 알린다
+  bad(env('A B', ''), 'env.0')
+  assert.deepEqual(checkRun(spec(env('A', ''))), {})
   for (const networks of [['-x'], ['a b'], ['a', 'a'], ['host', 'web'], ['none', 'web']]) bad({ networks }, 'network')
   bad({ restart: 'sometimes' as never }, 'restart')
   bad({ command: 'echo "a' }, 'command')
@@ -168,7 +169,7 @@ for (const [mode, sudo] of MODES) {
 
     s.docker.put('change-err', 'Error response from daemon: driver failed: Bind for 0.0.0.0:8080 failed: port is already allocated\n')
     assert.deepEqual(await create(s, {}, env), { state: 'failed', message: `8080번 포트를 이미 쓰고 있어요\n만들다 만 컨테이너 web이(가) 남았어요` })
-    assert.deepEqual(removed(), [`rm -f -v ${ID(9)}`])
+    assert.deepEqual(removed(), [`rm -f ${ID(9)}`])
     s.docker.remove('change-err')
 
     s.docker.put('network-err', 'Error: network two not found\n')

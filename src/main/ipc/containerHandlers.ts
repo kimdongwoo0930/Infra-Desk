@@ -260,9 +260,9 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return found && known(id) ? found.images(id) : { state: 'failed', images: [], unnamed: 0 }
     },
 
-    async reviveForm(id: unknown, at: unknown): Promise<RunOpened> {
+    async reviveForm(id: unknown, at: unknown, again?: unknown): Promise<RunOpened> {
       const found = revive?.()
-      return found && known(id) && isAt(at) ? found.form(id, at) : { state: 'failed' }
+      return found && known(id) && isAt(at) ? found.form(id, at, again === true) : { state: 'failed' }
     },
 
     /** 창을 닫아도 끝까지 한다 */
@@ -387,7 +387,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),
     [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
     [INVOKE.containersReviveImages]: (id: unknown) => views.reviveImages(id),
-    [INVOKE.containersReviveForm]: (id: unknown, at: unknown) => views.reviveForm(id, at),
+    [INVOKE.containersReviveForm]: (id: unknown, at: unknown, again: unknown) => views.reviveForm(id, at, again),
     [INVOKE.containersReviveRun]: (id: unknown, at: unknown, spec: unknown) => views.reviveRun(id, at, spec),
     [INVOKE.containersReviveForget]: (id: unknown, at: unknown, service: unknown) => views.reviveForget(id, at, service),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),

@@ -81,6 +81,8 @@ export const adminSaveAsksEachTime: boolean = false
 /** [띄우기]의 칸에서 받는 수와 길이 */
 export const runPortsMax = 64
 export const runMountsMax = 32
+/** 환경변수 이름의 길이. 이보다 긴 것은 값을 이름 칸에 넣은 것이기 쉽다 */
+export const runEnvNameMaxChars = 64
 export const runEnvMax = 200
 export const runEnvValueMaxChars = 4000
 export const runNetworksMax = 8

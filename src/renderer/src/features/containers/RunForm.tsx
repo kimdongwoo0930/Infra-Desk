@@ -15,9 +15,9 @@ import { Select } from '../../components/ui/Select'
 import { TextInput } from '../../components/ui/TextInput'
 import { Tip } from '../../components/ui/Tip'
 import { useContainersUi, openContainer } from './store'
-import { edited, editForm, leaveForm, submitForm, wipeValues, type RunForm as Form } from './reviveOpen'
+import { edited, editForm, leaveForm, setPaste, submitForm, type RunForm as Form } from './reviveOpen'
 import { loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
-import { envLines, LOST_WORDS, mergeEnv, missingText } from './rules'
+import { envLines, LOST_WORDS, mergeEnv, missingText, skippedText } from './rules'
 
 const RESTART: { value: RestartChoice; label: string }[] = [
   { value: 'no', label: '끄면 그대로' },
@@ -37,20 +37,19 @@ const networkValue = (names: readonly string[]): string => (names.length === 0 ?
 export function RunForm({ serverId, form, off }: { serverId: string; form: Form; off: string | undefined }) {
   const { draft, spec, errors, sending } = form
   const [leaving, setLeaving] = useState(false)
-  const [paste, setPaste] = useState<string | null>(null)
-  const [bad, setBad] = useState(0)
+  const [bad, setBad] = useState<number[]>([])
+  const { paste } = form
+  const write = (text: string | null): void => setPaste(serverId, text)
   const title = useRef<HTMLHeadingElement>(null)
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
     void loadPulls(serverId)
     title.current?.focus()
-    // 칸을 떠나면 값을 지운다
-    return () => wipeValues(serverId)
   }, [serverId])
   // 틀린 칸이 있으면 첫 칸으로
   useEffect(() => {
     if (form.tried && Object.keys(errors).length > 0) body.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
-  }, [sending, Object.keys(errors).join()])
+  }, [form.attempt, sending, Object.keys(errors).join()])
 
   const back = (): void => (edited(form) ? setLeaving(true) : leaveForm(serverId))
   const shown = (id: string, name: string): void => {
@@ -67,7 +66,7 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
     const got = envLines(paste ?? '')
     edit({ env: mergeEnv(spec.env, got.env) })
     setBad(got.bad)
-    setPaste(null)
+    write(null)
   }
 
   /** 기록에 있던 주소는 골라 둘 수 있게 남긴다 */
@@ -180,6 +179,11 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
           </Row>
 
           <Row label="환경변수">
+            {(form.pasteWiped || spec.env.some((one) => one.wiped && one.value === '')) && (
+              <p role="status" className="text-small text-warning">
+                화면이 잠겨서 값을 지웠어요. 다시 넣어 주세요
+              </p>
+            )}
             {spec.env.map((one, i) => {
               const label = `${one.name || `환경변수 ${i + 1}`} 값`
               const value = { label, hideLabel: true, className: 'min-w-40 flex-[2]', placeholder: '비우면 넣지 않아요', value: one.value, 'aria-invalid': errors[`env.${i}`] ? (true as const) : undefined, onChange: (event: { target: { value: string } }) => variable(i, { value: event.target.value }) }
@@ -193,19 +197,19 @@ export function RunForm({ serverId, form, off }: { serverId: string; form: Form;
             })}
             <div className="flex flex-wrap gap-1.5">
               <Add onClick={() => edit({ env: [...spec.env, { name: '', value: '' }] })}>변수</Add>
-              <Button size="sm" variant="ghost" aria-expanded={paste !== null} onClick={() => (setBad(0), setPaste(paste === null ? '' : null))}>
+              <Button size="sm" variant="ghost" aria-expanded={paste !== null} onClick={() => (setBad([]), write(paste === null ? '' : null))}>
                 여러 줄 붙여넣기
               </Button>
             </div>
             {paste !== null && (
               <div className="flex flex-col items-start gap-1.5">
-                <textarea autoFocus aria-label="이름=값 줄" placeholder={'이름=값\n이름=값'} spellCheck={false} autoComplete="off" rows={4} value={paste} onChange={(event) => setPaste(event.target.value)} className="w-full rounded-md border border-line-control bg-surface-input px-2.5 py-2 text-code text-ink placeholder:text-ink-muted focus:border-accent focus:ring-3 focus:ring-accent-soft focus:outline-hidden" />
+                <textarea autoFocus aria-label="이름=값 줄" placeholder={'이름=값\n이름=값'} spellCheck={false} autoComplete="off" rows={4} value={paste} onChange={(event) => write(event.target.value)} className="w-full rounded-md border border-line-control bg-surface-input px-2.5 py-2 text-code text-ink placeholder:text-ink-muted focus:border-accent focus:ring-3 focus:ring-accent-soft focus:outline-hidden" />
                 <Button size="sm" disabled={!paste.trim()} onClick={addPasted}>
                   넣기
                 </Button>
               </div>
             )}
-            {bad > 0 && <p role="status" className="text-small text-warning">{bad}줄은 이름=값 모양이 아니라 뺐어요</p>}
+            {bad.length > 0 && <p role="status" className="text-small text-warning">{skippedText(bad)}</p>}
           </Row>
 
           <Row label="네트워크">

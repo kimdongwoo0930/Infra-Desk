@@ -175,7 +175,7 @@ export interface InfraDeskApi {
     /** 서버의 이미지. 읽는 중이면 같은 답을 받는다 */
     reviveImages(serverId: string): Promise<ImageList>
     /** [다시 켜기]·[띄우기]의 칸을 연다. at은 지운 컨테이너나 이미지 줄의 번호 */
-    reviveForm(serverId: string, at: number): Promise<RunOpened>
+    reviveForm(serverId: string, at: number, again?: boolean): Promise<RunOpened>
     /** 칸대로 띄운다. 환경변수의 값은 어디에도 남기지 않는다 */
     reviveRun(serverId: string, at: number, spec: RunSpec): Promise<RunResult>
     /** 화면이 잠겼거나 잠든다. 칸에 적은 값을 지운다 */

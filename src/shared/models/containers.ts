@@ -444,7 +444,7 @@ export interface RunSpec {
   ports: RunPort[]
   mounts: RunMount[]
   /** 값이 빈 것은 넣지 않는다. 값은 명령 줄·기록·디스크에 남기지 않는다 */
-  env: { name: string; value: string }[]
+  env: { name: string; value: string; /** 화면 잠금이 값을 지웠다. 화면에만 있고 보내지 않는다 */ wiped?: true }[]
   /** 비어 있으면 기본. 'host'와 'none'은 혼자만 */
   networks: string[]
   restart: RestartChoice

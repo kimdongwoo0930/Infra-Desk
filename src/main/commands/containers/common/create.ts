@@ -85,12 +85,13 @@ export function createScript(docker: string, host: string, places: DockerPlaces,
         'idr_rc=1',
         ...framed(
           ...use(docker, host, places),
-          // 시작하기 전에 안 됐으면 방금 만든 그 번호만 지운다. 시간을 넘긴 것은 됐는지 몰라 두고 간다
+          // 시작하기 전에 안 됐으면 방금 만든 그 번호만 지운다. -v는 붙이지 않는다: 빈 볼륨이 남는 것이 데이터를 잃는 것보다 낫다.
+          // 시간을 넘긴 것은 됐는지 몰라 두고 간다
           'gone() {',
           'echo "failed $1 $2"',
           said,
           'case $2 in 124|143) return ;; esac',
-          `${run} rm -f -v "$id" >/dev/null 2>&1 </dev/null || echo left`,
+          `${run} rm -f "$id" >/dev/null 2>&1 </dev/null || echo left`,
           '}',
           'make() {',
           `out=$(cat <&3 | ${run} create ${args.map(shQuoted).join(' ')} 2>&1); rc=$?`,

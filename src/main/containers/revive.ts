@@ -36,6 +36,8 @@ interface Looked {
   /** 번호 → 마지막으로 읽은 이미지의 이름 하나 */
   images: Map<number, { name: string; image: ImageInfo }>
   reading?: Promise<ImageList>
+  /** 번호 → 칸을 열 때의 이미지. 그사이 같은 이름의 기록이 바뀌면 다른 이미지가 된다 */
+  opened: Map<number, string>
 }
 
 export function createRevive({ watch, known, removed, places, ran }: ReviveOptions) {
@@ -50,7 +52,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
       return undefined
     }
     let mine = looked.get(id)
-    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set(), images: new Map() }))
+    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set(), images: new Map(), opened: new Map() }))
     return mine
   }
 
@@ -129,8 +131,8 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     return image && fromImage(image.name, image.image, containers)
   }
 
-  /** 칸을 연다. 서버에 있는지 확인할 수 있는 것을 묻는다 */
-  async function form(id: string, at: number): Promise<RunOpened> {
+  /** 칸을 연다. 서버에 있는지 확인할 수 있는 것을 묻는다. again은 열린 칸의 확인을 다시 읽는 것 */
+  async function form(id: string, at: number, again = false): Promise<RunOpened> {
     const mine = of(id)
     const draft = mine && filled(id, mine, at)
     const reader = watch()?.compose(id)
@@ -141,7 +143,8 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     const folders = [...new Set(draft.mounts.map((one) => one.source).filter((source) => source.startsWith('/') && !/[\x00-\x1f\x7f]/.test(source)))]
     const seen = await reader.runLook({ name: named ? draft.name : '', image: usable ? draft.image : 'none', volumes, folders })
     if ('state' in seen) return { state: seen.state }
-    if (looked.get(id) !== mine) return { state: 'failed' }
+    if (looked.get(id) !== mine || (again && mine.opened.get(at) !== draft.image)) return { state: 'failed' }
+    mine.opened.set(at, draft.image)
     const pick = (names: string[], found: Map<number, boolean>): Record<string, boolean> => Object.fromEntries(names.flatMap((name, i) => (found.has(i) ? [[name, found.get(i)!]] : [])))
     const networks = [...new Set([...draft.networks, ...(watch()?.view(id).containers ?? []).flatMap((c) => c.networks)])].filter((name) => RUN_NAME.test(name) && !['bridge', 'host', 'none'].includes(name))
     return {
@@ -166,6 +169,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     const draft = mine && filled(id, mine, at)
     const found = watch()
     if (!draft || !found) return { state: 'failed', message: '그사이 목록이 바뀌었어요. 다시 열어 주세요' }
+    if (mine.opened.get(at) !== draft.image) return { state: 'failed', message: '그사이 달라졌어요. 다시 열어 주세요' }
     const errors = checkRun(spec)
     if (Object.keys(errors).length > 0) return { state: 'invalid', errors }
     if (!IMAGE_REF.test(draft.image)) return { state: 'failed', message: '이 이미지는 이름으로 부를 수 없어요' }
@@ -189,7 +193,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
   /** [이미지 받기]: 번호의 줄(이미지, 지운 컨테이너)이 쓰는 이름 */
   function imageAt(id: string, at: number): string | undefined {
     const mine = of(id)
-    return mine && filled(id, mine, at)?.image
+    return mine && (mine.opened.get(at) ?? filled(id, mine, at)?.image)
   }
 
   return {

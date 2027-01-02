@@ -3,7 +3,7 @@ import { revealed } from '../../../../shared/rules/text'
 import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { dayMs, minuteMs } from '../../../../shared/config/time'
-import { ENV_NAME } from '../../../../shared/rules/runSpec'
+import { envName } from '../../../../shared/rules/runSpec'
 import { duration, size } from '../../lib/format'
 import { compareNames } from '../../lib/fileOrder'
 import { portsShownMax } from '../../config/lists'
@@ -419,20 +419,34 @@ const MISSING: Record<string, string> = { memory: '메모리 제한', cpu: 'CPU 
 
 export const missingText = (words: readonly string[]): string => words.map((word) => (Object.hasOwn(MISSING, word) ? MISSING[word]! : `--${word}`)).join(', ')
 
-/** '이름=값' 줄들. 빈 줄과 #으로 시작하는 줄은 건너뛴다. bad는 이름=값 모양이 아닌 줄의 수 */
-export function envLines(text: string): { env: { name: string; value: string }[]; bad: number } {
+/**
+ * '이름=값' 줄들. 빈 줄과 #으로 시작하는 줄은 건너뛴다. bad는 뺀 줄의 번호(1부터). 뺀 줄의 글은 값일 수 있어
+ * 내보내지 않는다: 키 글(BEGIN부터 END까지)과 '='로 끝난 base64의 줄이 이름이 되지 않게
+ */
+export function envLines(text: string): { env: { name: string; value: string }[]; bad: number[] } {
   const env: { name: string; value: string }[] = []
-  let bad = 0
-  for (const raw of text.split('\n')) {
+  const bad: number[] = []
+  let key = false
+  text.split('\n').forEach((raw, i) => {
     const line = raw.replace(/\r$/, '')
-    if (!line.trim() || line.trimStart().startsWith('#')) continue
+    const begins = line.includes('-----BEGIN')
+    const ends = line.includes('-----END')
+    if (key || (begins && !ends)) {
+      bad.push(i + 1)
+      key = !ends
+      return
+    }
+    if (!line.trim() || line.trimStart().startsWith('#')) return
     const at = line.indexOf('=')
     const name = line.slice(0, Math.max(0, at)).trim()
-    if (ENV_NAME.test(name)) env.push({ name, value: line.slice(at + 1) })
-    else bad++
-  }
+    if (envName(name) && !line.trimEnd().endsWith('==')) env.push({ name, value: line.slice(at + 1) })
+    else bad.push(i + 1)
+  })
   return { env, bad }
 }
+
+/** 뺀 줄의 번호. 많으면 앞의 것만 */
+export const skippedText = (bad: readonly number[]): string => `${bad.slice(0, 10).join(', ')}번째 줄${bad.length > 10 ? ` 외 ${bad.length - 10}줄` : ''}은 이름=값 모양이 아니라 뺐어요`
 
 /** 붙여 넣은 것을 칸에 더한다. 같은 이름은 값을 바꾼다 */
 export function mergeEnv(env: RunSpec['env'], added: RunSpec['env']): RunSpec['env'] {

@@ -1,5 +1,5 @@
 // [띄우기]의 칸: 확인, 명령 나누기, 보여 줄 `docker run` 한 줄. 화면과 main이 같은 것을 쓴다(main은 화면을 믿지 않고 다시 확인한다)
-import { runCommandMaxChars, runEnvMax, runEnvValueMaxChars, runMountsMax, runNameMaxChars, runNetworksMax, runPortsMax } from '../config/limits'
+import { runCommandMaxChars, runEnvMax, runEnvNameMaxChars, runEnvValueMaxChars, runMountsMax, runNameMaxChars, runNetworksMax, runPortsMax } from '../config/limits'
 import type { RestartChoice, RunMount, RunPort, RunSpec } from '../models/containers'
 
 export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/
@@ -42,6 +42,10 @@ export const usedPorts = (ports: readonly RunPort[]): RunPort[] => ports.filter(
 export const usedMounts = (mounts: readonly RunMount[]): RunMount[] => mounts.filter((one) => one.source !== '')
 export const usedEnv = (env: RunSpec['env']): RunSpec['env'] => env.filter((one) => one.value !== '')
 
+export const envName = (name: string): boolean => name.length <= runEnvNameMaxChars && ENV_NAME.test(name)
+
+export const WIPED_WORDS = '값을 지웠어요. 다시 넣어 주세요'
+
 /** 틀린 칸 → 까닭. 열쇠는 'name', 'port.0', 'mount.0', 'env.0', 'network', 'command', 'restart' */
 export function checkRun({ name, ports, mounts, env, networks, restart, command }: RunSpec): Record<string, string> {
   const errors: Record<string, string> = {}
@@ -81,9 +85,13 @@ export function checkRun({ name, ports, mounts, env, networks, restart, command 
 
   const names = new Set<string>()
   env.forEach((one, i) => {
-    if (one.value === '') return
     const key = `env.${i}`
-    if (!ENV_NAME.test(one.name)) errors[key] = '이름은 영문·숫자·_로 적어 주세요'
+    // 값이 비어 있어도 이름 칸에 값을 넣은 것은 알린다
+    if (one.name !== '' && !envName(one.name)) errors[key] = one.name.length > runEnvNameMaxChars ? `이름은 ${runEnvNameMaxChars}자까지예요` : '이름은 영문·숫자·_로 적어 주세요'
+    // 잠금이 지운 줄은 다시 채우거나 지울 때까지
+    else if (one.wiped && one.value === '') errors[key] = WIPED_WORDS
+    if (errors[key] || one.value === '') return
+    if (!envName(one.name)) errors[key] = '이름은 영문·숫자·_로 적어 주세요'
     else if (/[\r\n\0]/.test(one.value)) errors[key] = '값에 줄바꿈은 넣을 수 없어요'
     else if (one.value.length > runEnvValueMaxChars) errors[key] = '값이 너무 길어요'
     else if (names.has(one.name)) errors[key] = '같은 이름이 있어요'

@@ -4,6 +4,7 @@ import type { ImageList, ReviveList, RunDraft, RunResult, RunSpec } from '../../
 import { revealed } from '../../../../shared/rules/text'
 import { checkRun } from '../../../../shared/rules/runSpec'
 import { api } from '../../api'
+import { useData } from '../../stores/data'
 import { dialogName, noticeName } from '../../lib/midName'
 import { notify } from '../../stores/notices'
 import { openTab, useUi } from '../../stores/ui'
@@ -21,6 +22,13 @@ export interface RunForm {
   errors: Record<string, string>
   message?: string
   sending: boolean
+  /** 칸마다의 번호. 확인을 다시 읽어도 같은 칸이다 */
+  id: number
+  /** [띄우기]를 눌러 틀린 칸이 나온 횟수. 누를 때마다 첫 칸으로 간다 */
+  attempt: number
+  /** [여러 줄 붙여넣기] 칸의 글. 값이라 여기에 두고 잠그면 지운다 */
+  paste: string | null
+  pasteWiped?: true
 }
 
 interface State {
@@ -74,7 +82,8 @@ export async function findRevive(serverId: string): Promise<void> {
 
 /** 화면을 연다. 열 때마다 새로 찾는다 */
 export function openRevive(serverId: string): void {
-  useRevive.setState((s) => ({ open: { ...s.open, [serverId]: true }, forms: { ...s.forms, [serverId]: undefined } }))
+  // 적던 칸은 그대로: 칸은 [취소]·← 다시 켜기로 나갈 때만 버린다
+  useRevive.setState((s) => ({ open: { ...s.open, [serverId]: true } }))
   void reloadRevive(serverId)
   void findRevive(serverId)
 }
@@ -93,6 +102,8 @@ export function editForm(serverId: string, change: Partial<RunSpec>): void {
   const form = formOf(serverId)
   if (!form) return
   const spec = { ...form.spec, ...change }
+  // 다시 채운 줄은 지운 표시를 뗀다
+  spec.env = spec.env.map((one) => (one.wiped && one.value !== '' ? { name: one.name, value: one.value } : one))
   setForm(serverId, { ...form, spec, message: undefined, errors: form.tried ? checkRun(spec) : {} })
 }
 
@@ -100,18 +111,37 @@ export const edited = (form: RunForm): boolean => JSON.stringify(form.spec) !== 
 
 export const leaveForm = (serverId: string): void => setForm(serverId, undefined)
 
-/** 환경변수의 값만 지운다 */
-export function wipeValues(serverId: string): void {
+export function setPaste(serverId: string, paste: string | null): void {
   const form = formOf(serverId)
-  if (form?.spec.env.some((one) => one.value !== '')) setForm(serverId, { ...form, spec: { ...form.spec, env: form.spec.env.map((one) => ({ ...one, value: '' })) } })
+  if (!form) return
+  const { pasteWiped: _, ...rest } = form
+  setForm(serverId, { ...rest, paste })
 }
 
+/** 화면이 잠겼다: 환경변수의 값과 붙여넣기 칸의 글을 지우고, 지운 줄에 표시를 남긴다 */
+export function wipeValues(serverId: string): void {
+  const form = formOf(serverId)
+  if (!form || !(form.paste || form.spec.env.some((one) => one.value !== ''))) return
+  const env = form.spec.env.map((one) => (one.value === '' ? one : { name: one.name, value: '', wiped: true as const }))
+  setForm(serverId, { ...form, spec: { ...form.spec, env }, ...(form.paste && { paste: '', pasteWiped: true as const }) })
+}
+
+/** 보내는 것. 화면의 표시는 뺀다 */
+const sendable = (spec: RunSpec): RunSpec => ({ ...spec, env: spec.env.map(({ name, value }) => ({ name, value })) })
+
 let listening = false
+let lastForm = 0
 function listenLock(): void {
   if (listening) return
   listening = true
   api.containers.onLocked(() => {
     for (const id of Object.keys(useRevive.getState().forms)) wipeValues(id)
+  })
+  // 서버를 목록에서 지웠으면 칸도 버린다
+  useData.subscribe((data, before) => {
+    if (data.servers === before.servers) return
+    const now = new Set(data.servers.map((s) => s.id))
+    for (const id of Object.keys(useRevive.getState().forms)) if (!now.has(id)) setForm(id, undefined)
   })
 }
 
@@ -133,7 +163,7 @@ export async function openForm(serverId: string, at: number, from: RunForm['from
     if (!useRevive.getState().open[serverId]) return
     if (got.state !== 'ok') return void notify({ tag: `run:${key}`, tone: 'warning', title: `${noticeName(name)} 칸을 열지 못했어요`, body: got.state === 'password' ? '관리자 권한이 필요해요' : '서버에서 확인하지 못했어요. 다시 눌러 주세요' })
     const spec = specOf(got.draft)
-    setForm(serverId, { draft: got.draft, from, spec, initial: JSON.stringify(spec), tried: false, errors: {}, sending: false })
+    setForm(serverId, { draft: got.draft, from, spec, initial: JSON.stringify(spec), tried: false, errors: {}, sending: false, id: ++lastForm, attempt: 0, paste: null })
   } finally {
     useRevive.setState((s) => ({ opening: { ...s.opening, [key]: undefined } }))
   }
@@ -143,9 +173,9 @@ export async function openForm(serverId: string, at: number, from: RunForm['from
 export async function recheckForm(serverId: string, image: string): Promise<boolean> {
   const form = formOf(serverId)
   if (!form || form.draft.image !== image) return false
-  const got = await api.containers.reviveForm(serverId, form.draft.at)
+  const got = await api.containers.reviveForm(serverId, form.draft.at, true)
   const here = formOf(serverId)
-  if (got.state === 'ok' && here && here.draft === form.draft) setForm(serverId, { ...here, draft: { ...here.draft, check: got.draft.check } })
+  if (got.state === 'ok' && here && here.id === form.id) setForm(serverId, { ...here, draft: { ...here.draft, check: got.draft.check } })
   return here !== undefined && watching(serverId)
 }
 
@@ -160,21 +190,28 @@ export async function submitForm(serverId: string, shown: (id: string, name: str
   const form = formOf(serverId)
   if (!form || form.sending) return
   const errors = checkRun(form.spec)
-  if (Object.keys(errors).length > 0) return setForm(serverId, { ...form, tried: true, errors })
+  if (Object.keys(errors).length > 0) return setForm(serverId, { ...form, tried: true, errors, attempt: form.attempt + 1 })
   setForm(serverId, { ...form, tried: true, errors: {}, message: undefined, sending: true })
   const { at } = form.draft
   const { name } = form.spec
   let got: RunResult
   try {
-    got = await api.containers.reviveRun(serverId, at, form.spec)
-    if (got.state === 'password' && (await password(serverId, name))) got = await api.containers.reviveRun(serverId, at, formOf(serverId)?.spec ?? form.spec)
+    got = await api.containers.reviveRun(serverId, at, sendable(form.spec))
+    if (got.state === 'password' && (await password(serverId, name))) {
+      // 처음 보낸 것을 다시 쓰지 않는다: 그사이 잠겨 지운 값이 남아 있게 된다. 지금의 칸을 다시 보고 보낸다
+      const now = formOf(serverId)
+      if (now?.id !== form.id) return
+      const wrong = checkRun(now.spec)
+      if (Object.keys(wrong).length > 0) return setForm(serverId, { ...now, sending: false, errors: wrong, attempt: now.attempt + 1 })
+      got = await api.containers.reviveRun(serverId, at, sendable(now.spec))
+    }
   } catch {
     got = { state: 'unknown' }
   }
   void reloadRevive(serverId)
   void loadImages(serverId)
   const here = formOf(serverId)
-  const mine = here?.draft === form.draft ? here : undefined
+  const mine = here?.id === form.id ? here : undefined
   const tag = `run:${serverId}\n${name}`
   if (got.state === 'done' || got.state === 'exited') {
     const visible = mine !== undefined && watching(serverId)
