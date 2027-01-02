@@ -136,10 +136,26 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     return image && fromImage(image.name, image.image, containers)
   }
 
+  /** 이미지를 읽는다. 읽는 중이면 그 답을 같이 받는다 */
+  const read = (id: string, mine: Looked): Promise<ImageList> =>
+    (mine.reading ??= readImages(id, mine)
+      .catch(failed)
+      .finally(() => delete mine.reading))
+
+  /** 칸의 이미지가 마지막으로 읽은 것에 없으면 새로 읽고 다시 본다: 그사이 지워졌다가 받았을 수 있다.
+   *  번호는 이름마다 하나라 받은 것의 ID가 달라도 같은 번호다 */
+  async function refilled(id: string, mine: Looked, at: number): Promise<Filled | undefined> {
+    const now = filled(id, mine, at)
+    if (now || !keyAt(mine, at)?.startsWith('image:')) return now
+    // 받기 전에 시작한 읽기는 기다리고, 그래도 없으면 한 번 더
+    await mine.reading
+    return filled(id, mine, at) ?? (await read(id, mine), filled(id, mine, at))
+  }
+
   /** 칸을 연다. 서버에 있는지 확인할 수 있는 것을 묻는다. again은 열린 칸의 확인을 다시 읽는 것 */
   async function form(id: string, at: number, again = false): Promise<RunOpened> {
     const mine = of(id)
-    const draft = mine && filled(id, mine, at)
+    const draft = mine && (await refilled(id, mine, at))
     const reader = watch()?.compose(id)
     if (!mine || !draft || !reader) return { state: 'failed' }
     const usable = IMAGE_REF.test(draft.image)
@@ -179,7 +195,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
   /** 보내기. 칸을 다시 확인하고, 이미지는 번호의 것만 쓴다. again은 바로 꺼진 것을 지우고 다시 */
   async function start(id: string, at: number, spec: RunSpec, again = false): Promise<RunResult> {
     const mine = of(id)
-    const draft = mine && filled(id, mine, at)
+    const draft = mine && (await refilled(id, mine, at))
     const found = watch()
     if (!draft || !found) return { state: 'failed', message: '그사이 목록이 바뀌었어요. 다시 열어 주세요' }
     const replace = again ? mine.crashed.get(at) : undefined
@@ -224,10 +240,7 @@ export function createRevive({ watch, known, removed, places, ran }: ReviveOptio
     /** 서버의 이미지를 읽는다. 읽는 중이면 그 답을 같이 받는다 */
     images(id: string): Promise<ImageList> {
       const mine = of(id)
-      if (!mine) return Promise.resolve(failed())
-      return (mine.reading ??= readImages(id, mine)
-        .catch(failed)
-        .finally(() => delete mine.reading))
+      return mine ? read(id, mine) : Promise.resolve(failed())
     },
     /** 첫 파일이 path인 줄. 없으면 undefined */
     entry(id: string, path: string): ReviveEntry | undefined {

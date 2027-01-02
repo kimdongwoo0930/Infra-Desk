@@ -255,6 +255,40 @@ test('목록의 번호: 서버가 바뀌면 앞의 번호는 쓰지 못하고, �
   assert.deepEqual([revive.list('a').searched, revive.list('a').files.map((row) => row.name)], [undefined, ['blog']])
 })
 
+test('띄우기 칸의 이미지가 지워졌다가 받아지면: 목록을 다시 읽기 전에 확인해도 찾는다. ID가 달라도 같다', async () => {
+  const dir = box().top
+  const image = (id: string) => ({ id, names: ['ghost:5'], size: 1, ports: [], volumes: [] })
+  for (const again of ['sha256:old', 'sha256:new']) {
+    let images = [image('sha256:old')]
+    let reads = 0
+    let ran = 0
+    const compose = {
+      images: async () => (reads++, { images }),
+      runLook: async () => ({ volumes: new Map(), folders: new Map(), imageMissing: images.length === 0 })
+    }
+    const revive = createRevive({
+      watch: () => ({ serverKey: () => 'one', view: () => ({ containers: [] }), run: async () => (ran++, { state: 'done' as const, id: 'c' }), compose: () => compose as never }),
+      known: createKnownStacks({ path: join(dir, 'known.json'), max: 5, report: () => assert.fail() }),
+      removed: createRemovedContainers({ path: join(dir, 'removed.json'), max: 5, report: () => assert.fail() }),
+      places: () => at([])
+    })
+    const number = (await revive.images('a')).images[0]!.at
+    const opened = await revive.form('a', number)
+    assert.equal(opened.state, 'ok')
+    // 지워졌고 화면은 그 목록을 읽었다
+    images = []
+    await revive.images('a')
+    assert.equal((await revive.form('a', number, true)).state, 'failed')
+    // 받았다. 확인이 목록을 다시 읽는 것보다 먼저 온다
+    images = [image(again)]
+    const checked = await revive.form('a', number, true)
+    assert.equal(checked.state === 'ok' && checked.draft.check.imageMissing, false)
+    const before = reads
+    assert.deepEqual(await revive.start('a', number, { name: 'ghost', ports: [], mounts: [], env: [], networks: [], restart: 'no', command: '' }), { state: 'done', id: 'c' })
+    assert.deepEqual([ran, reads], [1, before])
+  }
+})
+
 test('찾는 글은 로그인한 계정의 권한으로 가고 명령 기록에 남는다', { skip }, async (t) => {
   const { top, put } = box()
   temporary(top)
