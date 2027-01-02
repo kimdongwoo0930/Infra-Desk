@@ -104,6 +104,14 @@ export type ComposeProblem = { state: 'password' } | { state: 'failed' }
 export interface Place {
   dir: string
   root: boolean
+  /** 이어 봐서 끝을 보면 같은 것으로 한 줄 더 적는다 */
+  what?: Followed
+}
+
+export interface Followed {
+  risk: 'change' | 'danger'
+  label: string
+  command: string
 }
 
 export interface ComposeRunning {
@@ -176,7 +184,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
   }
 
   /** 서버에 따로 띄우는 일을 보내고 따라 읽는다. 끝은 command 한 줄로만 적는다(출력은 적지 않는다) */
-  async function startFollowed(sudo: boolean, { script, mark }: Following, output: (chunk: Buffer) => void, timeoutMs: number, what: { risk: 'change' | 'danger'; label: string; command: string }): Promise<ComposeRunning | ComposeProblem> {
+  async function startFollowed(sudo: boolean, { script, mark }: Following, output: (chunk: Buffer) => void, timeoutMs: number, what: Followed): Promise<ComposeRunning | ComposeProblem> {
     const began = performance.now()
     const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
       record.record({ server: target.server, requester: 'user', ...what, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
@@ -209,7 +217,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       return end
     })
     const dir = follow!.dir
-    return { state: 'started', done, place: () => { const at = dir(); return at === undefined ? undefined : { dir: at, root: sudo } } }
+    return { state: 'started', done, place: () => { const at = dir(); return at === undefined ? undefined : { dir: at, root: sudo, what } } }
   }
 
   /** 열려 있는 통로 */
@@ -818,7 +826,13 @@ export function createContainerReader({ server, connection, places, admin, log, 
       } catch (error) {
         return error instanceof SudoError && (error.kind === 'wrong' || error.kind === 'need-password') ? { state: 'password' } : { state: 'failed' }
       }
-      return { state: 'started', done: follow!.done, place: () => place }
+      const began = performance.now()
+      const done = follow!.done.then((end) => {
+        // 끝을 본 것만. 또 끊긴 것은 다시 붙을 때 본다
+        if (place.what && end && 'code' in end) record.record({ server: target.server, requester: 'user', ...place.what, label: `${place.what.label} (이어 봄)`, result: 'ok', exit: end.code, ms: Math.round(performance.now() - began) })
+        return end
+      })
+      return { state: 'started', done, place: () => place }
     },
 
     /**

@@ -17,7 +17,7 @@ import { Tip } from '../../components/ui/Tip'
 import { useContainersUi, openContainer } from './store'
 import { edited, editForm, leaveForm, refuseLines, setPaste, submitForm, type RunForm as Form } from './reviveOpen'
 import { loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
-import { envLines, LOST_WORDS, mergeEnv, missingText, skippedText } from './rules'
+import { envLines, lostWords, mergeEnv, missingText, skippedText } from './rules'
 
 const RESTART: { value: RestartChoice; label: string }[] = [
   { value: 'no', label: '끄면 그대로' },
@@ -341,10 +341,10 @@ function Pull({ serverId, at, image, missing, off }: { serverId: string; at: num
       <div role="status" className="flex flex-col items-start gap-1">
         <p className="flex items-center gap-1.5 text-small text-ink-secondary">
           {run?.lost ? <TriangleAlert aria-hidden="true" className="size-4 flex-none text-warning" /> : <LoaderCircle aria-hidden="true" className="size-4 flex-none motion-safe:animate-spin" />}
-          {run?.lost ? LOST_WORDS : '받는 중'}
+          {run?.lost ? lostWords(run.lost) : '받는 중'}
         </p>
         {!run?.lost && run?.line && <p className="max-w-full truncate font-mono text-small text-ink-muted">{revealed(run.line)}</p>}
-        {run?.lost === 'password' && (
+        {run?.lost !== undefined && run.lost !== 'waiting' && (
           <Button size="sm" onClick={() => void resumePull(serverId, image)}>
             결과 보기
           </Button>

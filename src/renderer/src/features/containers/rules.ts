@@ -1,6 +1,6 @@
 // 컨테이너 화면의 규칙: 스택으로 묶기, 차례, 상태 글, 포트 글, 문제만 보기, 고른 것 따라가기
 import { revealed } from '../../../../shared/rules/text'
-import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec, ImageRow } from '../../../../shared/models/containers'
+import type { ComposePlan, ComposeService, Container, ContainerPort, ContainersView, ContainerUsage, ComposeRun, ComposeStatus, ReviveFile, ReviveList, RunSpec, ImageRow, Lost } from '../../../../shared/models/containers'
 import { carriesAccess, judgeContainer } from '../../../../shared/rules/containers'
 import { dayMs, minuteMs } from '../../../../shared/config/time'
 import { envName } from '../../../../shared/rules/runSpec'
@@ -432,6 +432,9 @@ export const staleTip = (stale: NonNullable<ImageRow['stale']>): string =>
   [stale.some((one) => one.compose) && '재배포하면 새 이미지로 바뀌어요', stale.some((one) => !one.compose) && '지우고 다시 띄우면 새 이미지로 바뀌어요'].filter(Boolean).join('\n')
 
 export const LOST_WORDS = '연결이 끊겼어요. 다시 붙으면 이어서 보여요'
+/** 붙어 있는데 비밀번호를 기다리는 것 */
+export const lostWords = (lost: Lost): string => (lost === 'password' ? '관리자 비밀번호를 넣으면 이어서 보여요' : LOST_WORDS)
+export const lostShort = (lost: Lost): string => (lost === 'password' ? '비밀번호 필요' : '연결 끊김')
 
 /** 앱이 채우지 않는 설정의 이름 */
 const MISSING: Record<string, string> = { memory: '메모리 제한', cpu: 'CPU 제한', user: '사용자 지정', log: '로그 설정', 'add-host': '--add-host', workdir: '작업 폴더', healthcheck: '헬스체크', entrypoint: '--entrypoint', hostname: '호스트 이름', tty: '-it', 'auto-remove': '--rm' }

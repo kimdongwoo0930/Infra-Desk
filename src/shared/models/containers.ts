@@ -213,7 +213,7 @@ export type ComposeStarted =
 
 export type ComposeStatus = 'running' | 'done' | 'failed' | 'unknown'
 
-export type Lost = 'waiting' | 'password'
+export type Lost = 'waiting' | 'password' | 'held'
 
 /** 이미지 받기 하나. 앱이 켜진 동안 main이 갖는다 */
 export interface PullRun {

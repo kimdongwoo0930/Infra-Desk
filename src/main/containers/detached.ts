@@ -92,8 +92,8 @@ export interface Job {
 interface Waiting {
   job: Job
   place: Place
-  /** 붙는 중 */
-  trying?: true
+  /** 붙는 중. 그사이의 [결과 보기]는 이 답을 같이 받는다 */
+  trying?: Promise<Resumed>
   fails: number
   /** 끊긴 때 */
   lostAt: number
@@ -120,7 +120,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
           waiting.set(key, one)
           if (one.fails >= containerReattachTries) {
             one.held = true
-            return job.lost('password')
+            return job.lost('held')
           }
           job.lost('waiting')
           return later(key, one)
@@ -136,9 +136,20 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
     one.cancel = clock.after(containerReattachMs, () => void attempt(key, true))
   }
 
-  async function attempt(key: string, passive: boolean): Promise<Resumed> {
+  function attempt(key: string, passive: boolean): Promise<Resumed> {
     const one = waiting.get(key)
-    if (!one || one.trying) return { state: 'failed' }
+    // 그사이 이어 붙었거나 끝났다
+    if (!one) return Promise.resolve({ state: passive ? 'failed' : 'started' })
+    if (one.trying) return one.trying
+    const mine = trial(key, one, passive).finally(() => {
+      if (one.trying === mine) delete one.trying
+    })
+    // trial이 바로 끝난 것(아직 안 붙음)은 남기지 않는다
+    one.trying = mine
+    return mine
+  }
+
+  async function trial(key: string, one: Waiting, passive: boolean): Promise<Resumed> {
     const { job, place } = one
     if (watch()?.serverKey(job.serverId) !== job.server) {
       one.cancel?.()
@@ -164,14 +175,12 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
       else one.cancel?.()
       return { state: 'failed' }
     }
-    one.trying = true
     const count = job.into.dropped + job.into.lines.length
     const out = collect(job.into, job.changed, clock, () => {
       job.into.lines.length = 0
       job.into.dropped = 0
     })
     const got = await reader.attach(place, out.data, passive, job.waitMs).catch(() => ({ state: 'failed' as const }))
-    delete one.trying
     if (waiting.get(key) !== one) return { state: 'failed' }
     if (got.state === 'started') {
       one.cancel?.()
@@ -184,7 +193,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
     const now = watch()?.compose(job.serverId, true)
     if (got.state === 'failed' && now && now !== reader) {
       one.tried = reader
-      return attempt(key, passive)
+      return trial(key, one, passive)
     }
     if (got.state === 'failed') {
       one.tried = reader
@@ -201,7 +210,7 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
     const held = got.state === 'password' || ++one.fails >= containerReattachTries
     if (held) one.held = true
     else delete one.held
-    job.lost(held ? 'password' : 'waiting')
+    job.lost(got.state === 'password' ? 'password' : held ? 'held' : 'waiting')
     if (!held) later(key, one)
     return { state: got.state }
   }
@@ -211,6 +220,15 @@ export function createDetached({ watch, clock = realClock }: { watch: () => Pick
     follow: (key: string, job: Job, running: ComposeRunning, out: Collector): void => follow(key, job, running, out, false),
     /** [결과 보기] */
     resume: (key: string): Promise<Resumed> => attempt(key, false),
+    /** 그 서버의 관리자 비밀번호를 넣었다. 비밀번호를 기다리던 것을 모두 이어 붙는다 */
+    unlocked(serverId: string): void {
+      for (const [key, one] of [...waiting]) {
+        if (one.job.serverId !== serverId || !one.held || !one.place.root) continue
+        one.fails = 0
+        delete one.held
+        void attempt(key, true)
+      }
+    },
     /** 연결이나 서버 목록이 바뀌었다 */
     sync(): void {
       for (const key of [...waiting.keys()]) void attempt(key, true)

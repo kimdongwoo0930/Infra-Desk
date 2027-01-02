@@ -341,6 +341,11 @@ test('sudo: 비밀번호를 잊었으면 저절로 묻지 않고, 다시 넣은 
   const run = await s.ended()
   assert.equal(run.status, 'done', JSON.stringify(run))
   assert.doesNotMatch(JSON.stringify([s.logged, run, s.sent]), /sudo-pass/)
+  // 이어 본 것의 끝도 같은 명령으로 한 줄
+  const recorded = s.logged.filter((e) => e.risk === 'danger')
+  assert.deepEqual(recorded.map((e) => [e.result, e.exit]), [['lost', undefined], ['ok', 0]], JSON.stringify(recorded))
+  assert.equal(recorded[1]!.command, recorded[0]!.command)
+  assert.equal(recorded[1]!.label, `${recorded[0]!.label} (이어 봄)`)
 })
 
 test('오래 걸리면 끝을 모른다고 하고 서버의 일은 간다', { skip }, async (t) => {

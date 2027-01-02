@@ -286,7 +286,16 @@ export function createContainerViews({ containers, servers, visible, send, logs,
     unlock(owner: number, id: unknown, password: unknown) {
       const found = containers()
       return found && known(id) && typeof password === 'string' && password.length > 0 && password.length <= sudoPasswordMaxChars && !/[\r\n\0]/.test(password)
-        ? asks.track(owner, id, () => found.unlock(id, Buffer.from(password, 'utf8')))
+        ? asks
+            .track(owner, id, () => found.unlock(id, Buffer.from(password, 'utf8')))
+            .then((result) => {
+              // 비밀번호 한 번으로 그 서버에서 기다리던 일을 모두 이어 본다
+              if (result.ok) {
+                redeploys?.()?.unlocked(id)
+                pulls?.()?.unlocked(id)
+              }
+              return result
+            })
         : { ok: false as const, code: 'failed', message: '할 수 없어요' }
     },
 

@@ -10,7 +10,7 @@ import { IconButton } from '../../components/ui/IconButton'
 import { dialogOpen } from '../../lib/focus'
 import { Command } from './Command'
 import { closeResult, resumeRedeploy, runKey, useCompose, verbOf } from './compose'
-import { composeDoing, composeDone, composeUnseen, LOST_WORDS, runTime, tildeAll } from './rules'
+import { composeDoing, composeDone, composeUnseen, lostShort, lostWords, runTime, tildeAll } from './rules'
 
 const STATUS: Record<ComposeStatus, string> = { running: '하는 중', done: '끝', failed: '안 됐어요', unknown: '' }
 
@@ -77,7 +77,7 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
             <span className="flex-none whitespace-pre"> {verbOf(run.fresh).name}</span>
           </h2>
           <p role="status" className="text-small break-keep text-ink-muted">
-            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : run.lost ? '연결 끊김' : STATUS[run.status]}</span>
+            <span className={cx(run.status === 'failed' && 'text-danger', run.status === 'unknown' && 'text-warning')}>{run.status === 'unknown' ? composeUnseen(run).title : run.lost ? lostShort(run.lost) : STATUS[run.status]}</span>
             {summary && ` · ${revealed(summary)}`} · <span className="tabular-nums">{took}</span>
           </p>
         </div>
@@ -86,8 +86,8 @@ function Shown({ run, title, serverId, user, split }: { run: ComposeRun; title: 
       {run.status === 'unknown' && <p className="flex-none border-b border-line px-5 py-1.5 text-small break-keep text-ink-secondary">{composeUnseen(run).next}</p>}
       {run.lost && (
         <div role="status" className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-5 py-1.5 text-small break-keep text-ink-secondary">
-          <span>{LOST_WORDS}</span>
-          {run.lost === 'password' && (
+          <span>{lostWords(run.lost)}</span>
+          {run.lost !== 'waiting' && (
             <Button size="sm" onClick={() => void resumeRedeploy(serverId, run.project)}>
               결과 보기
             </Button>

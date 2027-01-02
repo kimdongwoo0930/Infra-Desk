@@ -19,7 +19,7 @@ import { bringKey, bringUp, openResult, runKey, useCompose, verbOf } from './com
 import { listenPulls, loadPulls, pullKey, resumePull, startPull, usePulls } from './pull'
 import { closeRevive, findRevive, openForm, reloadRevive, useRevive } from './reviveOpen'
 import { RunForm } from './RunForm'
-import { LOST_WORDS, madeAgo, removedWhen, retryFind, reviveRow, tilde, usedByText, staleText, staleTip } from './rules'
+import { lostShort, lostWords, madeAgo, removedWhen, retryFind, reviveRow, tilde, usedByText, staleText, staleTip } from './rules'
 import { size } from '../../lib/format'
 
 const ROW = 'grid min-h-12 grid-cols-[minmax(0,1fr)_auto_minmax(72px,auto)_28px] items-center gap-3 border-t border-line py-1 pr-3 pl-4'
@@ -220,10 +220,10 @@ function Image({ server, off, row, now }: { server: Server; off: string | undefi
     <li className={ROW}>
       <Label name={row.name} path={facts} all={facts} />
       {pulling ? (
-        <Tip text={pull?.lost ? LOST_WORDS : pull?.line && revealed(pull.line)}>
+        <Tip text={pull?.lost ? lostWords(pull.lost) : pull?.line && revealed(pull.line)}>
           <span tabIndex={0} role="status" className="flex items-center gap-1.5 text-small whitespace-nowrap text-ink-secondary">
             {pull?.lost ? <TriangleAlert aria-hidden="true" className="size-4 text-warning" /> : <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
-            {pull?.lost ? '연결 끊김' : '받는 중'}
+            {pull?.lost ? lostShort(pull.lost) : '받는 중'}
           </span>
         </Tip>
       ) : row.stale ? (
@@ -237,7 +237,7 @@ function Image({ server, off, row, now }: { server: Server; off: string | undefi
           {revealed(used)}
         </span>
       )}
-      {pull?.lost === 'password' ? (
+      {pull?.lost && pull.lost !== 'waiting' ? (
         <Button size="sm" onClick={() => void resumePull(server.id, row.name)}>
           결과 보기
         </Button>

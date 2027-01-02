@@ -40,7 +40,7 @@ test('붙어 있는데 안 되는 것은 몇 번 뒤에 멈추고, 연결이 새
   await tick()
   for (let i = 0; i < containerReattachTries + 3; i++) await s.pass()
   assert.equal(s.attached.length, containerReattachTries)
-  assert.equal(s.lost.at(-1), 'password')
+  assert.equal(s.lost.at(-1), 'held')
   s.detached.sync()
   await tick()
   assert.equal(s.attached.length, containerReattachTries, '연결이 바뀐 것이 없으면 그대로')
@@ -112,8 +112,26 @@ for (const root of [false, true])
     s.live.reader!.attach = (async () => (times++, { state: 'started', done: Promise.resolve(undefined), place: () => ({ dir: '/tmp/infradesk-pull.abcd', root }) })) as never
     for (let i = 0; i < containerReattachTries * 3; i++) await s.pass()
     assert.equal(times, containerReattachTries)
-    assert.equal(s.lost.at(-1), 'password')
+    assert.equal(s.lost.at(-1), 'held')
     s.detached.sync()
     await tick()
     assert.equal(times, containerReattachTries)
   })
+
+test('관리자 비밀번호를 넣으면 기다리던 root의 것을 이어 붙고, 그사이의 [결과 보기]도 같은 답을 받는다', async () => {
+  const s = ready(true)
+  await tick()
+  let open = false
+  let times = 0
+  s.live.reader!.attach = (async () => (times++, open ? { state: 'started', done: new Promise(() => {}), place: () => undefined } : { state: 'password' })) as never
+  await s.pass()
+  assert.equal(s.lost.at(-1), 'password')
+  open = true
+  s.detached.unlocked('b')
+  assert.equal(times, 1)
+  s.detached.unlocked('a')
+  assert.deepEqual(await s.detached.resume('k'), { state: 'started' })
+  assert.deepEqual(await s.detached.resume('k'), { state: 'started' })
+  assert.equal(times, 2)
+  assert.equal(s.lost.at(-1), undefined)
+})

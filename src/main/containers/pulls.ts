@@ -98,6 +98,7 @@ export function createPulls({ watch, changed, clock = realClock }: PullsOptions)
       return [...runs].filter(([key, one]) => key.startsWith(`${id}\n`) && one.server === server).map(([, one]) => ({ ...one.run }))
     },
     resume: (id: string, image: string): Promise<Resumed> => detached.resume(keyOf(id, image)),
+    unlocked: (id: string): void => detached.unlocked(id),
     sync: (): void => detached.sync()
   }
 }

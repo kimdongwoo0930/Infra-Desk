@@ -321,6 +321,7 @@ export function createRedeploys({ watch, changed, clock = realClock }: Redeploys
     start,
     /** 끊긴 것을 이어 본다 */
     resume: (id: string, project: string): Promise<Resumed> => detached.resume(keyOf(id, project)),
+    unlocked: (id: string): void => detached.unlocked(id),
     sync: (): void => detached.sync(),
     /** 지금의 결과. 없으면 undefined */
     run(id: string, project: string): ComposeRun | undefined {
