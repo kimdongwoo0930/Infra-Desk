@@ -14,6 +14,8 @@ InfraDesk는 SSH로 내 서버들을 관리하는 Electron 앱이다. 너는 이
 - `INFRADESK_DATA_DIR`과 `INFRADESK_HOME_DIR`을 언제나 둘 다 새 임시 폴더로 정하고 켠다. 하나라도 빠지면 사용자의 폴더와 진짜 `~/.ssh`를 쓴다. `dev:mock`도 같다
 - 사용자의 앱을 끄거나 붙거나 창을 건드리지 않는다. 네가 띄운 것만 pid로 확인하고 끈다. `pkill`, `killall`은 쓰지 않는다
 - 실제 서버에 접속하지 않는다. `127.0.0.1`에 띄운 연습용 서버만 쓴다 (`test/helpers`의 도우미, 진짜 `sshd`는 임시 설정·임시 키·높은 포트로). agent가 필요하면 임시 소켓으로 따로 띄운다
+- 이 Mac의 docker(OrbStack, Docker Desktop, colima)는 읽지도 않는다. 앱을 붙이는 연습용 서버는 `test/helpers/boxed-sshd.ts`의 `appSshd`로 띄우거나 같은 규칙으로 감싼다. 소스를 고쳐서 막은 장치를 복사할 때는 그 고친 곳까지 왔는지 켜기 전에 확인한다 (원래 소스로 켜서 진짜 docker를 읽은 적이 있다)
+- `caffeinate`로 Mac을 깨워 두지 않는다. 잠들어 시간이 넘은 시험은 깨어난 뒤 다시 한다
 - 진짜 `sudo`, `apt-get`, `dnf`, `brew`를 부르지 않는다. 가짜로 바꿨으면 명령을 넣기 전에 **그 셸에서** `type sudo apt-get dnf brew`가 모두 가짜인지 확인한다 (로그인 셸이 PATH의 순서를 바꿔 진짜가 불린 적이 있다)
 
 사용자의 화면과 Mac을 방해하지 않는다
