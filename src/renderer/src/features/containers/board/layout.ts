@@ -21,6 +21,10 @@ export const HUB = { w: 180, h: 32, outsideW: 112, outsideH: 48 }
 /** roomyHead보다 좁은 영역의 머리는 단추를 줄여 이름 자리를 남긴다 */
 export const AREA = { pad: 12, head: 32, minW: 204, roomyHead: 320 }
 const GAP = { col: 40, row: 12, block: 20, column: 40, external: 60 }
+/** 포트 번호 한 글자의 너비(11px 고정폭) */
+const CHAR = 6.6
+/** 통로: 네트워크와 볼륨은 칸(영역)에서 join만큼 왼쪽, 포트는 거기서 번호 자리만큼 더 왼쪽. depends_on은 나가는 칸에서 from만큼 */
+const OFF = { join: 6, from: 10, clear: 8 }
 
 export interface Layout {
   areas: Map<string, Rect>
@@ -37,8 +41,16 @@ interface Inner {
 
 const top = AREA.head
 
+/** 밖에서 들어오는 선의 번호가 놓일 너비. 두 통로 사이를 이만큼 벌린다 */
+function labelRoom(graph: Graph): number {
+  const longest = Math.max(0, ...graph.edges.map((edge) => (edge.kind === 'port' ? (edge.label?.length ?? 0) : 0)))
+  return longest === 0 ? 0 : snap(longest * CHAR + OFF.clear)
+}
+
+const externalGap = (room: number): number => Math.max(GAP.external, snap(room + OFF.join + LANE + OFF.clear * 2))
+
 /** 영역 안의 자리. 이어진 것은 깊이대로 단을 만들고, 이어진 것이 없는 것은 그 아래에 네모에 가깝게 */
-function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<string>): Inner {
+function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<string>, room: number): Inner {
   const here = new Set(keys)
   const next = new Map<string, string[]>(keys.map((key) => [key, []]))
   const linked = new Set<string>()
@@ -100,7 +112,7 @@ function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<str
     const sorted = column === 0 ? [...layer].sort((a, b) => Number(publics.has(b)) - Number(publics.has(a))) : [...layer].sort((a, b) => center(a) - center(b))
     sorted.forEach((key, i) => {
       row.set(key, i % tall)
-      cards.set(key, [AREA.pad + (column + Math.floor(i / tall)) * (CARD.w + GAP.col), top + (i % tall) * (CARD.h + GAP.row)])
+      cards.set(key, [column + Math.floor(i / tall), top + (i % tall) * (CARD.h + GAP.row)])
     })
     rows = Math.max(rows, Math.min(sorted.length, tall))
     column += Math.ceil(sorted.length / tall)
@@ -112,8 +124,14 @@ function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<str
     const each = Math.ceil(alone.length / columns)
     const from = top + rows * (CARD.h + GAP.row)
     // 밖에서 들어오는 것이 왼쪽 단에 오게 세로로 채운다
-    alone.forEach((key, i) => cards.set(key, [AREA.pad + Math.floor(i / each) * (CARD.w + GAP.col), from + (i % each) * (CARD.h + GAP.row)]))
+    alone.forEach((key, i) => cards.set(key, [Math.floor(i / each), from + (i % each) * (CARD.h + GAP.row)]))
   }
+
+  // 지금까지의 x는 몇째 줄기인지다. 밖에서 들어오는 칸이 있는 줄기 앞은 번호 자리만큼 벌린다
+  const wide = new Set([...cards].filter(([key]) => publics.has(key)).map(([, [at]]) => at))
+  const xs = [AREA.pad]
+  for (let at = 1; at <= Math.max(0, ...[...cards.values()].map(([c]) => c)); at++) xs[at] = xs[at - 1]! + CARD.w + (wide.has(at) ? Math.max(GAP.col, snap(room + OFF.join + OFF.from + OFF.clear)) : GAP.col)
+  for (const [key, [at, y]] of cards) cards.set(key, [xs[at]!, y])
 
   let right = 0
   let bottom = 0
@@ -169,10 +187,11 @@ const snap = (n: number): number => Math.ceil(n / GRID) * GRID
 export function autoLayout(graph: Graph, aspect: number): Auto {
   const publics = new Set(graph.edges.filter((edge) => edge.kind === 'port').map((edge) => edge.to))
   const owned = ownersOf(graph)
+  const room = labelRoom(graph)
   const blocks = graph.areas.map((area) => {
-    const inner = innerOf(graph, area.cards, publics)
+    const inner = innerOf(graph, area.cards, publics, room)
     const under = strip(owned.get(area.key) ?? [], inner.w)
-    return { key: area.key, inner, w: snap(Math.max(inner.w, under.w)), h: snap(inner.h + under.h) }
+    return { key: area.key, inner, open: area.cards.some((key) => publics.has(key)), w: snap(Math.max(inner.w, under.w)), h: snap(inner.h + under.h) }
   })
 
   /** 한 단의 높이를 limit로 했을 때의 단들. backward면 뒤에서부터 채워 앞의 단이 가볍다. 차례는 어느 쪽이든 목록대로 */
@@ -198,6 +217,8 @@ export function autoLayout(graph: Graph, aspect: number): Auto {
     let x = 0
     let height = 0
     for (const column of columns) {
+      // 첫 단의 번호 자리는 "외부"와의 틈에 있다
+      if (x > 0 && column.some((i) => blocks[i]!.open)) x += Math.max(0, snap(room + OFF.join + OFF.clear * 2) - GAP.column)
       let y = 0
       let width = 0
       for (const i of column) {
@@ -212,7 +233,7 @@ export function autoLayout(graph: Graph, aspect: number): Auto {
     return { xs, ys, w: Math.max(0, x - GAP.column), h: height, columns: columns.length }
   }
   // "외부"가 서면 그 자리도 칸에 든다. 단이 여럿이면 위의 통로도
-  const outside = publics.size > 0 ? HUB.outsideW + GAP.external : 0
+  const outside = publics.size > 0 ? HUB.outsideW + externalGap(room) : 0
   const scaleOf = ({ w, h, columns }: { w: number; h: number; columns: number }): number => Math.min(aspect / Math.max(1, w + outside), 1 / Math.max(1, h + (columns > 1 ? LANE : 0)))
   // 단이 어디서 끊기는지에 따라 높이의 후보는 이어진 영역들의 합이다. 칸에 맞췄을 때 가장 크게 보이는 것
   const limits = new Set<number>([Infinity])
@@ -321,7 +342,7 @@ export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
     const first = graph.edges.filter((edge) => edge.kind === 'port').map((edge) => cards.get(edge.to)!)
     const left = Math.min(...[...areas.values()].map((a) => a.x))
     // 가장 위의 열린 것 옆에
-    hubs.set(EXTERNAL, { x: left - GAP.external - HUB.outsideW, y: Math.min(...first.map((c) => c.y)), w: HUB.outsideW, h: HUB.outsideH })
+    hubs.set(EXTERNAL, { x: left - externalGap(labelRoom(graph)) - HUB.outsideW, y: Math.min(...first.map((c) => c.y)), w: HUB.outsideW, h: HUB.outsideH })
   }
   return { areas, cards, hubs }
 }
@@ -362,25 +383,35 @@ export type Route = {
 
 
 /**
- * 선의 종류마다 칸에 닿는 높이와 통로를 나눠 한 선으로 읽히지 않게 한다. depends_on은 가운데(라이브러리가 그린다),
- * 포트는 위, 네트워크와 볼륨(join)은 아래. beside는 통로에서 왼쪽으로 비키는 만큼
+ * 선의 종류마다 칸에 닿는 높이와 통로를 나눠 한 선으로 읽히지 않게 한다. depends_on은 가운데,
+ * 포트는 위, 네트워크와 볼륨(join)은 아래. under는 줄 사이 통로에서 비키는 만큼
  */
-const ENTRY = { port: { at: -12, beside: 6 }, join: { at: 12, beside: -6 } }
+const ENTRY = { port: { at: -12, under: -2 }, join: { at: 12, under: 2 } }
 
-/** 왼쪽 줄기의 칸은 왼쪽에서 곧장, 그 밖은 줄 사이의 통로로 가서 칸 왼쪽의 틈에서 들어간다 */
-function entry(card: Rect, area: Rect, kind: 'port' | 'join'): Point[] {
-  const { at, beside } = ENTRY[kind]
-  const lane = area.x - LANE - beside
+/** 왼쪽 줄기의 칸은 왼쪽에서 곧장, 그 밖은 줄 사이의 통로로 가서 칸 왼쪽의 틈에서 들어간다. back은 통로가 왼쪽으로 떨어진 만큼 */
+function entry(card: Rect, area: Rect, kind: 'port' | 'join', back: number): Point[] {
+  const { at, under: shift } = ENTRY[kind]
+  const lane = area.x - back
   const middle = card.y + card.h / 2 + at
   if (card.x <= area.x + AREA.pad) return [[lane, middle], [card.x, middle]]
-  const under = card.y + card.h + GAP.row / 2 - beside / 3
-  const before = card.x - GAP.col / 2 - beside
+  const under = card.y + card.h + GAP.row / 2 + shift
+  const before = card.x - back
   return [[lane, under], [before, under], [before, middle], [card.x, middle]]
+}
+
+/** depends_on: 나가는 칸 바로 옆의 세로 줄에서 갈라진다. 같은 줄기면 왼쪽으로 돌아 들어간다 */
+function needed(from: Rect, to: Rect): Point[] {
+  const y = from.y + from.h / 2
+  const end = to.y + to.h / 2
+  const right = to.x >= from.x + from.w + OFF.from
+  const leftward = to.x + to.w + OFF.from <= from.x
+  const lane = right ? from.x + from.w + OFF.from : Math.min(from.x, leftward ? from.x : to.x) - OFF.from
+  return [[right ? from.x + from.w : from.x, y], [lane, y], [lane, end], [leftward ? to.x + to.w : to.x, end]]
 }
 
 /**
  * 영역을 건너가는 선(밖에서 들어오는 것, 네트워크, 볼륨)은 남의 칸 뒤를 지나면 이어진 것처럼 보여서
- * 영역 사이의 통로로 돌린다. depends_on은 한 영역 안이라 라이브러리가 그린다
+ * 영역 사이의 통로로 돌린다
  */
 export function routes(graph: Graph, layout: Layout): Map<string, Route> {
   const out = new Map<string, Route>()
@@ -390,32 +421,36 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
   const homes = new Map<string, Rect>()
   for (const [area, hubs] of ownersOf(graph)) for (const hub of hubs) homes.set(hub, layout.areas.get(area)!)
   /** 같은 단이면 곧장, 다른 단이면 맨 위의 통로로 */
-  const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane + ENTRY.join.beside * -1], [to, topLane - ENTRY.join.beside]])
+  const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane + OFF.join], [to, topLane + OFF.join]])
+  const portBack = OFF.join + labelRoom(graph)
 
   for (const edge of graph.edges) {
-    if (edge.kind === 'depends') continue
+    if (edge.kind === 'depends') {
+      out.set(edge.id, { points: needed(layout.cards.get(edge.from)!, layout.cards.get(edge.to)!) })
+      continue
+    }
     if (edge.kind === 'port') {
       const external = layout.hubs.get(EXTERNAL)!
       const card = layout.cards.get(edge.to)!
       const area = areaOf(edge.to)
-      const into = entry(card, area, 'port')
+      const into = entry(card, area, 'port', portBack)
       const start: Point = [external.x + external.w, external.y + external.h / 2]
       const turn = start[0] + LANE
       const points: Point[] = [start, [turn, start[1]]]
       if (area.x === left) points.push([turn, into[0]![1]])
-      else points.push([turn, topLane - ENTRY.port.beside], [into[0]![0], topLane - ENTRY.port.beside])
+      else points.push([turn, topLane - OFF.join], [into[0]![0], topLane - OFF.join])
       points.push(...into)
-      const end = into.at(-1)!
-      // 왼쪽 줄기는 영역 밖의 선 아래, 그 밖은 칸 앞의 좁은 틈이라 선 위
-      out.set(edge.id, { points, label: into.length === 2 ? [end[0] - AREA.pad - 4, end[1] + 16] : [end[0] - 4, end[1] - 4] })
+      // 번호는 선 위, 네트워크 통로의 왼쪽에
+      const first = card.x <= area.x + AREA.pad
+      out.set(edge.id, { points, label: [(first ? area.x : card.x) - OFF.join - OFF.clear / 2, into.at(-1)![1]] })
       continue
     }
     const [hubKey, cardKey] = edge.kind === 'network' ? [edge.from, edge.to] : [edge.to, edge.from]
     const hub = layout.hubs.get(hubKey)!
     const card = layout.cards.get(cardKey)!
     const area = areaOf(cardKey)
-    const into = entry(card, area, 'join')
-    const lane = homes.get(hubKey)!.x - LANE - ENTRY.join.beside
+    const into = entry(card, area, 'join', OFF.join)
+    const lane = homes.get(hubKey)!.x - OFF.join
     const above = hub.y - GAP.block / 2
     const points: Point[] = [[hub.x + hub.w / 2, hub.y], [hub.x + hub.w / 2, above], [lane, above], ...across(lane, into[0]![0]), ...into]
     // 선의 방향(from → to)대로

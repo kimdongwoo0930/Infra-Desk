@@ -3,7 +3,7 @@ import type { Container, ContainerBusy, ContainerUsage } from '../../../../../sh
 import { revealed } from '../../../../../shared/rules/text'
 import { BUSY_TEXT } from '../actions'
 import { cpuText, memoryText, portItems, REACH, stateText, lookOf } from '../rules'
-import { outsidePorts } from './graph'
+import { outsidePorts, towardMark } from './graph'
 
 export interface CardLine {
   text: string
@@ -23,14 +23,6 @@ export function cardLine(c: Container, usage: ContainerUsage | undefined, now: n
   if (c.manyPorts) return { text: '포트 많음', tone: 'secondary' }
   if (c.hostNetwork) return { text: '서버 네트워크 그대로', title: '서버의 네트워크를 그대로 써요', tone: 'secondary' }
   return { text: `${cpuText(usage)} · ${memoryText(usage)}`, tone: 'muted' }
-}
-
-/** 낱말 뒤의 로·으로. ㄹ 받침과 l은 로. 숫자는 읽는 소리로 */
-export function towardMark(word: string): '로' | '으로' {
-  const last = [...word.replace(/[^0-9A-Za-z가-힣]/g, '')].pop() ?? ''
-  const code = last.charCodeAt(0) - 0xac00
-  if (code >= 0 && code <= 11171) return code % 28 === 0 || code % 28 === 8 ? '로' : '으로'
-  return /[036mnMN]/.test(last) ? '으로' : '로'
 }
 
 /** 화면 읽기 프로그램에 읽어 주는 이름. "nginx, 실행 중, 외부 80·443, api로 이어짐" */

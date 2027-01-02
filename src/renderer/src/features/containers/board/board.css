@@ -39,6 +39,11 @@
     pointer-events: none;
   }
 
+  /* 고를 수 없는 선도 올리면 뜻을 말한다 */
+  .board .react-flow__edge.inactive {
+    pointer-events: visibleStroke;
+  }
+
   .board .react-flow__edge.volume path {
     stroke-dasharray: 4 4;
   }

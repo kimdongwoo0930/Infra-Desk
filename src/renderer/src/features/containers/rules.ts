@@ -81,13 +81,17 @@ export function objectMark(word: string): '을' | '를' {
   return /[lmnLMN013678]/.test(last) ? '을' : '를'
 }
 
-/** 은·는 */
-export function topicMark(word: string): '은' | '는' {
-  const last = [...word.replace(/[^0-9A-Za-z가-힣]/g, '')].pop() ?? ''
+/** 읽는 소리가 받침으로 끝나는지. 영문은 l·m·n과 web·app처럼 모음 하나 뒤의 b·p·t·ck, 숫자는 0 1 3 6 7 8 */
+function closed(word: string): boolean {
+  const letters = word.replace(/[^0-9A-Za-z가-힣]/g, '')
+  const last = [...letters].pop() ?? ''
   const code = last.charCodeAt(0) - 0xac00
-  if (code >= 0 && code <= 11171) return code % 28 ? '은' : '는'
-  return /[lmnLMN013678]/.test(last) ? '은' : '는'
+  if (code >= 0 && code <= 11171) return code % 28 !== 0
+  return /[lmnLMN013678]$/.test(letters) || /(^|[^aeiou])[aeiou](b|p|pp|t|ck)$/i.test(letters)
 }
+
+/** 은·는 */
+export const topicMark = (word: string): '은' | '는' => (closed(word) ? '은' : '는')
 
 /** 며칠 전에 지웠는지 */
 export function removedWhen(at: number, now: number): string {

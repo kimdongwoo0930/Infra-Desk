@@ -4,11 +4,12 @@ import './board.css'
 
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge } from '@xyflow/react'
 import { Ellipsis, Minus, Plus, SquareTerminal } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent } from 'react'
 import type { Container, ContainersView } from '../../../../../shared/models/containers'
 import { changesOf } from '../../../../../shared/rules/containers'
 import { revealed } from '../../../../../shared/rules/text'
 import { Button } from '../../../components/ui/Button'
+import { cx } from '../../../components/ui/cx'
 import { IconButton } from '../../../components/ui/IconButton'
 import { Menu } from '../../../components/ui/Menu'
 import type { MenuEntry } from '../../../components/ui/menuEntries'
@@ -21,7 +22,7 @@ import { CHANGE_TEXT, request } from '../actions'
 import type { StackCompose } from '../ListView'
 import { Dot, State } from '../parts'
 import { isProblem, type Stack } from '../rules'
-import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from './graph'
+import { connected, edgeWords, EXTERNAL, graphOf, portsLabel, shapeOf, type Graph } from './graph'
 import { AREA, autoLayout, bounds, fitView, moved, nearest, place, routes, snapshot, type Layout, type Places, type Rect, type View } from './layout'
 import { Asks, EDGE_TYPES, NODE_TYPES, type BoardAsks, type BoardNode } from './nodes'
 import { memory, NO_PLACES, select, setPlaces, useBoard } from './store'
@@ -123,6 +124,8 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
   const root = useRef<HTMLDivElement>(null)
   /** 마우스가 올라간 영역 */
   const [over, setOver] = useState<string>()
+  /** 마우스가 올라간 선의 말 */
+  const [tip, setTip] = useState<{ x: number; y: number; text: string }>()
   const containers = useMemo(() => stacks.flatMap((stack) => stack.containers), [stacks])
   const volumes = useBoard((s) => Boolean(s.volumes[serverId]))
   const picked = useBoard((s) => s.selected[serverId])
@@ -166,14 +169,16 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     const into = (start: number, length: number, size: number): number => (start < gap ? gap - start : Math.min(0, size - gap - length - start))
     let dx = into(at.x, at.w, element.clientWidth)
     let dy = into(at.y, at.h, element.clientHeight)
-    const box = element.querySelector<HTMLElement>('[data-board-picked]')
-    // 상자는 오른쪽 아래. 왼쪽과 위 가운데 덜 미는 쪽으로
-    const overX = box ? at.x + dx + at.w - (box.offsetLeft - gap) : 0
-    const overY = box ? at.y + dy + at.h - (box.offsetTop - gap) : 0
-    if (overX > 0 && overY > 0) {
-      const left = at.x + dx - overX >= gap
+    // 아래에 떠 있는 것(왼쪽의 크기 단추, 오른쪽의 상자)에 가렸으면 옆과 위 가운데 덜 미는 쪽으로
+    for (const box of element.querySelectorAll<HTMLElement>('[data-board-tools], [data-board-picked]')) {
+      const x = at.x + dx
+      const overY = at.y + dy + at.h - (box.offsetTop - gap)
+      if (overY <= 0 || x >= box.offsetLeft + box.offsetWidth + gap || x + at.w <= box.offsetLeft - gap) continue
+      const onRight = box.offsetLeft + box.offsetWidth / 2 > element.clientWidth / 2
+      const aside = onRight ? box.offsetLeft - gap - (x + at.w) : box.offsetLeft + box.offsetWidth + gap - x
+      const side = x + aside >= gap && x + aside + at.w <= element.clientWidth - gap
       const up = at.y + dy - overY >= gap
-      if (left && (!up || overX <= overY)) dx -= overX
+      if (side && (!up || Math.abs(aside) <= overY)) dx += aside
       else if (up) dy -= overY
     }
     if (dx !== 0 || dy !== 0) void flow.setViewport({ x: view.x + dx, y: view.y + dy, zoom: view.zoom }, { duration: duration() })
@@ -248,11 +253,19 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
       target: edge.to,
       ...sides(rects.get(edge.from)!, rects.get(edge.to)!),
       ...(road ? { type: 'routed', data: { ...road, ...(edge.label !== undefined && { text: edge.label }) } } : { type: 'smoothstep' }),
-      className: [edge.kind, on && 'lit', lit && !on && 'faded'].filter(Boolean).join(' '),
+      // "문제만 보기"에서는 문제 있는 칸에 닿지 않는 선도 흐리게
+      className: [edge.kind, on && 'lit', (lit ? !on : only && faded(edge.from) && faded(edge.to)) && 'faded'].filter(Boolean).join(' '),
       ...((edge.kind === 'depends' || edge.kind === 'port') && { markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } }),
       domAttributes: { 'aria-hidden': true }
     }
   })
+  const nameOf = (key: string): string => revealed(containerOf(key)?.name ?? graph.hubs.find((hub) => hub.key === key)?.label ?? '')
+  const say = (event: ReactMouseEvent, { id }: Edge): void => {
+    const edge = graph.edges.find((one) => one.id === id)!
+    const text = edgeWords(edge, nameOf(edge.from), nameOf(edge.to))
+    const box = root.current!.getBoundingClientRect()
+    setTip(text === undefined ? undefined : { x: event.clientX - box.left, y: event.clientY - box.top, text })
+  }
   // 같은 통로를 지나는 선 가운데 고른 것이 위에 그려지게
   edges.sort((a, b) => Number(lit?.edges.has(a.id) ?? false) - Number(lit?.edges.has(b.id) ?? false))
 
@@ -351,6 +364,9 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
           onMove={(event) => event && touch()}
           onMoveStart={(event) => event?.type === 'wheel' && touch()}
           onPaneClick={() => select(serverId, undefined)}
+          onEdgeMouseEnter={say}
+          onEdgeMouseMove={say}
+          onEdgeMouseLeave={() => setTip(undefined)}
           minZoom={ZOOM.min}
           maxZoom={ZOOM.max}
           panOnScroll
@@ -379,7 +395,13 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
         </ReactFlow>
-        <div role="group" aria-label="크기" className="absolute bottom-[calc(var(--notice-space,0px)+12px)] left-3 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+        {tip && (
+          // 오른쪽 절반에서는 왼쪽으로 펴서 잘리지 않게
+          <div role="tooltip" className={cx('pointer-events-none absolute z-10 w-max max-w-80 rounded-md border border-line-pop bg-surface px-2.5 py-1.5 text-small break-keep shadow-pop', tip.x > size.w / 2 && '-translate-x-full')} style={{ left: tip.x + (tip.x > size.w / 2 ? -12 : 12), top: tip.y + 12 }}>
+            {tip.text}
+          </div>
+        )}
+        <div data-board-tools role="group" aria-label="크기" className="absolute bottom-[calc(var(--notice-space,0px)+12px)] left-3 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
           <IconButton label="작게" size="sm" icon={<Minus />} onClick={() => (touch(), void flow.zoomOut({ duration: duration() }))} />
           <Button size="sm" variant="ghost" onClick={() => (memory.touched.delete(serverId), void flow.setViewport(fitted(), { duration: duration() }))}>
             맞춤
@@ -389,13 +411,15 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
             자동 배치
           </Button>
         </div>
-        {selected !== undefined && <Picked graph={graph} selected={selected} container={containerOf(selected)} view={view} stale={stale} menu={menu} acts={acts} onOpen={() => open(selected)} />}
+        {selected !== undefined && <Picked needs={graph.edges.filter((edge) => edge.kind === 'depends' && edge.from === selected).map((edge) => nameOf(edge.to))} graph={graph} selected={selected} container={containerOf(selected)} view={view} stale={stale} menu={menu} acts={acts} onOpen={() => open(selected)} />}
       </div>
     </Asks.Provider>
   )
 }
 
 interface PickedProps {
+  /** 먼저 떠야 하는 것의 이름 */
+  needs: string[]
   graph: Graph
   selected: string
   container: Container | undefined
@@ -407,7 +431,7 @@ interface PickedProps {
 }
 
 /** 고른 것의 작은 상자 */
-function Picked({ graph, selected, container, view, stale, menu, acts, onOpen }: PickedProps) {
+function Picked({ needs, graph, selected, container, view, stale, menu, acts, onOpen }: PickedProps) {
   const target = container && acts(container)
   const reason = target && reasonOf(target)
   const shell = target && shellOf(target)
@@ -428,6 +452,7 @@ function Picked({ graph, selected, container, view, stale, menu, acts, onOpen }:
       {container ? (
         <>
           <State container={container} now={view.readAt ?? 0} stale={stale} busy={busy} className="text-small" />
+          {needs.length > 0 && <p className="text-small break-words text-ink-muted">먼저 떠야 하는 것: {portsLabel(needs)}</p>}
           <div className="flex flex-wrap items-center gap-1.5">
             <Button size="sm" onClick={onOpen}>
               자세히

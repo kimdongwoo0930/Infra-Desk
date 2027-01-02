@@ -3,7 +3,7 @@
 import type { Container } from '../../../../../shared/models/containers'
 import { revealed } from '../../../../../shared/rules/text'
 import { compareNames } from '../../../lib/fileOrder'
-import { portItems, stacksOf } from '../rules'
+import { portItems, stacksOf, topicMark } from '../rules'
 
 export interface BoardArea {
   key: string
@@ -187,4 +187,19 @@ export function connected(graph: Graph, key: string): { nodes: Set<string>; edge
   take(key, (other) => through.has(other) && passed.push(other))
   for (const hub of passed) take(hub, () => {})
   return { nodes, edges }
+}
+
+/** 낱말 뒤의 로·으로. ㄹ 받침과 l은 로. 숫자는 읽는 소리로 */
+export function towardMark(word: string): '로' | '으로' {
+  const last = [...word.replace(/[^0-9A-Za-z가-힣]/g, '')].pop() ?? ''
+  const code = last.charCodeAt(0) - 0xac00
+  if (code >= 0 && code <= 11171) return code % 28 === 0 || code % 28 === 8 ? '로' : '으로'
+  return /[036mnMN]/.test(last) ? '으로' : '로'
+}
+
+/** 선에 올렸을 때의 말. from과 to는 양 끝의 이름. 볼륨 선에는 없다 */
+export function edgeWords({ kind, label }: BoardEdge, from: string, to: string): string | undefined {
+  if (kind === 'depends') return `${from}${topicMark(from)} ${to}${topicMark(to) === '은' ? '이' : '가'} 먼저 떠야 해요 (depends_on)`
+  if (kind === 'port') return `밖에서 ${label}${towardMark(label!)} 들어와요`
+  return kind === 'network' ? `${from} 네트워크를 같이 써요` : undefined
 }

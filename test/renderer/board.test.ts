@@ -1,7 +1,7 @@
 // 컨테이너 판의 무엇을 잇고 어디에 놓을지
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from '../../src/renderer/src/features/containers/board/graph'
+import { connected, edgeWords, EXTERNAL, graphOf, shapeOf, type Graph } from '../../src/renderer/src/features/containers/board/graph'
 import { autoLayout, bounds, CARD, fitView, GRID, moved, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
 import { makeContainers } from '../../src/renderer/src/mocks/containers'
 import type { Container } from '../../src/shared/models/containers'
@@ -199,9 +199,10 @@ test('영역을 건너가는 선은 남의 칸 뒤를 지나지 않는다', () =
     const graph = graphOf(list, { volumes: true })
     const layout = place(graph, autoLayout(graph, aspect))
     const found = routes(graph, layout)
-    assert.equal(found.size, graph.edges.filter((e) => e.kind !== 'depends').length)
+    assert.equal(found.size, graph.edges.length)
     const boxes = [...layout.cards, ...layout.hubs]
-    for (const edge of graph.edges) {
+    // depends_on은 한 영역 안이라 이어진 줄에서 남의 칸을 지날 수 있다
+    for (const edge of graph.edges.filter((e) => e.kind !== 'depends')) {
       for (const [i, from] of (found.get(edge.id)?.points ?? []).slice(0, -1).entries()) {
         const to = found.get(edge.id)!.points[i + 1]!
         assert.ok(from[0] === to[0] || from[1] === to[1], '비스듬한 선')
@@ -212,6 +213,35 @@ test('영역을 건너가는 선은 남의 칸 뒤를 지나지 않는다', () =
       }
     }
   }
+})
+
+test('포트 번호 위로 어떤 선의 세로 구간도 지나지 않는다', () => {
+  for (const [list, aspect] of [[makeContainers('ct-board', 0, 0, false).containers!, 1.2], [many(60, 12), 1.6], [many(200, 12), 0.7], [many(40, 1), 1.4]] as const) {
+    const graph = graphOf(list, { volumes: true })
+    const layout = place(graph, autoLayout(graph, aspect))
+    const found = routes(graph, layout)
+    for (const edge of graph.edges.filter((e) => e.kind === 'port')) {
+      const [x, y] = found.get(edge.id)!.label!
+      // 글의 자리: 11px 고정폭, 선 위 5px
+      const text: Rect = { x: x - edge.label!.length * 6.6, y: y - 14, w: edge.label!.length * 6.6, h: 10 }
+      for (const [id, { points }] of found) {
+        for (let i = 1; i < points.length; i++) {
+          const [from, to] = [points[i - 1]!, points[i]!]
+          if (from[0] !== to[0]) continue
+          assert.ok(!overlap(text, { x: from[0], y: Math.min(from[1], to[1]), w: 0.5, h: Math.abs(from[1] - to[1]) }), `${id}가 ${edge.label} 위를 지나요`)
+        }
+      }
+      for (const [, card] of layout.cards) assert.ok(!overlap(text, card), `${edge.label}이 칸에 겹쳐요`)
+    }
+  }
+})
+
+test('한 칸에서 나가는 depends_on은 같은 세로 줄에서 갈라진다', () => {
+  const list = [one('s-api-1', 's', { service: 'api', needs: ['cache', 'db', 'queue'], ports: [open(8000)] }), one('s-cache-1', 's', { service: 'cache' }), one('s-db-1', 's', { service: 'db' }), one('s-queue-1', 's', { service: 'queue', ports: [open(9000)] })]
+  const graph = graphOf(list)
+  const found = routes(graph, place(graph, autoLayout(graph, 1.6)))
+  const lanes = graph.edges.filter((e) => e.kind === 'depends').map((e) => found.get(e.id)!.points[1]![0])
+  assert.deepEqual([lanes.length, new Set(lanes).size], [3, 1])
 })
 
 test('열한 개·스택 여섯은 1440×900에서 양쪽 패널을 연 처음 화면에 모두, 0.85 이상으로', () => {
@@ -264,4 +294,13 @@ test('자리를 옮겨 둔 채 [볼륨]을 켜도 볼륨이 아래 영역을 덮
   const graph = graphOf(list, { volumes: true })
   const layout = place(graph, autoLayout(graph, 1.2), saved)
   noOverlap(graph, layout)
+})
+
+test('선의 말: 조사까지', () => {
+  const edge = (kind: 'depends' | 'port' | 'network' | 'volume', label?: string) => ({ id: '', from: '', to: '', kind, ...(label && { label }) })
+  assert.equal(edgeWords(edge('depends'), 'web', 'api'), 'web은 api가 먼저 떠야 해요 (depends_on)')
+  assert.equal(edgeWords(edge('depends'), 'db', 'nginx'), 'db는 nginx가 먼저 떠야 해요 (depends_on)')
+  assert.equal(edgeWords(edge('port', '80, 443'), '외부', 'web'), '밖에서 80, 443으로 들어와요')
+  assert.equal(edgeWords(edge('network'), 'edge', 'web'), 'edge 네트워크를 같이 써요')
+  assert.equal(edgeWords(edge('volume'), 'web', 'data'), undefined)
 })
