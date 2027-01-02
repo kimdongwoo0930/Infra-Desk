@@ -1,7 +1,7 @@
 // 컨테이너를 화면에 잇는다. 어느 창이 무엇을 보는지 알고, 보이는 창에만, 바뀐 것만 보낸다.
 // watch가 없으면(기능 꺼짐) 아무것도 하지 않는다. Electron을 가져오지 않는다
 import { EVENTS, INVOKE } from '../../shared/bridge/bridge'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvOpened, ImageList, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../../shared/models/containers'
 import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
@@ -197,6 +197,11 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       return (known(id) && revive?.()?.list(id)) || { files: [], removed: [] }
     },
 
+    async reviveImages(id: unknown): Promise<ImageList> {
+      const found = revive?.()
+      return found && known(id) ? found.images(id) : { state: 'failed', images: [], unnamed: 0 }
+    },
+
     async reviveFind(id: unknown): Promise<ReviveList> {
       const found = revive?.()
       return found && known(id) ? found.find(id) : { files: [], removed: [], searched: 'failed' }
@@ -302,6 +307,7 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),
     [INVOKE.containersReviveList]: (id: unknown) => views.reviveList(id),
     [INVOKE.containersReviveFind]: (id: unknown) => views.reviveFind(id),
+    [INVOKE.containersReviveImages]: (id: unknown) => views.reviveImages(id),
     [INVOKE.containersReviveForget]: (id: unknown, at: unknown, service: unknown) => views.reviveForget(id, at, service),
     [INVOKE.containersLogOpen]: (id: unknown, containerId: unknown, request: unknown) => views.openLog(owner, id, containerId, request),
     [INVOKE.containersLogAck]: (key: unknown) => views.ackLog(owner, key),

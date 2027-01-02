@@ -23,7 +23,7 @@ import { followCompose, type ComposeEnd, type ComposeFollow } from './composeFol
 import { commandOf } from './composePlan'
 import { createWordPipe, type WordPipe } from './pipe'
 import { createRest, type Rest } from './rest'
-import type { ContainerTool, Env, Probe } from './tool'
+import type { ContainerTool, Env, Images, Probe } from './tool'
 
 export interface ContainerReaderOptions {
   server: Server
@@ -606,6 +606,13 @@ export function createContainerReader({ server, connection, places, admin, log, 
       }
       note('ok', got.code)
       return got.code === 0 ? { state: 'done' } : { state: 'failed', message: saidOf(got.said) }
+    },
+
+    /** 서버의 이미지. 목록과 같은 권한으로. 읽지 못하면 undefined */
+    async images(): Promise<Images | undefined> {
+      const answer = await asUser((at) => tool.images(at.path, at.host, places))
+      const read = typeof answer === 'string' ? tool.readImages(answer) : undefined
+      return read && !read.problem ? read : undefined
     },
 
     /** compose 파일을 찾는 글. 늘 로그인한 계정의 권한으로(관리자 통로로 보내지 않는다) */

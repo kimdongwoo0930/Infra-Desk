@@ -45,6 +45,8 @@ export interface ContainerMount {
 }
 
 export interface Container {
+  /** 이미지의 번호(sha256:…). 이미지 목록의 '쓰는 컨테이너'에 쓴다 */
+  imageId?: string
   /** 16진수 64자 */
   id: string
   name: string
@@ -353,4 +355,24 @@ export interface ReviveList {
   removed: ReviveRemoved[]
   /** 찾은 끝. 없으면 아직 찾지 않았다. more: 시간이나 수에 걸려 더 있을 수 있다 */
   searched?: 'done' | 'more' | 'failed'
+}
+
+/** [다시 켜기]의 이미지 한 줄. 이름이 여럿인 이미지는 이름마다 */
+export interface ImageRow {
+  at: number
+  name: string
+  /** 바이트 */
+  size: number
+  createdAt?: number
+  /** 이 이미지로 만든 컨테이너의 이름 */
+  usedBy: string[]
+}
+
+export interface ImageList {
+  state: 'ok' | 'failed'
+  images: ImageRow[]
+  /** 이름 없는 이미지의 수 */
+  unnamed: number
+  /** 상한에서 잘랐다 */
+  more?: true
 }

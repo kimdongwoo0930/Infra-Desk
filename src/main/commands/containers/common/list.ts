@@ -19,6 +19,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ['id', '{{json .ID}}'],
   ['name', name('.Name')],
   ['image', name('.Config.Image')],
+  ['imageId', name('.Image')],
   ['state', name('.State.Status')],
   ['health', `{{if .State.Health}}${name('.State.Health.Status')}{{else}}null{{end}}`],
   ['exit', '{{json .State.ExitCode}}'],

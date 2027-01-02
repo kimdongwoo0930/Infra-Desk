@@ -82,6 +82,8 @@ case $1 in
   stats) if has stats; then cat "$box/stats"; fi ;;
   image)
     case "$*" in
+      'image ls -q --no-trunc') if has image-ids; then cat "$box/image-ids"; fi; exit ;;
+      *'i {"id"'*) if has images; then cat "$box/images"; fi; exit ;;
       *'{{.Id}}'*) if has current-image; then cat "$box/current-image"; else echo sha256:old; fi; exit ;;
       *'l {"files"'*) if has image-labels; then cat "$box/image-labels"; else echo 'l {"files":"","dir":""}'; fi; exit ;;
     esac

@@ -1,11 +1,12 @@
 // [다시 켜기]: 서버에서 compose 파일을 찾고 기억한 것과 합쳐 목록을 만든다. 화면에는 줄마다 번호를 주고,
 // 띄울 때는 그 번호의 파일로 한다(target). 찾는 것은 화면이 시킬 때만, 한 서버에 한 번에 하나. Electron을 가져오지 않는다
-import type { ReviveList } from '../../shared/models/containers'
+import type { ImageList, ReviveList } from '../../shared/models/containers'
 import { composeFindScript, readFound } from '../commands/containers/common/composeFind'
 import type { FindPlaces } from '../commands/containers/places'
 import type { KnownStacks } from '../store/knownStacks'
 import type { RemovedContainers } from '../store/removedContainers'
 import { mergeRevive, stackOfRemoved, type ReviveEntry } from './reviveList'
+import type { ImageInfo } from './tool'
 import type { ContainersWatch } from './watch'
 
 export interface ReviveOptions {
@@ -25,6 +26,9 @@ interface Looked {
   missing: Set<string>
   searched?: ReviveList['searched']
   searching?: Promise<ReviveList>
+  /** 번호 → 마지막으로 읽은 이미지의 이름 하나 */
+  images: Map<number, { name: string; image: ImageInfo }>
+  reading?: Promise<ImageList>
 }
 
 export function createRevive({ watch, known, removed, places }: ReviveOptions) {
@@ -39,8 +43,28 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
       return undefined
     }
     let mine = looked.get(id)
-    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set() }))
+    if (mine?.server !== server) looked.set(id, (mine = { server, numbers: new Map(), found: [], missing: new Set(), images: new Map() }))
     return mine
+  }
+
+  const numberOf = (mine: Looked, key: string): number => mine.numbers.get(key) ?? (mine.numbers.set(key, ++last), last)
+
+  const failed = (): ImageList => ({ state: 'failed', images: [], unnamed: 0 })
+
+  async function readImages(id: string, mine: Looked): Promise<ImageList> {
+    const got = await watch()?.compose(id)?.images()
+    // 그사이 서버가 바뀌었으면 버린다
+    if (!got || looked.get(id) !== mine) return failed()
+    const containers = watch()?.view(id).containers ?? []
+    mine.images = new Map()
+    const images = got.images.flatMap((image) =>
+      image.names.map((name) => {
+        const at = numberOf(mine, `image:${name}`)
+        mine.images.set(at, { name, image })
+        return { at, name, size: image.size, ...(image.createdAt !== undefined && { createdAt: image.createdAt }), usedBy: containers.filter((one) => one.imageId === image.id).map((one) => one.name) }
+      })
+    )
+    return { state: 'ok', images, unnamed: got.images.filter((image) => image.names.length === 0).length, ...(got.more && { more: true as const }) }
   }
 
   const merged = (id: string, mine: Looked) => mergeRevive({ known: known.list(id), removed: removed.list(id), containers: watch()?.view(id).containers ?? [], found: mine.found, missing: mine.missing })
@@ -49,7 +73,7 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
     const mine = of(id)
     if (!mine) return { files: [], removed: [] }
     const got = merged(id, mine)
-    const at = (file: string): number => mine.numbers.get(file) ?? (mine.numbers.set(file, ++last), last)
+    const at = (file: string): number => numberOf(mine, file)
     return {
       files: got.files.map(({ entry: _, ...row }) => ({ at: at(row.files[0]!), ...row })),
       removed: got.removed.map((row) => ({ at: at(row.file), ...row })),
@@ -82,6 +106,16 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
   return {
     list,
     target,
+    /** 서버의 이미지를 읽는다. 읽는 중이면 그 답을 같이 받는다 */
+    images(id: string): Promise<ImageList> {
+      const mine = of(id)
+      if (!mine) return Promise.resolve(failed())
+      return (mine.reading ??= readImages(id, mine)
+        .catch(failed)
+        .finally(() => delete mine.reading))
+    },
+    /** 번호가 가리키는 이미지. 마지막으로 읽은 것만 */
+    image: (id: string, at: number): { name: string; image: ImageInfo } | undefined => of(id)?.images.get(at),
     /** 첫 파일이 path인 줄. 없으면 undefined */
     entry(id: string, path: string): ReviveEntry | undefined {
       const mine = of(id)

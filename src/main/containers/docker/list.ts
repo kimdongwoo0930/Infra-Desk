@@ -147,6 +147,7 @@ function containerOf(line: string): Container | undefined {
     id,
     name: clean(fields['name'], cut).replace(/^\//, ''),
     image: clean(fields['image'], cut),
+    ...(typeof fields['imageId'] === 'string' && /^sha256:[0-9a-f]{64}$/.test(fields['imageId']) && { imageId: fields['imageId'] }),
     state,
     ...(health && { health }),
     exitCode: whole(fields['exit']),

@@ -43,6 +43,24 @@ export interface Env {
   problem?: 'gone' | 'slow' | 'untrusted' | 'failed'
 }
 
+export interface ImageInfo {
+  /** sha256:… */
+  id: string
+  /** 'nginx:1.27' 같은 것. 이름 없는 이미지는 비어 있다 */
+  names: string[]
+  size: number
+  createdAt?: number
+  ports: { container: number; proto: 'tcp' | 'udp' }[]
+  /** 이미지가 볼륨이라고 적은 자리 */
+  volumes: string[]
+}
+
+export interface Images {
+  images: ImageInfo[]
+  more?: true
+  problem?: 'gone' | 'slow' | 'untrusted'
+}
+
 export interface ContainerTool {
   probe(places: DockerPlaces, host?: string): Script
   list(path: string, host: string, places: DockerPlaces): Script
@@ -58,6 +76,8 @@ export interface ContainerTool {
   composeHash(path: string, host: string, places: DockerPlaces, stack: ComposeStack): Script
   composeUp(path: string, host: string, places: DockerPlaces, request: ComposeUpRequest): ComposeUp
   composeName(path: string, host: string, places: DockerPlaces, stack: ComposeUnnamed): Script
+  images(path: string, host: string, places: DockerPlaces): Script
+  readImages(stdout: string): Images | undefined
   /** 답이 끝까지 오지 않았으면 undefined */
   readChange(stdout: string): Changed | undefined
   readEnv(stdout: string): Env | undefined

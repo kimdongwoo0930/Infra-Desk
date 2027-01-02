@@ -8,7 +8,7 @@ import type { DeepPartial, Result, ServerRemoved, Unsubscribe } from '../models/
 import type { Server, ServerDraft, ServerGroup } from '../models/server'
 import type { Settings } from '../models/settings'
 import type { ServerInfo, ServerStatus } from '../models/status'
-import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
+import type { ChangeResult, ComposeCheck, ComposeRun, ComposeStarted, ContainerChange, ContainersView, ContainersWatchKind, EnvCleared, EnvOpened, ImageList, LogBatch, LogOpened, LogRequest, ReviveList, SecretsAsk, SecretsOpened } from '../models/containers'
 import type { HistoryRange, HomeCard, MonitoringHistory, ServerOverview, ServerSummary } from '../models/overview'
 import type { LeftoverNotice, TerminalEvent, TerminalInfo, TerminalStart } from '../models/terminal'
 import type { TransferBridge } from '../models/transfer'
@@ -112,6 +112,7 @@ export const INVOKE = {
   containersReviveList: 'containers:revive-list',
   containersReviveFind: 'containers:revive-find',
   containersReviveForget: 'containers:revive-forget',
+  containersReviveImages: 'containers:revive-images',
   dataOpenFolder: 'data:open-folder',
   problemsTake: 'problems:take',
   importSshConfig: 'import:ssh-config',
@@ -423,6 +424,8 @@ export interface ContainersBridge {
   reviveFind(serverId: string): Promise<ReviveList>
   /** [목록에서 삭제]. service를 주면 지운 컨테이너의 줄 */
   reviveForget(serverId: string, at: number, service?: string): Promise<void>
+  /** 서버의 이미지. 부를 때마다 읽는다 */
+  reviveImages(serverId: string): Promise<ImageList>
   /** 시작·정지·재시작. 끝나고 다시 읽은 뒤에 돌아온다 */
   change(serverId: string, containerId: string, change: ContainerChange): Promise<ChangeResult>
   /** 멈춘 컨테이너를 삭제한다. 볼륨과 이미지는 남는다 */

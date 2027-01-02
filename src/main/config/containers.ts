@@ -119,3 +119,6 @@ export const containerFindTimeoutMs = 35_000
 export const containerPathMaxChars = 4096
 /** 본 적 있는 compose 스택을 서버마다 몇 개까지 기억하는지 */
 export const containerKnownStacksMax = 50
+
+/** 읽는 이미지의 수 */
+export const containerImagesMax = 200
