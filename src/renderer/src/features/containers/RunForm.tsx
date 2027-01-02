@@ -156,7 +156,7 @@ export function RunForm({ serverId, form, off, containers, replaceable }: { serv
         <span className="text-small text-ink-muted">{form.from === 'removed' ? '지울 때의 설정으로 채웠어요' : '이미지의 설정으로 채웠어요'}</span>
       </header>
       {/* relative: 읽어 주는 글(sr-only)이 밖의 굴림을 늘리지 않게 */}
-      <div ref={body} className="@container relative min-h-0 flex-1 overflow-auto px-5 py-4 pb-[calc(var(--notice-space,0px)+16px)]">
+      <div ref={body} className="@container relative min-h-0 flex-1 overflow-auto px-5 py-4">
         <form
           aria-label="띄우기 설정"
           className="flex max-w-3xl flex-col gap-4"
@@ -295,7 +295,8 @@ export function RunForm({ serverId, form, off, containers, replaceable }: { serv
           </fieldset>
         </form>
       </div>
-      <footer className="flex flex-none flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+      {/* 알림이 [취소]·[띄우기]를 덮지 않게 그만큼 올린다 */}
+      <footer className="flex flex-none flex-wrap items-center justify-end gap-2 border-t border-line px-5 pt-3 pb-[calc(var(--notice-space,0px)+12px)]">
         {again && !sending && (
           <p role="status" className="flex items-center gap-2 text-small text-warning">
             바로 꺼졌어요

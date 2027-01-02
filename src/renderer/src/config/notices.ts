@@ -2,6 +2,8 @@
 
 /** 성공 알림이 떠 있는 시간(ms). 줄이면 읽기 전에 사라질 수 있다 */
 export const toastSuccessMs = 4000
+/** 되돌릴 것이 있는 알림이 떠 있는 시간(ms). 줄이면 되돌리기 전에 사라진다 */
+export const toastUndoMs = 10_000
 /** 한 번에 보이는 알림의 수. 늘리면 작업 영역을 더 가린다 */
 export const toastMaxVisible = 3
 /** 알림 하나의 버튼 수 */

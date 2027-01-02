@@ -322,6 +322,7 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
       tag: noticeTag,
       tone: 'success',
       title: '자동 배치로 바꿨어요',
+      undo: true,
       actions: [{ label: '되돌리기', onClick: () => (closeNotices(noticeTag), keepPlaces(before, before)) }]
     })
   }

@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { Button } from './Button'
 import { cx } from './cx'
 import { IconButton } from './IconButton'
-import { toastClampChars, toastMaxActions, toastMaxVisible, toastSuccessMs } from '../../config/notices'
+import { toastClampChars, toastMaxActions, toastMaxVisible, toastSuccessMs, toastUndoMs } from '../../config/notices'
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error' | 'neutral'
 
@@ -18,6 +18,8 @@ export interface ToastData {
   /** 긴 글(docker가 한 말)은 두 줄까지 보이고 펼친다 */
   clamp?: boolean
   icon?: ReactNode
+  /** 되돌리기가 있는 성공 알림: 더 오래 떠 있는다 */
+  undo?: boolean
   /** 두 개까지 */
   actions?: { label: string; icon?: ReactNode; onClick: () => void }[]
 }
@@ -124,7 +126,7 @@ function Toast({
 }) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const remaining = useRef(toastSuccessMs)
+  const remaining = useRef(toast.undo ? toastUndoMs : toastSuccessMs)
   const paused = hovered || focused
   const [open, setOpen] = useState(false)
   const { id, tone } = toast
