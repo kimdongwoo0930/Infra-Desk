@@ -27,6 +27,13 @@ type Options = { mode?: SudoMode; admin?: Partial<AdminOptions>; limitSec?: numb
 
 export async function setup(t: TestContext, { mode = 'password', admin: adminOptions, limitSec, timeout, sudoDelay, plain, now, recording, home, ...more }: Options = {}) {
   const docker = fakeDocker()
+  // 끊고 이어 붙지 않은 시험이 띄운 일이 남으면, 같은 이름을 쓰는 다음 시험이 "재배포하는 중"으로 막힌다
+  t.after(async () => {
+    // 아직 up을 부르기 전일 수 있어 폴더가 아니라 따로 띄운 프로세스를 본다
+    const running = (): boolean => execFileSync('ps', ['-A', '-ww', '-o', 'args='], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).split('\n').some((row) => row.includes(' idr /tmp/infradesk-') && row.includes(docker.top))
+    const end = Date.now() + 15_000
+    while (!skip && running() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 100))
+  })
   const server = await practiceSshd(t, { ...(home && { home }) })
   const dial = async () => {
     const socket = connect(server.port, '127.0.0.1')
@@ -60,6 +67,12 @@ export async function setup(t: TestContext, { mode = 'password', admin: adminOpt
   /** root의 글을 띄운 횟수만큼의 pid */
   const launched = (): number[] => (existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
   return { docker, sudo, reader, logged, admin, server: saved, connection, launched, reconnect }
+}
+
+/** 이 가짜 docker의 up이 쓴 폴더 중 남은 것. /tmp를 통째로 세면 나란히 도는 시험의 것이 섞인다 */
+export function upsLeft(docker: ReturnType<typeof fakeDocker>): string[] {
+  const parents = join(docker.top, 'box/up-parent')
+  return [...new Set((existsSync(parents) ? readFileSync(parents, 'utf8') : '').match(/infradesk-compose\.[A-Za-z0-9]+/g))].filter((name) => existsSync(join('/tmp', name)))
 }
 
 export const listed = (docker: ReturnType<typeof fakeDocker>, ...lines: string[]): void => {

@@ -15,7 +15,7 @@ import type { ComposeRun, ComposeStatus } from '../../src/shared/models/containe
 import { fakeCommand } from '../helpers/fake-command'
 import { remembering } from '../helpers/redeploys'
 import { ID } from './samples'
-import { setup, skip } from './setup'
+import { setup, skip, upsLeft } from './setup'
 
 const HASH = (c: string): string => c.repeat(64)
 const answer = (...lines: string[]): string => `\n${BEGIN}\n${lines.join('\n')}\n${END}\n`
@@ -112,10 +112,14 @@ async function ready(t: TestContext, { denied = false, mode = 'nopasswd' as 'nop
     await until(() => redeploys.run('a', APP)?.status !== 'running', '끝나지 않았어요')
     return redeploys.run('a', APP)!
   }
-  // 이 시험의 up이 쓴 폴더 중 남은 것. /tmp를 통째로 세면 나란히 도는 시험의 것이 섞인다
-  const parents = join(s.docker.top, 'box/up-parent')
-  const left = (): string[] => [...new Set((existsSync(parents) ? readFileSync(parents, 'utf8') : '').match(/infradesk-compose\.[A-Za-z0-9]+/g))].filter((name) => existsSync(join('/tmp', name)))
+  const left = (): string[] => upsLeft(s.docker)
   return { ...s, live, work, file, inspected, redeploys, made, server, time, marks, sent, ups, upDone, ended, left }
+}
+
+/** 확인이 됐는지. 아니면 까닭이 보이게 */
+async function checkedOk(s: Awaited<ReturnType<typeof ready>>): Promise<void> {
+  const got = await s.redeploys.check('a', APP)
+  assert.equal(got.state, 'ok', JSON.stringify(got))
 }
 
 for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const) {
@@ -150,7 +154,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
 
 test('확인한 뒤에 파일이 바뀌면 아무것도 하지 않는다', { skip }, async (t) => {
   const s = await ready(t)
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   s.docker.put('hashes', `web ${HASH('c')}\n`)
   assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   const run = await s.ended()
@@ -168,7 +172,7 @@ test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, asyn
   const path = s.docker.at('system/docker')
   const body = readFileSync(path, 'utf8').replace('if has hashes; then', `if [ -n "\${IDR_FAKE_ROOT:-}" ] && has root-hashes; then cat "$box/root-hashes"; elif has hashes; then`)
   writeFileSync(path, body)
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   s.docker.put('root-hashes', `web ${HASH('d')}\n`)
   assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   const run = await s.ended()
@@ -179,7 +183,7 @@ test('sudo: root가 읽을 때만 다르면 그렇게 말한다', { skip }, asyn
 test('두 번 눌러도 한 번만 돌고, 도는 동안은 다시 확인하지 않는다. 닫아도 지우지 않는다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   const both = await Promise.all([s.redeploys.start('a', APP), s.redeploys.start('a', APP)])
   assert.deepEqual(both.map((one) => one.state).sort(), ['busy', 'started'])
   assert.deepEqual(await s.redeploys.check('a', APP), { state: 'busy' })
@@ -196,7 +200,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
   test(`${name}: 도는 중에 연결이 끊겨도 서버에서 끝까지 하고 임시 파일을 지운다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
     s.docker.put('up-sleep', '2')
-    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await checkedOk(s)
     assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     assert.equal(s.upDone(), false)
@@ -221,7 +225,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
   test(`${name}: 따라 읽다 끊겨도 compose가 도는 동안은 임시 폴더를 지우지 않는다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
     chatty(s.docker.at('system/docker'))
-    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await checkedOk(s)
     await s.redeploys.start('a', APP)
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     await sleep(500)
@@ -237,7 +241,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
   test(`${name}: 도는 중에 그 이름이 링크를 넣은 다른 폴더로 바뀌어도 따라가지 않는다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
     s.docker.put('up-sleep', '2')
-    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await checkedOk(s)
     await s.redeploys.start('a', APP)
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     await sleep(300)
@@ -266,7 +270,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
   test(`${name}: 끊긴 뒤 다시 붙으면 남은 출력과 결과를 이어 본다`, { skip }, async (t) => {
     const s = await ready(t, { denied })
     s.docker.put('up-sleep', '2')
-    assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+    await checkedOk(s)
     await s.redeploys.start('a', APP)
     await until(() => s.ups().length === 1, '시작하지 않았어요')
     s.connection.close()
@@ -290,7 +294,7 @@ for (const [name, denied] of [['일반 권한', false], ['sudo', true]] as const
 test('서버의 주소·계정·호스트 키가 달라졌으면 이어 붙지 않는다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   s.connection.close()
@@ -306,7 +310,7 @@ test('서버의 주소·계정·호스트 키가 달라졌으면 이어 붙지 �
 test('서버의 결과가 지워진 뒤에 붙으면 끝을 모른다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   s.connection.close()
@@ -321,7 +325,7 @@ test('sudo: 비밀번호를 잊었으면 저절로 묻지 않고, 다시 넣은 
   const s = await ready(t, { denied: true, mode: 'password' })
   assert.equal((await s.reader.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   s.connection.close()
@@ -342,7 +346,7 @@ test('sudo: 비밀번호를 잊었으면 저절로 묻지 않고, 다시 넣은 
 test('오래 걸리면 끝을 모른다고 하고 서버의 일은 간다', { skip }, async (t) => {
   const s = await ready(t, { timeoutMs: 700 })
   s.docker.put('up-sleep', '2')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   const late = await s.ended()
   assert.deepEqual([late.status, late.unseen], ['unknown', 'late'])
@@ -354,7 +358,7 @@ test('출력이 많으면 뒤의 것만 남기고, 실패한 종료 코드는 �
   const s = await ready(t)
   s.docker.put('up-many')
   s.docker.put('up-rc', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   const run = await s.ended()
   assert.equal(run.status, 'failed')
@@ -382,14 +386,14 @@ test('sudo: 남이 쓸 수 있는 compose 파일은 root로 돌리지 않는다'
   chmodSync(s.file, 0o666)
   assert.deepEqual(await s.redeploys.check('a', APP), { state: 'refused', why: 'unsafe', file: s.file })
   chmodSync(s.file, 0o644)
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
 })
 
 test('sudo: 도는 중에 화면을 잠가도 끝까지 따라 읽는다', { skip }, async (t) => {
   const s = await ready(t, { denied: true, mode: 'password' })
   assert.equal((await s.reader.unlock(Buffer.from(s.sudo.password), () => true)).state, 'ok')
   s.docker.put('up-sleep', '1')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   assert.deepEqual(await s.redeploys.start('a', APP), { state: 'started' })
   s.reader.close('화면 잠금')
   s.admin.forgetAll()
@@ -422,7 +426,7 @@ test('값이 없는 변수는 이름만 알리고, 다시 만드는 것이 없�
 test('끊긴 뒤 서버에서 아직 도는 중이면 겹쳐 돌리지 않는다', { skip }, async (t) => {
   const s = await ready(t)
   s.docker.put('up-sleep', '3')
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   await s.redeploys.start('a', APP)
   await until(() => s.ups().length === 1, '시작하지 않았어요')
   // 앱을 다시 켠 것처럼 아무것도 모르는 새 것으로 묻는다
@@ -442,7 +446,7 @@ test('확인한 번호가 아니거나, 서버가 바뀌었거나, 본 지 오�
   s.server.key = 'two'
   assert.deepEqual(await s.redeploys.start('a', APP), { state: 'failed' })
   s.server.key = 'one'
-  assert.equal((await s.redeploys.check('a', APP)).state, 'ok')
+  await checkedOk(s)
   s.time.ahead = 11 * 60_000
   assert.deepEqual(await s.redeploys.start('a', APP), { state: 'failed' })
   assert.equal(s.ups().length, 0)
