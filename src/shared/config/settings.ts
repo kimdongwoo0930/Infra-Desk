@@ -3,7 +3,7 @@ import type { Settings } from '../models/settings'
 
 /** 처음 켰을 때의 값. 바꿔도 이미 저장한 설정은 그대로다 */
 export const DEFAULT_SETTINGS: Settings = {
-  version: 7,
+  version: 8,
   general: {
     theme: null,
     leftPanel: true,

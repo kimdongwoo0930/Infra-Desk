@@ -123,7 +123,7 @@ test('settings.json 옛 형식은 백업 뒤 바꾸고, 깨졌으면 옮긴다',
   const dir = tempDir()
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 1 }))
   assert.equal(open(dir).problems.length, 0)
-  assert.equal(file(dir).version, 7)
+  assert.equal(file(dir).version, 8)
   assert.equal(existsSync(join(dir, 'settings.json.v1.backup')), true)
 
   writeFileSync(join(dir, 'settings.json'), '{')
@@ -169,7 +169,7 @@ test('연결 신호 간격이 없던 파일은 기본값으로 채우고 다른 
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  assert.deepEqual(store.get(), { ...old, version: 7, servers: { ...old.servers, keepaliveSec: 30 } })
+  assert.deepEqual(store.get(), { ...old, version: 8, servers: { ...old.servers, keepaliveSec: 30 } })
   assert.equal(file(dir).servers.keepaliveSec, 30)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v2.backup'), 'utf8')).version, 2)
 })
@@ -191,7 +191,7 @@ test('0.0.3의 설정 파일을 열면 받은 파일의 표시만 켠 채로 더
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(old))
   const { store, problems } = open(dir)
   assert.equal(problems.length, 0)
-  const now = { ...old, version: 7, containers: { ...old.containers, view: 'list' }, general: { ...old.general, homeView: 'table' }, files: { ...old.files, markDownloads: true }, monitoring: { ...old.monitoring, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 } }
+  const now = { ...old, version: 8, containers: { ...old.containers, view: 'list' }, general: { ...old.general, homeView: 'table' }, files: { ...old.files, markDownloads: true }, monitoring: { ...old.monitoring, cpuCheckPercent: 90, memoryCheckPercent: 90, diskCheckPercent: 90 } }
   assert.deepEqual(store.get(), now)
   assert.deepEqual(file(dir), now)
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v3.backup'), 'utf8')).version, 3)
@@ -237,6 +237,17 @@ test('컨테이너를 보는 방식이 없던 6 파일은 목록으로 채우고
   await store.persist()
   assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v6.backup'), 'utf8')).version, 6)
   await store.update({ containers: { view: 'cards' } })
-  await store.update({ containers: { view: 'board' } })
+  await store.update({ containers: { view: 'grid' } })
   assert.equal(open(dir).store.get().containers.view, 'cards')
+})
+
+test('판으로 보기가 없던 7 파일은 그대로 읽고 바꾸기 전 파일을 남긴다. 판을 고르면 다시 켜도 남는다', async () => {
+  const dir = tempDir()
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, version: 7, containers: { ...DEFAULT_SETTINGS.containers, view: 'cards' } }))
+  const { store } = open(dir)
+  assert.equal(store.get().containers.view, 'cards')
+  await store.persist()
+  assert.equal(JSON.parse(readFileSync(join(dir, 'settings.json.v7.backup'), 'utf8')).version, 7)
+  await store.update({ containers: { view: 'board' } })
+  assert.equal(open(dir).store.get().containers.view, 'board')
 })

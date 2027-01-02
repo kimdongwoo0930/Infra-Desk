@@ -1,3 +1,5 @@
+/* 판(React Flow)의 기본 모양이 나중에 불러와도 유틸리티보다 앞에 서게 */
+@layer theme, base, xyflow, components, utilities;
 @import 'tailwindcss';
 @import './tokens.css';
 

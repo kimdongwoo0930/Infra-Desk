@@ -1,3 +1,4 @@
+import { mockRemade } from './containers'
 // compose 재배포의 예시. app은 nginx의 설정이 바뀌어 다시 만들고, 나머지 스택은 바뀐 것이 없다
 import type { ComposeRun, ComposeService, ComposeStatus } from '../../../shared/models/containers'
 import { upFlags, withOptions } from '../../../shared/rules/upOptions'
@@ -64,6 +65,7 @@ export function composeMock(refresh: () => void, wait: () => Promise<unknown>): 
           if (i === lines.length - 1) {
             Object.assign(run, { status: 'done', ms: Date.now() - run.startedAt })
             if (fresh) broughtUp(serverId, project)
+            else if (serverId === 'ct-board') mockRemade(serverId, project)
           }
           tell(serverId, run)
           refresh()

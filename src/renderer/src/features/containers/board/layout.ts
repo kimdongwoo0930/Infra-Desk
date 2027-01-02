@@ -18,9 +18,9 @@ export interface Places {
 }
 
 export const GRID = 20
-export const CARD = { w: 220, h: 60 }
+export const CARD = { w: 240, h: 60 }
 export const HUB = { w: 180, h: 40, outsideH: 60 }
-export const AREA = { pad: 20, head: 40, minW: 340 }
+export const AREA = { pad: 20, head: 40, minW: 280 }
 const GAP = { col: 60, row: 20, block: 40, column: 80, external: 180 }
 
 export interface Layout {
@@ -36,7 +36,7 @@ interface Inner {
   h: number
 }
 
-const top = AREA.head + AREA.pad
+const top = AREA.head
 
 /** 영역 안의 자리. 이어진 것은 깊이대로 단을 만들고, 이어진 것이 없는 것은 그 아래에 네모에 가깝게 */
 function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<string>): Inner {
@@ -195,14 +195,17 @@ export function autoLayout(graph: Graph, aspect: number): Auto {
     }
     return { xs, ys, w: x + width, h: height }
   }
+  // "외부"가 서면 그 자리도 칸에 든다
+  const outside = publics.size > 0 ? HUB.w + GAP.external : 0
+  const scaleOf = ({ w, h }: { w: number; h: number }): number => Math.min(aspect / Math.max(1, w + outside), 1 / Math.max(1, h))
   // 칸에 맞췄을 때 가장 크게 보이는 높이
   let best = pack(Infinity)
-  let score = Math.min(aspect / Math.max(1, best.w), 1 / Math.max(1, best.h))
+  let score = scaleOf(best)
   let sum = -GAP.block
   for (const block of blocks) {
     sum += block.h + GAP.block
     const tried = pack(sum)
-    const scale = Math.min(aspect / Math.max(1, tried.w), 1 / Math.max(1, tried.h))
+    const scale = scaleOf(tried)
     if (scale > score) [best, score] = [tried, scale]
   }
 
@@ -304,10 +307,108 @@ export function snapshot(graph: Graph, layout: Layout): Places {
   return { areas, cards }
 }
 
+/** 선이 지나갈 점들. 글(포트 번호)이 있으면 놓을 자리(글의 오른쪽 끝) */
+export type Route = {
+  points: Point[]
+  label?: Point
+}
+
+const LANE = 30
+const ROW = 10
+
+/** 칸의 줄 사이와 단 사이의 빈 통로. 왼쪽 줄기의 칸은 왼쪽에서, 그 밖은 아래의 줄 사이로 들어간다 */
+function entry(card: Rect, area: Rect): Point[] {
+  const lane = area.x - LANE
+  const middle = card.y + card.h / 2
+  if (card.x <= area.x + AREA.pad) return [[lane, middle], [card.x, middle]]
+  const under = card.y + card.h + ROW
+  return [[lane, under], [card.x + LANE, under], [card.x + LANE, card.y + card.h]]
+}
+
+/**
+ * 영역을 건너가는 선(밖에서 들어오는 것, 네트워크, 볼륨)은 남의 칸 뒤를 지나면 이어진 것처럼 보여서
+ * 영역 사이의 통로로 돌린다. depends_on은 한 영역 안이라 라이브러리가 그린다
+ */
+export function routes(graph: Graph, layout: Layout): Map<string, Route> {
+  const out = new Map<string, Route>()
+  const areaOf = (card: string): Rect => layout.areas.get(graph.cards.get(card)!.area)!
+  const topLane = Math.min(...[...layout.areas.values()].map((a) => a.y)) - LANE
+  const left = Math.min(...[...layout.areas.values()].map((a) => a.x))
+  const homes = new Map<string, Rect>()
+  for (const [area, hubs] of ownersOf(graph)) for (const hub of hubs) homes.set(hub, layout.areas.get(area)!)
+  /** 같은 단이면 곧장, 다른 단이면 맨 위의 통로로 */
+  const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane], [to, topLane]])
+
+  for (const edge of graph.edges) {
+    if (edge.kind === 'depends') continue
+    if (edge.kind === 'port') {
+      const external = layout.hubs.get(EXTERNAL)!
+      const card = layout.cards.get(edge.to)!
+      const area = areaOf(edge.to)
+      const into = entry(card, area)
+      const start: Point = [external.x + external.w, external.y + external.h / 2]
+      const turn = start[0] + ROW * 2
+      const points: Point[] = [start, [turn, start[1]]]
+      if (area.x === left) points.push([turn, into[0]![1]])
+      else points.push([turn, topLane], [into[0]![0], topLane])
+      points.push(...into)
+      const end = into.at(-1)!
+      out.set(edge.id, { points, label: card.x <= area.x + AREA.pad ? [end[0] - ROW, end[1]] : [end[0] - ROW, end[1] + ROW + 3] })
+      continue
+    }
+    const [hubKey, cardKey] = edge.kind === 'network' ? [edge.from, edge.to] : [edge.to, edge.from]
+    const hub = layout.hubs.get(hubKey)!
+    const card = layout.cards.get(cardKey)!
+    const area = areaOf(cardKey)
+    const into = entry(card, area)
+    const lane = homes.get(hubKey)!.x - LANE
+    const above = hub.y - ROW
+    const points: Point[] = [[hub.x + hub.w / 2, hub.y], [hub.x + hub.w / 2, above], [lane, above], ...across(lane, into[0]![0]), ...into]
+    // 선의 방향(from → to)대로
+    out.set(edge.id, { points: edge.kind === 'network' ? points : [...points].reverse() })
+  }
+  return out
+}
+
 export function bounds(layout: Layout): Rect {
   const all = [...layout.areas.values(), ...layout.hubs.values()]
   if (all.length === 0) return { x: 0, y: 0, w: 0, h: 0 }
   const x = Math.min(...all.map((r) => r.x))
   const y = Math.min(...all.map((r) => r.y))
   return { x, y, w: Math.max(...all.map((r) => r.x + r.w)) - x, h: Math.max(...all.map((r) => r.y + r.h)) - y }
+}
+
+export interface View {
+  x: number
+  y: number
+  zoom: number
+}
+
+/** 글이 읽히는 크기. 처음과 [맞춤]은 이보다 줄이지 않고 밀어서 본다 */
+export const FIT = { min: 0.8, max: 1, pad: 24 }
+
+export function fitView(rect: Rect, width: number, height: number): View {
+  const zoom = Math.min(FIT.max, Math.max(FIT.min, Math.min((width - FIT.pad * 2) / Math.max(1, rect.w), (height - FIT.pad * 2) / Math.max(1, rect.h))))
+  /** 다 들어가면 가운데, 넘치면 앞에서부터 */
+  const along = (size: number, from: number, length: number): number => (length * zoom + FIT.pad * 2 <= size ? (size - length * zoom) / 2 : FIT.pad) - from * zoom
+  return { x: along(width, rect.x, rect.w), y: along(height, rect.y, rect.h), zoom }
+}
+
+export type Toward = 'left' | 'right' | 'up' | 'down'
+
+/** 화살표로 옮길 곳: 그 쪽의 것 가운데 가장 가까운 것. 옆으로 벗어난 만큼은 멀게 친다 */
+export function nearest(rects: ReadonlyMap<string, Rect>, from: string, toward: Toward): string | undefined {
+  const here = rects.get(from)
+  if (!here) return undefined
+  let best: string | undefined
+  let score = Infinity
+  for (const [key, there] of rects) {
+    const dx = there.x + there.w / 2 - here.x - here.w / 2
+    const dy = there.y + there.h / 2 - here.y - here.h / 2
+    const [ahead, aside] = toward === 'left' ? [-dx, dy] : toward === 'right' ? [dx, dy] : toward === 'up' ? [-dy, dx] : [dy, dx]
+    if (key === from || ahead <= 0) continue
+    const far = ahead + Math.abs(aside) * 2
+    if (far < score) [best, score] = [key, far]
+  }
+  return best
 }

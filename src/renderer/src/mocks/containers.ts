@@ -110,6 +110,38 @@ const LONG_SPECS: Spec[] = [
   { name: `${LONG}-run`, project: `${LONG}-project`, over: { state: 'exited', exitCode: 2, compose: { project: `${LONG}-project`, service: 'run', configFiles: [`/home/ubuntu/${LONG}/${LONG}.yml`, `/home/ubuntu/${LONG}/override.yml`], dependsOn: [], oneoff: true } } }
 ]
 
+const vol = (name: string, target = '/data'): Container['mounts'][number] => ({ type: 'volume', name, source: `/var/lib/docker/volumes/${name}/_data`, target, rw: true })
+const needs = (service: string, project: string, ...services: string[]): Container['compose'] => ({ project, service, configFiles: [`/home/ubuntu/${project}/compose.yaml`], dependsOn: services.map((one) => ({ service: one, condition: 'service_started' })), oneoff: false })
+
+/** [판]: 스택 여섯에 열한 개, 두 스택이 같이 쓰는 네트워크 하나 */
+const BOARD: Spec[] = [
+  { name: 'proxy', image: 'caddy:2', cpu: 0.3, mb: 12, over: { ports: [published(80), published(443)], mounts: [bind('/home/ubuntu/proxy/Caddyfile', '/etc/caddy/Caddyfile', false)] } },
+  { name: 'front', image: 'storefront:latest', project: 'store', cpu: 0.6, mb: 60, over: { ports: [published(3000, 3000, '127.0.0.1')], compose: needs('front', 'store', 'api') } },
+  { name: 'api', image: 'store-api:latest', project: 'store', cpu: 4.2, mb: 420, over: { ports: [published(8888, 8888, '127.0.0.1')], networks: ['store_default', 'shared-db'], compose: needs('api', 'store') } },
+  { name: 'ledger', image: 'mysql:8', project: 'records', cpu: 0.4, mb: 380, over: { networks: ['records_default', 'shared-db'], ports: [inner(3306)], mounts: [vol('ledger-data', '/var/lib/mysql')] } },
+  { name: 'ledger-cache', image: 'redis:7-alpine', project: 'records', cpu: 0.1, mb: 9, over: { networks: ['records_default', 'shared-db'], mounts: [vol('cache-data')] } },
+  { name: 'notes-app', image: 'notes:latest', project: 'notes', cpu: 0.2, mb: 70, over: { ports: [published(18417, 18417, '127.0.0.1')], compose: needs('notes-app', 'notes', 'notes-db') } },
+  { name: 'notes-db', image: 'postgres:16', project: 'notes', cpu: 0, mb: 33, over: { mounts: [vol('pg-data', '/var/lib/postgresql/data'), vol('f'.repeat(64), '/tmp/cache')] } },
+  { name: 'draft', image: 'draft:latest', project: 'sandbox', over: { state: 'created', startedAt: undefined, finishedAt: undefined } },
+  { name: 'metrics', image: 'prom/node-exporter', project: 'monitor', cpu: 0.1, mb: 14, over: { hostNetwork: true, networks: [] } },
+  { name: 'dash', image: 'grafana/grafana:11.2', project: 'monitor', over: { state: 'exited', exitCode: 1, restartPolicy: 'no', ports: [published(3001)] } },
+  { name: 'kuma', image: 'louislam/uptime-kuma:1', days: 3, over: { state: 'exited', exitCode: 0, mounts: [vol('kuma-data')] } }
+]
+
+/** [판]: 스택 열두 개에 예순 개. 하나는 depends_on이 돌고 돈다 */
+const STACKS: Spec[] = Array.from({ length: 60 }, (_, i): Spec => {
+  const project = `svc-${String((i % 12) + 1).padStart(2, '0')}`
+  const at = Math.floor(i / 12)
+  const name = `${project}-part${at + 1}`
+  const cycle = project === 'svc-03'
+  const on = cycle ? [`${project}-part${((at + 1) % 5) + 1}`] : at === 1 || at === 2 ? [`${project}-part1`] : []
+  return { name, image: 'busybox', project, cpu: (i % 7) / 10, mb: 8 + i, over: { compose: needs(name, project, ...on), ...(i % 13 === 0 && { ports: [published(8000 + i)] }), ...(i % 9 === 0 && { networks: [`${project}_default`, 'backbone'] }), ...(i % 23 === 5 && { state: 'exited', exitCode: 1 }), ...(i % 11 === 3 && { mounts: [vol(`data-${i % 4}`)] }) } }
+})
+
+/** 재배포해서 번호가 바뀐 스택. "서버\nproject" */
+const remade = new Set<string>()
+export const mockRemade = (serverId: string, project: string): void => void remade.add(`${serverId}\n${project}`)
+
 export interface ContainerCase {
   id: string
   /** 서버 이름 */
@@ -120,6 +152,8 @@ export interface ContainerCase {
 const denied = { state: 'denied', sudo: 'password' } as const
 
 export const CONTAINER_CASES: readonly ContainerCase[] = [
+  { id: 'ct-board', name: '판-이어진것', make: (born, at) => build(BOARD, born, at) },
+  { id: 'ct-stacks', name: '판-스택12개', make: (born, at) => build(STACKS, born, at) },
   { id: 'ct-states', name: '상태-여러가지', make: (born, at) => build([...SHOWCASE.slice(0, 2), ...STATES], born, at) },
   { id: 'ct-revive', name: '다시-켜기', make: (born, at) => build(REVIVE, born, at) },
   { id: 'ct-zero', name: '컨테이너-0개', make: (born, at) => build([], born, at) },
@@ -188,7 +222,8 @@ export function makeContainers(id: string, bornAt: number, readAt: number, unloc
   const base = read(id, bornAt, readAt, unlocked)
   const all = created.has(id) && base.containers ? { ...base, containers: [...base.containers, ...created.get(id)!] } : base
   const dropped = gone.get(id)
-  const view = dropped && all.containers ? { ...all, containers: all.containers.filter((c) => !dropped.has(c.id)) } : all
+  const kept = dropped && all.containers ? { ...all, containers: all.containers.filter((c) => !dropped.has(c.id)) } : all
+  const view = kept.containers ? { ...kept, containers: kept.containers.map((c) => (c.compose && remade.has(`${id}\n${c.compose.project}`) ? { ...c, id: `f${c.id.slice(1)}` } : c)) } : kept
   const mine = changed.get(id)
   const doing = busy.get(id)
   return { ...view, ...(mine && view.containers && { containers: view.containers.map((c) => ({ ...c, ...mine.get(c.id) })) }), ...(doing?.size && { busy: Object.fromEntries(doing) }) }

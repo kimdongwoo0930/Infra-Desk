@@ -1,0 +1,55 @@
+@layer xyflow {
+  .board .react-flow {
+    --xy-edge-stroke: var(--color-line-control);
+    --xy-edge-stroke-width: 1.5;
+    --xy-background-pattern-color: var(--color-line);
+    --xy-attribution-background-color: transparent;
+  }
+
+  /* 포트 번호. 선 위에서도 읽히게 바탕색으로 두른다 */
+  .board .board-port {
+    fill: var(--color-ink-secondary);
+    stroke: var(--color-bg);
+    stroke-width: 3px;
+    paint-order: stroke;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .board .react-flow__attribution a {
+    color: var(--color-ink-muted);
+  }
+
+  /* 선의 끝을 잡는 자리. 사용자는 잇지 못해서 보이지 않는다 */
+  .board .react-flow__handle {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .board .react-flow__edge.volume path {
+    stroke-dasharray: 4 4;
+  }
+
+  /* 민트는 고른 것에 이어진 선에만 */
+  .board .react-flow__edge.lit path {
+    stroke: var(--color-accent);
+    stroke-width: 2;
+  }
+
+  .board .react-flow__edge.faded {
+    opacity: 0.25;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .board .react-flow__node,
+    .board .react-flow__edge {
+      transition: opacity 120ms ease-out;
+    }
+
+    .board .react-flow__node:not(.dragging) {
+      transition:
+        opacity 120ms ease-out,
+        transform 120ms ease-out;
+    }
+  }
+}

@@ -1,6 +1,7 @@
 // 넓은 목록(초안 1): 스택마다 묶고, 한 줄을 누르면 고른다
 import { Button } from '../../components/ui/Button'
 import { ContextMenu } from '../../components/ui/ContextMenu'
+import { cx } from '../../components/ui/cx'
 import { IconButton } from '../../components/ui/IconButton'
 import { Menu } from '../../components/ui/Menu'
 import { Tip } from '../../components/ui/Tip'
@@ -46,18 +47,21 @@ export interface ViewProps {
   menu: (container: Container) => MenuEntry[]
 }
 
-export function StackHead({ stack, user, count, compose }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose }) {
+/** bare는 판의 영역 머리: 파일 경로 없이, 좁으면 이름을 줄인다 */
+export function StackHead({ stack, user, count, compose, bare }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose; bare?: boolean }) {
   const file = stack.files[0]
   const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
   return (
     <>
-      <h2 className="flex min-w-0 max-w-[60%] flex-none text-body font-bold">
+      <h2 className={cx('flex min-w-0 text-body font-bold', bare ? 'flex-1' : 'max-w-[60%] flex-none')}>
         <Mid title={revealed(stack.title)} text={revealed(stack.title)} />
       </h2>
       {count && <span className="flex-none text-small text-ink-muted tabular-nums">{stack.containers.length}개</span>}
-      <span title={stack.files.map(revealed).join('\n') || undefined} className="min-w-0 flex-1 truncate font-mono text-small text-ink-muted">
-        {path}
-      </span>
+      {!bare && (
+        <span title={stack.files.map(revealed).join('\n') || undefined} className="min-w-0 flex-1 truncate font-mono text-small text-ink-muted">
+          {path}
+        </span>
+      )}
       {compose?.status && (
         <Button size="sm" variant="ghost" className={compose.status === 'failed' ? 'text-danger' : compose.status === 'unknown' ? 'text-warning' : undefined} icon={compose.status === 'running' ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onOpen}>
           {compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`}

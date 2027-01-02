@@ -1,6 +1,6 @@
-// 서버의 컨테이너 탭. 머리 → 읽지 못하면 한 줄 → 목록이나 카드, 고르면 옆(좁거나 카드면 전체)에 상세
+// 서버의 컨테이너 탭. 머리 → 읽지 못하면 한 줄 → 목록, 카드나 판, 고르면 옆(좁거나 카드면 전체)에 상세
 import { ArrowLeft, LoaderCircle, ShieldCheck, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Server, ServerStatus } from '../../../../shared/models'
 import type { Container, ContainersView } from '../../../../shared/models/containers'
 import { revealed } from '../../../../shared/rules/text'
@@ -25,6 +25,7 @@ import { boxOf } from '../overview/statusBox'
 import { askContainers } from '../sudo/ask'
 import { Acts, rowEntries, type ActsTarget } from './Acts'
 import { BUSY_TEXT, settle } from './actions'
+import { select as selectOnBoard, toggleVolumes, useBoard } from './board/store'
 import { CardView } from './CardView'
 import { hideResult, listenCompose, load, openResult, redeploy, runKey, useCompose } from './compose'
 import { ComposeConfirm } from './ComposeConfirm'
@@ -41,8 +42,12 @@ import { pick, removalKey, useContainersUi } from './store'
 
 const VIEWS = [
   { value: 'list', label: '목록' },
-  { value: 'cards', label: '카드' }
+  { value: 'cards', label: '카드' },
+  { value: 'board', label: '판' }
 ] as const
+
+/** [판]을 열 때만 불러온다. 목록만 쓰면 켜는 데 드는 것이 늘지 않게 */
+const Board = lazy(() => import('./board/Board'))
 
 /** 서버마다 고른 것을 마지막으로 본 값. 없어져도 닫을 때까지 이것을 보여준다 */
 const lastSeen = new Map<string, Container>()
@@ -57,6 +62,8 @@ export function Containers({ server }: { server: Server }) {
     if (view) settle(server.id, view)
   }, [view])
   const [only, setOnly] = useState(false)
+  const volumes = useBoard((s) => Boolean(s.volumes[server.id]))
+  const boardPicked = useBoard((s) => s.selected[server.id])
   const picked = useContainersUi((s) => s.picked[server.id])
   const [wide, root] = useWide()
 
@@ -106,7 +113,7 @@ export function Containers({ server }: { server: Server }) {
   const all = stacksOf(gone ? [...containers!, gone] : (containers ?? []))
   const stacks = only && problems > 0 ? onlyProblems(all, chosen?.id) : all
   const faded = stale || Boolean(gone)
-  const split = Boolean(chosen || result) && layout === 'list' && wide
+  const split = Boolean(chosen || result) && layout !== 'cards' && wide
 
   const main = useRef<HTMLDivElement>(null)
 
@@ -196,6 +203,9 @@ export function Containers({ server }: { server: Server }) {
     if (result && event.key === 'Escape' && !dialogOpen()) {
       event.preventDefault()
       hideResult(server.id)
+    } else if (!chosen && !result && layout === 'board' && boardPicked !== undefined && event.key === 'Escape' && !event.defaultPrevented && !dialogOpen()) {
+      event.preventDefault()
+      selectOnBoard(server.id, undefined)
     } else if (!chosen || dialogOpen()) return
     else if (event.key === 'Escape') {
       event.preventDefault()
@@ -240,6 +250,12 @@ export function Containers({ server }: { server: Server }) {
     )
   } else if (containers.length === 0 && !chosen) {
     body = <Center server={server} notice={{ title: '컨테이너가 없어요' }} />
+  } else if (!chosen && layout === 'board') {
+    body = (
+      <Suspense fallback={<Ghost />}>
+        <Board serverId={server.id} user={server.user} stacks={all} view={view!} stale={stale} only={only && problems > 0} compose={compose} menu={menu} acts={actsOf} onPick={onPick} />
+      </Suspense>
+    )
   } else if (!chosen) {
     body = <div className="@container relative min-h-0 flex-1 overflow-auto pb-[var(--notice-space,0px)]">{layout === 'cards' ? <CardView {...common} /> : <ListView {...common} />}</div>
   } else {
@@ -333,6 +349,11 @@ export function Containers({ server }: { server: Server }) {
           {containers && (
             <Button ref={reviveButton} size="sm" disabled={stale} onClick={() => (hideResult(server.id), openRevive(server.id))}>
               다시 켜기
+            </Button>
+          )}
+          {layout === 'board' && containers && containers.length > 0 && !chosen && !result && (
+            <Button size="sm" aria-pressed={volumes} onClick={() => toggleVolumes(server.id)} className={cx(volumes && 'border-accent bg-accent-soft')}>
+              볼륨
             </Button>
           )}
           {layout && <SegmentedControl label="보는 방식" value={layout} onValueChange={(next) => changeSettings(() => ({ containers: { view: next } }))} options={[...VIEWS]} />}

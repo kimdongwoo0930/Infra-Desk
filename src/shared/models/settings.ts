@@ -2,7 +2,7 @@ import type { ThemeName } from '../bridge/bridge'
 
 /** 저장하는 설정. 단위는 화면에 보이는 그대로이고 이름에 단위를 붙인다 */
 export interface Settings {
-  version: 7
+  version: 8
   general: {
     theme: ThemeName | null // null이면 첫 실행 화면
     leftPanel: boolean
@@ -38,7 +38,7 @@ export interface Settings {
     logLines: number
     maskEnv: boolean
     /** 컨테이너 탭을 보는 방식 */
-    view: 'list' | 'cards'
+    view: 'list' | 'cards' | 'board'
   }
   confirm: {
     closeTerminal: boolean

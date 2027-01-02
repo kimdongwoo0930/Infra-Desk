@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from '../../src/renderer/src/features/containers/board/graph'
-import { autoLayout, CARD, GRID, place, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
+import { autoLayout, CARD, GRID, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
 import type { Container } from '../../src/shared/models/containers'
 
 let made = 0
@@ -189,4 +189,25 @@ test('"외부"는 영역의 왼쪽에', () => {
   const layout = place(graph, autoLayout(graph, 1.6))
   assert.ok(layout.hubs.get(EXTERNAL)!.x + layout.hubs.get(EXTERNAL)!.w < layout.areas.get('alone')!.x)
   assert.equal(layout.cards.values().next().value!.w, CARD.w)
+})
+
+test('영역을 건너가는 선은 남의 칸 뒤를 지나지 않는다', () => {
+  for (const [count, stacks, aspect] of [[11, 6, 1.6], [60, 12, 1.6], [60, 12, 0.7], [200, 12, 2.2], [40, 1, 1.4]] as const) {
+    const list = many(count, stacks).map((c, i) => ({ ...c, mounts: i % 6 === 0 ? [{ type: 'volume' as const, name: `v${i % 4}`, source: '/x', target: '/d', rw: true }] : [] }))
+    const graph = graphOf(list, { volumes: true })
+    const layout = place(graph, autoLayout(graph, aspect))
+    const found = routes(graph, layout)
+    assert.equal(found.size, graph.edges.filter((e) => e.kind !== 'depends').length)
+    const boxes = [...layout.cards, ...layout.hubs]
+    for (const edge of graph.edges) {
+      for (const [i, from] of (found.get(edge.id)?.points ?? []).slice(0, -1).entries()) {
+        const to = found.get(edge.id)!.points[i + 1]!
+        assert.ok(from[0] === to[0] || from[1] === to[1], '비스듬한 선')
+        const line: Rect = { x: Math.min(from[0], to[0]), y: Math.min(from[1], to[1]), w: Math.abs(from[0] - to[0]), h: Math.abs(from[1] - to[1]) }
+        for (const [key, box] of boxes) {
+          if (key !== edge.from && key !== edge.to) assert.ok(!overlap(line, box), `${count}개 ${edge.id}가 ${key} 뒤를 지나요`)
+        }
+      }
+    }
+  }
 })

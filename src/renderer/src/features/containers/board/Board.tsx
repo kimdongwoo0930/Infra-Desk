@@ -1,0 +1,357 @@
+// 컨테이너를 판으로: 무엇이 무엇에 이어져 있고 밖으로 열린 것이 어디인지. [판]을 열 때만 불러온다
+import '@xyflow/react/dist/base.css'
+import './board.css'
+
+import { Background, BackgroundVariant, ConnectionMode, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge } from '@xyflow/react'
+import { Ellipsis, Minus, Plus, SquareTerminal } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Container, ContainersView } from '../../../../../shared/models/containers'
+import { changesOf } from '../../../../../shared/rules/containers'
+import { revealed } from '../../../../../shared/rules/text'
+import { Button } from '../../../components/ui/Button'
+import { IconButton } from '../../../components/ui/IconButton'
+import { Menu } from '../../../components/ui/Menu'
+import type { MenuEntry } from '../../../components/ui/menuEntries'
+import { OffReason } from '../../../components/ui/OffReason'
+import { dialogOpen } from '../../../lib/focus'
+import { ICONS, reasonOf, shellOf, type ActsTarget } from '../Acts'
+import { CHANGE_TEXT, request } from '../actions'
+import type { StackCompose } from '../ListView'
+import { Dot, State } from '../parts'
+import { isProblem, type Stack } from '../rules'
+import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from './graph'
+import { autoLayout, bounds, fitView, nearest, place, routes, type Layout, type Rect, type View } from './layout'
+import { Asks, EDGE_TYPES, NODE_TYPES, type BoardAsks, type BoardNode } from './nodes'
+import { memory, select, useBoard } from './store'
+import { cardLine, cardName } from './text'
+
+export interface BoardProps {
+  serverId: string
+  user: string
+  /** 목록의 차례. "문제만 보기"로 거르지 않은 것 */
+  stacks: Stack[]
+  view: ContainersView
+  stale: boolean
+  /** "문제만 보기": 빼면 선이 끊겨서 흐리게 */
+  only: boolean
+  compose: (stack: Stack) => StackCompose | undefined
+  menu: (container: Container) => MenuEntry[]
+  acts: (container: Container) => ActsTarget
+  onPick: (container: Container) => void
+}
+
+const ZOOM = { min: 0.25, max: 2 }
+/** 움직임을 줄이기로 했으면 바로 */
+const duration = (): number => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150)
+
+const ARIA = {
+  'node.a11yDescription.default': '',
+  'node.a11yDescription.keyboardDisabled': '',
+  'node.a11yDescription.ariaLiveMessage': () => '',
+  'edge.a11yDescription.default': '',
+  'controls.ariaLabel': '보기 조절',
+  'controls.zoomIn.ariaLabel': '크게',
+  'controls.zoomOut.ariaLabel': '작게',
+  'controls.fitView.ariaLabel': '맞춤',
+  'controls.interactive.ariaLabel': '잠금',
+  'minimap.ariaLabel': '작은 지도',
+  'handle.ariaLabel': '연결점'
+}
+
+export default function Board(props: BoardProps) {
+  const [size, setSize] = useState<{ w: number; h: number }>()
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = root.current!
+    const measure = (): void => {
+      if (element.clientWidth > 0 && element.clientHeight > 0) setSize({ w: element.clientWidth, h: element.clientHeight })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div
+      ref={root}
+      className="board @container relative min-h-0 flex-1 overflow-hidden"
+      // 포커스가 간 것을 보이려고 브라우저가 밀면 판의 자리와 어긋난다
+      onScrollCapture={(event) => {
+        const box = event.target as HTMLElement
+        box.scrollTop = box.scrollLeft = 0
+      }}
+    >
+      {size && (
+        <ReactFlowProvider key={props.serverId}>
+          <Flow {...props} size={size} />
+        </ReactFlowProvider>
+      )}
+    </div>
+  )
+}
+
+/** 선의 끝이 닿는 자리: 네 변의 가운데. 크기를 우리가 정해 화면에서 재지 않는다 */
+const handlesOf = ({ w, h }: Rect) =>
+  (
+    [
+      ['t', Position.Top, w / 2, 0],
+      ['r', Position.Right, w, h / 2],
+      ['b', Position.Bottom, w / 2, h],
+      ['l', Position.Left, 0, h / 2]
+    ] as const
+  ).map(([id, position, x, y]) => ({ id, type: 'source' as const, position, x, y, width: 1, height: 1 }))
+
+/** 두 칸의 자리를 보고 선이 나가고 들어오는 쪽을 고른다 */
+function sides(from: Rect, to: Rect): { sourceHandle: string; targetHandle: string } {
+  if (to.x >= from.x + from.w) return { sourceHandle: 'r', targetHandle: 'l' }
+  if (to.x + to.w <= from.x) return { sourceHandle: 'l', targetHandle: 'r' }
+  return to.y >= from.y ? { sourceHandle: 'b', targetHandle: 't' } : { sourceHandle: 't', targetHandle: 'b' }
+}
+
+function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, onPick, size }: BoardProps & { size: { w: number; h: number } }) {
+  const flow = useReactFlow()
+  const containers = useMemo(() => stacks.flatMap((stack) => stack.containers), [stacks])
+  const volumes = useBoard((s) => Boolean(s.volumes[serverId]))
+  const picked = useBoard((s) => s.selected[serverId])
+  // 사용량과 상태가 바뀐 것으로는 다시 계산하지 않는다
+  const shape = shapeOf(containers)
+  const graph: Graph = useMemo(() => graphOf(containers, { volumes }), [shape, volumes])
+  if (!memory.aspects.has(serverId)) memory.aspects.set(serverId, size.w / size.h)
+  const auto = useMemo(() => autoLayout(graph, memory.aspects.get(serverId)!), [graph, serverId])
+  const layout: Layout = useMemo(() => place(graph, auto), [graph, auto])
+
+  const byId = new Map(containers.map((c) => [c.id, c]))
+  const containerOf = (key: string): Container | undefined => byId.get(graph.cards.get(key)?.id ?? '')
+  const selected = picked !== undefined && (graph.cards.has(picked) || graph.hubs.some((hub) => hub.key === picked)) ? picked : undefined
+  const lit = useMemo(() => (selected === undefined ? undefined : connected(graph, selected)), [graph, selected])
+  const faded = (key: string): boolean => {
+    if (lit) return !lit.nodes.has(key)
+    const container = only ? containerOf(key) : undefined
+    return only && !(container && isProblem(container))
+  }
+
+  const open = (key: string): void => {
+    const container = containerOf(key)
+    if (!container) return
+    select(serverId, key)
+    memory.returns.set(serverId, key)
+    onPick(container)
+  }
+  const rects = new Map([...layout.cards, ...layout.hubs])
+  const reveal = (key: string): void => {
+    const rect = rects.get(key)
+    if (!rect) return
+    const { x, y, zoom } = flow.getViewport()
+    const element = document.querySelector('.board')!
+    if (rect.x * zoom + x >= 0 && rect.y * zoom + y >= 0 && (rect.x + rect.w) * zoom + x <= element.clientWidth && (rect.y + rect.h) * zoom + y <= element.clientHeight) return
+    void flow.setViewport({ x: element.clientWidth / 2 - (rect.x + rect.w / 2) * zoom, y: element.clientHeight / 2 - (rect.y + rect.h / 2) * zoom, zoom }, { duration: duration() })
+  }
+  const focusNode = (key: string): void => document.querySelector<HTMLElement>(`[data-board-node="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+
+  const asks = useRef<BoardAsks>(undefined as never)
+  asks.current = {
+    user,
+    container: (id) => byId.get(id),
+    menu,
+    compose: (area) => {
+      const project = graph.areas.find((one) => one.key === area)?.project
+      const stack = stacks.find((one) => one.project === project)
+      return stack && { stack, compose: compose(stack) }
+    },
+    select: (key) => select(serverId, key),
+    open,
+    move: (key, toward) => {
+      const next = nearest(rects, key, toward)
+      if (next !== undefined) focusNode(next)
+    },
+    reveal
+  }
+
+  // 바뀌지 않은 마디는 앞의 것을 그대로 둬서 다시 그리지 않는다
+  const cache = useRef(new Map<string, { as: string; node: BoardNode }>())
+  const kept = new Map<string, { as: string; node: BoardNode }>()
+  const keep = (id: string, type: BoardNode['type'], rect: Rect, data: object, more: Partial<BoardNode> = {}): BoardNode => {
+    const as = JSON.stringify([rect, data, more])
+    const before = cache.current.get(id)
+    const node = before?.as === as ? before.node : ({ id, type, data, zIndex: 1, position: { x: rect.x, y: rect.y }, width: rect.w, height: rect.h, measured: { width: rect.w, height: rect.h }, handles: handlesOf(rect), style: { pointerEvents: type === 'area' ? 'none' : 'all' }, domAttributes: { 'aria-roledescription': undefined }, ...more } as BoardNode)
+    kept.set(id, { as, node })
+    return node
+  }
+
+  const nodes: BoardNode[] = []
+  for (const area of graph.areas) {
+    const rect = layout.areas.get(area.key)!
+    const stack = stacks.find((one) => one.project === area.project)!
+    const head = compose(stack)
+    const dim = area.cards.every(faded)
+    const className = dim ? 'opacity-45' : undefined
+    nodes.push(keep(`a:${area.key}`, 'area', rect, {}, { zIndex: -1, ...(className && { className }) }))
+    // 머리의 버튼이 달라지는 것을 모두
+    const shown = JSON.stringify([stack.title, stack.files, stack.containers.map((c) => c.id), head?.status, head?.fresh, head?.off, head?.working, Boolean(head?.onRedeploy), Boolean(head?.onChoose), shape])
+    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: 40 }, { area: area.key, shown }, { ...(className && { className }) }))
+    for (const key of area.cards) {
+      const container = containerOf(key)!
+      const busy = view.busy?.[container.id]
+      const needs = graph.edges.filter((edge) => edge.kind === 'depends' && edge.from === key).map((edge) => containerOf(edge.to)!.name)
+      const line = cardLine(container, view.usage?.[container.id], view.readAt ?? 0, busy)
+      const data = { key, id: container.id, line, name: cardName(container, view.readAt ?? 0, busy, needs), picked: selected === key, stale, busy, stopped: container.state !== 'running' && container.state !== 'restarting', shown: JSON.stringify([container.name, container.state, container.health, container.exitCode, container.oomKilled, container.compose?.oneoff, acts(container).off]) }
+      nodes.push(keep(key, 'card', layout.cards.get(key)!, data, { ...(faded(key) && { className: 'opacity-45' }) }))
+    }
+  }
+  for (const hub of graph.hubs) {
+    nodes.push(keep(hub.key, 'hub', layout.hubs.get(hub.key)!, { ...hub, picked: selected === hub.key }, { ...(faded(hub.key) && { className: 'opacity-45' }) }))
+  }
+  cache.current = kept
+
+  const roads = useMemo(() => routes(graph, layout), [graph, layout])
+  const edges: Edge[] = graph.edges.map((edge) => {
+    const road = roads.get(edge.id)
+    const on = lit?.edges.has(edge.id)
+    const color = on ? 'var(--color-accent)' : 'var(--color-line-control)'
+    return {
+      id: edge.id,
+      source: edge.from,
+      target: edge.to,
+      ...sides(rects.get(edge.from)!, rects.get(edge.to)!),
+      ...(road ? { type: 'routed', data: { ...road, ...(edge.label !== undefined && { text: edge.label }) } } : { type: 'smoothstep' }),
+      className: [edge.kind, on && 'lit', lit && !on && 'faded'].filter(Boolean).join(' '),
+      ...((edge.kind === 'depends' || edge.kind === 'port') && { markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } }),
+      domAttributes: { 'aria-hidden': true }
+    }
+  })
+  // 같은 통로를 지나는 선 가운데 고른 것이 위에 그려지게
+  edges.sort((a, b) => Number(lit?.edges.has(a.id) ?? false) - Number(lit?.edges.has(b.id) ?? false))
+
+  const fitted = (): View => fitView(bounds(layout), size.w, size.h)
+  const first = useRef<View>(undefined)
+  first.current ??= memory.views.get(serverId) ?? fitted()
+
+  // [자세히]에서 돌아왔으면 그 칸으로
+  useEffect(() => {
+    const key = memory.returns.get(serverId)
+    if (key === undefined) return
+    memory.returns.delete(serverId)
+    const timer = setTimeout(() => {
+      const now = document.activeElement
+      if (!dialogOpen() && (!now || now === document.body || now.tagName === 'H1')) focusNode(key)
+    }, 60)
+    return () => clearTimeout(timer)
+  }, [serverId])
+
+  // 상자의 단추를 눌러 하는 중이 되면 그 단추가 꺼져 포커스를 잃는다. 고른 칸으로
+  const doing = selected === undefined ? undefined : view.busy?.[containerOf(selected)?.id ?? '']
+  useEffect(() => {
+    if (!doing) return
+    const timer = setTimeout(() => {
+      if (document.activeElement === document.body && !dialogOpen() && selected !== undefined) focusNode(selected)
+    }, 100)
+    return () => clearTimeout(timer)
+  }, [doing])
+
+  return (
+    <Asks.Provider value={asks}>
+      <div className="h-full w-full">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          defaultViewport={first.current}
+          onViewportChange={(next) => memory.views.set(serverId, next)}
+          onPaneClick={() => select(serverId, undefined)}
+          minZoom={ZOOM.min}
+          maxZoom={ZOOM.max}
+          panOnScroll
+          zoomOnScroll={false}
+          zoomOnPinch
+          zoomActivationKeyCode={['Meta', 'Control']}
+          zoomOnDoubleClick={false}
+          panActivationKeyCode={null}
+          deleteKeyCode={null}
+          selectionKeyCode={null}
+          multiSelectionKeyCode={null}
+          elementsSelectable={false}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          // 선의 끝을 나가고 들어오는 것으로 가르지 않는다
+          connectionMode={ConnectionMode.Loose}
+          nodesFocusable={false}
+          edgesFocusable={false}
+          disableKeyboardA11y
+          ariaLabelConfig={ARIA}
+          attributionPosition="top-right"
+        >
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
+        </ReactFlow>
+        <div role="group" aria-label="크기" className="absolute bottom-[calc(var(--notice-space,0px)+12px)] left-3 flex items-center gap-0.5 rounded-md border border-line bg-surface p-0.5">
+          <IconButton label="작게" size="sm" icon={<Minus />} onClick={() => void flow.zoomOut({ duration: duration() })} />
+          <Button size="sm" variant="ghost" onClick={() => void flow.setViewport(fitted(), { duration: duration() })}>
+            맞춤
+          </Button>
+          <IconButton label="크게" size="sm" icon={<Plus />} onClick={() => void flow.zoomIn({ duration: duration() })} />
+        </div>
+        {selected !== undefined && <Picked graph={graph} selected={selected} container={containerOf(selected)} view={view} stale={stale} menu={menu} acts={acts} onOpen={() => open(selected)} />}
+      </div>
+    </Asks.Provider>
+  )
+}
+
+interface PickedProps {
+  graph: Graph
+  selected: string
+  container: Container | undefined
+  view: ContainersView
+  stale: boolean
+  menu: BoardProps['menu']
+  acts: BoardProps['acts']
+  onOpen: () => void
+}
+
+/** 고른 것의 작은 상자 */
+function Picked({ graph, selected, container, view, stale, menu, acts, onOpen }: PickedProps) {
+  const target = container && acts(container)
+  const reason = target && reasonOf(target)
+  const shell = target && shellOf(target)
+  const change = container && changesOf(container).find((one) => one !== 'stop')
+  const hub = container ? undefined : graph.hubs.find((one) => one.key === selected)
+  const attached = graph.edges.filter((edge) => edge.from === selected || edge.to === selected).length
+  const busy = container && view.busy?.[container.id]
+  return (
+    <section
+      aria-label="고른 것"
+      className="absolute right-3 bottom-[calc(var(--notice-space,0px)+12px)] flex w-78 max-w-[calc(100%-24px)] flex-col gap-2 rounded-lg border border-line-pop bg-surface p-3 shadow-pop @max-[34rem]:bottom-[calc(var(--notice-space,0px)+56px)]"
+    >
+      <h2 className="flex min-w-0 items-center gap-2 text-body font-bold">
+        {container && <Dot container={container} stale={stale} busy={busy} />}
+        <span className="min-w-0 break-all">{container ? revealed(container.name) : hub!.kind === 'volume' ? (hub!.title ?? hub!.label) : hub!.label}</span>
+      </h2>
+      {container ? (
+        <>
+          <State container={container} now={view.readAt ?? 0} stale={stale} busy={busy} className="text-small" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" onClick={onOpen}>
+              자세히
+            </Button>
+            {shell && (
+              <OffReason reason={reason}>
+                <Button size="sm" icon={<SquareTerminal />} onClick={shell}>
+                  셸 열기
+                </Button>
+              </OffReason>
+            )}
+            {change && (
+              <OffReason reason={reason}>
+                <Button size="sm" icon={ICONS[change]} onClick={() => request(target!.serverId, container, target!.all, change)}>
+                  {CHANGE_TEXT[change].label}
+                </Button>
+              </OffReason>
+            )}
+            <Menu align="end" trigger={<IconButton label="더 보기" size="sm" icon={<Ellipsis />} />} entries={menu(container)} />
+          </div>
+        </>
+      ) : (
+        <p className="text-small text-ink-muted">{selected === EXTERNAL ? `열린 컨테이너 ${attached}개` : `${hub!.kind === 'network' ? '네트워크' : '볼륨'} · 붙은 컨테이너 ${attached}개`}</p>
+      )}
+    </section>
+  )
+}

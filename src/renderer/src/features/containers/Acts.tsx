@@ -14,7 +14,7 @@ import { openShellTab } from '../../stores/ui'
 import { BUSY_TEXT, CHANGE_TEXT, request, useRemoving } from './actions'
 import { pick, useContainersUi } from './store'
 
-const ICONS: Record<ContainerChange, ReactNode> = { start: <Play />, stop: <Square />, restart: <RotateCw /> }
+export const ICONS: Record<ContainerChange, ReactNode> = { start: <Play />, stop: <Square />, restart: <RotateCw /> }
 
 export interface ActsTarget {
   serverId: string
@@ -25,10 +25,10 @@ export interface ActsTarget {
   off: string | undefined
 }
 
-const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy && `${BUSY_TEXT(busy)}이에요`)
+export const reasonOf = ({ busy, off }: ActsTarget): string | undefined => off ?? (busy && `${BUSY_TEXT(busy)}이에요`)
 
 /** 도는 것에만 */
-const shellOf = ({ serverId, container }: ActsTarget): (() => void) | undefined => (container.state === 'running' ? () => openShellTab(serverId, { id: container.id, name: container.name }) : undefined)
+export const shellOf = ({ serverId, container }: ActsTarget): (() => void) | undefined => (container.state === 'running' ? () => openShellTab(serverId, { id: container.id, name: container.name }) : undefined)
 
 /** 메뉴의 맨 아래. 머리에서는 잘못 누르지 않게 ⋯ 안에만 둔다 */
 function removeEntry(target: ActsTarget): MenuEntry {
