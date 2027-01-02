@@ -1,6 +1,6 @@
 // 컨테이너 도구 하나가 할 일. 지금은 docker뿐이고 Podman은 나중에 이 모양으로 더한다.
 // 서버에 보내는 글을 만들고 그 답을 읽는다. 보내는 것, 쉬는 것, 관리자 권한은 reader.ts가 한다
-import type { ComposeStack, ComposeUp, ComposeUpRequest } from '../commands/containers/common/compose'
+import type { ComposeStack, ComposeUnnamed, ComposeUp, ComposeUpRequest } from '../commands/containers/common/compose'
 import type { ChangeRequest, Changed } from '../commands/containers/common/change'
 import type { Container, ContainerUsage } from '../../shared/models/containers'
 import type { DockerPlaces } from '../commands/containers/places'
@@ -57,6 +57,7 @@ export interface ContainerTool {
   composeFiles(path: string, host: string, places: DockerPlaces, stack: ComposeStack): Script
   composeHash(path: string, host: string, places: DockerPlaces, stack: ComposeStack): Script
   composeUp(path: string, host: string, places: DockerPlaces, request: ComposeUpRequest): ComposeUp
+  composeName(path: string, host: string, places: DockerPlaces, stack: ComposeUnnamed): Script
   /** 답이 끝까지 오지 않았으면 undefined */
   readChange(stdout: string): Changed | undefined
   readEnv(stdout: string): Env | undefined

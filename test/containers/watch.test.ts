@@ -49,6 +49,8 @@ function setup() {
         change: async () => ({ state: 'done' as const }),
         find: async () => undefined,
         composeRead: async () => ({ state: 'failed' as const }),
+        composeName: async () => ({ state: 'failed' as const }),
+        composeOverride: async () => ({ state: 'failed' as const }),
         composeFiles: async () => ({ state: 'failed' as const }),
         composeHash: async () => ({ state: 'failed' as const }),
         composeUp: async () => ({ state: 'failed' as const }),

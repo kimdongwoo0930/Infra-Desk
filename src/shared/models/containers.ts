@@ -158,6 +158,8 @@ export interface ComposePlan {
   unset?: string[]
   /** 이름을 다 받지 않았다 */
   unsetMore?: true
+  /** 컨테이너가 없는 것을 띄운다(재배포가 아니라 띄우기) */
+  fresh?: true
 }
 
 /** 재배포할 수 없는 까닭 */
@@ -176,6 +178,12 @@ export type ComposeRefusal =
   | 'nocompose'
   | 'untrusted'
   | 'many'
+  /** 남의 파일이나 폴더 */
+  | 'owner'
+  /** 같은 이름의 다른 스택이 있다 */
+  | 'taken'
+  /** compose 파일의 이름을 알 수 없다 */
+  | 'noname'
 
 export type ComposeCheck =
   | { state: 'ok'; plan: ComposePlan }
@@ -196,6 +204,8 @@ export type ComposeStatus = 'running' | 'done' | 'failed' | 'unknown'
 /** 재배포 하나. 결과를 닫을 때까지 main이 갖는다 */
 export interface ComposeRun {
   project: string
+  /** 컨테이너가 없는 것을 띄운 것 */
+  fresh?: true
   status: ComposeStatus
   /** ms */
   startedAt: number

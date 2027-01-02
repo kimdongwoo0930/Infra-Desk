@@ -82,6 +82,11 @@ export function createRevive({ watch, known, removed, places }: ReviveOptions) {
   return {
     list,
     target,
+    /** 첫 파일이 path인 줄. 없으면 undefined */
+    entry(id: string, path: string): ReviveEntry | undefined {
+      const mine = of(id)
+      return mine && merged(id, mine).files.find((row) => row.files[0] === path)?.entry
+    },
 
     /** 찾아서 돌려준다. 찾는 중이면 그 답을 같이 받는다 */
     find(id: string): Promise<ReviveList> {

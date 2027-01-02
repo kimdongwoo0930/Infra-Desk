@@ -3,6 +3,7 @@
 // compose의 `config`는 비밀값이 든 전체를 찍을 수 있어서 `--hash`의 줄만 받고, 오류 글은 받지 않는다
 import { randomBytes } from 'node:crypto'
 import { containerComposeKeepSec, containerComposeVarsMax, containersMax } from '../../../config/containers'
+import { OVERRIDE_NAMES } from '../../../../shared/rules/composeNames'
 import { shQuoted } from '../../quote'
 import type { Script } from '../../run'
 import type { DockerPlaces } from '../places'
@@ -35,14 +36,28 @@ export interface ComposeStack {
   workingDir: string
   files: readonly string[]
   envFiles: readonly string[]
+  /**
+   * 컨테이너가 없는 것을 새로 띄운다. 라벨이 없어 이미지나 남의 파일이 적은 경로일 수 있어서,
+   * 일반 권한이어도 파일·작업 폴더·.env·env 파일이 로그인한 계정이나 root의 것이어야 한다
+   */
+  owned?: true
+  /** 바로 가기가 아닌 보통 파일만(파일 트리에서 고른 것, 찾은 것) */
+  plain?: true
 }
+
+/** 아직 이름을 모르는 스택 */
+export type ComposeUnnamed = Omit<ComposeStack, 'project'>
 
 function checkProject(project: string): void {
   if (!PROJECT.test(project)) throw new TypeError('compose 이름이 아니에요')
 }
 
-function checkStack({ project, workingDir, files, envFiles }: ComposeStack): void {
-  checkProject(project)
+function checkStack(stack: ComposeStack): void {
+  checkProject(stack.project)
+  checkPaths(stack)
+}
+
+function checkPaths({ workingDir, files, envFiles }: ComposeUnnamed): void {
   // 옵션이나 주소로 읽히지 않게
   if (!files.length || [workingDir, ...files, ...envFiles].some((path) => !path.startsWith('/') || /[\x00-\x1f\x7f]/.test(path))) throw new TypeError('compose 경로가 아니에요')
 }
@@ -107,10 +122,13 @@ export const composeTargets = ({ workingDir, files, envFiles }: ComposeStack): s
  * compose 파일·env 파일·작업 폴더를 지금의 권한으로 확인하는 함수. 안 되면 까닭 낱말을 적고 실패한다.
  * root로 돌 때는 파일과 그 윗폴더가 root나 로그인한 계정의 것이고 남이 쓸 수 없어야 하고, compose 플러그인도 시스템의 믿을 수 있는 것만
  */
-function checks(places: DockerPlaces, stack: ComposeStack): string[] {
-  const { project, workingDir, files, envFiles } = stack
+function checks(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed): string[] {
+  const { workingDir, files, envFiles, owned, plain } = stack
+  const project = 'project' in stack ? stack.project : undefined
   const dot = shQuoted(`${workingDir}/.env`)
-  const dirAt = composeTargets(stack).length - 2
+  const dirAt = files.length + envFiles.length
+  /** 새로 띄우는 것: 남의 것이면 owner, 내 것인데 남이 고칠 수 있으면 unsafe */
+  const strict = (check: 'mine' | 'folder', path: string, at: string | number): string => `${check} ${path} || { b=$bad; if ${check}_any ${path}; then echo unsafe ${at} $b; else echo owner ${at}; fi; return 1; }`
   const plugins = (places.plugins ?? []).map((dir) => shQuoted(`${dir}/docker-compose`)).join(' ')
   return [
     'me=${SUDO_UID:-$(id -u)}; case $me in ""|*[!0-9]*) me=0 ;; esac',
@@ -119,23 +137,34 @@ function checks(places: DockerPlaces, stack: ComposeStack): string[] {
     ...trusted(places, { name: 'folder', also: '"$me"', group: '"$gid"', last: '[ -d "$cur" ]' }),
     // docker 그룹은 root와 같은 힘이라, 일반 권한으로도 아무나 쓸 수 있는 것은 받지 않는다
     ...trusted(places, { name: 'closed', anyOwner: true, last: ':' }),
+    ...(owned ? [...trusted(places, { name: 'mine_any', also: '"$me"', anyWrite: true, last: '[ -f "$cur" ]' }), ...trusted(places, { name: 'folder_any', also: '"$me"', anyWrite: true, last: '[ -d "$cur" ]' })] : []),
     'checked() {',
-    `if ${alive(project)}; then echo busy; return 1; fi`,
+    ...(project === undefined ? [] : [`if ${alive(project)}; then echo busy; return 1; fi`]),
     'i=0',
     `for f in ${[...files, ...envFiles].map(shQuoted).join(' ')}; do`,
     '[ -f "$f" ] || { echo "notfile $i"; return 1; }',
-    'if [ -n "$root" ]; then mine "$f"; else closed "$f"; fi || { echo "unsafe $i${bad:+ $bad}"; return 1; }',
+    ...(plain ? ['[ ! -L "$f" ] || { echo "notfile $i"; return 1; }'] : []),
+    owned ? strict('mine', '"$f"', '$i') : 'if [ -n "$root" ]; then mine "$f"; else closed "$f"; fi || { echo "unsafe $i${bad:+ $bad}"; return 1; }',
     'i=$((i+1))',
     'done',
     `[ -d ${shQuoted(workingDir)} ] || { echo notfile ${dirAt}; return 1; }`,
-    `[ -n "$root" ] || closed ${shQuoted(workingDir)} || { echo unsafe ${dirAt} $bad; return 1; }`,
-    `[ -n "$root" ] || [ ! -e ${dot} ] || closed ${dot} || { echo unsafe ${dirAt + 1} $bad; return 1; }`,
-    'if [ -n "$root" ]; then',
-    `folder ${shQuoted(workingDir)} || { echo unsafe ${dirAt} $bad; return 1; }`,
-    // compose가 저절로 읽는 것
-    `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe ${dirAt + 1} $bad; return 1; }`,
-    'plugin || return 1',
-    'fi',
+    ...(owned
+      ? [
+          strict('folder', shQuoted(workingDir), dirAt),
+          // compose가 저절로 읽는 것
+          `[ ! -e ${dot} ] || ${strict('mine', dot, dirAt + 1)}`,
+          'plugin || return 1'
+        ]
+      : [
+          `[ -n "$root" ] || closed ${shQuoted(workingDir)} || { echo unsafe ${dirAt} $bad; return 1; }`,
+          `[ -n "$root" ] || [ ! -e ${dot} ] || closed ${dot} || { echo unsafe ${dirAt + 1} $bad; return 1; }`,
+          'if [ -n "$root" ]; then',
+          `folder ${shQuoted(workingDir)} || { echo unsafe ${dirAt} $bad; return 1; }`,
+          // compose가 저절로 읽는 것
+          `[ ! -e ${dot} ] || mine ${dot} || { echo unsafe ${dirAt + 1} $bad; return 1; }`,
+          'plugin || return 1',
+          'fi'
+        ]),
     '}',
     // root는 플러그인을 부르기 전에 믿을 수 있는지 본다
     'plugin() {',
@@ -149,13 +178,16 @@ function checks(places: DockerPlaces, stack: ComposeStack): string[] {
 }
 
 /** "$@"를 비운 환경의 compose 명령으로 둔다. 미리 보기와 실행이 같은 환경이어야 해시가 같다. home은 셸의 말 */
-function composeWords(places: DockerPlaces, { project, workingDir, files, envFiles }: ComposeStack): string[] {
+function composeWords(places: DockerPlaces, stack: ComposeStack | ComposeUnnamed): string[] {
+  const { workingDir, files, envFiles } = stack
+  // 이름을 묻을 때는 -p를 주지 않아야 compose가 파일과 폴더에서 정한다
+  const named = 'project' in stack ? ` -p ${shQuoted(stack.project)}` : ''
   const keep = (places.keep ?? []).map((name) => `\${${name}:+"${name}=$${name}"}`).join(' ')
   const words = [
     'u=${SUDO_USER:-$(id -un)}',
     `set -- env -i "HOME=$home" "USER=$u" "LOGNAME=$u" PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C ${keep}`,
     '[ -z "$root" ] || set -- "$@" DOCKER_CONFIG=/var/empty/infradesk-none',
-    `set -- "$@" "$d" -H "$h" compose --ansi never --progress plain -p ${shQuoted(project)} --project-directory ${shQuoted(workingDir)}${files.map((f) => ` -f ${shQuoted(f)}`).join('')}${envFiles.map((f) => ` --env-file ${shQuoted(f)}`).join('')}`
+    `set -- "$@" "$d" -H "$h" compose --ansi never --progress plain${named} --project-directory ${shQuoted(workingDir)}${files.map((f) => ` -f ${shQuoted(f)}`).join('')}${envFiles.map((f) => ` --env-file ${shQuoted(f)}`).join('')}`
   ]
   return words
 }
@@ -176,6 +208,44 @@ const COMMANDS = `if [ -d /proc/self ]; then ( set +f; for f in /proc/[0-9]*/cmd
 const alive = (project: string): string =>
   `{ ${COMMANDS}; } 2>/dev/null | grep -F -e ${shQuoted(`compose --ansi never --progress plain -p ${project} `)} | grep -F -e ' up -d' | grep -v -F -e infradesk-compose. >/dev/null`
 
+const VERSION = 'v=$(env -i PATH=/usr/bin:/bin ${root:+DOCKER_CONFIG=/var/empty/infradesk-none} HOME="$HOME" "$d" compose version --short 2>/dev/null </dev/null)'
+
+/** 이름을 모르는 파일의 project 이름을 compose에게 묻는다. `config`의 글에는 비밀값이 있어서 맨 위의 name 한 줄에서 이름만 내보낸다 */
+export function composeNameScript(docker: string, host: string, places: DockerPlaces, stack: ComposeUnnamed): Script {
+  checkPaths(stack)
+  return {
+    label: `compose 이름 읽기: ${stack.files[0]}`,
+    script: scriptOf(places, [
+      ...use(docker, host, places),
+      ...checks(places, stack),
+      'home=$HOME',
+      'named() {',
+      ...composeWords(places, stack),
+      `n=$(limited "$@" config 2>/dev/null </dev/null | awk '/^name:/ { print $2; exit }')`,
+      'n=${n#\\"}; n=${n%\\"}',
+      'case $n in ""|[!a-z0-9]*|*[!a-z0-9_-]*) echo noname ;; *) echo "name $n" ;; esac',
+      '}',
+      'if [ -n "$d" ] && plugin; then',
+      VERSION,
+      'case ${v#v} in [2-9].*|[1-9][0-9].*) checked && named ;; *) echo nocompose ;; esac',
+      'fi'
+    ]),
+    requester: 'user',
+    risk: 'read'
+  }
+}
+
+/** 파일 트리에서 고른 기본 파일 옆의 override. docker가 고르는 것 하나 */
+export function composeOverrideScript(places: DockerPlaces, dir: string): Script {
+  checkPaths({ workingDir: dir, files: [dir], envFiles: [] })
+  return {
+    label: 'compose override 파일 찾기',
+    script: scriptOf(places, [`for n in ${OVERRIDE_NAMES.join(' ')}; do f=${shQuoted(dir)}/$n; if [ -f "$f" ] && [ ! -L "$f" ]; then echo "override $n"; break; fi; done`]),
+    requester: 'user',
+    risk: 'read'
+  }
+}
+
 /** 파일 검사와 compose v2가 있는지. 실행할 권한으로 */
 export function composeFilesScript(docker: string, host: string, places: DockerPlaces, stack: ComposeStack): Script {
   checkStack(stack)
@@ -186,7 +256,7 @@ export function composeFilesScript(docker: string, host: string, places: DockerP
       ...checks(places, stack),
       'if [ -n "$d" ] && plugin; then',
       // compose v2가 없으면 파일을 볼 것도 없다. 플러그인이 없으면 실패한다. v1(docker-compose)은 쓰지 않는다
-      'v=$(env -i PATH=/usr/bin:/bin ${root:+DOCKER_CONFIG=/var/empty/infradesk-none} HOME="$HOME" "$d" compose version --short 2>/dev/null </dev/null)',
+      VERSION,
       'case ${v#v} in [2-9].*|[1-9][0-9].*) checked && echo ok ;; *) echo nocompose ;; esac',
       'fi'
     ]),
@@ -205,7 +275,7 @@ export function composeHashScript(docker: string, host: string, places: DockerPl
       ...checks(places, stack),
       'home=$HOME',
       'printf \'home %s\\n\' "$home"',
-      'if [ -n "$d" ] && { [ -z "$root" ] || checked; }; then',
+      `if [ -n "$d" ] && { ${stack.owned ? 'checked' : '[ -z "$root" ] || checked'}; }; then`,
       'read_all=1',
       `for f in ${[...stack.files, ...stack.envFiles].map(shQuoted).join(' ')}; do [ -r "$f" ] || read_all=; done`,
       'if [ -z "$read_all" ]; then echo unreadable; else',
@@ -272,6 +342,21 @@ const follow = (mark: string): string[] => [
   `printf '\\n%s done %s\\n' ${shQuoted(mark)} "$rc"`
 ]
 
+/** 그 project의 컨테이너가 이미 있으면 모두 같은 기본 파일로 만든 것이어야 한다 */
+function others({ project, files }: ComposeStack): string[] {
+  const first = shQuoted(files[0]!)
+  return [
+    'others() {',
+    `all=$(limited "$d" -H "$h" ps -aq --no-trunc --filter ${shQuoted(`label=com.docker.compose.project=${project}`)} 2>/dev/null </dev/null) || { echo lookup; return 1; }`,
+    'for id in $all; do',
+    'case $id in *[!0-9a-f]*) continue ;; esac',
+    `f=$(limited "$d" -H "$h" inspect --type container --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id" 2>/dev/null </dev/null) || continue`,
+    `case $f in ${first}|${first},*) ;; *) echo taken; return 1 ;; esac`,
+    'done',
+    '}'
+  ]
+}
+
 export function composeUpScript(docker: string, host: string, places: DockerPlaces, { stack, home, expected }: ComposeUpRequest): ComposeUp {
   checkStack(stack)
   if (!home.startsWith('/') || /[\x00-\x1f\x7f]/.test(home)) throw new TypeError('홈 폴더가 아니에요')
@@ -280,13 +365,14 @@ export function composeUpScript(docker: string, host: string, places: DockerPlac
   return {
     mark,
     script: {
-      label: `compose 재배포: ${stack.project}`,
+      label: `compose ${stack.owned ? '띄우기' : '재배포'}: ${stack.project}`,
       script:
         [
           ...setup(places),
           ...use(docker, host, places),
           ...checks(places, stack),
           HASHES,
+          ...(stack.owned ? others(stack) : []),
           `home=${shQuoted(home)}`,
           'up() {',
           `[ -n "$d" ] || { ${say('untrusted')}; return; }`,
@@ -295,6 +381,8 @@ export function composeUpScript(docker: string, host: string, places: DockerPlac
           ...composeWords(places, stack),
           ...(expected === undefined ? [] : [`[ "$(hashes "$@")" = ${shQuoted(expected)} ] || { ${say('changed')}; return; }`]),
           `dir=$(mktemp -d /tmp/infradesk-compose.XXXXXX) || { ${say('notemp')}; return; }`,
+          // 확인한 뒤에 같은 이름의 다른 스택이 생겼으면 그 컨테이너를 바꾸게 된다
+          ...(stack.owned ? [`why=$(others) || { rmdir "$dir"; ${say('"$why"')}; return; }`] : []),
           's=; n=; if command -v setsid >/dev/null 2>&1; then s=setsid; else n=nohup; fi',
           `$s $n /bin/sh -c ${shQuoted(DETACHED)} idr "$dir" ${places.keepSec ?? containerComposeKeepSec} "$@" up -d </dev/null >/dev/null 2>&1 & job=$!`,
           say('run'),

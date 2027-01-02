@@ -97,7 +97,7 @@ export interface Refusal {
 
 export type Checked = 'ok' | 'failed' | Refusal
 
-const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'nocompose', 'untrusted', 'busy']
+const REFUSALS: readonly ComposeRefusal[] = ['notfile', 'unsafe', 'owner', 'noname', 'nocompose', 'untrusted', 'busy']
 
 /** 거절 낱말과, 어느 자리인지의 번호(보낸 목록의 몇 번째) */
 function refusalOf(lines: readonly string[]): Refusal | undefined {
@@ -114,6 +114,17 @@ export function readChecked(stdout: string): Checked {
   if (!lines) return 'failed'
   return refusalOf(lines) ?? (lines.includes('ok') ? 'ok' : 'failed')
 }
+
+/** compose에게 물은 이름. 이름이 없거나 검사에 걸렸으면 그 까닭 */
+export function readNamed(stdout: string): { name: string } | Refusal | 'failed' {
+  const lines = answerLines(stdout)
+  if (!lines) return 'failed'
+  const name = lines.find((line) => line.startsWith('name '))?.slice(5)
+  return refusalOf(lines) ?? (name !== undefined && PROJECT.test(name) ? { name } : 'failed')
+}
+
+/** override 파일의 이름. 없으면 undefined */
+export const readOverride = (stdout: string): string | undefined => answerLines(stdout)?.find((line) => line.startsWith('override '))?.slice(9)
 
 export interface Hashes {
   home: string

@@ -6,8 +6,10 @@ import type { Result } from '../../shared/models/result'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { Redeploys } from '../containers/redeploys'
 import type { Revive } from '../containers/revive'
+import { dirOf } from '../containers/reviveList'
+import { canBringUp } from '../../shared/rules/composeNames'
 import { CHANGES } from '../commands/containers/common/change'
-import { containerNameMaxChars } from '../config/containers'
+import { containerNameMaxChars, containerPathMaxChars as pathMaxChars } from '../config/containers'
 import { sudoPasswordMaxChars } from '../config/serverFiles'
 import type { EnvViews } from '../containers/envViews'
 import type { LogStreams } from '../containers/logStreams'
@@ -43,6 +45,9 @@ function logRequest(value: unknown): LogRequest | undefined {
 const isProject = (value: unknown): value is string => typeof value === 'string' && value.length <= containerNameMaxChars && PROJECT.test(value)
 
 const isAt = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+/** 파일 트리가 아는 경로: 절대 경로이고 제어 글자가 없는 compose 파일의 이름 */
+const isComposePath = (value: unknown): value is string => typeof value === 'string' && value.length <= pathMaxChars && value.startsWith('/') && !/[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/.test(value) && canBringUp(value.slice(value.lastIndexOf('/') + 1))
 
 const KINDS: readonly ContainersWatchKind[] = ['tab', 'summary']
 
@@ -147,6 +152,24 @@ export function createContainerViews({ containers, servers, visible, send, logs,
       if (!found || !known(id) || !isProject(project)) return { state: 'failed' }
       redeploying.add(owner)
       return found.check(id, project)
+    },
+
+    async composeCheckFile(owner: number, id: unknown, at: unknown): Promise<ComposeCheck> {
+      const found = redeploys?.()
+      const target = known(id) && isAt(at) ? revive?.()?.target(id, at) : undefined
+      if (!found || !known(id) || !target) return { state: 'failed' }
+      redeploying.add(owner)
+      // 이름을 모르는 것은 찾은 파일이라 보통 파일이어야 한다
+      return found.checkFile(id, { ...target, ...(target.project === undefined && { plain: true as const }) })
+    },
+
+    async composeCheckPath(owner: number, id: unknown, path: unknown): Promise<ComposeCheck> {
+      const found = redeploys?.()
+      if (!found || !known(id) || !isComposePath(path)) return { state: 'failed' }
+      redeploying.add(owner)
+      // 앞에 본 파일이면 그 이름과 env 파일로
+      const seen = revive?.()?.entry(id, path)
+      return found.checkFile(id, seen ?? { workingDir: dirOf(path), files: [path], envFiles: [], plain: true })
     },
 
     async composeStart(owner: number, id: unknown, project: unknown, ticket: unknown): Promise<ComposeStarted> {
@@ -272,6 +295,8 @@ export const containerChannels = (views: ContainerViews, owner: number) =>
     [INVOKE.containersChange]: (id: unknown, containerId: unknown, change: unknown) => views.change(id, containerId, change),
     [INVOKE.containersRemove]: (id: unknown, containerId: unknown) => views.remove(id, containerId),
     [INVOKE.containersComposeCheck]: (id: unknown, project: unknown) => views.composeCheck(owner, id, project),
+    [INVOKE.containersComposeCheckFile]: (id: unknown, at: unknown) => views.composeCheckFile(owner, id, at),
+    [INVOKE.containersComposeCheckPath]: (id: unknown, path: unknown) => views.composeCheckPath(owner, id, path),
     [INVOKE.containersComposeStart]: (id: unknown, project: unknown, ticket: unknown) => views.composeStart(owner, id, project, ticket),
     [INVOKE.containersComposeRun]: (id: unknown, project: unknown) => views.composeRun(owner, id, project),
     [INVOKE.containersComposeDismiss]: (id: unknown, project: unknown) => views.composeDismiss(id, project),

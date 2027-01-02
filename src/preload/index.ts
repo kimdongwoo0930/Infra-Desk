@@ -126,6 +126,8 @@ const containers: ContainersBridge = {
   remove: call(INVOKE.containersRemove),
   composeCheck: call(INVOKE.containersComposeCheck),
   composeStart: call(INVOKE.containersComposeStart),
+  composeCheckFile: call(INVOKE.containersComposeCheckFile),
+  composeCheckPath: call(INVOKE.containersComposeCheckPath),
   composeRun: call(INVOKE.containersComposeRun),
   composeDismiss: call(INVOKE.containersComposeDismiss),
   reviveList: call(INVOKE.containersReviveList),

@@ -27,6 +27,10 @@ case $1 in
         echo 'SECRET-ERROR interpolating DB_PASSWORD=hunter2' >&2
         if has warn; then cat "$box/warn" >&2; fi
         if has hashes; then cat "$box/hashes"; else exit 1; fi ;;
+      *' config ')
+        # 진짜의 config는 파일의 비밀값까지 찍는다
+        echo 'SECRET-ERROR DB_PASSWORD=hunter2' >&2
+        if has config; then cat "$box/config"; else exit 1; fi ;;
       *' up -d '*)
         # 이 up을 돌리는 글. 시험이 자기가 만든 임시 폴더만 세는 데 쓴다
         ps -ww -o args= -p "$PPID" >> "$box/up-parent"
@@ -51,6 +55,7 @@ case $1 in
   inspect)
     eval "last=\\\${$#}"
     case "$*" in
+      *'--format {{index .Config.Labels "com.docker.compose.project.config_files"}} '*) cat "$box/files-$last" 2>/dev/null; exit ;;
       *'--format x '*) has no-socket && { echo 'Cannot connect to the Docker daemon at unix:///x: connect: no such file or directory' >&2; exit 1; }; has no-such && { echo "Error: No such container: $last" >&2; exit 1; }; exit ;;
       *'"imageId":{{json .Image}}'*) cat "$box/compose-$last" 2>/dev/null; exit ;;
       *' {{.Config.Image}} '*) echo app-image; exit ;;

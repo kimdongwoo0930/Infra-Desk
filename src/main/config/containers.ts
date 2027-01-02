@@ -115,5 +115,7 @@ export const containerFindSec = 8
 export const containerFindMax = 100
 /** 위의 글을 이 PC가 기다리는 시간(ms). 곳 셋의 시간보다 길어야 한다 */
 export const containerFindTimeoutMs = 35_000
+/** 파일 트리에서 보낸 경로의 글자 수 */
+export const containerPathMaxChars = 4096
 /** 본 적 있는 compose 스택을 서버마다 몇 개까지 기억하는지 */
 export const containerKnownStacksMax = 50

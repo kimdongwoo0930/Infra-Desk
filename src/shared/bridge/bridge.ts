@@ -107,6 +107,8 @@ export const INVOKE = {
   containersComposeStart: 'containers:compose-start',
   containersComposeRun: 'containers:compose-run',
   containersComposeDismiss: 'containers:compose-dismiss',
+  containersComposeCheckFile: 'containers:compose-check-file',
+  containersComposeCheckPath: 'containers:compose-check-path',
   containersReviveList: 'containers:revive-list',
   containersReviveFind: 'containers:revive-find',
   containersReviveForget: 'containers:revive-forget',
@@ -405,6 +407,10 @@ export interface ContainersBridge {
   cancelSecrets(): Promise<void>
   /** compose 재배포: 라벨을 다시 읽고 무엇이 바뀌는지 본다 */
   composeCheck(serverId: string, project: string): Promise<ComposeCheck>
+  /** [다시 켜기]의 줄(번호)로 띄울 계획을 만든다. 경로는 보내지 않는다 */
+  composeCheckFile(serverId: string, at: number): Promise<ComposeCheck>
+  /** 파일 트리의 [compose로 띄우기]. 경로는 main이 다시 확인한다 */
+  composeCheckPath(serverId: string, path: string): Promise<ComposeCheck>
   /** 방금 확인한 것을 돌린다 */
   composeStart(serverId: string, project: string, ticket: string): Promise<ComposeStarted>
   composeRun(serverId: string, project: string): Promise<ComposeRun | undefined>

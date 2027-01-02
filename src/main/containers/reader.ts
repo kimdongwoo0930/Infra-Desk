@@ -7,7 +7,7 @@ import type { ChangeResult, ContainerList, ContainersFailure, ContainerUsages, D
 import type { Server } from '../../shared/models/server'
 import { changeOf, type ChangeRequest } from '../commands/containers/common/change'
 import type { LogLimits, LogScriptRequest } from '../commands/containers/common/logs'
-import type { ComposeStack, ComposeUpRequest } from '../commands/containers/common/compose'
+import { composeOverrideScript, type ComposeStack, type ComposeUnnamed, type ComposeUpRequest } from '../commands/containers/common/compose'
 import type { PipeLimits, Word } from '../commands/containers/common/session'
 import type { DockerPlaces } from '../commands/containers/places'
 import { openStdinScript, runScript, type Script } from '../commands/run'
@@ -628,6 +628,20 @@ export function createContainerReader({ server, connection, places, admin, log, 
       return typeof answer === 'string' ? answer : { state: 'failed' }
     },
 
+    /** 이름을 모르는 파일의 project 이름. 해시처럼 읽기만 하는 일이라 늘 일반 권한으로 */
+    async composeName(stack: ComposeUnnamed): Promise<string | ComposeProblem> {
+      const at = await detect()
+      if (at.state !== 'ok') return composeProblem(at)
+      const answer = await send(tool.composeName(at.path, at.host, places, stack), wait.listMs, { log: record })
+      return typeof answer === 'string' ? answer : { state: 'failed' }
+    },
+
+    /** 그 폴더의 override 파일 */
+    async composeOverride(dir: string): Promise<string | ComposeProblem> {
+      const answer = await send(composeOverrideScript(places, dir), wait.listMs)
+      return typeof answer === 'string' ? answer : { state: 'failed' }
+    },
+
     /**
      * 확인한 것을 `up -d`로 돌리고 출력을 따라 읽는다. 서버에서는 따로 띄워 끝까지 가므로, reader를 버려도(잠금, 탭 이동)
      * 그만두지 않는다. 시작하면 done: 종료 코드나 까닭 낱말. 끝을 못 보면 undefined
@@ -639,7 +653,7 @@ export function createContainerReader({ server, connection, places, admin, log, 
       const command = commandOf(request.stack)
       const began = performance.now()
       const note = (result: 'ok' | 'refused' | 'lost' | 'timeout', exit?: number): void =>
-        record.record({ server: target.server, requester: 'user', risk: 'danger', label: `${at.sudo ? '관리자 권한으로 ' : ''}compose 재배포: ${request.stack.project}`, command, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
+        record.record({ server: target.server, requester: 'user', risk: 'danger', label: `${at.sudo ? '관리자 권한으로 ' : ''}compose ${request.stack.owned ? '띄우기' : '재배포'}: ${request.stack.project}`, command, result, ...(exit !== undefined && { exit }), ms: Math.round(performance.now() - began) })
       let follow: ComposeFollow | undefined
       const attach = (channel: ClientChannel, first: Buffer): ComposeFollow => (follow = followCompose(channel, first, up.mark, output, timeoutMs))
       try {

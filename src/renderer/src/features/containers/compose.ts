@@ -55,7 +55,10 @@ export const REFUSED: Record<ComposeRefusal, string> = {
   notfile: 'compose 파일을 찾지 못했어요',
   nocompose: '이 서버에는 compose v2가 없어요',
   untrusted: '이 서버의 docker는 관리자 권한으로 부를 수 없어요',
-  many: '컨테이너가 너무 많아요'
+  many: '컨테이너가 너무 많아요',
+  owner: '다른 계정의 파일이라 막았어요. 내 계정이나 root의 파일만 띄워요',
+  taken: '같은 이름의 스택이 이미 있어요. compose 파일에 name을 적어 주세요',
+  noname: 'compose 파일의 이름을 알 수 없어요. 파일을 확인해 주세요'
 }
 
 /** 그 서버의 컨테이너 탭을 보고 있다 */

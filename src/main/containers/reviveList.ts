@@ -1,12 +1,9 @@
 // [다시 켜기]의 목록: 찾은 파일, 기억한 스택, 지운 컨테이너, 지금의 컨테이너를 첫 compose 파일의 경로로 합친다. 순수한 함수만
 import type { Container, ReviveFile, ReviveRemoved } from '../../shared/models/containers'
+import { BASE_NAMES, OVERRIDE_NAMES } from '../../shared/rules/composeNames'
 import { PROJECT } from '../commands/containers/common/compose'
 import type { KnownStack } from '../store/knownStacks'
 import type { RemovedContainer } from '../store/removedContainers'
-
-/** docker가 -f 없이 고르는 차례 */
-export const BASE_NAMES: readonly string[] = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']
-export const OVERRIDE_NAMES: readonly string[] = ['compose.override.yml', 'compose.override.yaml', 'docker-compose.override.yml', 'docker-compose.override.yaml']
 
 export const dirOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
