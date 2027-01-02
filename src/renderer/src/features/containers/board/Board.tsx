@@ -170,13 +170,16 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     let dx = into(at.x, at.w, element.clientWidth)
     let dy = into(at.y, at.h, element.clientHeight)
     // 아래에 떠 있는 것(왼쪽의 크기 단추, 오른쪽의 상자)에 가렸으면 옆과 위 가운데 덜 미는 쪽으로
-    for (const box of element.querySelectorAll<HTMLElement>('[data-board-tools], [data-board-picked]')) {
+    const boxes = [...element.querySelectorAll<HTMLElement>('[data-board-tools], [data-board-picked]')]
+    const covers = (box: HTMLElement, x: number): boolean => at.y + dy + at.h > box.offsetTop - gap && x < box.offsetLeft + box.offsetWidth + gap && x + at.w > box.offsetLeft - gap
+    for (const box of boxes) {
       const x = at.x + dx
       const overY = at.y + dy + at.h - (box.offsetTop - gap)
-      if (overY <= 0 || x >= box.offsetLeft + box.offsetWidth + gap || x + at.w <= box.offsetLeft - gap) continue
+      if (!covers(box, x)) continue
       const onRight = box.offsetLeft + box.offsetWidth / 2 > element.clientWidth / 2
       const aside = onRight ? box.offsetLeft - gap - (x + at.w) : box.offsetLeft + box.offsetWidth + gap - x
-      const side = x + aside >= gap && x + aside + at.w <= element.clientWidth - gap
+      // 옆으로 밀어 다른 것에 가리면 단추와 상자 사이에 자리가 없는 것이다
+      const side = x + aside >= gap && x + aside + at.w <= element.clientWidth - gap && !boxes.some((other) => other !== box && covers(other, x + aside))
       const up = at.y + dy - overY >= gap
       if (side && (!up || Math.abs(aside) <= overY)) dx += aside
       else if (up) dy -= overY

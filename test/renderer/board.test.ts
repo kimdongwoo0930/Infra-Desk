@@ -236,6 +236,64 @@ test('포트 번호 위로 어떤 선의 세로 구간도 지나지 않는다', 
   }
 })
 
+/** 선의 구간 하나라도 남의 칸 네모를 지나면 그 선 */
+function hidden(graph: Graph, layout: Layout): string[] {
+  const found = routes(graph, layout)
+  return graph.edges.filter((edge) => edge.kind === 'depends').flatMap((edge) => {
+    const { points } = found.get(edge.id)!
+    return points.slice(1).some((to, i) => {
+      const from = points[i]!
+      const line: Rect = { x: Math.min(from[0], to[0]), y: Math.min(from[1], to[1]), w: Math.abs(from[0] - to[0]), h: Math.abs(from[1] - to[1]) }
+      return [...layout.cards].some(([key, card]) => key !== edge.from && key !== edge.to && overlap(line, card))
+    })
+      ? [edge.id]
+      : []
+  })
+}
+
+const stack = (needs: Record<string, string[]>): Container[] => Object.entries(needs).map(([name, on]) => one(`s-${name}-1`, 's', { service: name, needs: on, ports: name === 'a' ? [open(8000)] : [], networks: ['s_default'] }))
+
+test('depends_on 선은 남의 칸 뒤로 숨지 않고 영역 안에 있다', () => {
+  const chain = (count: number): Record<string, string[]> => Object.fromEntries(Array.from({ length: count }, (_, i) => [`v${i}`, [i + 1, i + 7].filter((to) => to < count).map((to) => `v${to}`)]))
+  const shapes: Container[][] = [
+    stack({ a: ['b', 'c'], b: ['c'], c: [] }),
+    stack({ a: ['b', 'c', 'd'], b: ['c'], c: ['d'], d: [] }),
+    stack({ a: ['b', 'c', 'd'], b: ['c', 'e'], c: ['d', 'f'], d: [], e: ['f'], f: ['g'], g: [], h: ['d', 'g'] }),
+    stack({ a: ['b'], b: ['c'], c: ['d'], d: ['a', 'b'] }),
+    stack(chain(40)),
+    many(200, 1),
+    many(200, 12)
+  ]
+  for (const list of shapes) {
+    const graph = graphOf(list)
+    for (const aspect of [0.6, 1.6, 2.5]) {
+      const layout = place(graph, autoLayout(graph, aspect))
+      assert.deepEqual(hidden(graph, layout), [])
+      for (const edge of graph.edges.filter((e) => e.kind === 'depends')) {
+        const area = layout.areas.get(graph.cards.get(edge.from)!.area)!
+        for (const [x, y] of routes(graph, layout).get(edge.id)!.points) assert.ok(x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h, '영역 밖으로 나가요')
+      }
+    }
+  }
+})
+
+test('돌아가는 선은 네트워크·포트의 통로와 4px 넘게 떨어진다', () => {
+  const list = [...stack({ a: ['b', 'c'], b: ['c'], c: [] }).map((c) => ({ ...c, networks: ['shared'], ports: [open(80)] })), one('other', 'o', { networks: ['shared'] })]
+  const graph = graphOf(list)
+  const found = routes(graph, place(graph, autoLayout(graph, 1.6)))
+  const segments = graph.edges.flatMap((edge) => found.get(edge.id)!.points.slice(1).map((to, i) => ({ edge, from: found.get(edge.id)!.points[i]!, to })))
+  for (const a of segments.filter((s) => s.edge.kind === 'depends')) {
+    for (const b of segments.filter((s) => s.edge.kind !== 'depends')) {
+      for (const axis of [0, 1] as const) {
+        const along = axis === 0 ? 1 : 0
+        if (a.from[axis] !== a.to[axis] || b.from[axis] !== b.to[axis]) continue
+        const shared = Math.min(Math.max(a.from[along], a.to[along]), Math.max(b.from[along], b.to[along])) - Math.max(Math.min(a.from[along], a.to[along]), Math.min(b.from[along], b.to[along]))
+        if (shared > 0) assert.ok(Math.abs(a.from[axis] - b.from[axis]) >= 4, `${a.edge.id}와 ${b.edge.id}가 겹쳐 읽혀요`)
+      }
+    }
+  }
+})
+
 test('한 칸에서 나가는 depends_on은 같은 세로 줄에서 갈라진다', () => {
   const list = [one('s-api-1', 's', { service: 'api', needs: ['cache', 'db', 'queue'], ports: [open(8000)] }), one('s-cache-1', 's', { service: 'cache' }), one('s-db-1', 's', { service: 'db' }), one('s-queue-1', 's', { service: 'queue', ports: [open(9000)] })]
   const graph = graphOf(list)

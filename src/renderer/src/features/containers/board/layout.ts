@@ -20,11 +20,13 @@ export const CARD = { w: 180, h: 48 }
 export const HUB = { w: 180, h: 32, outsideW: 112, outsideH: 48 }
 /** roomyHead보다 좁은 영역의 머리는 단추를 줄여 이름 자리를 남긴다 */
 export const AREA = { pad: 12, head: 32, minW: 204, roomyHead: 320 }
-const GAP = { col: 40, row: 12, block: 20, column: 40, external: 60 }
+const GAP = { col: 40, row: 16, block: 20, column: 40, external: 60 }
 /** 포트 번호 한 글자의 너비(11px 고정폭) */
 const CHAR = 6.6
 /** 통로: 네트워크와 볼륨은 칸(영역)에서 join만큼 왼쪽, 포트는 거기서 번호 자리만큼 더 왼쪽. depends_on은 나가는 칸에서 from만큼 */
 const OFF = { join: 6, from: 10, clear: 8 }
+/** 남의 칸을 돌아가는 depends_on: 칸에서 under만큼 아래(위)의 줄 사이로 가서, 닿는 칸 before만큼 앞에서 들어간다 */
+const DETOUR = { under: GAP.row / 2, before: 14 }
 
 export interface Layout {
   areas: Map<string, Rect>
@@ -386,7 +388,7 @@ export type Route = {
  * 선의 종류마다 칸에 닿는 높이와 통로를 나눠 한 선으로 읽히지 않게 한다. depends_on은 가운데,
  * 포트는 위, 네트워크와 볼륨(join)은 아래. under는 줄 사이 통로에서 비키는 만큼
  */
-const ENTRY = { port: { at: -12, under: -2 }, join: { at: 12, under: 2 } }
+const ENTRY = { port: { at: -12, under: -4 }, join: { at: 12, under: 4 } }
 
 /** 왼쪽 줄기의 칸은 왼쪽에서 곧장, 그 밖은 줄 사이의 통로로 가서 칸 왼쪽의 틈에서 들어간다. back은 통로가 왼쪽으로 떨어진 만큼 */
 function entry(card: Rect, area: Rect, kind: 'port' | 'join', back: number): Point[] {
@@ -399,14 +401,25 @@ function entry(card: Rect, area: Rect, kind: 'port' | 'join', back: number): Poi
   return [[lane, under], [before, under], [before, middle], [card.x, middle]]
 }
 
-/** depends_on: 나가는 칸 바로 옆의 세로 줄에서 갈라진다. 같은 줄기면 왼쪽으로 돌아 들어간다 */
-function needed(from: Rect, to: Rect): Point[] {
+/**
+ * depends_on: 나가는 칸 바로 옆의 세로 줄에서 갈라진다. 같은 줄기면 왼쪽으로 돌아 들어간다.
+ * 닿는 칸까지의 가로 구간에 남의 칸이 있으면 뒤로 숨어서, 닿는 칸의 아래(거기도 막혔으면 위) 줄 사이로 돌린다
+ */
+function needed(from: Rect, to: Rect, cards: readonly Rect[]): Point[] {
   const y = from.y + from.h / 2
   const end = to.y + to.h / 2
   const right = to.x >= from.x + from.w + OFF.from
   const leftward = to.x + to.w + OFF.from <= from.x
   const lane = right ? from.x + from.w + OFF.from : Math.min(from.x, leftward ? from.x : to.x) - OFF.from
-  return [[right ? from.x + from.w : from.x, y], [lane, y], [lane, end], [leftward ? to.x + to.w : to.x, end]]
+  const start: Point = [right ? from.x + from.w : from.x, y]
+  const into: Point = [leftward ? to.x + to.w : to.x, end]
+  const blocked = (at: number, a: number, b: number): boolean => cards.some((card) => card !== from && card !== to && at > card.y && at < card.y + card.h && Math.max(a, b) > card.x && Math.min(a, b) < card.x + card.w)
+  if (!blocked(end, lane, into[0])) return [start, [lane, y], [lane, end], into]
+  const before = leftward ? into[0] + DETOUR.before : into[0] - DETOUR.before
+  const under = to.y + to.h + DETOUR.under
+  const over = to.y - DETOUR.under
+  const through = blocked(under, lane, before) && !blocked(over, lane, before) ? over : under
+  return [start, [lane, y], [lane, through], [before, through], [before, end], into]
 }
 
 /**
@@ -423,10 +436,11 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
   /** 같은 단이면 곧장, 다른 단이면 맨 위의 통로로 */
   const across = (from: number, to: number): Point[] => (from === to ? [] : [[from, topLane + OFF.join], [to, topLane + OFF.join]])
   const portBack = OFF.join + labelRoom(graph)
+  const cards = [...layout.cards.values()]
 
   for (const edge of graph.edges) {
     if (edge.kind === 'depends') {
-      out.set(edge.id, { points: needed(layout.cards.get(edge.from)!, layout.cards.get(edge.to)!) })
+      out.set(edge.id, { points: needed(layout.cards.get(edge.from)!, layout.cards.get(edge.to)!, cards) })
       continue
     }
     if (edge.kind === 'port') {
