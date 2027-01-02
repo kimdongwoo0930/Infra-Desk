@@ -81,7 +81,7 @@ function Card({ data }: NodeProps<CardNode>) {
           aria-label={data.name}
           aria-pressed={data.picked}
           {...pressed}
-          className={cx('nopan flex h-full w-full cursor-pointer flex-col justify-center gap-0.5 rounded-md border bg-surface px-3 text-left hover:bg-surface-hover', data.picked ? 'border-2 border-accent' : 'border-line-control', data.stopped && 'border-dashed')}
+          className={cx('nopan flex h-full w-full cursor-pointer flex-col justify-center gap-0.5 rounded-md border bg-surface px-2 text-left hover:bg-surface-hover', data.picked ? 'border-2 border-accent' : 'border-line-control', data.stopped && 'border-dashed')}
         >
           <span className="flex w-full min-w-0 items-center gap-2">
             <Dot container={container} stale={data.stale} busy={data.busy} />

@@ -17,11 +17,12 @@ export interface Places {
   cards: Record<string, Point>
 }
 
-export const GRID = 20
-export const CARD = { w: 240, h: 60 }
-export const HUB = { w: 180, h: 40, outsideH: 60 }
-export const AREA = { pad: 20, head: 40, minW: 280 }
-const GAP = { col: 60, row: 20, block: 40, column: 80, external: 180 }
+/** 자리의 단위. 끌 때도 같다 */
+export const GRID = 4
+export const CARD = { w: 180, h: 48 }
+export const HUB = { w: 180, h: 32, outsideW: 112, outsideH: 48 }
+export const AREA = { pad: 12, head: 32, minW: 204 }
+const GAP = { col: 40, row: 12, block: 20, column: 40, external: 60 }
 
 export interface Layout {
   areas: Map<string, Rect>
@@ -113,7 +114,7 @@ function innerOf(graph: Graph, keys: readonly string[], publics: ReadonlySet<str
     const each = Math.ceil(alone.length / columns)
     const from = top + rows * (CARD.h + GAP.row)
     // 밖에서 들어오는 것이 왼쪽 단에 오게 세로로 채운다
-    alone.forEach((key, i) => cards.set(key, [AREA.pad + Math.floor(i / each) * (CARD.w + GAP.row), from + (i % each) * (CARD.h + GAP.row)]))
+    alone.forEach((key, i) => cards.set(key, [AREA.pad + Math.floor(i / each) * (CARD.w + GAP.col), from + (i % each) * (CARD.h + GAP.row)]))
   }
 
   let right = 0
@@ -161,6 +162,9 @@ export interface Auto {
   offsets: Map<string, Point>
 }
 
+/** 영역의 왼쪽과 위의 통로가 영역에서 떨어진 만큼 */
+const LANE = 20
+
 const snap = (n: number): number => Math.ceil(n / GRID) * GRID
 
 /** aspect는 보이는 칸의 가로 ÷ 세로 */
@@ -173,40 +177,59 @@ export function autoLayout(graph: Graph, aspect: number): Auto {
     return { key: area.key, inner, w: snap(Math.max(inner.w, under.w)), h: snap(inner.h + under.h) }
   })
 
-  /** 한 단의 높이를 limit로 했을 때의 단들 */
-  const pack = (limit: number): { xs: number[]; ys: number[]; w: number; h: number } => {
+  /** 한 단의 높이를 limit로 했을 때의 단들. backward면 뒤에서부터 채워 앞의 단이 가볍다. 차례는 어느 쪽이든 목록대로 */
+  const pack = (limit: number, backward: boolean): { xs: number[]; ys: number[]; w: number; h: number; columns: number } => {
+    const columns: number[][] = []
+    let filled = 0
+    for (let n = 0; n < blocks.length; n++) {
+      const i = backward ? blocks.length - 1 - n : n
+      if (columns.length === 0 || filled + GAP.block + blocks[i]!.h > limit) {
+        columns.push([i])
+        filled = blocks[i]!.h
+      } else {
+        columns.at(-1)!.push(i)
+        filled += GAP.block + blocks[i]!.h
+      }
+    }
+    if (backward) {
+      columns.reverse()
+      for (const column of columns) column.reverse()
+    }
     const xs: number[] = []
     const ys: number[] = []
     let x = 0
-    let y = 0
-    let width = 0
     let height = 0
-    for (const block of blocks) {
-      if (y > 0 && y + block.h > limit) {
-        x += width + GAP.column
-        y = 0
-        width = 0
+    for (const column of columns) {
+      let y = 0
+      let width = 0
+      for (const i of column) {
+        xs[i] = x
+        ys[i] = y
+        width = Math.max(width, blocks[i]!.w)
+        height = Math.max(height, y + blocks[i]!.h)
+        y += blocks[i]!.h + GAP.block
       }
-      xs.push(x)
-      ys.push(y)
-      width = Math.max(width, block.w)
-      height = Math.max(height, y + block.h)
-      y += block.h + GAP.block
+      x += width + GAP.column
     }
-    return { xs, ys, w: x + width, h: height }
+    return { xs, ys, w: Math.max(0, x - GAP.column), h: height, columns: columns.length }
   }
-  // "외부"가 서면 그 자리도 칸에 든다
-  const outside = publics.size > 0 ? HUB.w + GAP.external : 0
-  const scaleOf = ({ w, h }: { w: number; h: number }): number => Math.min(aspect / Math.max(1, w + outside), 1 / Math.max(1, h))
-  // 칸에 맞췄을 때 가장 크게 보이는 높이
-  let best = pack(Infinity)
+  // "외부"가 서면 그 자리도 칸에 든다. 단이 여럿이면 위의 통로도
+  const outside = publics.size > 0 ? HUB.outsideW + GAP.external : 0
+  const scaleOf = ({ w, h, columns }: { w: number; h: number; columns: number }): number => Math.min(aspect / Math.max(1, w + outside), 1 / Math.max(1, h + (columns > 1 ? LANE : 0)))
+  // 단이 어디서 끊기는지에 따라 높이의 후보는 이어진 영역들의 합이다. 칸에 맞췄을 때 가장 크게 보이는 것
+  const limits = new Set<number>([Infinity])
+  blocks.forEach((_, from) => {
+    let sum = -GAP.block
+    for (let i = from; i < blocks.length; i++) limits.add((sum += blocks[i]!.h + GAP.block))
+  })
+  let best = pack(Infinity, false)
   let score = scaleOf(best)
-  let sum = -GAP.block
-  for (const block of blocks) {
-    sum += block.h + GAP.block
-    const tried = pack(sum)
-    const scale = scaleOf(tried)
-    if (scale > score) [best, score] = [tried, scale]
+  for (const backward of [false, true]) {
+    for (const limit of limits) {
+      const tried = pack(limit, backward)
+      const scale = scaleOf(tried)
+      if (scale > score) [best, score] = [tried, scale]
+    }
   }
 
   const anchors = new Map<string, Point>()
@@ -221,9 +244,9 @@ export function autoLayout(graph: Graph, aspect: number): Auto {
 const overlaps = (a: Rect, b: Rect, gap: number): boolean => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap
 
 /** 아무것과도 겹치지 않을 때까지 아래로 */
-function settle(rect: Rect, placed: readonly Rect[]): Rect {
+function settle(rect: Rect, placed: readonly Rect[], gap: number): Rect {
   let now = rect
-  for (let hit; (hit = placed.find((other) => overlaps(now, other, GRID - 1))); ) now = { ...now, y: snap(hit.y + hit.h + GRID) }
+  for (let hit; (hit = placed.find((other) => overlaps(now, other, gap))); ) now = { ...now, y: snap(hit.y + hit.h + gap) }
   return now
 }
 
@@ -265,7 +288,7 @@ export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
     for (const key of fresh) {
       const [x, y] = auto.offsets.get(key)!
       const rect = { x: anchor[0] + x, y: anchor[1] + y, ...CARD }
-      const free = kept.length === 0 ? rect : settle(rect, [...rects.values()])
+      const free = kept.length === 0 ? rect : settle(rect, [...rects.values()], GAP.row)
       rects.set(key, free)
     }
     return { key: area.key, rects, fixed: own(saved?.areas, area.key) !== undefined && fresh.length === 0 }
@@ -275,7 +298,7 @@ export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
     const box = areaRect([...one.rects.values()])
     const under = strip(owned.get(one.key) ?? [], box.w)
     const block = { x: box.x, y: box.y, w: Math.max(box.w, under.w), h: box.h + under.h }
-    const free = one.fixed ? block : settle(block, taken)
+    const free = one.fixed ? block : settle(block, taken, GAP.block)
     taken.push(free)
     const [dx, dy] = [free.x - block.x, free.y - block.y]
     areas.set(one.key, { ...box, x: box.x + dx, y: box.y + dy })
@@ -287,7 +310,7 @@ export function place(graph: Graph, auto: Auto, saved?: Places): Layout {
     const first = graph.edges.filter((edge) => edge.kind === 'port').map((edge) => cards.get(edge.to)!)
     const left = Math.min(...[...areas.values()].map((a) => a.x))
     // 가장 위의 열린 것 옆에
-    hubs.set(EXTERNAL, { x: left - GAP.external - HUB.w, y: Math.min(...first.map((c) => c.y)), w: HUB.w, h: HUB.outsideH })
+    hubs.set(EXTERNAL, { x: left - GAP.external - HUB.outsideW, y: Math.min(...first.map((c) => c.y)), w: HUB.outsideW, h: HUB.outsideH })
   }
   return { areas, cards, hubs }
 }
@@ -313,16 +336,15 @@ export type Route = {
   label?: Point
 }
 
-const LANE = 30
-const ROW = 10
 
-/** 칸의 줄 사이와 단 사이의 빈 통로. 왼쪽 줄기의 칸은 왼쪽에서, 그 밖은 아래의 줄 사이로 들어간다 */
+/** 왼쪽 줄기의 칸은 왼쪽에서 곧장, 그 밖은 줄 사이의 통로로 가서 칸 왼쪽의 틈에서 들어간다 */
 function entry(card: Rect, area: Rect): Point[] {
   const lane = area.x - LANE
   const middle = card.y + card.h / 2
   if (card.x <= area.x + AREA.pad) return [[lane, middle], [card.x, middle]]
-  const under = card.y + card.h + ROW
-  return [[lane, under], [card.x + LANE, under], [card.x + LANE, card.y + card.h]]
+  const under = card.y + card.h + GAP.row / 2
+  const before = card.x - GAP.col / 2
+  return [[lane, under], [before, under], [before, middle], [card.x, middle]]
 }
 
 /**
@@ -347,13 +369,14 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
       const area = areaOf(edge.to)
       const into = entry(card, area)
       const start: Point = [external.x + external.w, external.y + external.h / 2]
-      const turn = start[0] + ROW * 2
+      const turn = start[0] + LANE
       const points: Point[] = [start, [turn, start[1]]]
       if (area.x === left) points.push([turn, into[0]![1]])
       else points.push([turn, topLane], [into[0]![0], topLane])
       points.push(...into)
       const end = into.at(-1)!
-      out.set(edge.id, { points, label: card.x <= area.x + AREA.pad ? [end[0] - ROW, end[1]] : [end[0] - ROW, end[1] + ROW + 3] })
+      // 왼쪽 줄기는 영역 밖의 선 아래, 그 밖은 칸 앞의 좁은 틈이라 선 위
+      out.set(edge.id, { points, label: into.length === 2 ? [end[0] - AREA.pad - 4, end[1] + 16] : [end[0] - 4, end[1] - 4] })
       continue
     }
     const [hubKey, cardKey] = edge.kind === 'network' ? [edge.from, edge.to] : [edge.to, edge.from]
@@ -362,7 +385,7 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
     const area = areaOf(cardKey)
     const into = entry(card, area)
     const lane = homes.get(hubKey)!.x - LANE
-    const above = hub.y - ROW
+    const above = hub.y - GAP.block / 2
     const points: Point[] = [[hub.x + hub.w / 2, hub.y], [hub.x + hub.w / 2, above], [lane, above], ...across(lane, into[0]![0]), ...into]
     // 선의 방향(from → to)대로
     out.set(edge.id, { points: edge.kind === 'network' ? points : [...points].reverse() })
@@ -370,8 +393,10 @@ export function routes(graph: Graph, layout: Layout): Map<string, Route> {
   return out
 }
 
-export function bounds(layout: Layout): Rect {
-  const all = [...layout.areas.values(), ...layout.hubs.values()]
+/** 영역과 작은 마디, 그리고 선까지 감싼 것 */
+export function bounds(layout: Layout, roads?: ReadonlyMap<string, Route>): Rect {
+  const lines = [...(roads?.values() ?? [])].flatMap((road) => road.points.map(([x, y]) => ({ x, y, w: 0, h: 0 })))
+  const all = [...layout.areas.values(), ...layout.hubs.values(), ...lines]
   if (all.length === 0) return { x: 0, y: 0, w: 0, h: 0 }
   const x = Math.min(...all.map((r) => r.x))
   const y = Math.min(...all.map((r) => r.y))
@@ -385,12 +410,13 @@ export interface View {
 }
 
 /** 글이 읽히는 크기. 처음과 [맞춤]은 이보다 줄이지 않고 밀어서 본다 */
-export const FIT = { min: 0.8, max: 1, pad: 24 }
+export const FIT = { min: 0.75, max: 1, pad: 24 }
 
+/** 다 들어가면 가운데, 그보다 줄여야 하면 왼쪽 위부터 */
 export function fitView(rect: Rect, width: number, height: number): View {
-  const zoom = Math.min(FIT.max, Math.max(FIT.min, Math.min((width - FIT.pad * 2) / Math.max(1, rect.w), (height - FIT.pad * 2) / Math.max(1, rect.h))))
-  /** 다 들어가면 가운데, 넘치면 앞에서부터 */
-  const along = (size: number, from: number, length: number): number => (length * zoom + FIT.pad * 2 <= size ? (size - length * zoom) / 2 : FIT.pad) - from * zoom
+  const wanted = Math.min((width - FIT.pad * 2) / Math.max(1, rect.w), (height - FIT.pad * 2) / Math.max(1, rect.h))
+  const zoom = Math.min(FIT.max, Math.max(FIT.min, wanted))
+  const along = (size: number, from: number, length: number): number => (wanted >= FIT.min ? (size - length * zoom) / 2 : FIT.pad) - from * zoom
   return { x: along(width, rect.x, rect.w), y: along(height, rect.y, rect.h), zoom }
 }
 

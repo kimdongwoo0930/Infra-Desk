@@ -51,6 +51,23 @@ export interface ViewProps {
 export function StackHead({ stack, user, count, compose, bare }: { stack: Stack; user: string; count?: boolean; compose?: StackCompose; bare?: boolean }) {
   const file = stack.files[0]
   const path = file === undefined ? '' : `${revealed(tilde(file, user))}${stack.files.length > 1 ? ` 외 ${stack.files.length - 1}개` : ''}`
+  const redeploy = (
+    <>
+        {compose?.onRedeploy && compose.status !== 'running' && (
+          <Tip text={compose.off}>
+            {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
+            <span tabIndex={compose.off ? 0 : undefined} className="flex flex-none">
+              <Button size="sm" variant={bare ? 'ghost' : undefined} data-redeploy={stack.project} disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
+                compose 재배포
+              </Button>
+            </span>
+          </Tip>
+        )}
+        {compose?.onChoose && compose.status !== 'running' && (
+          <IconButton label="고르고 재배포" size="sm" className={bare ? 'flex-none' : '-ml-1.5 flex-none'} icon={<ChevronDown />} disabled={Boolean(compose.off) || compose.working} onClick={compose.onChoose} />
+        )}
+    </>
+  )
   return (
     <>
       <h2 className={cx('flex min-w-0 text-body font-bold', bare ? 'flex-1' : 'max-w-[60%] flex-none')}>
@@ -67,18 +84,12 @@ export function StackHead({ stack, user, count, compose, bare }: { stack: Stack;
           {compose.status === 'running' ? verbOf(compose.fresh).doing : `${verbOf(compose.fresh).name} 결과`}
         </Button>
       )}
-      {compose?.onRedeploy && compose.status !== 'running' && (
-        <Tip text={compose.off}>
-          {/* 꺼진 버튼은 말풍선을 못 띄워서 감싼다 */}
-          <span tabIndex={compose.off ? 0 : undefined} className="flex flex-none">
-            <Button size="sm" data-redeploy={stack.project} disabled={Boolean(compose.off) || compose.working} icon={compose.working ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : undefined} onClick={compose.onRedeploy}>
-              compose 재배포
-            </Button>
-          </span>
-        </Tip>
-      )}
-      {compose?.onChoose && compose.status !== 'running' && (
-        <IconButton label="고르고 재배포" size="sm" className="-ml-1.5 flex-none" icon={<ChevronDown />} disabled={Boolean(compose.off) || compose.working} onClick={compose.onChoose} />
+      {bare ? (
+        <span className="board-act" data-busy={compose?.working || undefined}>
+          {redeploy}
+        </span>
+      ) : (
+        redeploy
       )}
     </>
   )

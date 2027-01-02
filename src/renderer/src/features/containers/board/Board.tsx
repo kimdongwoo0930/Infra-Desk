@@ -4,7 +4,7 @@ import './board.css'
 
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge } from '@xyflow/react'
 import { Ellipsis, Minus, Plus, SquareTerminal } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import type { Container, ContainersView } from '../../../../../shared/models/containers'
 import { changesOf } from '../../../../../shared/rules/containers'
 import { revealed } from '../../../../../shared/rules/text'
@@ -20,7 +20,7 @@ import type { StackCompose } from '../ListView'
 import { Dot, State } from '../parts'
 import { isProblem, type Stack } from '../rules'
 import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from './graph'
-import { autoLayout, bounds, fitView, nearest, place, routes, type Layout, type Rect, type View } from './layout'
+import { AREA, autoLayout, bounds, fitView, nearest, place, routes, type Layout, type Rect, type View } from './layout'
 import { Asks, EDGE_TYPES, NODE_TYPES, type BoardAsks, type BoardNode } from './nodes'
 import { memory, select, useBoard } from './store'
 import { cardLine, cardName } from './text'
@@ -110,6 +110,9 @@ function sides(from: Rect, to: Rect): { sourceHandle: string; targetHandle: stri
 
 function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, onPick, size }: BoardProps & { size: { w: number; h: number } }) {
   const flow = useReactFlow()
+  const root = useRef<HTMLDivElement>(null)
+  /** 마우스가 올라간 영역 */
+  const [over, setOver] = useState<string>()
   const containers = useMemo(() => stacks.flatMap((stack) => stack.containers), [stacks])
   const volumes = useBoard((s) => Boolean(s.volumes[serverId]))
   const picked = useBoard((s) => s.selected[serverId])
@@ -138,13 +141,28 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     onPick(container)
   }
   const rects = new Map([...layout.cards, ...layout.hubs])
+  // 화면 밖이거나 고른 것의 상자에 가려졌으면 조금만 밀어서 보인다
   const reveal = (key: string): void => {
     const rect = rects.get(key)
-    if (!rect) return
-    const { x, y, zoom } = flow.getViewport()
-    const element = document.querySelector('.board')!
-    if (rect.x * zoom + x >= 0 && rect.y * zoom + y >= 0 && (rect.x + rect.w) * zoom + x <= element.clientWidth && (rect.y + rect.h) * zoom + y <= element.clientHeight) return
-    void flow.setViewport({ x: element.clientWidth / 2 - (rect.x + rect.w / 2) * zoom, y: element.clientHeight / 2 - (rect.y + rect.h / 2) * zoom, zoom }, { duration: duration() })
+    const element = root.current
+    if (!rect || !element) return
+    const view = flow.getViewport()
+    const gap = 8
+    const at = { x: rect.x * view.zoom + view.x, y: rect.y * view.zoom + view.y, w: rect.w * view.zoom, h: rect.h * view.zoom }
+    const into = (start: number, length: number, size: number): number => (start < gap ? gap - start : Math.min(0, size - gap - length - start))
+    let dx = into(at.x, at.w, element.clientWidth)
+    let dy = into(at.y, at.h, element.clientHeight)
+    const box = element.querySelector<HTMLElement>('[data-board-picked]')
+    // 상자는 오른쪽 아래. 왼쪽과 위 가운데 덜 미는 쪽으로
+    const overX = box ? at.x + dx + at.w - (box.offsetLeft - gap) : 0
+    const overY = box ? at.y + dy + at.h - (box.offsetTop - gap) : 0
+    if (overX > 0 && overY > 0) {
+      const left = at.x + dx - overX >= gap
+      const up = at.y + dy - overY >= gap
+      if (left && (!up || overX <= overY)) dx -= overX
+      else if (up) dy -= overY
+    }
+    if (dx !== 0 || dy !== 0) void flow.setViewport({ x: view.x + dx, y: view.y + dy, zoom: view.zoom }, { duration: duration() })
   }
   const focusNode = (key: string): void => document.querySelector<HTMLElement>(`[data-board-node="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
 
@@ -187,8 +205,10 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
     const className = dim ? 'opacity-45' : undefined
     nodes.push(keep(`a:${area.key}`, 'area', rect, {}, { zIndex: -1, ...(className && { className }) }))
     // 머리의 버튼이 달라지는 것을 모두
+    const active = over === area.key || (selected !== undefined && area.cards.includes(selected))
+    const headClass = [className, active && 'shown'].filter(Boolean).join(' ')
     const shown = JSON.stringify([stack.title, stack.files, stack.containers.map((c) => c.id), head?.status, head?.fresh, head?.off, head?.working, Boolean(head?.onRedeploy), Boolean(head?.onChoose), shape])
-    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: 40 }, { area: area.key, shown }, { ...(className && { className }) }))
+    nodes.push(keep(`h:${area.key}`, 'head', { ...rect, h: AREA.head }, { area: area.key, shown }, { ...(headClass && { className: headClass }) }))
     for (const key of area.cards) {
       const container = containerOf(key)!
       const busy = view.busy?.[container.id]
@@ -222,7 +242,20 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
   // 같은 통로를 지나는 선 가운데 고른 것이 위에 그려지게
   edges.sort((a, b) => Number(lit?.edges.has(a.id) ?? false) - Number(lit?.edges.has(b.id) ?? false))
 
-  const fitted = (): View => fitView(bounds(layout), size.w, size.h)
+  // 누른 뒤 잠깐 기다린다. 바로 밀면 두 번 누르기의 두 번째가 빗나간다
+  useEffect(() => {
+    if (selected === undefined) return
+    const timer = setTimeout(() => reveal(selected), 300)
+    return () => clearTimeout(timer)
+  }, [selected, volumes])
+
+  const hover = (event: PointerEvent): void => {
+    const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    const found = [...layout.areas].find(([, r]) => at.x >= r.x && at.x <= r.x + r.w && at.y >= r.y && at.y <= r.y + r.h)
+    setOver(found?.[0])
+  }
+
+  const fitted = (): View => fitView(bounds(layout, routes(graph, layout)), size.w, size.h)
   const first = useRef<View>(undefined)
   first.current ??= memory.views.get(serverId) ?? fitted()
 
@@ -250,7 +283,7 @@ function Flow({ serverId, user, stacks, view, stale, only, compose, menu, acts, 
 
   return (
     <Asks.Provider value={asks}>
-      <div className="h-full w-full">
+      <div ref={root} className="h-full w-full" onPointerMove={hover} onPointerLeave={() => setOver(undefined)}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -319,6 +352,7 @@ function Picked({ graph, selected, container, view, stale, menu, acts, onOpen }:
   return (
     <section
       aria-label="고른 것"
+      data-board-picked
       className="absolute right-3 bottom-[calc(var(--notice-space,0px)+12px)] flex w-78 max-w-[calc(100%-24px)] flex-col gap-2 rounded-lg border border-line-pop bg-surface p-3 shadow-pop @max-[34rem]:bottom-[calc(var(--notice-space,0px)+56px)]"
     >
       <h2 className="flex min-w-0 items-center gap-2 text-body font-bold">

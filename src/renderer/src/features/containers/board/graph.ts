@@ -60,8 +60,12 @@ function replica({ name, compose }: Container): string {
 
 const keyOf = (c: Container): string => (c.compose && !c.compose.oneoff ? `c${JSON.stringify([c.compose.project, c.compose.service, replica(c)])}` : `n${c.name}`)
 
+/** 포트를 쥐고 있는 상태. 멈춘 것은 열려 있지 않다 */
+const holds = (state: Container['state']): boolean => state === 'running' || state === 'restarting' || state === 'paused'
+
 /** 모든 주소나 바깥 주소로 연 포트의 글 */
-export function outsidePorts(c: Pick<Container, 'ports'>): string[] {
+export function outsidePorts(c: Pick<Container, 'ports' | 'state'>): string[] {
+  if (!holds(c.state)) return []
   return portItems(c.ports)
     .filter((one) => one.reach === 'public')
     .map((one) => one.text)
@@ -160,7 +164,7 @@ export function graphOf(containers: readonly Container[], { volumes = false }: {
 export function shapeOf(containers: readonly Container[]): string {
   return JSON.stringify(
     containers
-      .map((c) => [c.id, c.name, c.compose?.project, c.compose?.service, c.compose?.oneoff, c.compose?.dependsOn.map((one) => one.service), c.hostNetwork, c.networks, c.ports, c.mounts.map((m) => [m.type, m.name, m.source])] as const)
+      .map((c) => [c.id, c.name, c.compose?.project, c.compose?.service, c.compose?.oneoff, c.compose?.dependsOn.map((one) => one.service), c.hostNetwork, c.networks, outsidePorts(c), c.mounts.map((m) => [m.type, m.name, m.source])] as const)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   )
 }

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { connected, EXTERNAL, graphOf, shapeOf, type Graph } from '../../src/renderer/src/features/containers/board/graph'
-import { autoLayout, CARD, GRID, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
+import { autoLayout, bounds, CARD, fitView, GRID, place, routes, snapshot, type Layout, type Rect } from '../../src/renderer/src/features/containers/board/layout'
+import { makeContainers } from '../../src/renderer/src/mocks/containers'
 import type { Container } from '../../src/shared/models/containers'
 
 let made = 0
@@ -128,7 +129,7 @@ for (const [count, stacks] of [[1, 1], [11, 1], [11, 12], [60, 1], [60, 12], [20
         const graph = graphOf(list, { volumes })
         const layout = place(graph, autoLayout(graph, aspect))
         noOverlap(graph, layout)
-        for (const rect of [...layout.cards.values(), ...layout.areas.values()]) assert.ok(rect.x % GRID === 0 && rect.y % GRID === 0, '20px 단위가 아니에요')
+        for (const rect of [...layout.cards.values(), ...layout.areas.values()]) assert.ok(rect.x % GRID === 0 && rect.y % GRID === 0, '4px 단위가 아니에요')
       }
     }
   })
@@ -143,7 +144,8 @@ test('차례가 달라져 와도 같은 자리, 사용량과 상태로는 다시
   }
   assert.deepEqual(draw([...list].reverse()), draw(list))
   assert.equal(shapeOf([...list].reverse()), shapeOf(list))
-  assert.equal(shapeOf(list.map((c) => ({ ...c, state: 'exited' as const, restarts: 3 }))), shapeOf(list))
+  assert.equal(shapeOf(list.map((c) => ({ ...c, restarts: 3 }))), shapeOf(list))
+  assert.notEqual(shapeOf(list.map((c) => ({ ...c, state: 'exited' as const }))), shapeOf(list))
   assert.notEqual(shapeOf(list.slice(1)), shapeOf(list))
 })
 
@@ -210,4 +212,28 @@ test('영역을 건너가는 선은 남의 칸 뒤를 지나지 않는다', () =
       }
     }
   }
+})
+
+test('열한 개·스택 여섯은 1440×900에서 양쪽 패널을 연 처음 화면에 모두, 0.85 이상으로', () => {
+  const list = makeContainers('ct-board', 0, 0, false).containers!
+  assert.equal(list.length, 11)
+  const graph = graphOf(list)
+  const layout = place(graph, autoLayout(graph, 900 / 740))
+  noOverlap(graph, layout)
+  const all = bounds(layout, routes(graph, layout))
+  const view = fitView(all, 900, 740)
+  assert.ok(view.zoom >= 0.85, `${view.zoom}`)
+  assert.ok(all.x * view.zoom + view.x >= 0 && all.y * view.zoom + view.y >= 0 && (all.x + all.w) * view.zoom + view.x <= 900 && (all.y + all.h) * view.zoom + view.y <= 740)
+  console.log(`배율 ${view.zoom.toFixed(2)}, ${all.w}×${all.h}`)
+})
+
+test('멈춘 컨테이너의 포트는 "외부"에서 오지 않는다', () => {
+  assert.equal(graphOf([one('off', undefined, { state: 'exited', ports: [open(80)] })]).hubs.length, 0)
+  const graph = graphOf([one('off', undefined, { state: 'exited', ports: [open(80)] }), one('on', undefined, { state: 'restarting', ports: [open(81)] })])
+  assert.equal(graph.edges.filter((e) => e.kind === 'port').length, 1)
+})
+
+test('처음의 맞춤은 0.75까지만 줄이고, 더 줄여야 하면 왼쪽 위부터', () => {
+  assert.equal(fitView({ x: 0, y: 0, w: 1000, h: 100 }, 848, 500).zoom, 0.8)
+  assert.deepEqual(fitView({ x: 0, y: 0, w: 4000, h: 100 }, 848, 500), { x: 24, y: 24, zoom: 0.75 })
 })

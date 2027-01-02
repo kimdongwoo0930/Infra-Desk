@@ -16,6 +16,19 @@
     font-size: 11px;
   }
 
+  /* 영역의 [compose 재배포]는 그 영역을 보고 있을 때만. 자리는 비우지만 Tab으로는 간다 */
+  .board .board-act {
+    display: flex;
+    align-items: center;
+    flex: none;
+  }
+
+  .board .react-flow__node:not(.shown) .board-head:not(:focus-within) .board-act:not([data-busy]) {
+    width: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+
   .board .react-flow__attribution a {
     color: var(--color-ink-muted);
   }
